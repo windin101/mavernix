@@ -25,7 +25,7 @@ from itertools import takewhile
 from pathlib import Path
 
 from paths import SESSION_DIR, SHELL_DIR
-from themes import find_theme
+from themes import apply_accent_color, find_theme
 from user_choices import load_desktop_config, settings_home, with_user_choices
 
 # Plugins every session loads; the order has no meaning to Wayfire.
@@ -1264,7 +1264,8 @@ def main():
     if "theme" not in config:
         fail(f"{arguments.config} does not name a theme")
     theme_dir = find_theme(config["theme"])
-    theme = load_toml(theme_dir / "theme.toml")
+    theme = apply_accent_color(load_toml(theme_dir / "theme.toml"),
+                               config.get("appearance", {}).get("accent", ""))
 
     plugins = list(BASE_PLUGINS)
     sections = [decoration_section(config, theme_dir)]

@@ -50,7 +50,7 @@ from pathlib import Path
 
 from make_wayfire_config import load_toml, system_keyboard
 from paths import EXTENSIONS_DIR
-from themes import find_theme, usable_icon_theme
+from themes import apply_accent_color, find_theme, usable_icon_theme
 from user_choices import (choices_path, default_desktop_path, desktop_available, desktop_names,
                           desktops_sharing_choices, load_desktop_config, with_user_choices)
 
@@ -134,7 +134,8 @@ def main():
     if "theme" not in config:
         sys.exit(f"make_shell_config: {arguments.config} does not name a theme")
     theme_dir = find_theme(config["theme"])
-    theme = load_toml(theme_dir / "theme.toml")
+    theme = apply_accent_color(load_toml(theme_dir / "theme.toml"),
+                               config.get("appearance", {}).get("accent", ""))
     # The icon themes picked in Settings, App Style, each in the theme's place.
     picked_icons = config.get("icons", {})
     shell_theme = usable_icon_theme(theme, theme_dir, picked_icons.get("dock_and_menu_bar"))

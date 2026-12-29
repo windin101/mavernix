@@ -14,6 +14,7 @@ would keep both. Which is which, TOML does not keep once read: the theme
 format's list of tables (theme-keys.json, made from docs/themes/) says.
 """
 
+import copy
 import json
 import os
 import shutil
@@ -23,6 +24,114 @@ from pathlib import Path
 
 from paths import DATA_DIR, THEMES_DIR
 from toml_text import toml_text
+
+ACCENT_COLORS = {
+    "blue": ("#007aff", "#0a84ff"),
+    "purple": ("#953d96", "#bf5af2"),
+    "pink": ("#f74f9e", "#ff375f"),
+    "red": ("#e0383e", "#ff453a"),
+    "orange": ("#f7821b", "#ff9f0a"),
+    "yellow": ("#d69800", "#e0a800"),
+    "green": ("#62ba46", "#30d158"),
+    "graphite": ("#8e8e93", "#98989d"),
+}
+
+
+def apply_accent_color(theme, accent_name):
+    """Returns a copy of `theme` with macOS accent colors applied."""
+    name = (accent_name or "").strip().lower()
+    if not name or name == "default" or name not in ACCENT_COLORS:
+        return theme
+
+    is_dark = bool(theme.get("controls", {}).get("dark", False)) or (
+        "dark" in str(theme.get("theme", {}).get("name", "")).lower()
+    )
+    hex_color = ACCENT_COLORS[name][1 if is_dark else 0]
+    out = copy.deepcopy(theme)
+
+    controls = out.get("controls")
+    if isinstance(controls, dict):
+        controls["highlight_color"] = hex_color
+        selected_item = controls.get("selected_item")
+        if isinstance(selected_item, dict):
+            selected_item["fill"] = [hex_color]
+
+    menu = out.get("menu")
+    if isinstance(menu, dict):
+        old_hl = menu.get("highlight")
+        if isinstance(old_hl, dict) and "radius" in old_hl:
+            menu["highlight"] = {"color": hex_color, "radius": old_hl["radius"]}
+        else:
+            menu["highlight"] = {"color": hex_color}
+
+    search = out.get("search")
+    if isinstance(search, dict) and "highlight" in search:
+        old_shl = search.get("highlight")
+        if isinstance(old_shl, dict) and "radius" in old_shl:
+            search["highlight"] = {"color": hex_color, "radius": old_shl["radius"]}
+        else:
+            search["highlight"] = {"color": hex_color}
+
+    window = out.get("window")
+    if isinstance(window, dict) and isinstance(window.get("snap_preview"), dict):
+        window["snap_preview"]["border_color"] = hex_color
+        window["snap_preview"]["color"] = hex_color + "33"
+
+    overview = out.get("window_overview")
+    if isinstance(overview, dict) and isinstance(overview.get("selection"), dict):
+        border = overview["selection"].get("border")
+        if isinstance(border, dict):
+            border["color"] = hex_color + "eb"
+
+    desktop = out.get("desktop")
+    if isinstance(desktop, dict) and isinstance(desktop.get("icons"), dict):
+        icons = desktop["icons"]
+        if isinstance(icons.get("name"), dict) and isinstance(icons["name"].get("picked_background"), dict):
+            picked = icons["name"]["picked_background"]
+            picked["color"] = hex_color
+        if isinstance(icons.get("band"), dict):
+            icons["band"]["border_color"] = hex_color
+            icons["band"]["color"] = hex_color + "40"
+
+    dialog = out.get("dialog")
+    if isinstance(dialog, dict) and isinstance(dialog.get("button_default"), dict):
+        if "color" in dialog["button_default"]:
+            dialog["button_default"]["color"] = hex_color
+
+    lock = out.get("lock")
+    if isinstance(lock, dict) and isinstance(lock.get("field"), dict):
+        lock["field"]["focus_rings"] = [hex_color]
+
+    app_store = out.get("app_store")
+    if isinstance(app_store, dict):
+        if isinstance(app_store.get("progress_bar"), dict) and "color" in app_store["progress_bar"]:
+            app_store["progress_bar"]["color"] = hex_color
+        if isinstance(app_store.get("button_confirm"), dict) and "color" in app_store["button_confirm"]:
+            app_store["button_confirm"]["color"] = hex_color
+        badge_text = app_store.get("badge_text_color")
+        if isinstance(badge_text, str) and badge_text.lower() != "#ffffff":
+            app_store["badge_text_color"] = hex_color
+
+    panel = out.get("panel")
+    if isinstance(panel, dict) and "title_highlight" in panel:
+        old_th = panel.get("title_highlight")
+        is_glass = False
+        if isinstance(old_th, dict):
+            col = old_th.get("color", "")
+            if isinstance(col, str) and len(col) == 9 and col.startswith("#"):
+                try:
+                    alpha = int(col[7:9], 16)
+                    if alpha < 0x80:
+                        is_glass = True
+                except ValueError:
+                    pass
+        if not is_glass:
+            if isinstance(old_th, dict) and "radius" in old_th:
+                panel["title_highlight"] = {"color": hex_color, "radius": old_th["radius"]}
+            else:
+                panel["title_highlight"] = {"color": hex_color}
+
+    return out
 
 THEME_FILE = "theme.toml"
 FORMAT_KEYS_FILE = DATA_DIR / "theme-keys.json"

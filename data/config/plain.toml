@@ -536,6 +536,9 @@ enabled = []
 # [extensions.NAME]
 # some_setting = false
 
+[appearance]
+accent = "default"
+
 [settings]
 name = "Settings"
 # The panes, grouped as on the first page.

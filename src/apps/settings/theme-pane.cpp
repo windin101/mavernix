@@ -1,28 +1,33 @@
 #include "theme-pane.hpp"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QConicalGradient>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
 #include <QTimeEdit>
+#include <QVBoxLayout>
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
 
-// The session's command that makes the running session another desktop, and
-// the one that starts at the next login (src/session/bin/mavernix-switch).
 static const QString switch_command = QStringLiteral("mavernix-switch");
-// The program that makes more looks (src/apps/theme-installer/).
 static const QString installer_command = QStringLiteral("mavernix-theme-installer");
 
-// The desktop named in the file that holds the user's choice; empty if
-// there is no such file.
 static QString chosen_desktop(const QString& path)
 {
     QFile file(path);
@@ -30,11 +35,9 @@ static QString chosen_desktop(const QString& path)
     {
         return QString();
     }
-
     return QString::fromUtf8(file.readLine()).trimmed();
 }
 
-// A desktop's name as people read it: "sea-lion-dark" is "Sea Lion Dark".
 static QString readable_name(const QString& name)
 {
     QStringList words = name.split(QLatin1Char('-'), Qt::SkipEmptyParts);
@@ -45,6 +48,272 @@ static QString readable_name(const QString& name)
     return words.join(QLatin1Char(' '));
 }
 
+static QString user_layout_override(const Choices& choices)
+{
+    QFile file(choices.userChoicesFile());
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return QString();
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject settings = root.value(QStringLiteral("settings")).toObject();
+    if (!settings.contains(QStringLiteral("layout")))
+    {
+        return QString();
+    }
+    return settings.value(QStringLiteral("layout")).toString();
+}
+
+namespace
+{
+
+struct AccentDef
+{
+    const char* id;
+    const char* label;
+    QColor light;
+    QColor dark;
+};
+
+const AccentDef kAccents[] = {
+    {"default", "Default", QColor(0x00, 0x7a, 0xff), QColor(0x0a, 0x84, 0xff)},
+    {"blue", "Blue", QColor(0x00, 0x7a, 0xff), QColor(0x0a, 0x84, 0xff)},
+    {"purple", "Purple", QColor(0x95, 0x3d, 0x96), QColor(0xbf, 0x5a, 0xf2)},
+    {"pink", "Pink", QColor(0xf7, 0x4f, 0x9e), QColor(0xff, 0x37, 0x5f)},
+    {"red", "Red", QColor(0xe0, 0x38, 0x3e), QColor(0xff, 0x45, 0x3a)},
+    {"orange", "Orange", QColor(0xf7, 0x82, 0x1b), QColor(0xff, 0x9f, 0x0a)},
+    {"yellow", "Yellow", QColor(0xd6, 0x98, 0x00), QColor(0xe0, 0xa8, 0x00)},
+    {"green", "Green", QColor(0x62, 0xba, 0x46), QColor(0x30, 0xd1, 0x58)},
+    {"graphite", "Graphite", QColor(0x8e, 0x8e, 0x93), QColor(0x98, 0x98, 0x9d)},
+};
+constexpr int kAccentCount = static_cast<int>(sizeof(kAccents) / sizeof(kAccents[0]));
+
+class ThemePreviewCard : public QPushButton
+{
+  public:
+    ThemePreviewCard(const QString& desktopName, const QString& label, QWidget* parent = nullptr)
+        : QPushButton(parent), desktop_name(desktopName), card_label(label)
+    {
+        setCheckable(true);
+        setFixedSize(142, 88);
+        setCursor(Qt::PointingHandCursor);
+        setFlat(true);
+        setToolTip(label);
+    }
+
+    QString desktopName() const { return desktop_name; }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF preview(5.0, 5.0, width() - 10.0, 62.0);
+        const bool selected = isChecked();
+        const bool isDark = desktop_name.endsWith(QLatin1String("-dark"));
+        const bool isBigSur = desktop_name.startsWith(QLatin1String("big-sur"));
+        const bool isSequoia = desktop_name.startsWith(QLatin1String("sequoia"));
+        const bool isMojave = desktop_name.startsWith(QLatin1String("mojave"));
+        const bool isSeaLion = desktop_name.startsWith(QLatin1String("sea-lion"));
+
+        if (selected)
+        {
+            p.setPen(QPen(palette().color(QPalette::Highlight), 2.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(preview.adjusted(-2.5, -2.5, 2.5, 2.5), 8.5, 8.5);
+        }
+
+        QPainterPath clip;
+        clip.addRoundedRect(preview, 6.0, 6.0);
+        p.save();
+        p.setClipPath(clip);
+
+        // Wallpaper gradient matched to desktop family.
+        QLinearGradient wall(preview.topLeft(), preview.bottomRight());
+        if (isBigSur && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x1b, 0x67, 0xd1));
+            wall.setColorAt(0.5, QColor(0xc8, 0x50, 0xc0));
+            wall.setColorAt(1.0, QColor(0xf7, 0x79, 0x7d));
+        }
+        else if (isBigSur && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x10, 0x26));
+            wall.setColorAt(0.55, QColor(0x5a, 0x18, 0x9a));
+            wall.setColorAt(1.0, QColor(0xc9, 0x18, 0x4a));
+        }
+        else if (isSequoia && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x2b, 0x6c, 0xb0));
+            wall.setColorAt(0.55, QColor(0x40, 0x91, 0x6c));
+            wall.setColorAt(1.0, QColor(0xf4, 0xb8, 0x60));
+        }
+        else if (isSequoia && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x09, 0x13, 0x1c));
+            wall.setColorAt(0.55, QColor(0x16, 0x3a, 0x37));
+            wall.setColorAt(1.0, QColor(0x2c, 0x23, 0x38));
+        }
+        else if (isMojave && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x56, 0x98, 0xd0));
+            wall.setColorAt(0.6, QColor(0xe6, 0xb8, 0x7d));
+            wall.setColorAt(1.0, QColor(0xb8, 0x6b, 0x3b));
+        }
+        else if (isMojave && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0d, 0x1b, 0x3a));
+            wall.setColorAt(0.6, QColor(0x3a, 0x2c, 0x4f));
+            wall.setColorAt(1.0, QColor(0x1f, 0x19, 0x26));
+        }
+        else if (isSeaLion)
+        {
+            wall.setColorAt(0.0, isDark ? QColor(0x10, 0x28, 0x38) : QColor(0x1e, 0x6d, 0x8c));
+            wall.setColorAt(0.5, isDark ? QColor(0x1d, 0x4e, 0x5c) : QColor(0x43, 0xaa, 0x8b));
+            wall.setColorAt(1.0, isDark ? QColor(0x0e, 0x22, 0x2c) : QColor(0x27, 0x7d, 0xa1));
+        }
+        else
+        {
+            wall.setColorAt(0.0, QColor(0x5b, 0x6f, 0x82));
+            wall.setColorAt(1.0, QColor(0x34, 0x42, 0x4f));
+        }
+        p.fillRect(preview, wall);
+
+        // Mini menu bar strip.
+        p.fillRect(QRectF(preview.left(), preview.top(), preview.width(), 8.0),
+            isDark ? QColor(28, 28, 32, 200) : QColor(255, 255, 255, 205));
+
+        // Mini app window.
+        const QRectF win(preview.left() + 24.0, preview.top() + 16.0, 84.0, 34.0);
+        const double winRadius = (isBigSur || isSequoia) ? 4.5 : 2.5;
+        p.setPen(QPen(isDark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 0.75));
+        p.setBrush(isDark ? QColor(42, 42, 46, 238) : QColor(246, 246, 248, 240));
+        p.drawRoundedRect(win, winRadius, winRadius);
+
+        // Traffic light dots.
+        const QColor dots[3] = {QColor(0xff, 0x5f, 0x57), QColor(0xff, 0xbd, 0x2e), QColor(0x28, 0xc9, 0x40)};
+        p.setPen(Qt::NoPen);
+        for (int i = 0; i < 3; i++)
+        {
+            p.setBrush(dots[i]);
+            p.drawEllipse(QPointF(win.left() + 5.5 + i * 5.0, win.top() + 4.5), 1.5, 1.5);
+        }
+
+        // Mini Dock style.
+        if (isBigSur || isSequoia)
+        {
+            const QRectF dock(preview.center().x() - 32.0, preview.bottom() - 9.0, 64.0, 6.5);
+            p.setBrush(isDark ? QColor(30, 30, 36, 185) : QColor(242, 242, 247, 195));
+            p.setPen(QPen(isDark ? QColor(255, 255, 255, 65) : QColor(255, 255, 255, 175), 0.6));
+            p.drawRoundedRect(dock, 3.0, 3.0);
+        }
+        else if (isMojave)
+        {
+            const QRectF dock(preview.center().x() - 34.0, preview.bottom() - 6.0, 68.0, 6.0);
+            p.setBrush(isDark ? QColor(30, 30, 34, 195) : QColor(240, 240, 242, 195));
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(dock, 2.0, 2.0);
+        }
+        else if (isSeaLion)
+        {
+            QPolygonF slab;
+            slab << QPointF(preview.center().x() - 34.0, preview.bottom() - 5.5)
+                 << QPointF(preview.center().x() + 34.0, preview.bottom() - 5.5)
+                 << QPointF(preview.center().x() + 40.0, preview.bottom())
+                 << QPointF(preview.center().x() - 40.0, preview.bottom());
+            p.setBrush(QColor(215, 220, 225, 165));
+            p.setPen(Qt::NoPen);
+            p.drawPolygon(slab);
+        }
+
+        p.restore();
+
+        if (!selected)
+        {
+            p.setPen(QPen(QColor(0, 0, 0, 58), 1.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(preview, 6.0, 6.0);
+        }
+
+        QFont f = font();
+        f.setBold(selected);
+        f = scaled_font(f, small_words_scale);
+        p.setFont(f);
+        p.setPen(selected ? palette().color(QPalette::Highlight) : palette().color(QPalette::Text));
+        const QString elided = p.fontMetrics().elidedText(card_label, Qt::ElideRight, width() - 4);
+        p.drawText(QRectF(2.0, 70.0, width() - 4.0, 17.0), Qt::AlignCenter, elided);
+    }
+
+  private:
+    QString desktop_name;
+    QString card_label;
+};
+
+class AccentSwatchButton : public QPushButton
+{
+  public:
+    AccentSwatchButton(const QString& id, const QString& label, const QColor& color, bool isDefault,
+        QWidget* parent = nullptr)
+        : QPushButton(parent), accent_id(id), swatch_color(color), is_default(isDefault)
+    {
+        setCheckable(true);
+        setFixedSize(26, 26);
+        setCursor(Qt::PointingHandCursor);
+        setFlat(true);
+        setToolTip(label);
+    }
+
+    QString accentId() const { return accent_id; }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF circle(3.0, 3.0, width() - 6.0, height() - 6.0);
+        if (is_default)
+        {
+            QConicalGradient rainbow(circle.center(), 90.0);
+            rainbow.setColorAt(0.0, QColor(0x00, 0x7a, 0xff));
+            rainbow.setColorAt(0.18, QColor(0xaf, 0x52, 0xde));
+            rainbow.setColorAt(0.36, QColor(0xff, 0x37, 0x5f));
+            rainbow.setColorAt(0.54, QColor(0xff, 0x9f, 0x0a));
+            rainbow.setColorAt(0.72, QColor(0x34, 0xc7, 0x59));
+            rainbow.setColorAt(1.0, QColor(0x00, 0x7a, 0xff));
+            p.setBrush(rainbow);
+        }
+        else
+        {
+            QLinearGradient grad(circle.topLeft(), circle.bottomLeft());
+            grad.setColorAt(0.0, swatch_color.lighter(115));
+            grad.setColorAt(1.0, swatch_color.darker(108));
+            p.setBrush(grad);
+        }
+        p.setPen(QPen(QColor(0, 0, 0, 46), 1.0));
+        p.drawEllipse(circle);
+
+        if (isChecked())
+        {
+            p.setBrush(Qt::white);
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(circle.center(), 4.2, 4.2);
+
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(is_default ? QColor(0x00, 0x7a, 0xff) : swatch_color, 1.5));
+            p.drawEllipse(QRectF(1.0, 1.0, width() - 2.0, height() - 2.0));
+        }
+    }
+
+  private:
+    QString accent_id;
+    QColor swatch_color;
+    bool is_default = false;
+};
+
+} // namespace
+
 ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
 {
     const QVariantMap words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
@@ -52,8 +321,6 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    // The one running: at night the schedule may run another than the one
-    // the choice file names, and picking the other must switch to it.
     const QString choice_file = choices.defaultDesktopFile();
     QString current = choices.runningDesktop();
     if (current.isEmpty())
@@ -61,55 +328,69 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         current = chosen_desktop(choice_file);
     }
 
-    // Shown by readable name; the item's data is the desktop's own name.
-    auto* desktop = new QComboBox;
-    for (const QString& name : choices.desktops())
-    {
-        desktop->addItem(readable_name(name), name);
-    }
-    desktop->setCurrentIndex(desktop->findData(current));
-
-    // Said under the choice: what changes at once and what does not.
-    // Lines broken here: a label that wraps by itself asks for far more
-    // height than it fills, and the window grows with it.
-    const int note_width = 340;
-    auto* note = new QLabel;
-    note->setText(in_lines_of(
-        word("desktop_note",
-            "The desktop changes at once; windows that are open keep their look until they are opened again."),
-        note->fontMetrics(), note_width));
-    auto* problem = new QLabel;
-
-    // [theme_schedule]: another desktop at night (the shell's ThemeSchedule.qml
-    // switches, src/session/theme_schedule.py picks at login).
     const QString schedule = QStringLiteral("theme_schedule");
     const auto scheduled = [&choices, schedule](const char* key, const QVariant& fallback) {
         const QVariant value = choices.value(schedule, QLatin1String(key));
         return value.isValid() ? value : fallback;
     };
-    const auto save = [&choices, schedule, problem](const char* key, const QVariant& value) {
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(14);
+    setMaximumWidth(intro_width_px);
+
+    auto* problem = new QLabel;
+    problem->setWordWrap(true);
+    problem->setFont(scaled_font(problem->font(), small_words_scale));
+
+    const auto save_schedule = [&choices, schedule, problem](const char* key, const QVariant& value) {
         problem->setText(choices.set(schedule, QLatin1String(key), value));
     };
 
-    connect(desktop, &QComboBox::currentIndexChanged, this,
-        [&choices, desktop, choice_file, problem, scheduled, save](int index) {
-        const QString name = desktop->itemData(index).toString();
-        // With the schedule on, a theme picked here other than the night's
-        // is the one for the day from now on, if it keeps its choices here.
+    // --- Header + Visual Theme Cards ----------------------------------------
+    auto* header = new QHBoxLayout;
+    auto* heading = new QLabel(word("theme_choice", "Theme:"));
+    QFont headingFont = heading->font();
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    header->addWidget(heading);
+    header->addStretch();
+
+    auto* more = new QPushButton(word("theme_more", "Get More Themes…"));
+    connect(more, &QPushButton::clicked, this, []() { QProcess::startDetached(installer_command, {}); });
+    header->addWidget(more);
+    root->addLayout(header);
+
+    auto* card_grid = new QGridLayout;
+    card_grid->setContentsMargins(0, 0, 0, 0);
+    card_grid->setHorizontalSpacing(10);
+    card_grid->setVerticalSpacing(8);
+
+    auto* card_group = new QButtonGroup(this);
+    card_group->setExclusive(true);
+
+    const QStringList desktops = choices.desktops();
+    for (int i = 0; i < desktops.size(); i++)
+    {
+        const QString name = desktops[i];
+        auto* card = new ThemePreviewCard(name, readable_name(name));
+        card->setChecked(name == current);
+        card_group->addButton(card, i);
+        card_grid->addWidget(card, i / 4, i % 4);
+    }
+    root->addLayout(card_grid);
+
+    const auto switch_to_desktop = [&choices, choice_file, problem, scheduled, save_schedule](const QString& name) {
         if (scheduled("enabled", false).toBool() && name != scheduled("night", QString()).toString() &&
             choices.desktopsSharingChoices().contains(name))
         {
-            save("day", name);
+            save_schedule("day", name);
         }
-        // Inside the session the command does it all, the choice too.
-        // Started elsewhere (to try the window), there is no session to
-        // change: then the choice is only written down.
         if (QProcess::startDetached(switch_command, {name}))
         {
             problem->clear();
             return;
         }
-
         QDir().mkpath(QFileInfo(choice_file).path());
         QFile file(choice_file);
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
@@ -121,29 +402,133 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         {
             problem->setText(QStringLiteral("Could not write %1: %2").arg(choice_file, file.errorString()));
         }
+    };
+
+    connect(card_group, &QButtonGroup::idClicked, this, [card_group, switch_to_desktop](int id) {
+        if (auto* card = static_cast<ThemePreviewCard*>(card_group->button(id)))
+        {
+            switch_to_desktop(card->desktopName());
+        }
     });
 
-    auto* more = new QPushButton(word("theme_more", "Get More Themes…"));
-    more->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    connect(more, &QPushButton::clicked, this, []() { QProcess::startDetached(installer_command, {}); });
-    auto* more_note = new QLabel;
-    more_note->setText(
-        in_lines_of(word("theme_more_note", "The Theme Installer can make more themes, such as Sea Lion, the look of "
-                                            "OS X 10.9, from Apple's installer files."),
-            more_note->fontMetrics(), note_width));
+    auto* note = new QLabel(
+        word("desktop_note",
+            "The desktop changes at once; windows that are open keep their look until they are opened again."));
+    note->setWordWrap(true);
+    note->setFont(scaled_font(note->font(), small_words_scale));
+    note->setEnabled(false);
+    root->addWidget(note);
 
-    auto* form = new QFormLayout(this);
+    // --- Accent color & Settings layout form --------------------------------
+    auto* form = new QFormLayout;
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    form->setVerticalSpacing(14);
-    form->addRow(word("theme_choice", "Theme:"), desktop);
-    form->addRow(QString(), note);
-    form->addRow(QString(), problem);
+    form->setVerticalSpacing(12);
+    form->setHorizontalSpacing(12);
+
+    const QString current_accent =
+        choices.current(QStringLiteral("appearance"), QStringLiteral("accent")).toString().trimmed().toLower();
+    const QString active_accent = current_accent.isEmpty() ? QStringLiteral("default") : current_accent;
+    const bool is_dark_now = current.endsWith(QLatin1String("-dark"));
+
+    auto* swatch_row = new QHBoxLayout;
+    swatch_row->setContentsMargins(0, 0, 0, 0);
+    swatch_row->setSpacing(6);
+    auto* accent_group = new QButtonGroup(this);
+    accent_group->setExclusive(true);
+    for (int i = 0; i < kAccentCount; i++)
+    {
+        const AccentDef& def = kAccents[i];
+        const QString id = QLatin1String(def.id);
+        auto* btn = new AccentSwatchButton(
+            id, QLatin1String(def.label), is_dark_now ? def.dark : def.light, i == 0);
+        btn->setChecked(active_accent == id);
+        accent_group->addButton(btn, i);
+        swatch_row->addWidget(btn);
+    }
+    swatch_row->addStretch();
+
+    connect(accent_group, &QButtonGroup::idClicked, this,
+        [&choices, card_group, accent_group, current, problem](int id) {
+        auto* btn = static_cast<AccentSwatchButton*>(accent_group->button(id));
+        if (btn == nullptr)
+        {
+            return;
+        }
+        const QString chosen_id = btn->accentId();
+        QString err;
+        if (chosen_id == QLatin1String("default"))
+        {
+            err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("accent")}});
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("appearance"), QStringLiteral("accent"), chosen_id);
+        }
+        if (!err.isEmpty())
+        {
+            problem->setText(err);
+            return;
+        }
+
+        QString target = current;
+        if (auto* checkedCard = static_cast<ThemePreviewCard*>(card_group->checkedButton()))
+        {
+            target = checkedCard->desktopName();
+        }
+        if (!target.isEmpty())
+        {
+            QProcess::startDetached(switch_command, {target});
+        }
+        problem->clear();
+    });
+
+    auto* swatch_wrap = new QWidget;
+    swatch_wrap->setLayout(swatch_row);
+    form->addRow(word("appearance_accent", "Accent color:"),
+        with_note_under(swatch_wrap,
+            word("appearance_accent_note", "Applies to menus, Control Center, selections, and newly opened apps."), 0));
+
+    auto* layout_combo = new QComboBox;
+    layout_combo->addItem(word("settings_layout_auto", "Automatic (Follow Theme)"), QString());
+    layout_combo->addItem(word("settings_layout_sidebar", "Sidebar (Ventura–Sequoia)"), QStringLiteral("sidebar"));
+    layout_combo->addItem(word("settings_layout_grid", "Icon Grid (Mojave–Big Sur)"), QStringLiteral("grid"));
+    const QString override_layout = user_layout_override(choices);
+    const int layout_idx = layout_combo->findData(override_layout);
+    layout_combo->setCurrentIndex(layout_idx >= 0 ? layout_idx : 0);
+
+    connect(layout_combo, &QComboBox::activated, this, [&choices, layout_combo, problem](int index) {
+        const QString val = layout_combo->itemData(index).toString();
+        QString err;
+        if (val.isEmpty())
+        {
+            const QList<Choices::Key> keys = {{QStringLiteral("settings"), QStringLiteral("layout")}};
+            err = choices.remove(keys);
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("settings"), QStringLiteral("layout"), val);
+        }
+        problem->setText(err);
+    });
+    form->addRow(word("settings_layout", "Settings layout:"),
+        with_note_under(layout_combo,
+            word("settings_layout_note", "Takes effect the next time System Settings opens."), 0));
+
+    root->addLayout(form);
+
+    // --- Night schedule -----------------------------------------------------
+    auto* sep = new QFrame;
+    sep->setFrameShape(QFrame::HLine);
+    sep->setFrameShadow(QFrame::Sunken);
+    root->addWidget(sep);
+
+    auto* schedule_form = new QFormLayout;
+    schedule_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
+    schedule_form->setVerticalSpacing(10);
+    schedule_form->setHorizontalSpacing(12);
 
     auto* at_night = new QCheckBox(word("theme_night", "At night, use"));
     auto* night = new QComboBox;
-    // The night's desktop: the one chosen before, else the dark one of the
-    // theme in use ("sea-lion-dark" for "sea-lion"), else another one.
     QString night_name = scheduled("night", QString()).toString();
     if (night_name.isEmpty())
     {
@@ -151,8 +536,6 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
                          ? current + QStringLiteral("-dark")
                          : QString();
     }
-    // Only those keeping their choices with this one: the schedule is kept
-    // there, and a desktop that cannot see it would never switch back.
     for (const QString& name : choices.desktopsSharingChoices())
     {
         night->addItem(readable_name(name), name);
@@ -188,11 +571,11 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     hours_row->addWidget(day_from);
     hours_row->addStretch();
 
-    auto* night_note = new QLabel;
-    night_note->setText(
-        in_lines_of(word("theme_night_note", "A banner says so a few minutes before. A theme you pick in between stays "
-                                             "until the next change."),
-            night_note->fontMetrics(), note_width));
+    auto* night_note = new QLabel(word("theme_night_note",
+        "A banner says so a few minutes before. A theme you pick in between stays until the next change."));
+    night_note->setWordWrap(true);
+    night_note->setFont(scaled_font(night_note->font(), small_words_scale));
+    night_note->setEnabled(false);
 
     const auto show_on = [night, night_from, day_from, night_note](bool on) {
         for (QWidget* part : std::initializer_list<QWidget*>{night, night_from, day_from, night_note})
@@ -204,28 +587,32 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     at_night->setChecked(on);
     show_on(on);
 
-    connect(at_night, &QCheckBox::toggled, this, [=](bool on) {
-        show_on(on);
-        if (on)
+    connect(at_night, &QCheckBox::toggled, this, [=](bool enabled) {
+        show_on(enabled);
+        if (enabled)
         {
-            // Everything as shown, and the theme in use now is the day's.
-            save("day", desktop->currentData().toString());
-            save("night", night->currentData().toString());
-            save("night_from", night_from->time().toString(time_format));
-            save("day_from", day_from->time().toString(time_format));
+            QString day_name = current;
+            if (auto* checkedCard = static_cast<ThemePreviewCard*>(card_group->checkedButton()))
+            {
+                day_name = checkedCard->desktopName();
+            }
+            save_schedule("day", day_name);
+            save_schedule("night", night->currentData().toString());
+            save_schedule("night_from", night_from->time().toString(time_format));
+            save_schedule("day_from", day_from->time().toString(time_format));
         }
-        save("enabled", on);
+        save_schedule("enabled", enabled);
     });
     connect(night, &QComboBox::currentIndexChanged, this,
-        [=](int index) { save("night", night->itemData(index).toString()); });
+        [=](int index) { save_schedule("night", night->itemData(index).toString()); });
     connect(night_from, &QTimeEdit::timeChanged, this,
-        [=](const QTime& time) { save("night_from", time.toString(time_format)); });
+        [=](const QTime& time) { save_schedule("night_from", time.toString(time_format)); });
     connect(day_from, &QTimeEdit::timeChanged, this,
-        [=](const QTime& time) { save("day_from", time.toString(time_format)); });
+        [=](const QTime& time) { save_schedule("day_from", time.toString(time_format)); });
 
-    form->addRow(QString(), more);
-    form->addRow(QString(), more_note);
-    form->addRow(word("theme_schedule", "Schedule:"), night_row);
-    form->addRow(QString(), hours_row);
-    form->addRow(QString(), night_note);
+    schedule_form->addRow(word("theme_schedule", "Schedule:"), night_row);
+    schedule_form->addRow(QString(), hours_row);
+    schedule_form->addRow(QString(), night_note);
+    root->addLayout(schedule_form);
+    root->addWidget(problem);
 }

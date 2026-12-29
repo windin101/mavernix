@@ -478,6 +478,31 @@ class TestThemes(SessionTestCase):
         self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", seq_ini)
         self.assertTrue(seq_ini.is_file())
 
+    def test_accent_color_overrides_shell_and_app_theme(self):
+        choices_file = self.home / ".config" / "mavernix" / "plain.json"
+        choices_file.parent.mkdir(parents=True, exist_ok=True)
+        choices_file.write_text(json.dumps({"appearance": {"accent": "purple"}}))
+
+        plain_json = self.home / "plain-accent.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", plain_json)
+        plain_theme = json.loads(plain_json.read_text())["theme"]
+        self.assertEqual(plain_theme["controls"]["highlight_color"], "#953d96")
+        self.assertEqual(plain_theme["menu"]["highlight"]["color"], "#953d96")
+
+        # Verify dark theme uses dark accent while preserving translucent glass title_highlight.
+        self.import_mojave()
+        seq_dark_json = self.home / "sequoia-dark-accent.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia-dark.toml", seq_dark_json)
+        sd_theme = json.loads(seq_dark_json.read_text())["theme"]
+        self.assertEqual(sd_theme["menu"]["highlight"]["color"], "#bf5af2")
+        self.assertEqual(sd_theme["panel"]["title_highlight"]["color"], "#ffffff22")
+
+        # Verify make_app_theme.py --accent writes the purple accent into generated gtk.css.
+        app_out = self.home / "app-theme-out"
+        self.run_script("make_app_theme.py", THEMES_DIR / "plain", app_out, "--accent", "purple")
+        gtk_css = (app_out / "share" / "themes" / "DesktopTheme" / "gtk-3.0" / "gtk.css").read_text()
+        self.assertIn("#953d96", gtk_css)
+
 
 class TestWindowAnimations(SessionTestCase):
     def test_pop_is_our_plugins_and_can_be_shortened(self):
