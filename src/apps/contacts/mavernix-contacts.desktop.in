@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Contacts
+GenericName=Address Book
+Comment=Browse your Google Contacts
+Exec=@BINDIR@/mavernix-contacts
+TryExec=@BINDIR@/mavernix-contacts
+Icon=addressbook
+Terminal=false
+StartupWMClass=mavernix-contacts
+Categories=Office;ContactManagement;
+Keywords=contacts;people;addressbook;phone;email;google;

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Reminders
+GenericName=Tasks and Reminders
+Comment=Manage your Google Tasks and reminders
+Exec=@BINDIR@/mavernix-reminders
+TryExec=@BINDIR@/mavernix-reminders
+Icon=gnome-todo
+Terminal=false
+StartupWMClass=mavernix-reminders
+Categories=Office;Utility;
+Keywords=reminders;tasks;todo;google;

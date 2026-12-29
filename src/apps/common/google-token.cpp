@@ -1,0 +1,252 @@
+#include "google-token.hpp"
+
+#include <QApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFont>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
+#include <QUrlQuery>
+
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace
+{
+
+const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
+
+bool writePrivateAtomic(const QString& path, const QByteArray& data)
+{
+    const QFileInfo info(path);
+    if (!QDir().mkpath(info.absolutePath()))
+    {
+        return false;
+    }
+
+    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
+    const QByteArray tmpNative = QFile::encodeName(tmpPath);
+    const QByteArray finalNative = QFile::encodeName(path);
+
+    const int fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+    {
+        return false;
+    }
+    ::fchmod(fd, 0600);
+
+    const char* ptr = data.constData();
+    qint64 remaining = data.size();
+    while (remaining > 0)
+    {
+        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
+        if (written < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            ::close(fd);
+            ::unlink(tmpNative.constData());
+            return false;
+        }
+        ptr += written;
+        remaining -= written;
+    }
+    ::fsync(fd);
+    if (::close(fd) != 0)
+    {
+        ::unlink(tmpNative.constData());
+        return false;
+    }
+    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
+    {
+        ::unlink(tmpNative.constData());
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+void applyMavernixInterfaceFont(QApplication& app)
+{
+    const QString settingsPath = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
+    if (settingsPath.isEmpty())
+    {
+        return;
+    }
+    QFile file(settingsPath);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+    {
+        return;
+    }
+    const QJsonObject face = doc.object()
+                                 .value(QStringLiteral("theme"))
+                                 .toObject()
+                                 .value(QStringLiteral("fonts"))
+                                 .toObject()
+                                 .value(QStringLiteral("interface"))
+                                 .toObject();
+    if (face.contains(QStringLiteral("family")))
+    {
+        QFont font(face.value(QStringLiteral("family")).toString());
+        font.setPixelSize(face.value(QStringLiteral("size")).toInt(13));
+        app.setFont(font);
+    }
+}
+
+GoogleTokenStore::GoogleTokenStore(QObject* parent) : QObject(parent)
+{
+    reload();
+}
+
+QString GoogleTokenStore::oauthFilePath() const
+{
+    return QDir::homePath() + QStringLiteral("/.config/mavernix/google-oauth.json");
+}
+
+bool GoogleTokenStore::reload()
+{
+    QFile file(oauthFilePath());
+    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    {
+        m_oauthJson = QJsonObject();
+        m_clientId.clear();
+        m_clientSecret.clear();
+        m_tokenUri = QLatin1String(kDefaultTokenUri);
+        m_accessToken.clear();
+        m_refreshToken.clear();
+        m_expiryEpoch = 0;
+        m_tasksEnabled = false;
+        m_contactsEnabled = false;
+        return false;
+    }
+
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+    {
+        m_tasksEnabled = false;
+        m_contactsEnabled = false;
+        return false;
+    }
+
+    m_oauthJson = doc.object();
+    m_clientId = m_oauthJson.value(QStringLiteral("client_id")).toString();
+    m_clientSecret = m_oauthJson.value(QStringLiteral("client_secret")).toString();
+    m_tokenUri = m_oauthJson.value(QStringLiteral("token_uri")).toString(QLatin1String(kDefaultTokenUri));
+    m_accessToken = m_oauthJson.value(QStringLiteral("access_token")).toString();
+    m_refreshToken = m_oauthJson.value(QStringLiteral("refresh_token")).toString();
+    m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
+
+    const bool tokenAvailable = hasToken();
+    m_tasksEnabled = tokenAvailable && m_oauthJson.value(QStringLiteral("tasks_enabled")).toBool(true);
+    m_contactsEnabled = tokenAvailable && m_oauthJson.value(QStringLiteral("contacts_enabled")).toBool(true);
+    return tokenAvailable;
+}
+
+bool GoogleTokenStore::hasToken() const
+{
+    return !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
+}
+
+bool GoogleTokenStore::tasksEnabled() const
+{
+    return m_tasksEnabled;
+}
+
+bool GoogleTokenStore::contactsEnabled() const
+{
+    return m_contactsEnabled;
+}
+
+bool GoogleTokenStore::saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch)
+{
+    m_accessToken = accessToken;
+    if (!refreshToken.isEmpty())
+    {
+        m_refreshToken = refreshToken;
+    }
+    m_expiryEpoch = expiryEpoch;
+    m_oauthJson.insert(QStringLiteral("access_token"), m_accessToken);
+    if (!m_refreshToken.isEmpty())
+    {
+        m_oauthJson.insert(QStringLiteral("refresh_token"), m_refreshToken);
+    }
+    m_oauthJson.insert(QStringLiteral("expiry_epoch"), m_expiryEpoch);
+    return writePrivateAtomic(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
+}
+
+void GoogleTokenStore::ensureValidToken(QNetworkAccessManager& network, TokenCallback done)
+{
+    reload();
+    if (!hasToken())
+    {
+        done(false, QString(), QStringLiteral("Google account is not connected. Open Internet Accounts to sign in."));
+        return;
+    }
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (!m_accessToken.isEmpty() && m_expiryEpoch > now + 60)
+    {
+        done(true, m_accessToken, QString());
+        return;
+    }
+
+    if (m_refreshToken.isEmpty() || m_clientId.isEmpty())
+    {
+        if (!m_accessToken.isEmpty())
+        {
+            done(true, m_accessToken, QString());
+            return;
+        }
+        done(false, QString(), QStringLiteral("Missing OAuth refresh credentials. Sign in again in Internet Accounts."));
+        return;
+    }
+
+    QUrlQuery form;
+    form.addQueryItem(QStringLiteral("grant_type"), QStringLiteral("refresh_token"));
+    form.addQueryItem(QStringLiteral("refresh_token"), m_refreshToken);
+    form.addQueryItem(QStringLiteral("client_id"), m_clientId);
+    if (!m_clientSecret.isEmpty())
+    {
+        form.addQueryItem(QStringLiteral("client_secret"), m_clientSecret);
+    }
+
+    QNetworkRequest req{QUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri)};
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+
+    QNetworkReply* reply = network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done = std::move(done)]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+        {
+            done(false, QString(), QStringLiteral("Token refresh failed: %1").arg(reply->errorString()));
+            return;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        const QJsonObject obj = doc.object();
+        const QString newAccess = obj.value(QStringLiteral("access_token")).toString();
+        if (newAccess.isEmpty())
+        {
+            done(false, QString(), QStringLiteral("Token refresh returned no access token."));
+            return;
+        }
+        const QString newRefresh = obj.value(QStringLiteral("refresh_token")).toString();
+        const qint64 expiresIn = obj.value(QStringLiteral("expires_in")).toVariant().toLongLong();
+        const qint64 expiry = QDateTime::currentSecsSinceEpoch() + (expiresIn > 0 ? expiresIn : 3600);
+        saveUpdatedToken(newAccess, newRefresh, expiry);
+        done(true, m_accessToken, QString());
+    });
+}

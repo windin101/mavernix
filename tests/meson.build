@@ -127,6 +127,36 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'reminders-api': {
+        'sources': [
+            test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/reminders/reminders-api.cpp',
+            qt.compile_moc(
+                headers: [
+                    test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/reminders/reminders-api.hpp',
+                ],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': [test_sources / 'apps/reminders', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets],
+    },
+    'contacts-api': {
+        'sources': [
+            test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/contacts/contacts-api.cpp',
+            qt.compile_moc(
+                headers: [
+                    test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/contacts/contacts-api.hpp',
+                ],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': [test_sources / 'apps/contacts', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

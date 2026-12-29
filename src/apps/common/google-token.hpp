@@ -1,0 +1,46 @@
+// Shared Google OAuth 2.0 token reader/refresher and interface font helper
+// for Mavernix's native Qt 6 companion apps (Reminders, Contacts).
+
+#pragma once
+
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QString>
+
+#include <functional>
+
+class QApplication;
+
+void applyMavernixInterfaceFont(QApplication& app);
+
+class GoogleTokenStore : public QObject
+{
+    Q_OBJECT
+
+  public:
+    using TokenCallback = std::function<void(bool ok, const QString& accessToken, const QString& error)>;
+
+    explicit GoogleTokenStore(QObject* parent = nullptr);
+
+    QString oauthFilePath() const;
+    bool reload();
+    bool hasToken() const;
+    bool tasksEnabled() const;
+    bool contactsEnabled() const;
+
+    void ensureValidToken(QNetworkAccessManager& network, TokenCallback done);
+
+  private:
+    bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
+
+    QJsonObject m_oauthJson;
+    QString m_clientId;
+    QString m_clientSecret;
+    QString m_tokenUri;
+    QString m_accessToken;
+    QString m_refreshToken;
+    qint64 m_expiryEpoch = 0;
+    bool m_tasksEnabled = false;
+    bool m_contactsEnabled = false;
+};
