@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#0b1526"/>
+      <stop offset="48%" stop-color="#142847"/>
+      <stop offset="100%" stop-color="#2c3e66"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="68%" cy="32%" r="44%">
+      <stop offset="0%" stop-color="#5e60ce" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#142847" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hill1" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#3a2c54" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#5c2a5d" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#2b3a67" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="hill2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#104547" stop-opacity="0.94"/>
+      <stop offset="58%" stop-color="#1a5e63" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#2c4a52" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="hill3" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#0b1d1c" stop-opacity="0.98"/>
+      <stop offset="55%" stop-color="#143133" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#2b193d" stop-opacity="0.94"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+  <path d="M0,510 C320,380 680,580 1080,440 C1420,320 1680,500 1920,400 L1920,1080 L0,1080 Z" fill="url(#hill1)"/>
+  <path d="M0,660 C380,520 760,740 1160,590 C1500,460 1720,680 1920,560 L1920,1080 L0,1080 Z" fill="url(#hill2)"/>
+  <path d="M0,820 C420,730 820,900 1260,760 C1560,664 1760,820 1920,740 L1920,1080 L0,1080 Z" fill="url(#hill3)"/>
+</svg>

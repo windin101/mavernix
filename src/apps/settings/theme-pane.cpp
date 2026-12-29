@@ -19,6 +19,7 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QTimeEdit>
 #include <QVBoxLayout>
 
@@ -112,10 +113,14 @@ class ThemePreviewCard : public QPushButton
         const QRectF preview(5.0, 5.0, width() - 10.0, 62.0);
         const bool selected = isChecked();
         const bool isDark = desktop_name.endsWith(QLatin1String("-dark"));
+        const bool isYosemite = desktop_name.startsWith(QLatin1String("yosemite"));
         const bool isBigSur = desktop_name.startsWith(QLatin1String("big-sur"));
+        const bool isMonterey = desktop_name.startsWith(QLatin1String("monterey"));
+        const bool isSonoma = desktop_name.startsWith(QLatin1String("sonoma"));
         const bool isSequoia = desktop_name.startsWith(QLatin1String("sequoia"));
         const bool isMojave = desktop_name.startsWith(QLatin1String("mojave"));
         const bool isSeaLion = desktop_name.startsWith(QLatin1String("sea-lion"));
+        const bool isFloatingDock = isBigSur || isMonterey || isSonoma || isSequoia;
 
         if (selected)
         {
@@ -131,7 +136,19 @@ class ThemePreviewCard : public QPushButton
 
         // Wallpaper gradient matched to desktop family.
         QLinearGradient wall(preview.topLeft(), preview.bottomRight());
-        if (isBigSur && !isDark)
+        if (isYosemite && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x1e, 0x6f, 0xd9));
+            wall.setColorAt(0.55, QColor(0x56, 0xa7, 0xf2));
+            wall.setColorAt(1.0, QColor(0x8c, 0xa2, 0xbf));
+        }
+        else if (isYosemite && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x14, 0x2c));
+            wall.setColorAt(0.55, QColor(0x22, 0x2a, 0x5c));
+            wall.setColorAt(1.0, QColor(0x9e, 0x6d, 0x7d));
+        }
+        else if (isBigSur && !isDark)
         {
             wall.setColorAt(0.0, QColor(0x1b, 0x67, 0xd1));
             wall.setColorAt(0.5, QColor(0xc8, 0x50, 0xc0));
@@ -142,6 +159,30 @@ class ThemePreviewCard : public QPushButton
             wall.setColorAt(0.0, QColor(0x0b, 0x10, 0x26));
             wall.setColorAt(0.55, QColor(0x5a, 0x18, 0x9a));
             wall.setColorAt(1.0, QColor(0xc9, 0x18, 0x4a));
+        }
+        else if (isMonterey && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x3a, 0x0c, 0xa3));
+            wall.setColorAt(0.5, QColor(0x72, 0x09, 0xb7));
+            wall.setColorAt(1.0, QColor(0xf7, 0x25, 0x85));
+        }
+        else if (isMonterey && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0e, 0x06, 0x20));
+            wall.setColorAt(0.55, QColor(0x3c, 0x09, 0x6c));
+            wall.setColorAt(1.0, QColor(0xa1, 0x1d, 0x72));
+        }
+        else if (isSonoma && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x1d, 0x70, 0xb8));
+            wall.setColorAt(0.52, QColor(0x52, 0xb7, 0x88));
+            wall.setColorAt(1.0, QColor(0xe9, 0xb4, 0x4c));
+        }
+        else if (isSonoma && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x15, 0x26));
+            wall.setColorAt(0.52, QColor(0x1a, 0x5e, 0x63));
+            wall.setColorAt(1.0, QColor(0x5c, 0x2a, 0x5d));
         }
         else if (isSequoia && !isDark)
         {
@@ -186,7 +227,7 @@ class ThemePreviewCard : public QPushButton
 
         // Mini app window.
         const QRectF win(preview.left() + 24.0, preview.top() + 16.0, 84.0, 34.0);
-        const double winRadius = (isBigSur || isSequoia) ? 4.5 : 2.5;
+        const double winRadius = isFloatingDock ? 4.5 : 2.5;
         p.setPen(QPen(isDark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 0.75));
         p.setBrush(isDark ? QColor(42, 42, 46, 238) : QColor(246, 246, 248, 240));
         p.drawRoundedRect(win, winRadius, winRadius);
@@ -201,19 +242,19 @@ class ThemePreviewCard : public QPushButton
         }
 
         // Mini Dock style.
-        if (isBigSur || isSequoia)
+        if (isFloatingDock)
         {
             const QRectF dock(preview.center().x() - 32.0, preview.bottom() - 9.0, 64.0, 6.5);
             p.setBrush(isDark ? QColor(30, 30, 36, 185) : QColor(242, 242, 247, 195));
             p.setPen(QPen(isDark ? QColor(255, 255, 255, 65) : QColor(255, 255, 255, 175), 0.6));
             p.drawRoundedRect(dock, 3.0, 3.0);
         }
-        else if (isMojave)
+        else if (isYosemite || isMojave)
         {
             const QRectF dock(preview.center().x() - 34.0, preview.bottom() - 6.0, 68.0, 6.0);
-            p.setBrush(isDark ? QColor(30, 30, 34, 195) : QColor(240, 240, 242, 195));
+            p.setBrush(isDark ? QColor(28, 30, 36, 195) : QColor(240, 240, 245, 195));
             p.setPen(Qt::NoPen);
-            p.drawRoundedRect(dock, 2.0, 2.0);
+            p.drawRoundedRect(dock, isYosemite ? 1.0 : 2.0, isYosemite ? 1.0 : 2.0);
         }
         else if (isSeaLion)
         {
@@ -361,7 +402,8 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     header->addWidget(more);
     root->addLayout(header);
 
-    auto* card_grid = new QGridLayout;
+    auto* card_grid_host = new QWidget;
+    auto* card_grid = new QGridLayout(card_grid_host);
     card_grid->setContentsMargins(0, 0, 0, 0);
     card_grid->setHorizontalSpacing(10);
     card_grid->setVerticalSpacing(8);
@@ -378,7 +420,24 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         card_group->addButton(card, i);
         card_grid->addWidget(card, i / 4, i % 4);
     }
-    root->addLayout(card_grid);
+
+    if (desktops.size() > 8)
+    {
+        auto* scroll = new QScrollArea;
+        scroll->setWidget(card_grid_host);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->viewport()->setAutoFillBackground(false);
+        card_grid_host->setAutoFillBackground(false);
+        scroll->setFixedHeight(200);
+        root->addWidget(scroll);
+    }
+    else
+    {
+        root->addWidget(card_grid_host);
+    }
 
     const auto switch_to_desktop = [&choices, choice_file, problem, scheduled, save_schedule](const QString& name) {
         if (scheduled("enabled", false).toBool() && name != scheduled("night", QString()).toString() &&

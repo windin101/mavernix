@@ -1,0 +1,78 @@
+based_on = "mojave"
+
+[theme]
+name = "Monterey"
+description = "Refined floating Dock, Control Center, and purple highlights after macOS 12 Monterey."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 26
+
+[window.frame]
+corner_radius = 10
+bottom_corner_radius = 10
+
+[window.shadow]
+color = "#00000090"
+blur_radius = 48
+offset = [0, 20]
+
+[panel]
+height = 26
+background = { color = "#f4f2f8" }
+separator = ["#00000018"]
+highlight = ["#ffffff44"]
+menu_gap = 4
+title_highlight = { color = "#00000018", radius = 5 }
+title_highlight_text_color = "#000000"
+title_highlight_inset = [3, 2]
+logo_highlighted = "images/panel-logo.png"
+
+[menu]
+background = "#f4f2f8d8"
+corner_radius = 9
+padding = 5
+item_height = 22
+text_baseline_row = 15
+highlight = { color = "#7d2ae8", radius = 5 }
+highlight_inset = [0, 5]
+shadow = { color = "#00000044", offset = [0, 10], blur = 20 }
+
+[dock]
+base = [0.0, 11]
+headroom = 4
+end_padding = [0.0, 8]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = false
+bottom_gap = 5
+height_above_base = [1.0, 4]
+background = { color = "#f2f0f7b4", radius = 17, border = { color = "#ffffff8c", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#1d1d1fcc", radius = 2 }
+width = 4
+height = 4
+center_height = 8
+
+[dock.separator]
+width = 0.5
+bottom = 11
+top_gap = 7
+color = "#00000038"
+line_width = 1
+
+[notifications.banner]
+backgrounds = [
+    { color = "#f4f2f8dc", radius = 14, border = { color = "#00000018", width = 1 } },
+    { color = "#f4f2f8dc", radius = 14, border = { color = "#00000018", width = 1 } },
+    { color = "#f4f2f8dc", radius = 14, border = { color = "#00000018", width = 1 } },
+]
+
+[search.box]
+background = "#f4f2f8d8"
+corner_radius = 14

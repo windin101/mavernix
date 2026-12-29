@@ -1,0 +1,35 @@
+# The Sonoma desktop: inherits Mojave assets with floating pill Dock,
+# Control Center, Sidebar System Settings, and tall rounded chrome after macOS 14 Sonoma.
+
+based_on = "mojave"
+theme = "sonoma"
+
+[panel]
+right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+
+[settings]
+name = "System Settings"
+layout = "sidebar"
+groups = [
+    ["network", "bluetooth"],
+    ["notifications", "sound"],
+    ["theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
+    ["users", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
+    ["keyboard", "trackpad", "mouse", "printers"],
+]
+
+[settings.words]
+theme_title = "Appearance"
+desktop_title = "Wallpaper"
+dock_title = "Desktop & Dock"
+
+[blur]
+panel_opacity = 0.66
+dock_opacity = 0.72
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after macOS 14 Sonoma"]
+more_command = ["mavernix-settings"]
+
+[about.words]
+more = "More Info…"

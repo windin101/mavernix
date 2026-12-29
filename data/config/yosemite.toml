@@ -1,0 +1,12 @@
+# The Yosemite desktop: inherits Mojave assets with flat translucent Dock
+# and crisp blue highlights after OS X 10.10 Yosemite.
+
+based_on = "mojave"
+theme = "yosemite"
+
+[blur]
+panel_opacity = 0.76
+dock_opacity = 0.80
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after OS X 10.10 Yosemite"]

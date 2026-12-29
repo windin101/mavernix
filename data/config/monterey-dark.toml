@@ -1,0 +1,4 @@
+# The Monterey Dark desktop. Everything else is shared with monterey.toml.
+
+based_on = "monterey"
+theme = "monterey-dark"

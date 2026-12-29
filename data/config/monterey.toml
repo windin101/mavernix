@@ -1,0 +1,15 @@
+# The Monterey desktop: inherits Mojave assets with floating Dock,
+# Control Center, and purple highlights after macOS 12 Monterey.
+
+based_on = "mojave"
+theme = "monterey"
+
+[panel]
+right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+
+[blur]
+panel_opacity = 0.68
+dock_opacity = 0.72
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after macOS 12 Monterey"]

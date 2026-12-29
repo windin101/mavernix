@@ -380,8 +380,14 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         const char* slug;
         const char* label;
     } modernLooks[] = {
+        {"yosemite", "Yosemite"},
+        {"yosemite-dark", "Yosemite Dark"},
         {"big-sur", "Big Sur"},
         {"big-sur-dark", "Big Sur Dark"},
+        {"monterey", "Monterey"},
+        {"monterey-dark", "Monterey Dark"},
+        {"sonoma", "Sonoma"},
+        {"sonoma-dark", "Sonoma Dark"},
         {"sequoia", "Sequoia"},
         {"sequoia-dark", "Sequoia Dark"},
     };

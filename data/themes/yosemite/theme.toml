@@ -1,0 +1,78 @@
+based_on = "mojave"
+
+[theme]
+name = "Yosemite"
+description = "Flat translucent Dock and crisp blue highlights after OS X 10.10 Yosemite."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 22
+
+[window.frame]
+corner_radius = 5
+bottom_corner_radius = 4
+
+[window.shadow]
+color = "#00000080"
+blur_radius = 40
+offset = [0, 16]
+
+[panel]
+height = 22
+background = { color = "#f5f5f8" }
+separator = ["#0000001e"]
+highlight = ["#ffffff44"]
+menu_gap = 0
+title_highlight = { color = "#007aff", radius = 0 }
+title_highlight_text_color = "#ffffff"
+title_highlight_inset = [0, 0]
+logo_highlighted = "images/panel-logo.png"
+
+[menu]
+background = "#f5f5f8e0"
+corner_radius = 5
+padding = 4
+item_height = 21
+text_baseline_row = 14
+highlight = { color = "#007aff", radius = 0 }
+highlight_inset = [0, 0]
+shadow = { color = "#00000040", offset = [0, 8], blur = 18 }
+
+[dock]
+base = [0.0, 6]
+headroom = 4
+end_padding = [0.0, 8]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = true
+bottom_gap = 0
+height_above_base = [1.0, 4]
+background = { color = "#f0f0f5b4", radius = 5, border = { color = "#ffffff70", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#1d1d1fcc", radius = 2 }
+width = 4
+height = 4
+center_height = 5
+
+[dock.separator]
+width = 0.5
+bottom = 6
+top_gap = 6
+color = "#00000038"
+line_width = 1
+
+[notifications.banner]
+backgrounds = [
+    { color = "#f5f5f8dc", radius = 6, border = { color = "#0000001c", width = 1 } },
+    { color = "#f5f5f8dc", radius = 6, border = { color = "#0000001c", width = 1 } },
+    { color = "#f5f5f8dc", radius = 6, border = { color = "#0000001c", width = 1 } },
+]
+
+[search.box]
+background = "#f5f5f8e0"
+corner_radius = 8

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#0b142c"/>
+      <stop offset="48%" stop-color="#222a5c"/>
+      <stop offset="78%" stop-color="#5d3a6e"/>
+      <stop offset="100%" stop-color="#b86b7a"/>
+    </linearGradient>
+    <radialGradient id="dusk" cx="56%" cy="56%" r="48%">
+      <stop offset="0%" stop-color="#f2a288" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#5d3a6e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="graniteFar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e4569" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#242038" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="graniteLeft" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#7c6380"/>
+      <stop offset="45%" stop-color="#3a334e"/>
+      <stop offset="100%" stop-color="#191826"/>
+    </linearGradient>
+    <linearGradient id="graniteRight" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9e6d7d"/>
+      <stop offset="42%" stop-color="#3d3352"/>
+      <stop offset="100%" stop-color="#161522"/>
+    </linearGradient>
+    <linearGradient id="valley" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#161b26" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0b0e14" stop-opacity="1"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#dusk)"/>
+  <path d="M0,640 L210,540 L430,585 L710,490 L980,555 L1260,470 L1540,540 L1760,495 L1920,560 L1920,1080 L0,1080 Z" fill="url(#graniteFar)"/>
+  <path d="M0,330 L170,295 L320,340 L460,430 L610,610 L760,760 L0,790 Z" fill="url(#graniteLeft)"/>
+  <path d="M1920,300 L1730,275 L1540,340 L1390,460 L1210,640 L1080,760 L1920,790 Z" fill="url(#graniteRight)"/>
+  <path d="M0,745 C320,700 660,775 980,735 C1320,695 1620,765 1920,720 L1920,1080 L0,1080 Z" fill="url(#valley)"/>
+  <path d="M0,850 C420,810 860,910 1320,840 C1600,798 1790,860 1920,830 L1920,1080 L0,1080 Z" fill="#090b11"/>
+</svg>

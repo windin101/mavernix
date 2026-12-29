@@ -444,23 +444,28 @@ class TestThemes(SessionTestCase):
 
     def test_modern_macos_themes_follow_the_format(self):
         self.import_mojave()
-        for theme in ("big-sur", "big-sur-dark", "sequoia", "sequoia-dark"):
+        for theme in ("yosemite", "yosemite-dark", "big-sur", "big-sur-dark",
+                      "monterey", "monterey-dark", "sonoma", "sonoma-dark",
+                      "sequoia", "sequoia-dark"):
             with self.subTest(theme=theme):
                 result = self.check(THEMES_DIR / theme)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_modern_macos_desktops_only_appear_when_base_is_available(self):
+        era_desktops = ("yosemite", "yosemite-dark", "big-sur", "big-sur-dark",
+                        "monterey", "monterey-dark", "sonoma", "sonoma-dark",
+                        "sequoia", "sequoia-dark")
         written_without = self.home / "plain-without.json"
         self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written_without)
         desktops_without = json.loads(written_without.read_text())["desktops"]
-        for desktop in ("big-sur", "big-sur-dark", "sequoia", "sequoia-dark"):
+        for desktop in era_desktops:
             self.assertNotIn(desktop, desktops_without)
 
         self.import_mojave()
         written_with = self.home / "plain-with.json"
         self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written_with)
         desktops_with = json.loads(written_with.read_text())["desktops"]
-        for desktop in ("big-sur", "big-sur-dark", "sequoia", "sequoia-dark"):
+        for desktop in era_desktops:
             self.assertIn(desktop, desktops_with)
 
         seq_json = self.home / "sequoia.json"
@@ -468,12 +473,18 @@ class TestThemes(SessionTestCase):
         seq_data = json.loads(seq_json.read_text())
         self.assertEqual(seq_data["desktop"], "sequoia")
         self.assertEqual(seq_data["config"]["settings"]["layout"], "sidebar")
+        sonoma_json = self.home / "sonoma.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sonoma.toml", sonoma_json)
+        sonoma_data = json.loads(sonoma_json.read_text())
+        self.assertEqual(sonoma_data["config"]["settings"]["layout"], "sidebar")
         plain_data = json.loads(written_with.read_text())
         self.assertNotEqual(plain_data["config"].get("settings", {}).get("layout"), "sidebar")
-        bs_json = self.home / "big-sur.json"
-        self.run_script("make_shell_config.py", CONFIG_DIR / "big-sur.toml", bs_json)
-        bs_data = json.loads(bs_json.read_text())
-        self.assertNotEqual(bs_data["config"].get("settings", {}).get("layout"), "sidebar")
+        for non_sidebar in ("yosemite", "big-sur", "monterey"):
+            with self.subTest(desktop=non_sidebar):
+                out_json = self.home / f"{non_sidebar}.json"
+                self.run_script("make_shell_config.py", CONFIG_DIR / f"{non_sidebar}.toml", out_json)
+                data = json.loads(out_json.read_text())
+                self.assertNotEqual(data["config"].get("settings", {}).get("layout"), "sidebar")
         seq_ini = self.home / "sequoia.ini"
         self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", seq_ini)
         self.assertTrue(seq_ini.is_file())

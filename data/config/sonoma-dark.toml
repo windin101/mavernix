@@ -1,0 +1,4 @@
+# The Sonoma Dark desktop. Everything else is shared with sonoma.toml.
+
+based_on = "sonoma"
+theme = "sonoma-dark"
