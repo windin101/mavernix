@@ -4,15 +4,18 @@ import QtQuick
 import ".."
 
 StatusItem {
-    id: item
+    id: ccStatusItem
 
     pictureSource: Qt.resolvedUrl("control-center.svg")
     pictureHeight: statusLooks.icon_size ?? 16
     pictureTinted: true
 
-    popover: Component {
+    Component {
+        id: ccPopoverComponent
         ControlCenterPopover {
-            panel: item.panel
+            panel: ccStatusItem.panel
         }
     }
+
+    popover: ccPopoverComponent
 }

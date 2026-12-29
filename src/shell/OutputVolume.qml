@@ -12,7 +12,7 @@ Item {
     property bool playsFeedback: true
 
     readonly property var output: Pipewire.defaultAudioSink
-    readonly property var sound: output !== null ? output.audio : null
+    readonly property var sound: (output !== null && output.ready) ? output.audio : null
     readonly property bool available: sound !== null
     // From 0 to 1.
     readonly property real loudness: sound !== null ? sound.volume : 0

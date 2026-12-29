@@ -227,10 +227,40 @@ void DockPane::populateMenuBarList()
 
     const QVariantMap words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
     const QVariantMap item_names = words.value(QStringLiteral("menu_bar_items")).toMap();
-    const QStringList defaults = choices.configTable(QStringLiteral("panel")).value(QStringLiteral("right")).toStringList();
+    QStringList effective_defaults = choices.configTable(QStringLiteral("panel")).value(QStringLiteral("right")).toStringList();
+    if (!effective_defaults.contains(QStringLiteral("control_center")))
+    {
+        const int clock_idx = effective_defaults.indexOf(QStringLiteral("clock"));
+        if (clock_idx >= 0)
+        {
+            effective_defaults.insert(clock_idx, QStringLiteral("control_center"));
+        }
+        else
+        {
+            effective_defaults.append(QStringLiteral("control_center"));
+        }
+    }
     const QVariant chosen_val = choices.current(QStringLiteral("panel"), QStringLiteral("right"));
-    QStringList ordered = chosen_val.isValid() ? chosen_val.toStringList() : defaults;
-    for (const QString& name : defaults)
+    QStringList base_items = chosen_val.isValid() ? chosen_val.toStringList() : effective_defaults;
+    for (const QString& name : effective_defaults)
+    {
+        if (!base_items.contains(name))
+        {
+            base_items.append(name);
+        }
+    }
+    const QStringList optional_items = {
+        QStringLiteral("control_center"),
+        QStringLiteral("bluetooth"),
+        QStringLiteral("volume"),
+        QStringLiteral("network"),
+        QStringLiteral("battery"),
+        QStringLiteral("search"),
+        QStringLiteral("clock"),
+        QStringLiteral("notifications"),
+    };
+    QStringList ordered = base_items;
+    for (const QString& name : optional_items)
     {
         if (!ordered.contains(name))
         {
@@ -245,10 +275,13 @@ void DockPane::populateMenuBarList()
     for (int i = 0; i < ordered.size(); i++)
     {
         const QString& key = ordered[i];
+        const bool in_base = base_items.contains(key);
+        const bool checked = in_base && !hidden.contains(key);
         auto* item = new QListWidgetItem(item_names.value(key, key).toString(), menu_bar_list);
         item->setData(Qt::UserRole, key);
+        item->setData(Qt::UserRole + 1, in_base);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(hidden.contains(key) ? Qt::Unchecked : Qt::Checked);
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
         if (key == selected_key)
         {
             restore_row = i;
@@ -292,28 +325,79 @@ void DockPane::moveMenuBarItem(int delta)
 
 void DockPane::saveMenuBarOrder()
 {
+    QStringList effective_defaults = choices.configTable(QStringLiteral("panel")).value(QStringLiteral("right")).toStringList();
+    if (!effective_defaults.contains(QStringLiteral("control_center")))
+    {
+        const int clock_idx = effective_defaults.indexOf(QStringLiteral("clock"));
+        if (clock_idx >= 0)
+        {
+            effective_defaults.insert(clock_idx, QStringLiteral("control_center"));
+        }
+        else
+        {
+            effective_defaults.append(QStringLiteral("control_center"));
+        }
+    }
     QStringList order;
     for (int i = 0; i < menu_bar_list->count(); i++)
     {
-        order.append(menu_bar_list->item(i)->data(Qt::UserRole).toString());
+        const QListWidgetItem* item = menu_bar_list->item(i);
+        const QString key = item->data(Qt::UserRole).toString();
+        if (item->checkState() == Qt::Checked || effective_defaults.contains(key))
+        {
+            order.append(key);
+        }
     }
     choices.set(QStringLiteral("panel"), QStringLiteral("right"), order);
 }
 
 void DockPane::saveMenuBarHidden()
 {
+    QStringList effective_defaults = choices.configTable(QStringLiteral("panel")).value(QStringLiteral("right")).toStringList();
+    if (!effective_defaults.contains(QStringLiteral("control_center")))
+    {
+        const int clock_idx = effective_defaults.indexOf(QStringLiteral("clock"));
+        if (clock_idx >= 0)
+        {
+            effective_defaults.insert(clock_idx, QStringLiteral("control_center"));
+        }
+        else
+        {
+            effective_defaults.append(QStringLiteral("control_center"));
+        }
+    }
+    const QVariant chosen_val = choices.current(QStringLiteral("panel"), QStringLiteral("right"));
     QStringList hidden = choices.current(QStringLiteral("panel"), QStringLiteral("hidden")).toStringList();
+    QStringList active_order;
     for (int i = 0; i < menu_bar_list->count(); i++)
     {
         const QListWidgetItem* item = menu_bar_list->item(i);
         const QString key = item->data(Qt::UserRole).toString();
-        hidden.removeAll(key);
-        if (item->checkState() != Qt::Checked)
+        const bool checked = item->checkState() == Qt::Checked;
+        const bool in_defaults = effective_defaults.contains(key);
+        if (checked)
         {
-            hidden.append(key);
+            hidden.removeAll(key);
+            active_order.append(key);
+        }
+        else if (in_defaults)
+        {
+            if (!hidden.contains(key))
+            {
+                hidden.append(key);
+            }
+            active_order.append(key);
+        }
+        else
+        {
+            hidden.removeAll(key);
         }
     }
     choices.set(QStringLiteral("panel"), QStringLiteral("hidden"), hidden);
+    if (chosen_val.isValid() || active_order != effective_defaults)
+    {
+        choices.set(QStringLiteral("panel"), QStringLiteral("right"), active_order);
+    }
 }
 
 int DockPane::currentIconSize() const

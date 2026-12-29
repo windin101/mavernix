@@ -28,10 +28,19 @@ PanelWindow {
     // Items the person hid in the settings (Dock & Menu Bar) are left out.
     readonly property var hiddenItems: choices?.value("panel", "hidden") ?? layout.hidden ?? []
     function itemsAt(end) {
-        const defaults = layout[end] ?? []
-        const chosen = choices?.value("panel", end)
-        const baseList = Array.isArray(chosen)
-            ? chosen.concat(defaults.filter(name => !chosen.includes(name)))
+        let defaults = layout[end] ?? []
+        const userChosen = choices?.changed?.panel?.[end]
+        if (end === "right" && !Array.isArray(userChosen) && !defaults.includes("control_center")) {
+            defaults = defaults.slice()
+            const clockIdx = defaults.indexOf("clock")
+            if (clockIdx >= 0) {
+                defaults.splice(clockIdx, 0, "control_center")
+            } else {
+                defaults.push("control_center")
+            }
+        }
+        const baseList = Array.isArray(userChosen)
+            ? userChosen.concat(defaults.filter(name => !userChosen.includes(name)))
             : defaults
         const listed = baseList.filter(name => !hiddenItems.includes(name))
         const added = (extensions?.panelItems(end) ?? []).filter(name => !listed.includes(name))
@@ -335,6 +344,7 @@ PanelWindow {
 
     MenuOverlay {
         id: titleMenu
+        ownerPanel: panel
         screen: panel.screen
         settings: panel.settings
         open: panel.openTitle !== null

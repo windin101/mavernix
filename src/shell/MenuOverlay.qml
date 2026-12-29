@@ -21,6 +21,7 @@ PanelWindow {
     id: overlay
 
     required property var settings
+    property var ownerPanel: null
 
     property bool open: false
 
@@ -200,7 +201,9 @@ PanelWindow {
         Keys.onPressed: event => {
             if (overlay.popover !== null) {
                 if (event.key === Qt.Key_Escape) {
-                    overlay.dismissed()
+                    if (!popoverContents.item?.handleEscape?.()) {
+                        overlay.dismissed()
+                    }
                     event.accepted = true
                 }
                 return
@@ -273,12 +276,16 @@ PanelWindow {
         Item {
             id: popoverBox
             visible: overlay.popover !== null
+            readonly property bool ownFrame: popoverContents.item?.ownFrame === true
+            readonly property real floatingGap: ownFrame ? (popoverContents.item?.floatingGap ?? 6) : 0
+            readonly property real edgeMargin: ownFrame ? (popoverContents.item?.edgeMargin ?? 8) : 0
             width: popoverContents.item?.implicitWidth ?? 0
             height: popoverContents.item?.implicitHeight ?? 0
-            x: Math.max(0, Math.min(overlay.menuX, overlay.width - width))
-            y: overlay.menuY
+            x: Math.max(edgeMargin, Math.min(overlay.menuX, overlay.width - width - edgeMargin))
+            y: overlay.menuY + (overlay.menuY > overlay.height / 2 ? -floatingGap : floatingGap)
 
             BoxFrame {
+                visible: !popoverBox.ownFrame
                 looks: overlay.looks
                 squareTopLeft: overlay.squareTop
                 squareTopRight: overlay.squareTop
@@ -291,6 +298,11 @@ PanelWindow {
             Loader {
                 id: popoverContents
                 sourceComponent: overlay.popover
+                onLoaded: {
+                    if (item && ("panel" in item) && !item.panel && overlay.ownerPanel) {
+                        item.panel = overlay.ownerPanel
+                    }
+                }
             }
         }
     }
