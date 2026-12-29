@@ -74,6 +74,11 @@ ShellRoot {
     }
     readonly property var calendarService: googleCalendar
 
+    GoogleWorkspace {
+        id: googleWorkspace
+    }
+    readonly property var googleService: googleWorkspace
+
     Widgets.WidgetGallery {
         id: widgetGallery
         screen: shell.mainScreen
@@ -89,6 +94,7 @@ ShellRoot {
         screen: shell.mainScreen
         settings: shell.settings
         choices: userChoices
+        workspaceService: googleWorkspace
     }
 
     // [desktop] picture: a full path, or a path inside the theme; empty for the

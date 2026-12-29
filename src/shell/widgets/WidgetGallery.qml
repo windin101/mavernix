@@ -305,6 +305,8 @@ PanelWindow {
                                                 : widgetCard.modelData.type === "stocks" ? prevStocks
                                                 : widgetCard.modelData.type === "news" ? prevNews
                                                 : widgetCard.modelData.type === "podcasts" ? prevPodcasts
+                                                : widgetCard.modelData.type === "reminders" ? prevReminders
+                                                : widgetCard.modelData.type === "contacts" ? prevContacts
                                                 : prevPhotos
 
                                             Component {
@@ -448,6 +450,26 @@ PanelWindow {
                                             Component {
                                                 id: prevPodcasts
                                                 PodcastsWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevReminders
+                                                RemindersWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevContacts
+                                                ContactsWidget {
                                                     size: "medium"
                                                     isDark: gallery.isDark
                                                     accentColor: gallery.accentColor

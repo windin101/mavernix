@@ -245,7 +245,7 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     calendar_check = new QCheckBox(QStringLiteral("Calendar — Sync events to Calendar widget & menu bar"));
     connect(calendar_check, &QCheckBox::toggled, this,
             [this](bool on) { manager->setServiceToggle(QStringLiteral("calendar"), on); });
-    svc_col->addWidget(with_note(calendar_check, QStringLiteral("Ready for Phase 20B calendar sync.")));
+    svc_col->addWidget(with_note(calendar_check, QStringLiteral("Shows events and dots in the Calendar widget and menu bar clock.")));
 
     svc_col->addWidget(makeDivider());
 
@@ -253,7 +253,7 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     tasks_check = new QCheckBox(QStringLiteral("Tasks — Sync reminders & task lists"));
     connect(tasks_check, &QCheckBox::toggled, this,
             [this](bool on) { manager->setServiceToggle(QStringLiteral("tasks"), on); });
-    svc_col->addWidget(with_note(tasks_check, QStringLiteral("Ready for Phase 20C Reminders widget.")));
+    svc_col->addWidget(with_note(tasks_check, QStringLiteral("Syncs tasks and checklists to the Reminders desktop widget.")));
 
     svc_col->addWidget(makeDivider());
 
@@ -261,7 +261,7 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     contacts_check = new QCheckBox(QStringLiteral("Contacts — Sync contacts from Google"));
     connect(contacts_check, &QCheckBox::toggled, this,
             [this](bool on) { manager->setServiceToggle(QStringLiteral("contacts"), on); });
-    svc_col->addWidget(with_note(contacts_check, QStringLiteral("Ready for Phase 20C Contacts widget.")));
+    svc_col->addWidget(with_note(contacts_check, QStringLiteral("Syncs Google Contacts to the Contacts desktop widget.")));
 
     svc_col->addWidget(makeDivider());
 

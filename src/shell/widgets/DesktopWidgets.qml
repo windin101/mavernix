@@ -94,6 +94,8 @@ Item {
     Component { id: stocksComponent; StocksWidget {} }
     Component { id: newsComponent; NewsWidget {} }
     Component { id: podcastsComponent; PodcastsWidget {} }
+    Component { id: remindersComponent; RemindersWidget {} }
+    Component { id: contactsComponent; ContactsWidget {} }
 
     function componentFor(type) {
         if (type === "clock") {
@@ -140,6 +142,12 @@ Item {
         }
         if (type === "podcasts") {
             return podcastsComponent
+        }
+        if (type === "reminders") {
+            return remindersComponent
+        }
+        if (type === "contacts") {
+            return contactsComponent
         }
         return null
     }

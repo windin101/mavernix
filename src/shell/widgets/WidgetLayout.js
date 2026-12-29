@@ -152,6 +152,24 @@ function widgetCatalog() {
             sizes: ["small", "medium", "large"],
             defaultSize: "medium",
             configurable: true
+        },
+        {
+            type: "reminders",
+            title: "Reminders",
+            category: "Notes",
+            description: "Google Tasks checklists, due dates, and quick-add.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: true
+        },
+        {
+            type: "contacts",
+            title: "Contacts",
+            category: "Info",
+            description: "Synced Google contacts with quick copy and email.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: true
         }
     ]
 }

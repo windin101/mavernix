@@ -111,6 +111,14 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'google-workspace': {
+        'sources': [
+            test_sources / 'shell/native/google-workspace.cpp',
+            qt.compile_moc(headers: test_sources / 'shell/native/google-workspace.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

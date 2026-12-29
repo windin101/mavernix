@@ -577,6 +577,8 @@ PanelWindow {
                         Component { id: sbStocks; Widgets.StocksWidget {} }
                         Component { id: sbNews; Widgets.NewsWidget {} }
                         Component { id: sbPodcasts; Widgets.PodcastsWidget {} }
+                        Component { id: sbReminders; Widgets.RemindersWidget {} }
+                        Component { id: sbContacts; Widgets.ContactsWidget {} }
 
                         Repeater {
                             model: list.todayTypes
@@ -615,6 +617,8 @@ PanelWindow {
                                             : sbCard.modelData === "stocks" ? sbStocks
                                             : sbCard.modelData === "news" ? sbNews
                                             : sbCard.modelData === "podcasts" ? sbPodcasts
+                                            : sbCard.modelData === "reminders" ? sbReminders
+                                            : sbCard.modelData === "contacts" ? sbContacts
                                             : null
                                         onLoaded: {
                                             if (!item) {

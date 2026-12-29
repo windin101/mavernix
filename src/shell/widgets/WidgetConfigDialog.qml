@@ -12,6 +12,7 @@ PanelWindow {
 
     required property var settings
     required property var choices
+    property var workspaceService: null
 
     property bool open: false
     property string widgetId: ""
@@ -50,6 +51,74 @@ PanelWindow {
     // Stocks / News / Podcasts draft fields.
     property string stocksSymbolsText: ""
     property string feedsText: ""
+
+    // Reminders draft fields.
+    property string remTitle: ""
+    property string remDue: ""
+    property string remListId: ""
+    property string remFilterListId: ""
+    property string remStatus: ""
+    property bool remStatusError: false
+
+    // Contacts draft fields.
+    property string contactsSearch: ""
+    property var contactsPinned: []
+
+    Connections {
+        target: cfgDialog.workspaceService
+        function onTaskCreated(ok, message) {
+            cfgDialog.remStatusError = !ok
+            cfgDialog.remStatus = message
+            if (ok) {
+                cfgDialog.remTitle = ""
+                cfgDialog.remDue = ""
+            }
+        }
+    }
+
+    function filteredContactsForPicker() {
+        if (!workspaceService) {
+            return []
+        }
+        const all = WidgetLayout.toArray(workspaceService.contacts)
+        const q = contactsSearch.trim().toLowerCase()
+        if (q === "") {
+            return all.slice(0, 60)
+        }
+        return all.filter(c => {
+            if (!c) return false
+            return String(c.name ?? "").toLowerCase().includes(q)
+                || String(c.email ?? "").toLowerCase().includes(q)
+                || String(c.phone ?? "").toLowerCase().includes(q)
+        }).slice(0, 60)
+    }
+
+    function togglePinnedContact(resourceId) {
+        const next = WidgetLayout.toArray(contactsPinned)
+        const idx = next.indexOf(resourceId)
+        if (idx >= 0) {
+            next.splice(idx, 1)
+        } else if (next.length < 8) {
+            next.push(resourceId)
+        }
+        contactsPinned = next
+    }
+
+    function submitReminder() {
+        if (!workspaceService) {
+            remStatusError = true
+            remStatus = "Google Tasks service unavailable."
+            return
+        }
+        if (remTitle.trim() === "") {
+            remStatusError = true
+            remStatus = "Enter a reminder title."
+            return
+        }
+        remStatusError = false
+        remStatus = "Adding…"
+        workspaceService.createTask(remListId, remTitle.trim(), remDue.trim())
+    }
 
     readonly property string homeDir: Quickshell.env("HOME") ?? ""
     readonly property string resolvedHaTokenPath: {
@@ -156,6 +225,19 @@ PanelWindow {
             widgetTitle = "Podcast RSS Feeds"
             const feeds = WidgetLayout.toArray(cfg.feeds)
             feedsText = feeds.join("\n")
+        } else if (widgetType === "reminders") {
+            widgetTitle = "Reminders"
+            remTitle = ""
+            remDue = ""
+            remStatus = ""
+            remStatusError = false
+            remFilterListId = String(cfg.listId ?? "")
+            const lists = workspaceService ? WidgetLayout.toArray(workspaceService.taskLists) : []
+            remListId = remFilterListId !== "" ? remFilterListId : (lists.length > 0 ? String(lists[0].id ?? "") : "")
+        } else if (widgetType === "contacts") {
+            widgetTitle = "Contacts Settings"
+            contactsSearch = ""
+            contactsPinned = WidgetLayout.toArray(cfg.pinned)
         } else {
             return
         }
@@ -174,6 +256,10 @@ PanelWindow {
                 stocksInput.forceActiveFocus()
             } else if (widgetType === "news" || widgetType === "podcasts") {
                 feedsEdit.forceActiveFocus()
+            } else if (widgetType === "reminders") {
+                remTitleInput.forceActiveFocus()
+            } else if (widgetType === "contacts") {
+                contactsSearchInput.forceActiveFocus()
             }
         })
     }
@@ -369,6 +455,10 @@ PanelWindow {
                 .map(s => s.trim())
                 .filter(Boolean)
             newCfg = { feeds: urls }
+        } else if (widgetType === "reminders") {
+            newCfg = { listId: remFilterListId }
+        } else if (widgetType === "contacts") {
+            newCfg = { pinned: WidgetLayout.toArray(contactsPinned) }
         }
 
         const next = items.map(entry => {
@@ -1245,6 +1335,350 @@ PanelWindow {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: cfgDialog.toggleFeedUrl(modelData.url)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Reminders Config ---
+            Column {
+                visible: cfgDialog.widgetType === "reminders"
+                width: parent.width
+                spacing: 8
+
+                Text {
+                    text: "Quick-add reminder"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 8
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    Text {
+                        visible: remTitleInput.text === ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 10
+                        text: "Reminder title"
+                        color: cfgDialog.fgSecondary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                    }
+                    TextInput {
+                        id: remTitleInput
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: cfgDialog.remTitle
+                        onTextChanged: cfgDialog.remTitle = text
+                        onAccepted: cfgDialog.submitReminder()
+                        color: cfgDialog.fgPrimary
+                        selectionColor: cfgDialog.accentColor
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                        clip: true
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Rectangle {
+                        width: parent.width - addRemBtn.width - 8
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        Text {
+                            visible: remDueInput.text === ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: 10
+                            text: "Due date YYYY-MM-DD (optional)"
+                            color: cfgDialog.fgSecondary
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                        }
+                        TextInput {
+                            id: remDueInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: cfgDialog.remDue
+                            onTextChanged: cfgDialog.remDue = text
+                            onAccepted: cfgDialog.submitReminder()
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                            clip: true
+                        }
+                    }
+
+                    Rectangle {
+                        id: addRemBtn
+                        width: 112
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.accentColor
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Add Reminder"
+                            color: "#ffffff"
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cfgDialog.submitReminder()
+                        }
+                    }
+                }
+
+                Text {
+                    visible: cfgDialog.remStatus !== ""
+                    text: cfgDialog.remStatus
+                    color: cfgDialog.remStatusError ? "#ff453a" : "#30d158"
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                }
+
+                Text {
+                    visible: cfgDialog.workspaceService !== null && WidgetLayout.toArray(cfgDialog.workspaceService.taskLists).length > 0
+                    text: "Add to list"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    Repeater {
+                        model: cfgDialog.workspaceService ? WidgetLayout.toArray(cfgDialog.workspaceService.taskLists) : []
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.remListId === modelData.id
+                            width: addLstTxt.implicitWidth + 16
+                            height: 24
+                            radius: 12
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            border.width: 1
+                            border.color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBorder
+
+                            Text {
+                                id: addLstTxt
+                                anchors.centerIn: parent
+                                text: modelData.title ?? "Tasks"
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.remListId = parent.modelData.id
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: "Show tasks from"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+
+                    Rectangle {
+                        readonly property bool chosen: cfgDialog.remFilterListId === ""
+                        width: allFltTxt.implicitWidth + 16
+                        height: 24
+                        radius: 12
+                        color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBorder
+
+                        Text {
+                            id: allFltTxt
+                            anchors.centerIn: parent
+                            text: "All Lists"
+                            color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cfgDialog.remFilterListId = ""
+                        }
+                    }
+
+                    Repeater {
+                        model: cfgDialog.workspaceService ? WidgetLayout.toArray(cfgDialog.workspaceService.taskLists) : []
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.remFilterListId === modelData.id
+                            width: fltLstTxt.implicitWidth + 16
+                            height: 24
+                            radius: 12
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            border.width: 1
+                            border.color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBorder
+
+                            Text {
+                                id: fltLstTxt
+                                anchors.centerIn: parent
+                                text: modelData.title ?? "Tasks"
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.remFilterListId = parent.modelData.id
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Contacts Config ---
+            Column {
+                visible: cfgDialog.widgetType === "contacts"
+                width: parent.width
+                spacing: 8
+
+                Text {
+                    text: "Pin favourite contacts (up to 8; empty = starred/top)"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Rectangle {
+                        width: parent.width - clrPinBtn.width - 8
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        Text {
+                            visible: contactsSearchInput.text === ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: 10
+                            text: "Search contacts…"
+                            color: cfgDialog.fgSecondary
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                        }
+                        TextInput {
+                            id: contactsSearchInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: cfgDialog.contactsSearch
+                            onTextChanged: cfgDialog.contactsSearch = text
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                            clip: true
+                        }
+                    }
+
+                    Rectangle {
+                        id: clrPinBtn
+                        width: 64
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Clear"
+                            color: cfgDialog.fgPrimary
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cfgDialog.contactsPinned = []
+                        }
+                    }
+                }
+
+                Flickable {
+                    width: parent.width
+                    height: 150
+                    contentWidth: width
+                    contentHeight: ctListCol.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Column {
+                        id: ctListCol
+                        width: parent.width
+                        spacing: 4
+
+                        Repeater {
+                            model: cfgDialog.filteredContactsForPicker()
+                            Rectangle {
+                                required property var modelData
+                                readonly property bool chosen: WidgetLayout.toArray(cfgDialog.contactsPinned).includes(modelData.resourceId)
+                                width: parent.width
+                                height: 28
+                                radius: 6
+                                color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+
+                                Text {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                    text: (modelData.starred ? "★ " : "") + modelData.name + ((modelData.phone || modelData.email) ? ("  ·  " + (modelData.phone || modelData.email)) : "")
+                                    color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                    font.family: cfgDialog.family
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: cfgDialog.togglePinnedContact(modelData.resourceId)
+                                }
                             }
                         }
                     }
