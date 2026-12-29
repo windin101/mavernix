@@ -95,6 +95,14 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'google-account': {
+        'sources': [
+            test_sources / 'apps/settings/google-account.cpp',
+            qt.compile_moc(headers: test_sources / 'apps/settings/google-account.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'apps/settings',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

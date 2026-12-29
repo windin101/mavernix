@@ -14,7 +14,7 @@ groups = [
     ["network", "bluetooth"],
     ["notifications", "sound"],
     ["theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
-    ["users", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
+    ["users", "accounts", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
     ["keyboard", "trackpad", "mouse", "printers"],
 ]
 

@@ -548,10 +548,11 @@ groups = [
     ["theme", "desktop", "dock", "notifications", "search", "icons", "desktops", "windows", "defaults", "startup", "toolkits"],
     ["display", "energy", "keyboard", "mouse", "trackpad", "printers", "sound"],
     ["network", "bluetooth"],
-    ["users", "accessibility", "datetime", "extensions"],
+    ["users", "accounts", "accessibility", "datetime", "extensions"],
 ]
 
 [settings.words]
+accounts_title = "Internet Accounts"
 notifications_title = "Notifications"
 notifications_dnd = "Turn on Do Not Disturb"
 notifications_dnd_label = "Do Not Disturb:"

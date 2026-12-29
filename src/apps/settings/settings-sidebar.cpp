@@ -82,6 +82,7 @@ QColor badgeColorForPane(const QString& name)
     if (name == QLatin1String("display")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("energy")) return QColor(0x34, 0xc7, 0x59);
     if (name == QLatin1String("users")) return QColor(0x58, 0x56, 0xd6);
+    if (name == QLatin1String("accounts")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("datetime")) return QColor(0xff, 0x95, 0x00);
     if (name == QLatin1String("startup")) return QColor(0x63, 0x63, 0x66);
     if (name == QLatin1String("defaults")) return QColor(0x8e, 0x8e, 0x93);

@@ -31,6 +31,7 @@
 #include <cstdlib>
 
 #include "accessibility-pane.hpp"
+#include "accounts-pane.hpp"
 #include "bluetooth-pane.hpp"
 #include "choices.hpp"
 #include "datetime-pane.hpp"
@@ -105,6 +106,8 @@ static const KnownPane known_panes[] = {
         "clock time date timezone zone ntp calendar 24 hour seconds menu bar"},
     {"users", "system-users", "Users & Groups",
         "account user profile picture avatar face name password admin login items"},
+    {"accounts", "preferences-online-accounts", "Internet Accounts",
+        "google drive cloud icloud calendar tasks contacts mail account sync"},
     {"printers", "printer", "Printers & Scanners",
         "print printer scanner cups queue fax paper default"},
     {"accessibility", "preferences-desktop-accessibility", "Accessibility",
@@ -684,6 +687,10 @@ QWidget* SettingsWindow::makePane(const QString& name)
         auto* pane = new UsersPane(choices);
         connect(pane, &UsersPane::openPaneRequested, this, &SettingsWindow::showPane);
         return pane;
+    }
+    if (name == QLatin1String("accounts"))
+    {
+        return new AccountsPane(choices);
     }
     if (name == QLatin1String("printers"))
     {
