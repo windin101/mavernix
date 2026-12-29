@@ -28,6 +28,7 @@
 #include "session-watch.hpp"
 #include "shortcut-pause.hpp"
 #include "sound-pack.hpp"
+#include "system-stats.hpp"
 #include "window-attention.hpp"
 #include "window-picture-provider.hpp"
 #include "window-pictures.hpp"
@@ -78,6 +79,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<SessionWatch>(uri, major_version, minor_version, "SessionWatch");
     qmlRegisterType<ShortcutPause>(uri, major_version, minor_version, "ShortcutPause");
     qmlRegisterType<SoundPack>(uri, major_version, minor_version, "SoundPack");
+    qmlRegisterType<SystemStats>(uri, major_version, minor_version, "SystemStats");
     qmlRegisterType<WindowAttention>(uri, major_version, minor_version, "WindowAttention");
     qmlRegisterType<WindowPictures>(uri, major_version, minor_version, "WindowPictures");
 }

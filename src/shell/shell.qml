@@ -8,6 +8,7 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import Shell.Native
+import "widgets" as Widgets
 
 ShellRoot {
     id: shell
@@ -47,7 +48,27 @@ ShellRoot {
             showsFiles: modelData === shell.mainScreen
             // (Not named `userChoices` there, which would shadow this id.)
             choices: userChoices
+            extensions: extensions
+            hasActiveWindow: activeWindow.appId !== ""
+            editWidgetsMode: widgetGallery.open
+            onEditWidgetsRequested: widgetGallery.open = true
+            onConfigureWidgetRequested: id => widgetConfigDialog.openFor(id)
         }
+    }
+
+    Widgets.WidgetGallery {
+        id: widgetGallery
+        screen: shell.mainScreen
+        settings: shell.settings
+        choices: userChoices
+        extensions: extensions
+    }
+
+    Widgets.WidgetConfigDialog {
+        id: widgetConfigDialog
+        screen: shell.mainScreen
+        settings: shell.settings
+        choices: userChoices
     }
 
     // [desktop] picture: a full path, or a path inside the theme; empty for the
@@ -137,6 +158,8 @@ ShellRoot {
         settings: shell.settings
         banners: banners
         choices: userChoices
+        shell: shell
+        extensions: extensions
     }
 
     UserChoices {
@@ -307,11 +330,13 @@ ShellRoot {
             forceQuitDialog.showDialog()
         } else if (action === "center_window") {
             tileWindow("center")
+        } else if (action === "edit_widgets") {
+            widgetGallery.open = !widgetGallery.open
         } else {
             console.warn("shell: the config asks for an action the shell does not have:", action,
                          "- known: app_grid, volume_up, volume_down, volume_mute, brightness_up, brightness_down,",
                          "media_play_pause, media_next, media_previous, lock, notification_list, search,",
-                         "window_overview, app_expose, switch_program, switch_program_back, empty_trash, quit_app, force_quit, center_window")
+                         "window_overview, app_expose, switch_program, switch_program_back, empty_trash, quit_app, force_quit, center_window, edit_widgets")
         }
     }
 

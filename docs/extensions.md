@@ -90,6 +90,34 @@ StatusItem {
 
 Older desktops don't have `popover`, and an item that sets it fails to load there. An item that should work on both can check for it (`"popover" in item`) and set it from `Component.onCompleted`.
 
+## Desktop widgets
+
+An extension can also register custom desktop widgets in `extension.toml` using one or more `[[desktop_widgets]]` tables:
+
+```toml
+[[desktop_widgets]]
+type = "my_widget"              # unique within this extension (exposed as "ext:NAME:my_widget")
+title = "My Widget"
+category = "Extensions"         # optional gallery filter category
+description = "One sentence explaining what it shows."
+qml = "widgets/MyWidget.qml"    # path relative to the extension folder
+sizes = ["small", "medium"]     # subset of "small", "medium", "large"
+default_size = "small"          # optional
+configurable = false            # optional
+```
+
+Avoid `required property` on the widget root (the shell loads widgets with `Loader` and binds values after creation). Any of these properties declared on the widget root are populated automatically:
+
+- `size` (`"small"`, `"medium"`, `"large"`)
+- `isDark` (boolean)
+- `accentColor` (color)
+- `dimmed` (boolean, true in monochrome/dim mode)
+- `config` (per-widget settings object)
+- `fonts` (theme font table)
+- `extension` (the extension's descriptor)
+- `running` (the extension's `background` object, or `null`)
+- `previewMode` (boolean, `true` while rendered inside the Widget Gallery)
+
 ## Trying one
 
 Switch it on in the desktop config (`[extensions] enabled = ["NAME"]`) or in the settings window. Then check the shell's log (`$XDG_RUNTIME_DIR/mavernix/login.log`) for "extensions:" and for QML errors. If an extension has an error in a file, it's left out with a message and the desktop carries on. `dev/run-in-container` is a safe place to try one.

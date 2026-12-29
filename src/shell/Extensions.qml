@@ -115,6 +115,54 @@ Scope {
         return names
     }
 
+    // --- For desktop widgets ----------------------------------------------------------
+
+    // Normalized descriptors for every [[desktop_widgets]] entry in enabled
+    // extensions' extension.toml manifests.
+    function desktopWidgets() {
+        const list = []
+        for (const name of enabledNames) {
+            const desc = found[name]
+            const declared = desc?.manifest?.desktop_widgets
+            if (!Array.isArray(declared)) {
+                continue
+            }
+            const baseDir = desc.load_directory ?? desc.directory
+            for (let i = 0; i < declared.length; i++) {
+                const entry = declared[i]
+                if (!entry || typeof entry.type !== "string" || entry.type === "" ||
+                    typeof entry.qml !== "string" || entry.qml === "") {
+                    continue
+                }
+                const sizes = (Array.isArray(entry.sizes) && entry.sizes.length > 0)
+                    ? entry.sizes : ["small"]
+                list.push({
+                    type: "ext:" + name + ":" + entry.type,
+                    extensionName: name,
+                    title: entry.title ?? entry.type,
+                    category: entry.category ?? "Extensions",
+                    description: entry.description ?? "",
+                    sizes: sizes,
+                    defaultSize: entry.default_size ?? sizes[0],
+                    configurable: Boolean(entry.configurable ?? false),
+                    qmlUrl: "file://" + baseDir + "/" + entry.qml,
+                    isExtension: true
+                })
+            }
+        }
+        return list
+    }
+
+    function desktopWidgetInfo(fullType) {
+        const list = desktopWidgets()
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].type === fullType) {
+                return list[i]
+            }
+        }
+        return null
+    }
+
     // --- What extensions keep running ---------------------------------------------------
 
     Instantiator {

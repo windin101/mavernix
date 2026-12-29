@@ -1,10 +1,15 @@
 #include "desktop-pane.hpp"
 
 #include <QCheckBox>
+#include <QComboBox>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QProcess>
+#include <QPushButton>
 #include <QSlider>
 #include <QVBoxLayout>
 
@@ -85,6 +90,47 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
     connect(files, &QCheckBox::toggled, this,
         [&choices](bool on) { choices.set(QStringLiteral("desktop_files"), QStringLiteral("show"), on); });
     form->addRow(QString(), files);
+
+    // Desktop widgets (Sonoma-style native shell widgets).
+    auto* widgets_enabled = new QCheckBox(
+        words.value(QStringLiteral("desktop_show_widgets"), QStringLiteral("Show desktop widgets")).toString());
+    const QVariant widgets_on = choices.value(QStringLiteral("desktop_widgets"), QStringLiteral("enabled"));
+    widgets_enabled->setChecked(widgets_on.isValid() ? widgets_on.toBool() : true);
+    connect(widgets_enabled, &QCheckBox::toggled, this,
+        [&choices](bool on) { choices.set(QStringLiteral("desktop_widgets"), QStringLiteral("enabled"), on); });
+    form->addRow(QString(), widgets_enabled);
+
+    auto* widget_style = new QComboBox;
+    widget_style->addItem(QStringLiteral("Full-colour"), QStringLiteral("full-color"));
+    widget_style->addItem(QStringLiteral("Automatic (Dim when focused)"), QStringLiteral("auto"));
+    widget_style->addItem(QStringLiteral("Monochrome"), QStringLiteral("monochrome"));
+    const QString cur_style = choices.value(QStringLiteral("desktop_widgets"), QStringLiteral("style")).toString();
+    const int style_idx = widget_style->findData(cur_style.isEmpty() ? QStringLiteral("full-color") : cur_style);
+    widget_style->setCurrentIndex(style_idx >= 0 ? style_idx : 0);
+    connect(widget_style, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [&choices, widget_style]() {
+        choices.set(QStringLiteral("desktop_widgets"), QStringLiteral("style"), widget_style->currentData().toString());
+    });
+
+    auto* edit_widgets_btn =
+        new QPushButton(words.value(QStringLiteral("desktop_edit_widgets"), QStringLiteral("Edit Widgets…")).toString());
+    connect(edit_widgets_btn, &QPushButton::clicked, this, []() {
+        QString shell_dir = QStringLiteral("/usr/share/mavernix/shell");
+        if (!QFileInfo::exists(shell_dir))
+        {
+            shell_dir = QStringLiteral("/usr/local/share/mavernix/shell");
+        }
+        QProcess::startDetached(
+            QStringLiteral("qs"), {QStringLiteral("-p"), shell_dir, QStringLiteral("ipc"), QStringLiteral("call"),
+                                      QStringLiteral("shell"), QStringLiteral("run"), QStringLiteral("edit_widgets")});
+    });
+
+    auto* widget_row = new QHBoxLayout;
+    widget_row->setContentsMargins(0, 0, 0, 0);
+    widget_row->setSpacing(8);
+    widget_row->addWidget(widget_style);
+    widget_row->addWidget(edit_widgets_btn);
+    widget_row->addStretch();
+    form->addRow(words.value(QStringLiteral("desktop_widgets_style"), QStringLiteral("Widgets:")).toString(), widget_row);
 
     // The name the menu bar shows while no window is active, over the
     // desktop's own first menu ([desktop_menus] name). A desktop without

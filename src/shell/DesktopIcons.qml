@@ -679,7 +679,10 @@ Item {
     readonly property int idDuplicate: 6
     readonly property int idRename: 7
     readonly property int idQuickLook: 8
+    readonly property int idEditWidgets: 9
     readonly property int orderBase: 100
+
+    signal editWidgetsRequested()
 
     readonly property var menuItems: {
         // Every field the menu's box reads has to be there.
@@ -709,6 +712,7 @@ Item {
             items.push(separator)
             items.push(entry(idBackground, words.change_background ?? "Change Background…"))
         }
+        items.push(entry(idEditWidgets, words.edit_widgets ?? "Edit Widgets…"))
         items.push(separator)
         if (words.clean_up !== undefined) {
             items.push(entry(idCleanUp, words.clean_up))
@@ -728,6 +732,8 @@ Item {
             newFolder()
         } else if (id === idBackground) {
             run(wishes.background_command, [])
+        } else if (id === idEditWidgets) {
+            editWidgetsRequested()
         } else if (id === idOpen) {
             openPicked()
         } else if (id === idQuickLook) {

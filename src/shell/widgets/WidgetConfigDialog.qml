@@ -1,0 +1,1012 @@
+// Overlay configuration modal for configurable desktop widgets (Weather, Sticky Notes, Photos).
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import "../ThemeValues.js" as ThemeValues
+
+PanelWindow {
+    id: cfgDialog
+
+    required property var settings
+    required property var choices
+
+    property bool open: false
+    property string widgetId: ""
+    property string widgetType: ""
+    property string widgetTitle: "Configure Widget"
+
+    // Weather draft fields.
+    property string weatherSearchText: ""
+    property bool weatherSearching: false
+    property string weatherSearchError: ""
+    property var weatherResults: []
+    property string selectedLocName: ""
+    property var selectedLat: undefined
+    property var selectedLon: undefined
+    property string weatherUnit: "C"
+
+    // Sticky note draft fields.
+    property string noteTitle: "Notes"
+    property string noteColor: "yellow"
+    property string noteText: ""
+
+    // Photos draft fields.
+    property string photoPath: ""
+    property int photoIntervalSec: 300
+    property string photoFit: "cover"
+
+    // Home Assistant draft fields (token is read from file only, never saved in config).
+    property string haUrl: ""
+    property string haTokenFile: "~/.config/mavernix/ha-token"
+    property string haEntitiesText: ""
+    property bool haFetching: false
+    property string haFetchError: ""
+    property var haFoundEntities: []
+
+    readonly property string homeDir: Quickshell.env("HOME") ?? ""
+    readonly property string resolvedHaTokenPath: {
+        if (!open || widgetType !== "home_assistant") {
+            return ""
+        }
+        const p = haTokenFile.trim() !== "" ? haTokenFile.trim() : "~/.config/mavernix/ha-token"
+        return p.startsWith("~/") ? (homeDir + p.slice(1)) : p
+    }
+
+    FileView {
+        id: haTokenView
+        path: cfgDialog.resolvedHaTokenPath
+        blockLoading: true
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+    }
+
+    readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
+    readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
+    readonly property color accentColor: {
+        const userAccent = choices.value("theme", "accent")
+        if (typeof userAccent === "string" && userAccent.startsWith("#")) {
+            return userAccent
+        }
+        return ThemeValues.color(settings.theme?.controls?.highlight_color ?? "#007aff")
+    }
+    readonly property string family: settings.theme?.fonts?.interface?.family ?? "sans-serif"
+    readonly property color fgPrimary: isDark ? "#f5f5f7" : "#1d1d1f"
+    readonly property color fgSecondary: isDark ? "#b8b8be" : "#5e5e64"
+    readonly property color fieldBg: isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+    readonly property color fieldBorder: isDark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.14)
+
+    function openFor(id) {
+        const raw = choices.value("desktop_widgets", "items")
+        const items = Array.isArray(raw) ? raw : []
+        const entry = items.find(w => w && w.id === id)
+        if (!entry) {
+            return
+        }
+        widgetId = entry.id
+        widgetType = entry.type
+        const cfg = entry.config ?? ({})
+
+        if (widgetType === "weather") {
+            widgetTitle = "Weather Settings"
+            weatherSearchText = cfg.locationName ?? ""
+            weatherResults = []
+            weatherSearchError = ""
+            weatherSearching = false
+            selectedLocName = cfg.locationName ?? ""
+            selectedLat = cfg.latitude
+            selectedLon = cfg.longitude
+            weatherUnit = cfg.unit === "F" ? "F" : "C"
+        } else if (widgetType === "sticky_note") {
+            widgetTitle = "Edit Note"
+            noteTitle = cfg.title || "Notes"
+            noteColor = cfg.color || "yellow"
+            noteText = cfg.text ?? ""
+        } else if (widgetType === "photos") {
+            widgetTitle = "Photos Settings"
+            photoPath = cfg.path ?? ""
+            photoIntervalSec = (cfg.intervalSec !== undefined && !isNaN(Number(cfg.intervalSec)))
+                ? Number(cfg.intervalSec) : 300
+            photoFit = cfg.fit === "contain" ? "contain" : "cover"
+        } else if (widgetType === "home_assistant") {
+            widgetTitle = "Home Assistant Settings"
+            haUrl = String(cfg.url ?? "")
+            haTokenFile = String(cfg.tokenFile ?? "~/.config/mavernix/ha-token")
+            const ents = Array.isArray(cfg.entities) ? cfg.entities : []
+            haEntitiesText = ents.map(e => typeof e === "string" ? e : (e?.entityId ?? "")).filter(Boolean).join(", ")
+            haFetching = false
+            haFetchError = ""
+            haFoundEntities = []
+        } else {
+            return
+        }
+
+        open = true
+        Qt.callLater(() => {
+            if (widgetType === "weather") {
+                weatherSearchInput.forceActiveFocus()
+            } else if (widgetType === "sticky_note") {
+                noteBodyEdit.forceActiveFocus()
+            } else if (widgetType === "photos") {
+                photoPathInput.forceActiveFocus()
+            } else if (widgetType === "home_assistant") {
+                haUrlInput.forceActiveFocus()
+            }
+        })
+    }
+
+    function parsedHaEntities() {
+        return haEntitiesText
+            .split(",")
+            .map(s => s.trim())
+            .filter(s => s.length > 0 && s.indexOf(".") > 0)
+    }
+
+    function toggleHaEntity(entityId) {
+        const current = parsedHaEntities()
+        const idx = current.indexOf(entityId)
+        if (idx >= 0) {
+            current.splice(idx, 1)
+        } else if (current.length < 8) {
+            current.push(entityId)
+        }
+        haEntitiesText = current.join(", ")
+    }
+
+    function fetchHaEntities() {
+        let base = haUrl.trim()
+        while (base.endsWith("/")) {
+            base = base.slice(0, -1)
+        }
+        const tok = haTokenView.text().trim()
+        if (base === "") {
+            haFetchError = "Enter your Home Assistant URL first."
+            return
+        }
+        if (tok === "") {
+            haFetchError = "Token file is missing or empty."
+            return
+        }
+        haFetching = true
+        haFetchError = ""
+        haFoundEntities = []
+        const xhr = new XMLHttpRequest()
+        xhr.open("GET", base + "/api/states")
+        xhr.setRequestHeader("Authorization", "Bearer " + tok)
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== XMLHttpRequest.DONE) {
+                return
+            }
+            cfgDialog.haFetching = false
+            if (xhr.status === 401 || xhr.status === 403) {
+                cfgDialog.haFetchError = "Authentication failed (check token file)."
+                return
+            }
+            if (xhr.status !== 200) {
+                cfgDialog.haFetchError = "Could not connect to Home Assistant."
+                return
+            }
+            try {
+                const list = JSON.parse(xhr.responseText)
+                const allowed = { light: true, switch: true, fan: true, scene: true, script: true, lock: true, sensor: true, binary_sensor: true, input_boolean: true }
+                const filtered = []
+                for (let i = 0; i < list.length; i++) {
+                    const item = list[i]
+                    const id = String(item.entity_id ?? "")
+                    const domain = id.split(".")[0]
+                    if (allowed[domain]) {
+                        filtered.push({
+                            entityId: id,
+                            name: String(item.attributes?.friendly_name ?? id),
+                            state: String(item.state ?? "")
+                        })
+                    }
+                }
+                filtered.sort((a, b) => a.entityId.localeCompare(b.entityId))
+                cfgDialog.haFoundEntities = filtered.slice(0, 60)
+            } catch (e) {
+                cfgDialog.haFetchError = "Unexpected response from Home Assistant."
+            }
+        }
+        xhr.send()
+    }
+
+    function searchCity() {
+        const q = weatherSearchText.trim()
+        if (q === "") {
+            return
+        }
+        weatherSearching = true
+        weatherSearchError = ""
+        weatherResults = []
+        const url = "https://geocoding-api.open-meteo.com/v1/search?name="
+            + encodeURIComponent(q) + "&count=5&language=en&format=json"
+        const xhr = new XMLHttpRequest()
+        xhr.open("GET", url)
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== XMLHttpRequest.DONE) {
+                return
+            }
+            cfgDialog.weatherSearching = false
+            if (xhr.status !== 200) {
+                cfgDialog.weatherSearchError = "Could not reach Open-Meteo geocoding."
+                return
+            }
+            try {
+                const json = JSON.parse(xhr.responseText)
+                const list = Array.isArray(json.results) ? json.results : []
+                if (list.length === 0) {
+                    cfgDialog.weatherSearchError = "No matching cities found."
+                }
+                cfgDialog.weatherResults = list
+            } catch (e) {
+                cfgDialog.weatherSearchError = "Unexpected response from geocoding service."
+            }
+        }
+        xhr.send()
+    }
+
+    function save() {
+        const raw = choices.value("desktop_widgets", "items")
+        const items = Array.isArray(raw) ? raw : []
+        let newCfg = {}
+
+        if (widgetType === "weather") {
+            newCfg = {
+                locationName: selectedLocName,
+                latitude: selectedLat,
+                longitude: selectedLon,
+                unit: weatherUnit
+            }
+        } else if (widgetType === "sticky_note") {
+            newCfg = {
+                title: noteTitle.trim() || "Notes",
+                color: noteColor,
+                text: noteText
+            }
+        } else if (widgetType === "photos") {
+            newCfg = {
+                path: photoPath.trim(),
+                intervalSec: photoIntervalSec,
+                fit: photoFit
+            }
+        } else if (widgetType === "home_assistant") {
+            let base = haUrl.trim()
+            while (base.endsWith("/")) {
+                base = base.slice(0, -1)
+            }
+            newCfg = {
+                url: base,
+                tokenFile: haTokenFile.trim() || "~/.config/mavernix/ha-token",
+                entities: parsedHaEntities()
+            }
+        }
+
+        const next = items.map(entry => {
+            if (entry && entry.id === widgetId) {
+                return Object.assign({}, entry, { config: newCfg })
+            }
+            return entry
+        })
+        choices.set("desktop_widgets", "items", next)
+        open = false
+    }
+
+    visible: open
+    exclusionMode: ExclusionMode.Ignore
+    anchors {
+        top: true
+        bottom: true
+        left: true
+        right: true
+    }
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.namespace: "desktop-widget-config"
+    color: "transparent"
+
+    // Dimmed click-to-dismiss backdrop.
+    Rectangle {
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, 0.36)
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: cfgDialog.open = false
+        }
+    }
+
+    // Centered modal card.
+    Rectangle {
+        id: modalCard
+        anchors.centerIn: parent
+        width: 420
+        height: cardCol.implicitHeight + 36
+        radius: 18
+        color: cfgDialog.isDark ? Qt.rgba(0.14, 0.15, 0.17, 0.96) : Qt.rgba(0.96, 0.96, 0.98, 0.97)
+        border.width: 1
+        border.color: cfgDialog.isDark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.14)
+
+        Keys.onEscapePressed: cfgDialog.open = false
+
+        MouseArea {
+            anchors.fill: parent
+        }
+
+        Column {
+            id: cardCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 18
+            spacing: 14
+
+            Text {
+                text: cfgDialog.widgetTitle
+                color: cfgDialog.fgPrimary
+                font.family: cfgDialog.family
+                font.pixelSize: 16
+                font.bold: true
+            }
+
+            // --- Weather Config ---
+            Column {
+                visible: cfgDialog.widgetType === "weather"
+                width: parent.width
+                spacing: 10
+
+                Text {
+                    text: "City or location"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Rectangle {
+                        width: parent.width - searchBtn.width - 8
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        TextInput {
+                            id: weatherSearchInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: cfgDialog.weatherSearchText
+                            onTextChanged: cfgDialog.weatherSearchText = text
+                            onAccepted: cfgDialog.searchCity()
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                            clip: true
+                        }
+                    }
+
+                    Rectangle {
+                        id: searchBtn
+                        width: 72
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.accentColor
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: cfgDialog.weatherSearching ? "…" : "Search"
+                            color: "#ffffff"
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cfgDialog.searchCity()
+                        }
+                    }
+                }
+
+                Text {
+                    visible: cfgDialog.weatherSearchError !== ""
+                    text: cfgDialog.weatherSearchError
+                    color: "#ff453a"
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                }
+
+                Column {
+                    visible: cfgDialog.weatherResults.length > 0
+                    width: parent.width
+                    spacing: 4
+
+                    Repeater {
+                        model: cfgDialog.weatherResults
+                        Rectangle {
+                            required property var modelData
+                            readonly property string label: {
+                                const parts = [modelData.name]
+                                if (modelData.admin1) {
+                                    parts.push(modelData.admin1)
+                                }
+                                if (modelData.country) {
+                                    parts.push(modelData.country)
+                                }
+                                return parts.join(", ")
+                            }
+                            readonly property bool chosen:
+                                cfgDialog.selectedLat === modelData.latitude &&
+                                cfgDialog.selectedLon === modelData.longitude
+                            width: parent.width
+                            height: 30
+                            radius: 8
+                            color: chosen
+                                ? cfgDialog.accentColor
+                                : (resArea.containsMouse ? cfgDialog.fieldBorder : cfgDialog.fieldBg)
+
+                            Text {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                                text: parent.label
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 12
+                            }
+                            MouseArea {
+                                id: resArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    cfgDialog.selectedLocName = modelData.name
+                                    cfgDialog.selectedLat = modelData.latitude
+                                    cfgDialog.selectedLon = modelData.longitude
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    visible: cfgDialog.selectedLocName !== "" && cfgDialog.selectedLat !== undefined
+                    text: "Selected: " + cfgDialog.selectedLocName
+                        + " (" + Number(cfgDialog.selectedLat).toFixed(2) + ", " + Number(cfgDialog.selectedLon).toFixed(2) + ")"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                }
+
+                Row {
+                    spacing: 8
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Temperature unit:"
+                        color: cfgDialog.fgSecondary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                    }
+                    Repeater {
+                        model: [{ label: "°C", val: "C" }, { label: "°F", val: "F" }]
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.weatherUnit === modelData.val
+                            width: 44
+                            height: 26
+                            radius: 8
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 12
+                                font.bold: parent.chosen
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.weatherUnit = modelData.val
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Sticky Note Config ---
+            Column {
+                visible: cfgDialog.widgetType === "sticky_note"
+                width: parent.width
+                spacing: 10
+
+                Row {
+                    width: parent.width
+                    spacing: 10
+
+                    Rectangle {
+                        width: parent.width - swatchRow.width - 10
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        TextInput {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: cfgDialog.noteTitle
+                            onTextChanged: cfgDialog.noteTitle = text
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                            font.bold: true
+                            clip: true
+                        }
+                    }
+
+                    Row {
+                        id: swatchRow
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { key: "yellow", col: "#f7de68" },
+                                { key: "blue",   col: "#8ec5ff" },
+                                { key: "green",  col: "#8ce09e" },
+                                { key: "pink",   col: "#f7a4c0" },
+                                { key: "glass",  col: "#8e8e93" }
+                            ]
+                            Rectangle {
+                                required property var modelData
+                                readonly property bool chosen: cfgDialog.noteColor === modelData.key
+                                width: 22
+                                height: 22
+                                radius: 11
+                                color: modelData.col
+                                border.width: chosen ? 2 : 1
+                                border.color: chosen ? cfgDialog.fgPrimary : Qt.rgba(0, 0, 0, 0.25)
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: cfgDialog.noteColor = modelData.key
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 150
+                    radius: 10
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        contentWidth: width
+                        contentHeight: Math.max(height, noteBodyEdit.contentHeight)
+                        clip: true
+
+                        TextEdit {
+                            id: noteBodyEdit
+                            width: parent.width
+                            height: Math.max(parent.height, contentHeight)
+                            text: cfgDialog.noteText
+                            onTextChanged: cfgDialog.noteText = text
+                            wrapMode: TextEdit.Wrap
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 13
+                            Keys.onEscapePressed: cfgDialog.open = false
+                        }
+                    }
+                }
+            }
+
+            // --- Photos Config ---
+            Column {
+                visible: cfgDialog.widgetType === "photos"
+                width: parent.width
+                spacing: 10
+
+                Text {
+                    text: "Image file or folder path"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 8
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    TextInput {
+                        id: photoPathInput
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: cfgDialog.photoPath
+                        onTextChanged: cfgDialog.photoPath = text
+                        color: cfgDialog.fgPrimary
+                        selectionColor: cfgDialog.accentColor
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                        clip: true
+                    }
+                }
+
+                Row {
+                    spacing: 6
+                    Repeater {
+                        model: [
+                            { label: "Pictures", val: "~/Pictures" },
+                            { label: "Desktop", val: "~/Desktop" },
+                            { label: "Wallpapers", val: "~/Pictures/Wallpapers" }
+                        ]
+                        Rectangle {
+                            required property var modelData
+                            width: chipLbl.implicitWidth + 18
+                            height: 24
+                            radius: 12
+                            color: cfgDialog.fieldBg
+                            border.width: 1
+                            border.color: cfgDialog.fieldBorder
+
+                            Text {
+                                id: chipLbl
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.photoPath = modelData.val
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    spacing: 6
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Cycle:"
+                        color: cfgDialog.fgSecondary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                    }
+                    Repeater {
+                        model: [
+                            { label: "Manual", val: 0 },
+                            { label: "30s", val: 30 },
+                            { label: "5m", val: 300 },
+                            { label: "30m", val: 1800 },
+                            { label: "1h", val: 3600 }
+                        ]
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.photoIntervalSec === modelData.val
+                            width: ivLbl.implicitWidth + 14
+                            height: 24
+                            radius: 8
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            Text {
+                                id: ivLbl
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                                font.bold: parent.chosen
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.photoIntervalSec = modelData.val
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    spacing: 8
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Framing:"
+                        color: cfgDialog.fgSecondary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                    }
+                    Repeater {
+                        model: [
+                            { label: "Fill", val: "cover" },
+                            { label: "Fit", val: "contain" }
+                        ]
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.photoFit === modelData.val
+                            width: fitLbl.implicitWidth + 20
+                            height: 24
+                            radius: 8
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            Text {
+                                id: fitLbl
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                                font.bold: parent.chosen
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.photoFit = modelData.val
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Home Assistant Config ---
+            Column {
+                visible: cfgDialog.widgetType === "home_assistant"
+                width: parent.width
+                spacing: 8
+
+                Text {
+                    text: "Home Assistant URL"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 8
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    TextInput {
+                        id: haUrlInput
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: cfgDialog.haUrl
+                        onTextChanged: cfgDialog.haUrl = text
+                        color: cfgDialog.fgPrimary
+                        selectionColor: cfgDialog.accentColor
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                        clip: true
+                    }
+                }
+
+                Text {
+                    text: "Token file (chmod 600 — read directly, never stored in settings)"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Rectangle {
+                        width: parent.width - fetchEntBtn.width - 8
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        TextInput {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: cfgDialog.haTokenFile
+                            onTextChanged: cfgDialog.haTokenFile = text
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 12
+                            clip: true
+                        }
+                    }
+
+                    Rectangle {
+                        id: fetchEntBtn
+                        width: 102
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.accentColor
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: cfgDialog.haFetching ? "Loading…" : "Fetch Entities"
+                            color: "#ffffff"
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cfgDialog.fetchHaEntities()
+                        }
+                    }
+                }
+
+                Text {
+                    visible: cfgDialog.haFetchError !== ""
+                    text: cfgDialog.haFetchError
+                    color: "#ff453a"
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                }
+
+                Text {
+                    text: "Entities (comma-separated, up to 8)"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 8
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    TextInput {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: cfgDialog.haEntitiesText
+                        onTextChanged: cfgDialog.haEntitiesText = text
+                        color: cfgDialog.fgPrimary
+                        selectionColor: cfgDialog.accentColor
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                        clip: true
+                    }
+                }
+
+                Flickable {
+                    visible: cfgDialog.haFoundEntities.length > 0
+                    width: parent.width
+                    height: 126
+                    contentWidth: width
+                    contentHeight: haEntCol.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Column {
+                        id: haEntCol
+                        width: parent.width
+                        spacing: 4
+
+                        Repeater {
+                            model: cfgDialog.haFoundEntities
+                            Rectangle {
+                                required property var modelData
+                                readonly property bool chosen: cfgDialog.parsedHaEntities().includes(modelData.entityId)
+                                width: parent.width
+                                height: 26
+                                radius: 6
+                                color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+
+                                Text {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                    text: modelData.name + "  (" + modelData.entityId + ")"
+                                    color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                    font.family: cfgDialog.family
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: cfgDialog.toggleHaEntity(modelData.entityId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Footer buttons.
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+
+                Rectangle {
+                    width: 76
+                    height: 30
+                    radius: 8
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: cfgDialog.fgPrimary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: cfgDialog.open = false
+                    }
+                }
+
+                Rectangle {
+                    width: 76
+                    height: 30
+                    radius: 8
+                    color: cfgDialog.accentColor
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Save"
+                        color: "#ffffff"
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: cfgDialog.save()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "widgets" as Widgets
 
 PanelWindow {
     id: background
@@ -13,8 +14,13 @@ PanelWindow {
     // The fill names a picture that cannot be read.
     signal pictureFailed()
     property bool showsFiles: false
-    // The shell's UserChoices, which keep the order of the desktop's files.
+    // The shell's UserChoices, which keep the order of the desktop's files and widgets.
     property var choices: null
+    property var extensions: null
+    property bool hasActiveWindow: false
+    property bool editWidgetsMode: false
+    signal editWidgetsRequested()
+    signal configureWidgetRequested(string widgetId)
 
     WlrLayershell.layer: WlrLayer.Background
     exclusionMode: ExclusionMode.Ignore
@@ -34,6 +40,7 @@ PanelWindow {
     color: "black"
 
     Fill {
+        id: wallpaperFill
         anchors.fill: parent
         fill: background.fill
         themeDirectory: background.settings.theme_directory
@@ -41,6 +48,20 @@ PanelWindow {
             if (failed) {
                 background.pictureFailed()
             }
+        }
+    }
+
+    // Fallback bare-desktop right-click menu when desktop icons are hidden or on secondary screens.
+    property bool fallbackMenuOpen: false
+    property point fallbackMenuAt: Qt.point(0, 0)
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        enabled: !iconsLoader.active || !(iconsLoader.item?.shown ?? false)
+        onPressed: mouse => {
+            background.fallbackMenuAt = Qt.point(mouse.x, mouse.y)
+            background.fallbackMenuOpen = true
         }
     }
 
@@ -52,6 +73,50 @@ PanelWindow {
             settings: background.settings
             userChoices: background.choices
             screen: background.screen
+            onEditWidgetsRequested: background.editWidgetsRequested()
         }
+    }
+
+    Loader {
+        id: widgetsLoader
+        anchors.fill: parent
+        active: background.choices !== null
+        sourceComponent: Widgets.DesktopWidgets {
+            settings: background.settings
+            userChoices: background.choices
+            screen: background.screen
+            wallpaperItem: wallpaperFill
+            extensions: background.extensions
+            hasActiveWindow: background.hasActiveWindow
+            editMode: background.editWidgetsMode
+            onEditWidgetsRequested: background.editWidgetsRequested()
+            onConfigureWidgetRequested: id => background.configureWidgetRequested(id)
+        }
+    }
+
+    MenuOverlay {
+        screen: background.screen
+        settings: background.settings
+        open: background.fallbackMenuOpen
+        items: [
+            { id: 1, label: "Edit Widgets…", separator: false, enabled: true,
+              checkable: false, checked: false, shortcut: [], children: [] },
+            { id: 2, label: "Change Background…", separator: false, enabled: true,
+              checkable: false, checked: false, shortcut: [], children: [] }
+        ]
+        menuX: Math.max(0, Math.min(background.fallbackMenuAt.x, background.width - menuWidth))
+        menuY: Math.max(0, Math.min(background.fallbackMenuAt.y, background.height - menuHeight))
+        onChosen: id => {
+            background.fallbackMenuOpen = false
+            if (id === 1) {
+                background.editWidgetsRequested()
+            } else if (id === 2) {
+                const cmd = background.settings.config.desktop_files?.background_command
+                if (Array.isArray(cmd) && cmd.length > 0) {
+                    Quickshell.execDetached(cmd)
+                }
+            }
+        }
+        onDismissed: background.fallbackMenuOpen = false
     }
 }

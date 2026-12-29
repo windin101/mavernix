@@ -15,6 +15,8 @@ import Quickshell
 import Quickshell.Wayland
 import Shell.Native
 import "ThemeValues.js" as ThemeValues
+import "widgets" as Widgets
+import "widgets/WidgetLayout.js" as WidgetLayout
 
 PanelWindow {
     id: list
@@ -26,11 +28,60 @@ PanelWindow {
     required property var settings
     required property var banners
     property var choices: null
+    property var shell: null
+    property var extensions: null
+
+    property bool customizingToday: false
 
     readonly property var theme: settings.theme
     readonly property var looks: (theme.notifications ?? ({})).list ?? ({})
     readonly property var words: settings.config.notifications ?? ({})
     readonly property string themeDirectory: settings.theme_directory
+
+    readonly property color menuBg: ThemeValues.color(theme.menu?.background ?? "#f4f4f6")
+    readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
+    readonly property color accentColor: {
+        const userAccent = choices ? choices.value("theme", "accent") : undefined
+        if (typeof userAccent === "string" && userAccent.startsWith("#")) {
+            return userAccent
+        }
+        return ThemeValues.color(theme.controls?.highlight_color ?? "#007aff")
+    }
+
+    readonly property var todayTypes: {
+        const raw = choices ? choices.value("notification_widgets", "items") : undefined
+        return Array.isArray(raw) ? raw : ["clock", "calendar", "system_monitor"]
+    }
+
+    function toggleTodayType(type) {
+        if (!choices) {
+            return
+        }
+        const current = todayTypes.slice()
+        const idx = current.indexOf(type)
+        if (idx >= 0) {
+            current.splice(idx, 1)
+        } else {
+            current.push(type)
+        }
+        choices.set("notification_widgets", "items", current)
+    }
+
+    function configForType(type) {
+        if (!choices) {
+            return ({})
+        }
+        const raw = choices.value("desktop_widgets", "items")
+        const items = Array.isArray(raw) ? raw : []
+        const match = items.find(w => w && w.type === type)
+        return match ? (match.config ?? ({})) : ({})
+    }
+
+    SystemStats {
+        id: sidebarStats
+        active: list.showing && list.todayTypes.some(t => t === "system_monitor" || t === "storage")
+        intervalMs: 2500
+    }
 
     readonly property var motion: (theme.animation ?? ({})).notification_list ?? ({ kind: "none" })
 
@@ -219,14 +270,6 @@ PanelWindow {
                 }
             }
 
-            ListText {
-                visible: list.sections.length === 0
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: (list.looks.empty_text_top ?? 280)
-                text: list.words.none_label ?? "No notifications"
-                font.bold: true
-            }
-
             Flickable {
                 anchors {
                     top: dndBar.bottom
@@ -234,9 +277,8 @@ PanelWindow {
                     right: parent.right
                     bottom: parent.bottom
                 }
-                contentHeight: column.height
+                contentHeight: column.height + 16
                 clip: true
-                visible: list.sections.length > 0
 
                 TrackpadScroll {}
 
@@ -245,6 +287,20 @@ PanelWindow {
                     width: parent.width
 
                     Item {
+                        visible: list.sections.length === 0
+                        width: parent.width
+                        height: 64
+
+                        ListText {
+                            anchors.centerIn: parent
+                            text: list.words.none_label ?? "No notifications"
+                            opacity: 0.72
+                            font.bold: true
+                        }
+                    }
+
+                    Item {
+                        visible: list.sections.length > 0
                         width: parent.width
                         height: list.looks.heading_height ?? 22
                         ListText {
@@ -408,6 +464,189 @@ PanelWindow {
                                             anchors.margins: -6
                                             onClicked: list.banners.dismiss(entry.modelData)
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Today Widgets Section ---
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: ThemeValues.color(list.looks.divider_color ?? "#00000022")
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 34
+
+                        ListText {
+                            x: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Today"
+                            color: ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                            font.pixelSize: Math.max(11, list.theme.fonts.notification_list_heading.size)
+                            font.bold: true
+                        }
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: custLbl.implicitWidth + 14
+                            height: 20
+                            radius: 10
+                            color: list.customizingToday
+                                ? list.accentColor
+                                : (list.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10))
+
+                            ListText {
+                                id: custLbl
+                                anchors.centerIn: parent
+                                text: list.customizingToday ? "Done" : "Customize"
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: list.customizingToday
+                                    ? "#ffffff"
+                                    : ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: list.customizingToday = !list.customizingToday
+                            }
+                        }
+                    }
+
+                    Flow {
+                        visible: list.customizingToday
+                        width: parent.width - 24
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 6
+                        bottomPadding: 10
+
+                        Repeater {
+                            model: WidgetLayout.widgetCatalog()
+                            Rectangle {
+                                required property var modelData
+                                readonly property bool enabled: list.todayTypes.includes(modelData.type)
+                                width: pillTxt.implicitWidth + 16
+                                height: 22
+                                radius: 11
+                                color: enabled
+                                    ? list.accentColor
+                                    : (list.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08))
+
+                                Text {
+                                    id: pillTxt
+                                    anchors.centerIn: parent
+                                    text: modelData.title
+                                    color: parent.enabled ? "#ffffff" : (list.isDark ? "#f5f5f7" : "#1d1d1f")
+                                    font.family: list.theme.fonts.notification_list.family
+                                    font.pixelSize: 10
+                                    font.bold: parent.enabled
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: list.toggleTodayType(modelData.type)
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width - 24
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 10
+
+                        Component { id: sbClock; Widgets.ClockWidget {} }
+                        Component { id: sbCalendar; Widgets.CalendarWidget {} }
+                        Component { id: sbSysMon; Widgets.SystemMonitorWidget {} }
+                        Component { id: sbStorage; Widgets.StorageWidget {} }
+                        Component { id: sbWeather; Widgets.WeatherWidget {} }
+                        Component { id: sbNowPlaying; Widgets.NowPlayingWidget {} }
+                        Component { id: sbNote; Widgets.StickyNoteWidget {} }
+                        Component { id: sbPhotos; Widgets.PhotosWidget {} }
+                        Component { id: sbHomeAssistant; Widgets.HomeAssistantWidget {} }
+
+                        Repeater {
+                            model: list.todayTypes
+                            Rectangle {
+                                id: sbCard
+                                required property string modelData
+                                readonly property real scaleFactor: width / 356
+                                width: parent.width
+                                height: Math.round(170 * scaleFactor)
+                                radius: 16
+                                clip: true
+                                color: list.isDark ? Qt.rgba(0.14, 0.15, 0.17, 0.78) : Qt.rgba(0.95, 0.96, 0.98, 0.85)
+                                border.width: 1
+                                border.color: list.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10)
+
+                                Item {
+                                    width: 356
+                                    height: 170
+                                    transformOrigin: Item.TopLeft
+                                    scale: sbCard.scaleFactor
+
+                                    Loader {
+                                        anchors.fill: parent
+                                        sourceComponent: sbCard.modelData === "clock" ? sbClock
+                                            : sbCard.modelData === "calendar" ? sbCalendar
+                                            : sbCard.modelData === "system_monitor" ? sbSysMon
+                                            : sbCard.modelData === "storage" ? sbStorage
+                                            : sbCard.modelData === "weather" ? sbWeather
+                                            : sbCard.modelData === "now_playing" ? sbNowPlaying
+                                            : sbCard.modelData === "sticky_note" ? sbNote
+                                            : sbCard.modelData === "photos" ? sbPhotos
+                                            : sbCard.modelData === "home_assistant" ? sbHomeAssistant
+                                            : null
+                                        onLoaded: {
+                                            if (!item) {
+                                                return
+                                            }
+                                            if ("size" in item) item.size = "medium"
+                                            if ("isDark" in item) item.isDark = Qt.binding(() => list.isDark)
+                                            if ("accentColor" in item) item.accentColor = Qt.binding(() => list.accentColor)
+                                            if ("config" in item) item.config = Qt.binding(() => list.configForType(sbCard.modelData))
+                                            if ("fonts" in item) item.fonts = Qt.binding(() => list.theme.fonts ?? ({}))
+                                            if ("stats" in item) item.stats = sidebarStats
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 44
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: editDesktopLbl.implicitWidth + 24
+                            height: 26
+                            radius: 13
+                            color: list.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)
+                            border.width: 1
+                            border.color: list.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10)
+
+                            ListText {
+                                id: editDesktopLbl
+                                anchors.centerIn: parent
+                                text: "Edit Desktop Widgets…"
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    list.open = false
+                                    if (list.shell) {
+                                        list.shell.run("edit_widgets")
                                     }
                                 }
                             }
