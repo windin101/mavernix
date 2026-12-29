@@ -316,6 +316,11 @@ folders_label = "Folders"
 folders = ["~"]
 depth = 4
 most_of_a_kind = 5
+show_applications = true
+show_files = true
+show_folders = true
+show_web = true
+excluded_folders = []
 # Web searches offered after the results; "%s" is the query. Optional
 # `top_hit_label` repeats the best result first under that heading.
 web_label = "Web"
@@ -336,8 +341,18 @@ hide_label = "Hide from the App Grid"
 clear_all_label = "Clear All"
 # Banner time, unless the sender asks for its own.
 banner_seconds = 5
+sound = true
+do_not_disturb = false
+dnd_schedule = false
+dnd_from = "22:00"
+dnd_until = "07:00"
+muted_apps = []
 # Wording of the notification list; %1 is a number.
 list_title = "Notifications"
+dnd_label = "Do Not Disturb"
+dnd_on_label = "On"
+dnd_off_label = "Off"
+dnd_scheduled_label = "Scheduled"
 none_label = "No notifications"
 time_now = "now"
 time_minutes = "%1 min ago"
@@ -515,13 +530,51 @@ enabled = []
 name = "Settings"
 # The panes, grouped as on the first page.
 groups = [
-    ["theme", "desktop", "dock", "icons", "desktops", "windows", "defaults", "startup", "toolkits"],
+    ["theme", "desktop", "dock", "notifications", "search", "icons", "desktops", "windows", "defaults", "startup", "toolkits"],
     ["display", "energy", "keyboard", "mouse", "trackpad", "sound"],
     ["network", "bluetooth"],
-    ["extensions"],
+    ["datetime", "extensions"],
 ]
 
 [settings.words]
+notifications_title = "Notifications"
+notifications_dnd = "Turn on Do Not Disturb"
+notifications_dnd_label = "Do Not Disturb:"
+notifications_dnd_note = "Banners and alert sounds are silenced; notifications still appear in Notification Center."
+notifications_dnd_schedule = "Scheduled"
+notifications_dnd_from = "from"
+notifications_dnd_until = "until"
+notifications_sound = "Play sound for notifications"
+notifications_muted_apps = "Muted applications:"
+search_title = "Search"
+search_tab_results = "Search Results"
+search_tab_privacy = "Privacy"
+search_categories = "Show results for:"
+search_cat_apps = "Applications"
+search_cat_files = "Files"
+search_cat_folders = "Folders"
+search_cat_web = "Web Searches"
+search_limit = "Results per category:"
+search_depth = "Folder search depth:"
+search_folders = "Search folders:"
+search_add_folder = "Add Folder…"
+search_privacy_note = "Prevent Search from looking inside these folders:"
+search_privacy_add = "Add…"
+search_remove = "Remove"
+datetime_title = "Date & Time"
+datetime_tab_system = "Date & Time"
+datetime_tab_clock = "Clock"
+datetime_current = "Current time:"
+datetime_auto = "Set date and time automatically"
+datetime_timezone = "Time zone:"
+datetime_zone_filter = "Filter time zones…"
+datetime_set_zone = "Set Time Zone"
+datetime_clock_preview = "Preview:"
+datetime_show_clock = "Show date and time in menu bar"
+datetime_24_hour = "Use a 24-hour clock"
+datetime_seconds = "Show the time with seconds"
+datetime_day_of_week = "Show the day of the week"
+datetime_date = "Show date"
 icons_title = "App icons & names"
 icons_intro = "Give an application another icon, one of the icon theme's or a picture of your own, or another name. They are shown instead of the application's own wherever the desktop shows applications: the dock, the menu bar, the list of all applications, the program switcher and the search."
 icons_search = "Search"

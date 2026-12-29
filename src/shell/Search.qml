@@ -90,7 +90,14 @@ PanelWindow {
 
     readonly property string wanted: field.text.trim()
     readonly property string wantedLowerCase: wanted.toLowerCase()
-    readonly property int mostOfAKind: wishes.most_of_a_kind ?? 5
+    readonly property int mostOfAKind: search.choices?.value("search", "most_of_a_kind") ?? wishes.most_of_a_kind ?? 5
+    readonly property int searchDepth: search.choices?.value("search", "depth") ?? wishes.depth ?? 4
+    readonly property var searchFolders: search.choices?.value("search", "folders") ?? wishes.folders ?? ["~"]
+    readonly property var excludedFolders: search.choices?.value("search", "excluded_folders") ?? wishes.excluded_folders ?? []
+    readonly property bool showApplications: search.choices?.value("search", "show_applications") ?? wishes.show_applications ?? true
+    readonly property bool showFiles: search.choices?.value("search", "show_files") ?? wishes.show_files ?? true
+    readonly property bool showFolders: search.choices?.value("search", "show_folders") ?? wishes.show_folders ?? true
+    readonly property bool showWeb: search.choices?.value("search", "show_web") ?? wishes.show_web ?? true
     // One letter is in nearly every name, so files wait for this many.
     readonly property int fewestLettersForFiles: 2
 
@@ -134,7 +141,7 @@ PanelWindow {
         interval: 250
         onTriggered: {
             finder.running = false
-            if (search.wanted.length >= search.fewestLettersForFiles) {
+            if ((search.showFiles || search.showFolders) && search.wanted.length >= search.fewestLettersForFiles) {
                 finder.running = true
             } else {
                 search.foundPaths = []
@@ -148,16 +155,30 @@ PanelWindow {
 
     Process {
         id: finder
-        // Under the configured folders (home if none), skipping hidden ones, a few
-        // levels deep. Characters special to -iname are kept out of the pattern.
-        readonly property var folders: (search.wishes.folders ?? ["~"]).map(
-            folder => folder.startsWith("~") ? Quickshell.env("HOME") + folder.substring(1) : folder)
+        // Under the configured folders (home if none), skipping hidden ones and
+        // privacy exclusions, a few levels deep. Characters special to -iname
+        // are kept out of the pattern.
+        function expandHome(path) {
+            const home = Quickshell.env("HOME")
+            return path.startsWith("~") ? home + path.substring(1) : path
+        }
+        readonly property var folders: (search.searchFolders ?? ["~"]).map(folder => expandHome(folder))
+        readonly property var excluded: (search.excludedFolders ?? []).map(folder => {
+            const full = expandHome(folder)
+            return full.length > 1 && full.endsWith("/") ? full.slice(0, -1) : full
+        })
         readonly property string pattern: "*" + search.wanted.replace(/[*?\[\]\\]/g, "") + "*"
-        command: ["find"].concat(folders).concat([
-            "-mindepth", "1", "-maxdepth", String(search.wishes.depth ?? 4),
-            "-name", ".*", "-prune", "-o",
-            "-iname", pattern,
-            "(", "-type", "d", "-printf", "%p/\\n", "-o", "-type", "f", "-print", ")"])
+        command: {
+            const prune = ["-name", ".*"]
+            for (const ex of excluded) {
+                prune.push("-o", "-path", ex)
+            }
+            return ["find"].concat(folders).concat([
+                "-mindepth", "1", "-maxdepth", String(search.searchDepth),
+                "("]).concat(prune).concat([")", "-prune", "-o",
+                "-iname", pattern,
+                "(", "-type", "d", "-printf", "%p/\\n", "-o", "-type", "f", "-print", ")"])
+        }
         stdout: StdioCollector {
             onStreamFinished: search.foundPaths = text.split("\n").filter(line => line !== "")
         }
@@ -200,21 +221,27 @@ PanelWindow {
             result.push(Object.assign({}, entry, { heading: number === 0 ? heading : "" }))
         })
 
-        add(wishes.applications_label ?? "Applications", foundApplications.map(entry => ({
-            name: ApplicationName.of(entry, search.choices),
-            icon: themeIcons.forEntry(entry, "application-x-executable"),
-            open: () => StartProgram.start(Quickshell, entry, null)
-        })))
-        add(wishes.files_label ?? "Files", closestPaths(false).map(path => ({
-            name: lastPart(path),
-            icon: fileIcon(path),
-            open: () => search.openPath(path)
-        })))
-        add(wishes.folders_label ?? "Folders", closestPaths(true).map(path => ({
-            name: lastPart(path),
-            icon: themeIcons.path("folder"),
-            open: () => search.openPath(path)
-        })))
+        if (showApplications) {
+            add(wishes.applications_label ?? "Applications", foundApplications.map(entry => ({
+                name: ApplicationName.of(entry, search.choices),
+                icon: themeIcons.forEntry(entry, "application-x-executable"),
+                open: () => StartProgram.start(Quickshell, entry, null)
+            })))
+        }
+        if (showFiles) {
+            add(wishes.files_label ?? "Files", closestPaths(false).map(path => ({
+                name: lastPart(path),
+                icon: fileIcon(path),
+                open: () => search.openPath(path)
+            })))
+        }
+        if (showFolders) {
+            add(wishes.folders_label ?? "Folders", closestPaths(true).map(path => ({
+                name: lastPart(path),
+                icon: themeIcons.path("folder"),
+                open: () => search.openPath(path)
+            })))
+        }
 
         // The top hit is repeated first if the config has a heading for it.
         if (result.length > 0 && (wishes.top_hit_label ?? "") !== "") {
@@ -222,12 +249,14 @@ PanelWindow {
         }
 
         // "%s" in a web search's label and address stands for the text typed.
-        const typed = wanted
-        add(wishes.web_label ?? "Web", (wishes.web ?? []).map(entry => ({
-            name: entry.label.replace("%s", typed),
-            icon: themeIcons.path(entry.icon ?? "applications-internet", "text-html"),
-            open: () => search.openPath(entry.address.replace("%s", encodeURIComponent(typed)))
-        })))
+        if (showWeb) {
+            const typed = wanted
+            add(wishes.web_label ?? "Web", (wishes.web ?? []).map(entry => ({
+                name: entry.label.replace("%s", typed),
+                icon: themeIcons.path(entry.icon ?? "applications-internet", "text-html"),
+                open: () => search.openPath(entry.address.replace("%s", encodeURIComponent(typed)))
+            })))
+        }
         return result
     }
 

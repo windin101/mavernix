@@ -136,6 +136,7 @@ ShellRoot {
         screen: shell.mainScreen
         settings: shell.settings
         banners: banners
+        choices: userChoices
     }
 
     UserChoices {
@@ -231,6 +232,11 @@ ShellRoot {
 
     // For menus that offer to empty it.
     readonly property bool trashIsEmpty: dock.trashIsEmpty
+    readonly property bool doNotDisturbActive: banners.doNotDisturbActive
+
+    function toggleDoNotDisturb() {
+        userChoices.set("notifications", "do_not_disturb", !banners.dndManual)
+    }
 
     // [sounds] volume_step, a share of the full loudness.
     readonly property real volumeStep: (settings.config.sounds ?? ({})).volume_step ?? 0.05

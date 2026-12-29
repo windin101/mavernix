@@ -25,6 +25,7 @@ PanelWindow {
 
     required property var settings
     required property var banners
+    property var choices: null
 
     readonly property var theme: settings.theme
     readonly property var looks: (theme.notifications ?? ({})).list ?? ({})
@@ -151,6 +152,73 @@ PanelWindow {
                 themeDirectory: list.themeDirectory
             }
 
+            Item {
+                id: dndBar
+                anchors {
+                    top: parent.top
+                    left: parent.left
+                    right: parent.right
+                }
+                height: 30
+
+                ListText {
+                    x: list.looks.text_left ?? 30
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: list.words.dnd_label ?? "Do Not Disturb"
+                    color: ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                    font.pixelSize: list.theme.fonts.notification_list_heading.size
+                    font.bold: list.theme.fonts.notification_list_heading.bold ?? true
+                }
+
+                Rectangle {
+                    id: dndPill
+                    anchors.right: parent.right
+                    anchors.rightMargin: list.looks.time_right ?? 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: dndPillText.implicitWidth + 14
+                    height: 18
+                    radius: 9
+                    color: list.banners.doNotDisturbActive
+                        ? ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                        : "transparent"
+                    opacity: dndArea.pressed ? 0.6 : (dndArea.containsMouse ? 1.0 : 0.85)
+                    border.width: 1
+                    border.color: ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+
+                    ListText {
+                        id: dndPillText
+                        anchors.centerIn: parent
+                        text: list.banners.dndManual
+                            ? (list.words.dnd_on_label ?? "On")
+                            : (list.banners.dndScheduleActive
+                                ? (list.words.dnd_scheduled_label ?? "Scheduled")
+                                : (list.words.dnd_off_label ?? "Off"))
+                        font.pixelSize: Math.max(10, list.theme.fonts.notification_list_time.size)
+                        font.bold: true
+                        color: list.banners.doNotDisturbActive
+                            ? ThemeValues.color((list.looks.background ?? ({})).color ?? "#303030")
+                            : ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                    }
+
+                    MouseArea {
+                        id: dndArea
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        hoverEnabled: true
+                        onClicked: {
+                            list.choices?.set("notifications", "do_not_disturb", !list.banners.dndManual)
+                        }
+                    }
+                }
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: 1
+                    color: ThemeValues.color(list.looks.divider_color ?? "#00000022")
+                }
+            }
+
             ListText {
                 visible: list.sections.length === 0
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -160,7 +228,12 @@ PanelWindow {
             }
 
             Flickable {
-                anchors.fill: parent
+                anchors {
+                    top: dndBar.bottom
+                    left: parent.left
+                    right: parent.right
+                    bottom: parent.bottom
+                }
                 contentHeight: column.height
                 clip: true
                 visible: list.sections.length > 0

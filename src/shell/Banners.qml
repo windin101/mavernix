@@ -25,9 +25,74 @@ Scope {
     readonly property var theme: settings.theme
     readonly property var looks: (theme.notifications ?? ({})).banner ?? ({})
     readonly property var wishes: settings.config.notifications ?? ({})
-    // The shell's UserChoices, for the banner time chosen in Settings.
+    // The shell's UserChoices, for the banner time and DND settings chosen in Settings.
     property var choices: null
     readonly property string themeDirectory: settings.theme_directory
+
+    readonly property bool dndManual: choices?.value("notifications", "do_not_disturb") ?? wishes.do_not_disturb ?? false
+    readonly property bool dndScheduled: choices?.value("notifications", "dnd_schedule") ?? wishes.dnd_schedule ?? false
+    readonly property string dndFrom: choices?.value("notifications", "dnd_from") ?? wishes.dnd_from ?? "22:00"
+    readonly property string dndUntil: choices?.value("notifications", "dnd_until") ?? wishes.dnd_until ?? "07:00"
+    readonly property bool playSound: choices?.value("notifications", "sound") ?? wishes.sound ?? true
+    readonly property var mutedApps: choices?.value("notifications", "muted_apps") ?? wishes.muted_apps ?? []
+
+    SystemClock {
+        id: dndClock
+        precision: SystemClock.Minutes
+    }
+
+    function minutesOf(hhmm) {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm ?? "")
+        if (!match) {
+            return -1
+        }
+        const hours = Number(match[1])
+        const mins = Number(match[2])
+        if (hours < 0 || hours > 23 || mins < 0 || mins > 59) {
+            return -1
+        }
+        return hours * 60 + mins
+    }
+
+    function inDndWindow(now, fromStr, untilStr) {
+        const from = minutesOf(fromStr)
+        const until = minutesOf(untilStr)
+        if (from < 0 || until < 0 || from === until) {
+            return false
+        }
+        const cur = now.getHours() * 60 + now.getMinutes()
+        if (from < until) {
+            return cur >= from && cur < until
+        }
+        return cur >= from || cur < until
+    }
+
+    readonly property bool dndScheduleActive: dndScheduled && inDndWindow(dndClock.date, dndFrom, dndUntil)
+    readonly property bool doNotDisturbActive: dndManual || dndScheduleActive
+
+    function isMutedApp(notification) {
+        const list = mutedApps ?? []
+        if (list.length === 0) {
+            return false
+        }
+        const candidates = []
+        if (notification.appName) {
+            candidates.push(notification.appName.toLowerCase())
+        }
+        if (notification.desktopEntry) {
+            candidates.push(notification.desktopEntry.toLowerCase())
+            const entry = DesktopEntries.heuristicLookup(notification.desktopEntry)
+            if (entry && entry.name) {
+                candidates.push(entry.name.toLowerCase())
+            }
+        }
+        for (const name of list) {
+            if (candidates.includes(String(name).toLowerCase())) {
+                return true
+            }
+        }
+        return false
+    }
 
     // Each of `arrive` and `leave` (or one for both): { kind, duration_ms, curve,
     // fade }, kind being "none", "fade", "slide" (sideways) or "drop" (from above).
@@ -120,7 +185,11 @@ Scope {
     }
 
     function show(notification) {
-        if (sounds !== null) {
+        if (!(notification.fromShell ?? false) && (doNotDisturbActive || isMutedApp(notification))) {
+            keep(notification)
+            return
+        }
+        if (sounds !== null && playSound) {
             sounds.play("message")
         }
         showing = showing.concat([notification])

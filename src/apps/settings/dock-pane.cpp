@@ -9,7 +9,6 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QRegularExpression>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -139,42 +138,6 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
     }
     form->addRow(word("menu_bar_show", "Show in the menu bar:"), items);
 
-    // Hours as 13:00 or as 1:00 PM; the rest of the theme's format stays.
-    const QString format = choices.value(QStringLiteral("panel"), QStringLiteral("clock_format")).toString();
-    auto* day_hours = new QCheckBox(word("menu_bar_24_hours", "Show the time with 24 hours"));
-    day_hours->setChecked(!format.contains(QLatin1String("AP"), Qt::CaseInsensitive));
-    connect(day_hours, &QCheckBox::toggled, this, [this](bool on) {
-        QString changed = this->choices.value(QStringLiteral("panel"), QStringLiteral("clock_format")).toString();
-        if (on)
-        {
-            changed.replace(QRegularExpression(QStringLiteral(" ?[Aa][Pp]")), QString());
-            changed.replace(QRegularExpression(QStringLiteral("\\bh{1,2}\\b")), QStringLiteral("HH"));
-        }
-        else
-        {
-            changed.replace(QRegularExpression(QStringLiteral("\\bH{1,2}\\b")), QStringLiteral("h"));
-            changed += QStringLiteral(" AP");
-        }
-        this->choices.set(QStringLiteral("panel"), QStringLiteral("clock_format"), changed);
-    });
-    form->addRow(QString(), day_hours);
-
-    // Seconds after the minutes ("HH:mm:ss"), as on OS X; the clock then
-    // ticks every second.
-    const QRegularExpression seconds_part(QStringLiteral(":ss?\\b"));
-    auto* seconds = new QCheckBox(word("menu_bar_seconds", "Show seconds"));
-    seconds->setChecked(format.contains(seconds_part));
-    connect(seconds, &QCheckBox::toggled, this, [this, seconds_part](bool on) {
-        QString changed = this->choices.value(QStringLiteral("panel"), QStringLiteral("clock_format")).toString();
-        changed.remove(seconds_part);
-        if (on)
-        {
-            changed.replace(QRegularExpression(QStringLiteral("\\bmm\\b")), QStringLiteral("mm:ss"));
-        }
-        this->choices.set(QStringLiteral("panel"), QStringLiteral("clock_format"), changed);
-    });
-    form->addRow(QString(), seconds);
-
     // Only a translucent menu bar (the Desktop pane's checkbox) shows it.
     auto* menu_bar_blur = new QCheckBox(word("menu_bar_blur", "Blur menu bar"));
     menu_bar_blur->setChecked(choices.value(QStringLiteral("blur"), QStringLiteral("menu_bar")).toBool());
@@ -205,15 +168,6 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
     form->setRowVisible(menu_bar_blur, panel_can_blur);
     form->setRowVisible(dock_blur, dock_can_blur);
     form->setRowVisible(blur_row, panel_can_blur || dock_can_blur);
-
-    // How long a notification's banner stays ([notifications] banner_seconds); the shell follows.
-    const QVariant chosen_seconds = choices.value(QStringLiteral("notifications"), QStringLiteral("banner_seconds"));
-    auto* banner_time = stops_slider(
-        {2, 3, 4, 5, 7, 10, 15, 20}, chosen_seconds.isValid() ? chosen_seconds.toDouble() : 5, [this](double value) {
-        this->choices.set(QStringLiteral("notifications"), QStringLiteral("banner_seconds"), qRound(value));
-    });
-    form->addRow(word("banner_time", "Notification banners stay:"),
-        with_end_words(banner_time, word("banner_time_short", "Briefly"), word("banner_time_long", "Long")));
 
     // The folder is watched too, for a choices file replaced whole or not
     // there yet (as in the Extensions pane).

@@ -184,6 +184,7 @@ sort_by_added = "Sort By Date Added"
 name = "System Preferences"
 
 [settings.words]
+search_title = "Spotlight"
 icons_title = "App Icons\n& Names"
 icons_group_own = "Changed by You"
 icons_none = "No Applications Are Installed."

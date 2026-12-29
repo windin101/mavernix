@@ -29,12 +29,15 @@
 
 #include "bluetooth-pane.hpp"
 #include "choices.hpp"
+#include "datetime-pane.hpp"
 #include "desktop-pane.hpp"
 #include "desktops-pane.hpp"
 #include "defaults-pane.hpp"
 #include "dock-pane.hpp"
 #include "input-sources-pane.hpp"
 #include "keyboard-pane.hpp"
+#include "notifications-pane.hpp"
+#include "search-pane.hpp"
 #include "sound-pane.hpp"
 #include "startup-pane.hpp"
 #include "display-pane.hpp"
@@ -86,7 +89,13 @@ struct KnownPane
 };
 static const KnownPane known_panes[] = {
     {"dock", "preferences-dock", "Dock & Menu Bar",
-        "taskbar launcher magnification hide autohide size menu bar clock time 24 hour status icons"},
+        "taskbar launcher magnification hide autohide size menu bar status icons"},
+    {"notifications", "preferences-system-notifications", "Notifications",
+        "alerts banners do not disturb dnd quiet silent mute sound schedule"},
+    {"search", "system-search", "Search",
+        "spotlight find files folders privacy exclude index web"},
+    {"datetime", "preferences-system-time", "Date & Time",
+        "clock time date timezone zone ntp calendar 24 hour seconds menu bar"},
     {"icons", "applications-other", "App Icons & Names", "application program icon picture change name rename"},
     {"theme", "preferences-desktop-theme", "Theme",
         "look appearance dark light colours colors style night day schedule"},
@@ -218,7 +227,8 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
                     "mavernix-settings: the config asks for a pane \"%s\", "
                     "which this program does not have; known: theme, desktop, dock, icons, sound, trackpad, mouse, "
                     "energy, "
-                    "display, desktops, windows, toolkits, extensions, network, bluetooth, keyboard, defaults\n",
+                    "display, desktops, windows, toolkits, extensions, network, bluetooth, keyboard, defaults, "
+                    "notifications, search, datetime\n",
                     qPrintable(name));
                 continue;
             }
@@ -511,6 +521,18 @@ QWidget* SettingsWindow::makePane(const QString& name)
     if (name == QLatin1String("startup"))
     {
         return new StartupPane(choices);
+    }
+    if (name == QLatin1String("notifications"))
+    {
+        return new NotificationsPane(choices);
+    }
+    if (name == QLatin1String("search"))
+    {
+        return new SearchPane(choices);
+    }
+    if (name == QLatin1String("datetime"))
+    {
+        return new DateTimePane(choices);
     }
 
     return nullptr;

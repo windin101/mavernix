@@ -38,8 +38,9 @@ Item {
     signal chosen(int id)
     // Value from 0 to 1.
     signal slid(int id, real value)
-    // Pressed without a menu to open.
+    // Pressed without a menu to open (or with Option/Alt held).
     signal activated()
+    signal altActivated()
     // Up is positive.
     signal scrolled(real notches)
 
@@ -123,9 +124,11 @@ Item {
         height: title.panel.height
         hoverEnabled: true
 
-        onPressed: {
+        onPressed: mouse => {
             if (title.opensMenu) {
                 title.panel.toggleMenu(title)
+            } else if (mouse.modifiers & Qt.AltModifier) {
+                title.altActivated()
             } else {
                 title.activated()
             }

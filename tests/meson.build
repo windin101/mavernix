@@ -43,6 +43,11 @@ tests = {
         'include': test_sources / 'apps/settings',
         'dependencies': [qt_widgets],
     },
+    'clock-format': {
+        'sources': [test_sources / 'apps/settings/clock-format.cpp'],
+        'include': test_sources / 'apps/settings',
+        'dependencies': [qt_widgets],
+    },
     'screen-layout': {
         'sources': [test_sources / 'apps/settings/screen-layout.cpp'],
         'include': test_sources / 'apps/settings',
