@@ -135,6 +135,7 @@ PanelWindow {
         { id: "network", title: "Network", icon: "preferences-system-network", keywords: "wifi wi-fi wlan wireless internet ethernet cable lan ip router password" },
         { id: "bluetooth", title: "Bluetooth", icon: "preferences-system-bluetooth", keywords: "pair headphones keyboard mouse speaker devices" },
         { id: "datetime", title: "Date & Time", icon: "preferences-system-time", keywords: "clock time date timezone zone ntp calendar 24 hour seconds" },
+        { id: "users", title: "Users & Groups", icon: "system-users", keywords: "account user profile picture avatar face name admin login items" },
         { id: "extensions", title: "Extensions", icon: "preferences-plugin", keywords: "plugins add-ons addons" }
     ]
 

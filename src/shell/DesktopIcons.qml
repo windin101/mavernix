@@ -248,6 +248,14 @@ Item {
         }
     }
 
+    function quickLook() {
+        if (quickLookPreview.open) {
+            quickLookPreview.close()
+        } else if (pickedPaths.length >= 1) {
+            quickLookPreview.showPath(pickedPaths[0], entries)
+        }
+    }
+
     property string renamingPath: ""
     function startRenaming() {
         if (pickedPaths.length === 1 && (wishes.rename_command ?? []).length > 0) {
@@ -670,6 +678,7 @@ Item {
     readonly property int idCleanUp: 5
     readonly property int idDuplicate: 6
     readonly property int idRename: 7
+    readonly property int idQuickLook: 8
     readonly property int orderBase: 100
 
     readonly property var menuItems: {
@@ -681,6 +690,9 @@ Item {
                checkable: checked !== undefined, checked: checked ?? false, shortcut: [], children: [] })
         if (menuKind === "file") {
             const items = [entry(idOpen, words.open ?? "Open")]
+            if (pickedPaths.length === 1) {
+                items.push(entry(idQuickLook, words.quick_look ?? "Quick Look"))
+            }
             items.push(separator)
             if (pickedPaths.length === 1 && (wishes.rename_command ?? []).length > 0) {
                 items.push(entry(idRename, words.rename ?? "Rename"))
@@ -718,6 +730,8 @@ Item {
             run(wishes.background_command, [])
         } else if (id === idOpen) {
             openPicked()
+        } else if (id === idQuickLook) {
+            quickLook()
         } else if (id === idTrash) {
             trashPicked()
         } else if (id === idCleanUp) {
@@ -741,5 +755,11 @@ Item {
         menuY: Math.max(0, Math.min(icons.menuAt.y, icons.height - menuHeight))
         onChosen: id => icons.menuChosen(id)
         onDismissed: icons.menuKind = ""
+    }
+
+    QuickLook {
+        id: quickLookPreview
+        screen: icons.screen
+        settings: icons.settings
     }
 }

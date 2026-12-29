@@ -51,6 +51,7 @@
 #include "network-pane.hpp"
 #include "trackpad-pane.hpp"
 #include "toolkits-pane.hpp"
+#include "users-pane.hpp"
 #include "windows-pane.hpp"
 
 // A small magnifying glass in one colour, for the search field: icon themes'
@@ -96,6 +97,8 @@ static const KnownPane known_panes[] = {
         "spotlight find files folders privacy exclude index web"},
     {"datetime", "preferences-system-time", "Date & Time",
         "clock time date timezone zone ntp calendar 24 hour seconds menu bar"},
+    {"users", "system-users", "Users & Groups",
+        "account user profile picture avatar face name password admin login items"},
     {"icons", "applications-other", "App Icons & Names", "application program icon picture change name rename"},
     {"theme", "preferences-desktop-theme", "Theme",
         "look appearance dark light colours colors style night day schedule"},
@@ -228,7 +231,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
                     "which this program does not have; known: theme, desktop, dock, icons, sound, trackpad, mouse, "
                     "energy, "
                     "display, desktops, windows, toolkits, extensions, network, bluetooth, keyboard, defaults, "
-                    "notifications, search, datetime\n",
+                    "notifications, search, datetime, users\n",
                     qPrintable(name));
                 continue;
             }
@@ -533,6 +536,12 @@ QWidget* SettingsWindow::makePane(const QString& name)
     if (name == QLatin1String("datetime"))
     {
         return new DateTimePane(choices);
+    }
+    if (name == QLatin1String("users"))
+    {
+        auto* pane = new UsersPane(choices);
+        connect(pane, &UsersPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
     }
 
     return nullptr;
