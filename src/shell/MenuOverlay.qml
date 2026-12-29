@@ -85,7 +85,9 @@ PanelWindow {
         if (open) {
             shownItems = items
             shown.opacity = 1
-            keys.forceActiveFocus()
+            if (overlay.popover === null) {
+                keys.forceActiveFocus()
+            }
         } else if (fades) {
             if (justChosen && (closeMotion.blink_ms ?? 0) > 0) {
                 blinkingMenu = box.innermost()
@@ -196,6 +198,13 @@ PanelWindow {
         id: keys
         focus: true
         Keys.onPressed: event => {
+            if (overlay.popover !== null) {
+                if (event.key === Qt.Key_Escape) {
+                    overlay.dismissed()
+                    event.accepted = true
+                }
+                return
+            }
             const menu = box.innermost()
             if (event.key === Qt.Key_Escape) {
                 overlay.dismissed()

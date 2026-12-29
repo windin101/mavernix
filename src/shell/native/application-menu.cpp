@@ -73,6 +73,8 @@ QVariantMap readItem(const QDBusArgument& argument)
     argument.endStructure();
 
     const QString toggleType = properties.value("toggle-type").toString();
+    const bool hasSubmenu =
+        !children.isEmpty() || properties.value("children-display").toString() == QLatin1String("submenu");
     return {
         {"id", id},
         {"label", withoutMnemonic(properties.value("label").toString())},
@@ -80,7 +82,10 @@ QVariantMap readItem(const QDBusArgument& argument)
         {"visible", properties.value("visible", true).toBool()},
         {"separator", properties.value("type").toString() == "separator"},
         {"checkable", !toggleType.isEmpty()},
+        {"toggleType", toggleType},
         {"checked", properties.value("toggle-state", 0).toInt() == 1},
+        {"iconName", properties.value("icon-name").toString()},
+        {"hasSubmenu", hasSubmenu},
         {"shortcut", firstShortcut(properties.value("shortcut"))},
         {"children", children},
     };
@@ -214,10 +219,24 @@ void ApplicationMenu::aboutToShow(int id)
         return;
     }
 
-    // Any change this causes arrives as LayoutUpdated, so the answer is ignored.
     QDBusMessage call = QDBusMessage::createMethodCall(currentService, currentPath, MENU_INTERFACE, "AboutToShow");
     call << id;
-    QDBusConnection::sessionBus().asyncCall(call);
+    const int askedInGeneration = addressGeneration;
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [this, askedInGeneration](QDBusPendingCallWatcher* finished) {
+        finished->deleteLater();
+        if (askedInGeneration != addressGeneration)
+        {
+            return;
+        }
+        const QDBusMessage answer = finished->reply();
+        if (answer.type() == QDBusMessage::ReplyMessage && !answer.arguments().isEmpty() &&
+            answer.arguments().first().toBool())
+        {
+            fetchSoon();
+        }
+    });
 }
 
 void ApplicationMenu::activate(int id)

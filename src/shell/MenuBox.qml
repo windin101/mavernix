@@ -24,6 +24,10 @@ import "ThemeValues.js" as ThemeValues
 Item {
     id: menu
 
+    IconSource {
+        id: menuIcons
+    }
+
     required property var settings
     property var items: []
 
@@ -50,6 +54,7 @@ Item {
     // -1 for none.
     property int hoveredIndex: -1
     property int submenuIndex: -1
+    property int openSubmenuItemId: -1
 
     // While the menu goes away (MenuOverlay.qml), it stays as it was: the
     // pointer no longer moves the mark, and `blinking` turns the marked
@@ -58,8 +63,18 @@ Item {
     property bool blinking: false
 
     onItemsChanged: {
+        if (openSubmenuItemId >= 0 && openSubmenu !== null) {
+            const idx = items.findIndex(item => item.id === openSubmenuItemId)
+            if (idx >= 0) {
+                hoveredIndex = idx
+                submenuIndex = idx
+                openSubmenu.items = items[idx].children ?? []
+                return
+            }
+        }
         hoveredIndex = -1
         submenuIndex = -1
+        openSubmenuItemId = -1
         forgetCrossing()
         Qt.callLater(scrollToStart)
     }
@@ -92,6 +107,7 @@ Item {
             if (canBeMarked(index)) {
                 hoveredIndex = index
                 submenuIndex = -1
+                openSubmenuItemId = -1
                 showRow(index)
                 return
             }
@@ -105,6 +121,7 @@ Item {
             if (canBeMarked(index) && items[index].label.toLowerCase().startsWith(wanted)) {
                 hoveredIndex = index
                 submenuIndex = -1
+                openSubmenuItemId = -1
                 showRow(index)
                 return
             }
@@ -113,10 +130,13 @@ Item {
 
     // Returns whether there was a submenu to open.
     function openMarkedSubmenu() {
-        if (!canBeMarked(hoveredIndex) || items[hoveredIndex].children.length === 0) {
+        const item = items[hoveredIndex]
+        const itemHasSubmenu = item !== undefined && ((item.hasSubmenu ?? false) || (item.children?.length ?? 0) > 0)
+        if (!canBeMarked(hoveredIndex) || !itemHasSubmenu) {
             return false
         }
-        submenuWanted(items[hoveredIndex].id)
+        submenuWanted(item.id)
+        openSubmenuItemId = item.id
         submenuIndex = hoveredIndex
         if (openSubmenu !== null) {
             openSubmenu.moveMark(1)
@@ -129,6 +149,7 @@ Item {
         if (parentMenu === null) {
             return false
         }
+        parentMenu.openSubmenuItemId = -1
         parentMenu.submenuIndex = -1
         return true
     }
@@ -195,10 +216,13 @@ Item {
         }
         hoveredIndex = index
         const item = items[index]
-        if (item.children.length > 0 && item.enabled) {
+        const itemHasSubmenu = (item.hasSubmenu ?? false) || (item.children?.length ?? 0) > 0
+        if (itemHasSubmenu && item.enabled) {
             submenuWanted(item.id)
+            openSubmenuItemId = item.id
             submenuIndex = index
         } else {
+            openSubmenuItemId = -1
             submenuIndex = -1
         }
     }
@@ -333,8 +357,8 @@ Item {
     // Each key by the theme's symbol for it if any, else by its name.
     function shortcutText(keys) {
         let text = ""
-        for (const key of keys) {
-            text += menu.looks.key_symbols[key] ?? key
+        for (const key of (keys ?? [])) {
+            text += (menu.looks.key_symbols ?? ({}))[key] ?? key
         }
         return text
     }
@@ -375,7 +399,8 @@ Item {
                     required property var modelData
 
                     readonly property bool isSeparator: modelData.separator
-                    readonly property bool hasSubmenu: modelData.children.length > 0
+                    readonly property bool hasSubmenu: (modelData.hasSubmenu ?? false) || (modelData.children?.length ?? 0) > 0
+                    readonly property bool isRadio: (modelData.toggleType ?? "") === "radio"
                     readonly property bool selected:
                         !isSeparator && modelData.enabled && !menu.blinking
                         && (menu.hoveredIndex === index || menu.submenuIndex === index)
@@ -384,7 +409,10 @@ Item {
                     readonly property real endWidth:
                         Math.max(shortcut.implicitWidth, arrow.implicitWidth, endPictures.implicitWidth)
                     readonly property bool isSlider: modelData.slider !== undefined
-                    readonly property bool hasIcon: (modelData.icon ?? "") !== ""
+                    readonly property string resolvedIcon:
+                        (modelData.icon ?? "") !== "" ? modelData.icon
+                        : ((modelData.iconName ?? "") !== "" ? menuIcons.find(modelData.iconName) : "")
+                    readonly property bool hasIcon: resolvedIcon !== ""
                     readonly property real iconRoom:
                         hasIcon ? (menu.looks.icon_size ?? 16) + (menu.looks.icon_gap ?? 4) : 0
                     readonly property real neededWidth:
@@ -429,15 +457,24 @@ Item {
                         y: menu.looks.text_baseline_row - baselineOffset
                     }
 
-                    // A tick drawn from check_mark_shape, else the theme's character.
+                    // A tick drawn from check_mark_shape, else the theme's character, or a radio dot.
                     readonly property var tickShape: menu.looks.check_mark_shape
+                    Rectangle {
+                        visible: !row.isSeparator && row.modelData.checked && row.isRadio
+                        width: 5
+                        height: 5
+                        radius: 2.5
+                        x: Math.round((menu.looks.text_inset - width) / 2)
+                        y: Math.round(label.y + label.baselineOffset - 4 - height / 2)
+                        color: row.textColor
+                    }
                     RowText {
-                        visible: !row.isSeparator && row.modelData.checked && row.tickShape === undefined
+                        visible: !row.isSeparator && row.modelData.checked && !row.isRadio && row.tickShape === undefined
                         text: menu.looks.check_mark
                         x: (menu.looks.text_inset - implicitWidth) / 2
                     }
                     Shape {
-                        visible: !row.isSeparator && row.modelData.checked && row.tickShape !== undefined
+                        visible: !row.isSeparator && row.modelData.checked && !row.isRadio && row.tickShape !== undefined
                         width: row.tickShape?.width ?? 0
                         height: row.tickShape?.height ?? 0
                         x: row.tickShape?.left_inset ?? 0
@@ -470,7 +507,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         sourceSize.width: width * Screen.devicePixelRatio
                         sourceSize.height: height * Screen.devicePixelRatio
-                        source: row.modelData.icon ?? ""
+                        source: row.resolvedIcon
                     }
 
                     RowText {
@@ -685,7 +722,7 @@ Item {
                 looks: menu.looks,
                 parentMenu: menu,
                 mostHeight: menu.mostHeight,
-                items: row.modelData.children
+                items: row.modelData.children ?? []
             })
         }
         // In window coordinates (`null`).

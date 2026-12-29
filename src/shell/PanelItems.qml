@@ -132,6 +132,42 @@ Row {
     }
     readonly property int firstOrdinaryMenu: ownMenu !== null ? 1 : 0
 
+    function activeAppWindows() {
+        const active = ToplevelManager.activeToplevel
+        if (active === null) {
+            return []
+        }
+        if ((active.appId ?? "") === "") {
+            return [active]
+        }
+        return ToplevelManager.toplevels.values.filter(w => w.appId === active.appId)
+    }
+
+    function hideActiveApp() {
+        for (const w of activeAppWindows()) {
+            if (!w.minimized) {
+                w.minimized = true
+            }
+        }
+    }
+
+    function hideOtherApps() {
+        const own = activeAppWindows()
+        for (const w of ToplevelManager.toplevels.values) {
+            if (!own.includes(w) && !w.minimized) {
+                w.minimized = true
+            }
+        }
+    }
+
+    function showAllApps() {
+        for (const w of ToplevelManager.toplevels.values) {
+            if (w.minimized) {
+                w.minimized = false
+            }
+        }
+    }
+
     readonly property string clockFormat:
         panel.choices?.value("panel", "clock_format") ?? panel.layout.clock_format ?? "hh:mm"
     SystemClock {
@@ -400,6 +436,9 @@ Row {
             // the entries of its own menu if it has one. Apps number entries from 1,
             // so 0 is free for "Quit" and -1 for the separator.
             readonly property int quitId: 0
+            readonly property int hideAppId: -10
+            readonly property int hideOthersId: -11
+            readonly property int showAllId: -12
             readonly property var quitEntry: ({
                 id: quitId,
                 label: (row.panel.layout.quit_label ?? "Quit %1").arg(row.activeApplicationName),
@@ -410,13 +449,38 @@ Row {
                 id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false,
                 shortcut: [], children: []
             })
-            // The desktop has no window to close, so no "Quit".
+            // The desktop has no window to close, so no "Quit" or Hide entries.
             menuItems: {
                 const own = row.ownMenu !== null ? row.ownMenu.children : []
                 if (row.showsDesktopMenus) {
                     return own
                 }
-                return own.length > 0 ? own.concat([lineEntry, quitEntry]) : [quitEntry]
+                const macItems = [
+                    {
+                        id: hideAppId,
+                        label: (row.panel.layout.hide_label ?? "Hide %1").arg(row.activeApplicationName),
+                        enabled: ToplevelManager.activeToplevel !== null,
+                        separator: false, checkable: false, checked: false,
+                        shortcut: [], children: []
+                    },
+                    {
+                        id: hideOthersId,
+                        label: row.panel.layout.hide_others_label ?? "Hide Others",
+                        enabled: ToplevelManager.toplevels.values.length > row.activeAppWindows().length,
+                        separator: false, checkable: false, checked: false,
+                        shortcut: [], children: []
+                    },
+                    {
+                        id: showAllId,
+                        label: row.panel.layout.show_all_label ?? "Show All",
+                        enabled: ToplevelManager.toplevels.values.some(w => w.minimized),
+                        separator: false, checkable: false, checked: false,
+                        shortcut: [], children: []
+                    },
+                    lineEntry,
+                    quitEntry
+                ]
+                return own.length > 0 ? own.concat([lineEntry]).concat(macItems) : macItems
             }
             onOpening: {
                 if (row.ownMenu !== null) {
@@ -424,7 +488,13 @@ Row {
                 }
             }
             onChosen: id => {
-                if (id === quitId) {
+                if (id === hideAppId) {
+                    row.hideActiveApp()
+                } else if (id === hideOthersId) {
+                    row.hideOtherApps()
+                } else if (id === showAllId) {
+                    row.showAllApps()
+                } else if (id === quitId) {
                     // [window] quit_closes_app: all of the program's windows, as on OS X.
                     if (row.panel.choices?.value("window", "quit_closes_app") ?? false) {
                         row.panel.shell.quitActiveApp()
@@ -441,8 +511,27 @@ Row {
     Component {
         id: menusItem
         Item {
+            id: menusRoot
             width: titles.width
             height: row.height
+
+            readonly property var ordinaryMenus: row.applicationMenus.slice(row.firstOrdinaryMenu)
+            readonly property var appHelpMenu:
+                row.showsDesktopMenus ? null
+                : (ordinaryMenus.find(m => (m?.label ?? "").trim().toLowerCase() === "help") ?? null)
+            readonly property var visibleOrdinaryMenus:
+                appHelpMenu !== null ? ordinaryMenus.filter(m => m !== appHelpMenu) : ordinaryMenus
+            readonly property bool appHasWindowMenu:
+                ordinaryMenus.some(m => (m?.label ?? "").trim().toLowerCase() === "window")
+
+            Component {
+                id: helpPopoverComponent
+                HelpMenuPopover {
+                    panel: row.panel
+                    applicationMenus: row.applicationMenus
+                    helpItems: menusRoot.appHelpMenu?.children ?? []
+                }
+            }
 
             Row {
                 id: titles
@@ -452,19 +541,142 @@ Row {
                 // Titles are made per position, not per menu object: applications re-send
                 // their whole menu tree often, and rebuilt titles would forget being open.
                 Repeater {
-                    model: Math.max(0, row.applicationMenus.length - row.firstOrdinaryMenu)
+                    model: menusRoot.visibleOrdinaryMenus.length
 
                     PanelTitle {
                         required property int index
                         // Briefly undefined while a shorter menu bar replaces a longer one.
-                        readonly property var topMenu: row.applicationMenus[index + row.firstOrdinaryMenu]
+                        readonly property var topMenu: menusRoot.visibleOrdinaryMenus[index]
 
                         panel: row.panel
                         itemRow: row
                         text: topMenu?.label ?? ""
                         menuItems: topMenu?.children ?? []
-                        onOpening: row.menuAboutToShow(topMenu.id)
+                        onOpening: {
+                            if (topMenu !== undefined) {
+                                row.menuAboutToShow(topMenu.id)
+                            }
+                        }
                         onChosen: id => row.chooseMenuEntry(id)
+                    }
+                }
+
+                // Synthetic Window menu for apps that don't export one.
+                PanelTitle {
+                    id: syntheticWindowMenu
+                    visible: !row.showsDesktopMenus && ToplevelManager.activeToplevel !== null
+                             && !menusRoot.appHasWindowMenu
+                    panel: row.panel
+                    itemRow: row
+                    text: row.panel.layout.window_menu_label ?? "Window"
+
+                    property var listedWindows: []
+
+                    function rebuildWindowMenu() {
+                        const active = ToplevelManager.activeToplevel
+                        const windows = row.activeAppWindows()
+                        listedWindows = windows
+                        const items = [
+                            {
+                                id: -20, label: "Minimize",
+                                enabled: active !== null && !active.minimized,
+                                separator: false, checkable: false, checked: false,
+                                shortcut: [], children: []
+                            },
+                            {
+                                id: -21, label: "Zoom",
+                                enabled: active !== null,
+                                separator: false, checkable: false, checked: false,
+                                shortcut: [], children: []
+                            },
+                            {
+                                id: -22,
+                                label: active?.fullscreen ? "Exit Full Screen" : "Enter Full Screen",
+                                enabled: active !== null,
+                                separator: false, checkable: false, checked: false,
+                                shortcut: [], children: []
+                            },
+                            {
+                                id: -1, label: "", enabled: true, separator: true,
+                                checkable: false, checked: false, shortcut: [], children: []
+                            },
+                            {
+                                id: -25, label: "Bring All to Front",
+                                enabled: windows.length > 0,
+                                separator: false, checkable: false, checked: false,
+                                shortcut: [], children: []
+                            }
+                        ]
+                        if (windows.length > 0) {
+                            items.push({
+                                id: -1, label: "", enabled: true, separator: true,
+                                checkable: false, checked: false, shortcut: [], children: []
+                            })
+                            windows.forEach((w, i) => {
+                                items.push({
+                                    id: -1000 - i,
+                                    label: (w.title ?? "") !== "" ? w.title : row.activeApplicationName,
+                                    enabled: true,
+                                    separator: false,
+                                    checkable: true,
+                                    toggleType: "checkmark",
+                                    checked: w === active,
+                                    shortcut: [],
+                                    children: []
+                                })
+                            })
+                        }
+                        menuItems = items
+                    }
+
+                    Component.onCompleted: rebuildWindowMenu()
+                    onOpening: rebuildWindowMenu()
+                    onChosen: id => {
+                        const active = ToplevelManager.activeToplevel
+                        if (id === -20) {
+                            if (active !== null) {
+                                active.minimized = true
+                            }
+                        } else if (id === -21) {
+                            if (active !== null) {
+                                active.maximized = !active.maximized
+                            }
+                        } else if (id === -22) {
+                            if (active !== null) {
+                                active.fullscreen = !active.fullscreen
+                            }
+                        } else if (id === -25) {
+                            for (const w of syntheticWindowMenu.listedWindows) {
+                                if (w !== active) {
+                                    w.minimized = false
+                                    w.activate()
+                                }
+                            }
+                            if (active !== null) {
+                                active.minimized = false
+                                active.activate()
+                            }
+                        } else if (id <= -1000) {
+                            const target = syntheticWindowMenu.listedWindows[-1000 - id]
+                            if (target !== undefined) {
+                                target.minimized = false
+                                target.activate()
+                            }
+                        }
+                    }
+                }
+
+                // macOS Help menu with live search across the app's menu tree.
+                PanelTitle {
+                    visible: !row.showsDesktopMenus && row.applicationMenus.length > 0
+                    panel: row.panel
+                    itemRow: row
+                    text: menusRoot.appHelpMenu?.label ?? (row.panel.layout.help_menu_label ?? "Help")
+                    popover: helpPopoverComponent
+                    onOpening: {
+                        if (menusRoot.appHelpMenu !== null) {
+                            row.menuAboutToShow(menusRoot.appHelpMenu.id)
+                        }
                     }
                 }
             }

@@ -248,7 +248,7 @@ environment_line() {
 # The desktop-dependent environment, read by start-desktop and run-shell.
 # Programs the compositor starts by shortcut keep the login's environment.
 write_environment() {
-    local gtk_theme="" qt_style=""
+    local gtk_theme="" qt_style="" gtk_modules=""
     if [[ -d "$app_theme/share" ]]; then
         # Only if a Kvantum theme was written: naming a missing style makes
         # Qt complain.
@@ -259,9 +259,25 @@ write_environment() {
             gtk_theme=DesktopTheme
         fi
     fi
+    # Wire GTK3/GTK2 global menus automatically when appmenu-gtk-module is installed.
+    for mod in /usr/lib/gtk-3.0/modules/libappmenu-gtk-module.so \
+               /usr/lib/gtk-2.0/modules/libappmenu-gtk-module.so \
+               /usr/lib64/gtk-3.0/modules/libappmenu-gtk-module.so \
+               /usr/lib64/gtk-2.0/modules/libappmenu-gtk-module.so; do
+        if [[ -e "$mod" ]]; then
+            gtk_modules="${DESKTOP_BEFORE_GTK_MODULES:-}"
+            case ":$gtk_modules:" in
+                *":appmenu-gtk-module:"*) ;;
+                "::") gtk_modules="appmenu-gtk-module" ;;
+                *) gtk_modules="${gtk_modules}:appmenu-gtk-module" ;;
+            esac
+            break
+        fi
+    done
     {
         echo "# Written by configure-desktop; the environment that depends on the desktop."
         environment_line GTK_THEME "$gtk_theme"
+        environment_line GTK_MODULES "$gtk_modules"
         environment_line QT_STYLE_OVERRIDE "$qt_style"
         # For Qt programs; GTK reads the icon theme from dconf.
         environment_line QT_QPA_SYSTEM_ICON_THEME "$(setting theme icons theme "")"
@@ -274,7 +290,7 @@ write_environment() {
 
 # The names in desktop.env, which the session hands on to services started
 # on demand (at_login.py at login, tell_services after a switch).
-desktop_environment_names=(GTK_THEME QT_STYLE_OVERRIDE QT_QPA_SYSTEM_ICON_THEME XCURSOR_THEME XCURSOR_SIZE)
+desktop_environment_names=(GTK_THEME GTK_MODULES QT_STYLE_OVERRIDE QT_QPA_SYSTEM_ICON_THEME XCURSOR_THEME XCURSOR_SIZE)
 
 # Kvantum finds a theme only in its own folders (~/.config/Kvantum, ~/.themes,
 # ~/.local/share/themes, /usr/share/themes), not through XDG_DATA_DIRS, and
