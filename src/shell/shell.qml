@@ -69,6 +69,11 @@ ShellRoot {
         paused: lockScreen.locked || screenTimeIdle.isIdle
     }
 
+    GoogleCalendar {
+        id: googleCalendar
+    }
+    readonly property var calendarService: googleCalendar
+
     Widgets.WidgetGallery {
         id: widgetGallery
         screen: shell.mainScreen

@@ -18,6 +18,7 @@
 #include "file-kind.hpp"
 #include "folder-contents.hpp"
 #include "folder-watch.hpp"
+#include "google-calendar.hpp"
 #include "held-keys.hpp"
 #include "icon-files.hpp"
 #include "lid-watch.hpp"
@@ -72,6 +73,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<FileKind>(uri, major_version, minor_version, "FileKind");
     qmlRegisterType<FolderContents>(uri, major_version, minor_version, "FolderContents");
     qmlRegisterType<FolderWatch>(uri, major_version, minor_version, "FolderWatch");
+    qmlRegisterType<GoogleCalendar>(uri, major_version, minor_version, "GoogleCalendar");
     qmlRegisterType<HeldKeys>(uri, major_version, minor_version, "HeldKeys");
     qmlRegisterType<IconFiles>(uri, major_version, minor_version, "IconFiles");
     qmlRegisterType<LidWatch>(uri, major_version, minor_version, "LidWatch");
