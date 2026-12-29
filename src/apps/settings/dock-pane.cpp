@@ -80,6 +80,11 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("minimize_into_app_icon"), on); });
     form->addRow(QString(), minimize_into_icon);
 
+    show_badges = new QCheckBox(word("dock_show_badges", "Show notification badges on Dock icons"));
+    connect(show_badges, &QCheckBox::toggled, this,
+        [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("show_badges"), on); });
+    form->addRow(QString(), show_badges);
+
     // Effects the original didn't have, or had otherwise; all off at first.
     // The compositor follows at once (the shell restarts for them).
     auto* reflections = new QCheckBox(word("dock_window_reflections", "Reflect windows in the Dock's glass"));
@@ -195,6 +200,7 @@ void DockPane::showCurrent()
     const QSignalBlocker hides_blocker(hides);
     const QSignalBlocker click_minimizes_blocker(click_minimizes);
     const QSignalBlocker minimize_into_icon_blocker(minimize_into_icon);
+    const QSignalBlocker show_badges_blocker(show_badges);
 
     size->setValue(currentIconSize());
     magnification->setChecked(choices.current(QStringLiteral("dock"), QStringLiteral("magnification")).toBool());
@@ -208,6 +214,9 @@ void DockPane::showCurrent()
     click_minimizes->setChecked(choices.current(QStringLiteral("dock"), QStringLiteral("click_minimizes")).toBool());
     const QVariant min_into_icon = choices.current(QStringLiteral("dock"), QStringLiteral("minimize_into_app_icon"));
     minimize_into_icon->setChecked(min_into_icon.isValid() && min_into_icon.toBool());
+
+    const QVariant badges_val = choices.value(QStringLiteral("dock"), QStringLiteral("show_badges"));
+    show_badges->setChecked(!badges_val.isValid() || badges_val.toBool());
 
     populateMenuBarList();
 }

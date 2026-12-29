@@ -38,6 +38,7 @@ class DockPane : public QWidget
     QCheckBox* hides = nullptr;
     QCheckBox* click_minimizes = nullptr;
     QCheckBox* minimize_into_icon = nullptr;
+    QCheckBox* show_badges = nullptr;
     QListWidget* menu_bar_list = nullptr;
     QPushButton* menu_bar_up = nullptr;
     QPushButton* menu_bar_down = nullptr;

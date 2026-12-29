@@ -453,6 +453,8 @@ ShellRoot {
         choices: userChoices
         sounds: sounds
         confirmDialog: confirmDialog
+        bannerSource: banners
+        workspaceService: googleWorkspace
         // In front of overlays that reach down behind it.
         raised: appGrid.open || notificationList.showing || windowOverview.showing
     }

@@ -7,6 +7,7 @@
 import QtQuick
 import QtCore
 import Quickshell
+import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import Quickshell.Io
 import Shell.Native
@@ -56,6 +57,9 @@ PanelWindow {
     required property var choices
     property var confirmDialog: null
     property var sounds: null
+    property var bannerSource: null
+    property var workspaceService: null
+    readonly property bool showBadges: choices?.value("dock", "show_badges") ?? true
 
     readonly property var looks: settings.theme.dock
     readonly property var config: settings.config.dock
@@ -1450,6 +1454,8 @@ PanelWindow {
             wantsAttention: minimizedWindow === null && !windows.some(window => window.activated)
                             && windows.some(window => attention.asks(window.appId, attention.revision))
             externallyLaunching: place.entry !== null && dock.launchingEntries[place.entry.id] !== undefined
+            badgeCount: dock.badgeCountFor(place, windows)
+            badgeProgress: dock.badgeProgressFor(place, windows)
             onMenuDragged: (windowX, windowY) => placeMenu.markAt(windowX, dock.toScreenY(windowY))
             onMenuReleased: (windowX, windowY) => placeMenu.chooseAt(windowX, dock.toScreenY(windowY))
             onMenuGivenUp: dock.closeMenu()
@@ -1551,6 +1557,138 @@ PanelWindow {
     // until the user turns to them.
     WindowAttention {
         id: attention
+    }
+
+    LauncherBadges {
+        id: launcherBadges
+    }
+
+    function candidateBadgeKeys(place, tileWindows) {
+        const seen = new Set()
+        const keys = []
+        const addKey = raw => {
+            if (!raw) {
+                return
+            }
+            const text = String(raw)
+            if (text !== "" && !seen.has(text)) {
+                seen.add(text)
+                keys.push(text)
+            }
+        }
+        addKey(place?.entry?.id)
+        addKey(place?.appId)
+        for (const w of tileWindows ?? []) {
+            addKey(w?.appId)
+        }
+        return keys
+    }
+
+    function badgeCountFor(place, tileWindows) {
+        if (!showBadges || !place || place.isSeparator || place.isTrash
+                || place.window !== null || (place.custom ?? null) !== null) {
+            return 0
+        }
+        const keys = candidateBadgeKeys(place, tileWindows)
+        if (keys.length === 0) {
+            return 0
+        }
+
+        // Priority 1: com.canonical.Unity.LauncherEntry (authoritative even when 0).
+        const rev = launcherBadges.revision
+        if (launcherBadges.hasEntry(keys, rev)) {
+            return launcherBadges.badgeCount(keys, rev)
+        }
+
+        const normKeys = new Set()
+        for (const k of keys) {
+            const norm = launcherBadges.normalizeKey(k)
+            if (norm !== "") {
+                normKeys.add(norm)
+            }
+        }
+
+        // Priority 2: Native Mavernix Reminders backed by Google Tasks.
+        if (normKeys.has("mavernix-reminders") && workspaceService !== null && workspaceService.tasksEnabled) {
+            const tasks = workspaceService.tasks ?? []
+            let count = 0
+            for (const task of tasks) {
+                if (task.overdue === true || task.dueLabel === "Today") {
+                    count += 1
+                }
+            }
+            return count
+        }
+
+        // Priority 3: MailCraft SNI tray tooltip / window title.
+        if (normKeys.has("io.github.zidan44.mailcraft") || normKeys.has("mailcraft")) {
+            for (const item of SystemTray.items.values) {
+                const itemKey = launcherBadges.normalizeKey(item?.id ?? "")
+                if (itemKey === "io.github.zidan44.mailcraft" || itemKey === "mailcraft") {
+                    const tipCount = launcherBadges.parseTitleUnread(item?.tooltipTitle ?? "")
+                    if (tipCount > 0) {
+                        return tipCount
+                    }
+                    const titleCount = launcherBadges.parseTitleUnread(item?.title ?? "")
+                    if (titleCount > 0) {
+                        return titleCount
+                    }
+                }
+            }
+            for (const w of tileWindows ?? []) {
+                const winCount = launcherBadges.parseTitleUnread(w?.title ?? "")
+                if (winCount > 0) {
+                    return winCount
+                }
+            }
+        }
+
+        // Priority 4: Unread notifications in bannerSource.
+        if (bannerSource !== null) {
+            const matchKeys = new Set(normKeys)
+            const entryName = launcherBadges.normalizeKey(place?.entry?.name ?? "")
+            if (entryName !== "") {
+                matchKeys.add(entryName)
+            }
+            const seenIds = new Set()
+            const allNotifications = (bannerSource.showing ?? []).concat(bannerSource.kept ?? [])
+            let count = 0
+            for (const n of allNotifications) {
+                if (!n || (n.fromShell ?? false)) {
+                    continue
+                }
+                const nid = n.id
+                if (nid !== undefined && seenIds.has(nid)) {
+                    continue
+                }
+                if (nid !== undefined) {
+                    seenIds.add(nid)
+                }
+                const de = n.desktopEntry ?? ""
+                const normDe = launcherBadges.normalizeKey(de)
+                const normApp = launcherBadges.normalizeKey(n.appName ?? "")
+                if ((normDe !== "" && matchKeys.has(normDe))
+                        || (normApp !== "" && matchKeys.has(normApp))
+                        || (place.entry !== null && de !== "" && DesktopEntries.heuristicLookup(de) === place.entry)) {
+                    count += 1
+                }
+            }
+            return count
+        }
+
+        return 0
+    }
+
+    function badgeProgressFor(place, tileWindows) {
+        if (!showBadges || !place || place.isSeparator || place.isTrash
+                || place.window !== null || (place.custom ?? null) !== null) {
+            return -1
+        }
+        const keys = candidateBadgeKeys(place, tileWindows)
+        if (keys.length === 0) {
+            return -1
+        }
+        return launcherBadges.badgeProgress(keys, launcherBadges.revision)
     }
     Connections {
         target: ToplevelManager

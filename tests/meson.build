@@ -119,6 +119,14 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'launcher-badges': {
+        'sources': [
+            test_sources / 'shell/native/launcher-badges.cpp',
+            qt.compile_moc(headers: test_sources / 'shell/native/launcher-badges.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

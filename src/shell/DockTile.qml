@@ -238,6 +238,77 @@ Item {
         pressedDarken: tile.pressedDarken
     }
 
+    Item {
+        id: badgeOverlay
+        visible: tile.badgeCount > 0 && tile.minimizedWindow === null && !tile.opensFolder && tile.iconSize >= 18
+        opacity: tile.shownShare
+        z: 5
+
+        readonly property string badgeText: tile.badgeCount > 999 ? "999+" : String(tile.badgeCount)
+        readonly property int badgeHeight: Math.max(14, Math.min(28, Math.round(tile.iconSize * 0.34)))
+        readonly property int badgeFontSize: Math.max(9, Math.round(badgeHeight * 0.58))
+        readonly property int badgeHPadding: Math.max(4, Math.round(badgeHeight * 0.30))
+
+        width: Math.max(badgeHeight, Math.ceil(badgeLabel.implicitWidth) + badgeHPadding * 2)
+        height: badgeHeight
+        x: Math.min(tile.width - width, Math.round(icon.x + icon.width - width * 0.78))
+        y: Math.max(0, Math.round(icon.y - height * 0.14))
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.topMargin: 1
+            anchors.bottomMargin: -1
+            radius: parent.height / 2
+            color: Qt.rgba(0, 0, 0, 0.32)
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.25)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#FF3B30" }
+                GradientStop { position: 1.0; color: "#D92017" }
+            }
+        }
+
+        Text {
+            id: badgeLabel
+            anchors.centerIn: parent
+            text: badgeOverlay.badgeText
+            color: "#FFFFFF"
+            font.pixelSize: badgeOverlay.badgeFontSize
+            font.weight: Font.Bold
+        }
+    }
+
+    Rectangle {
+        id: progressTrack
+        visible: tile.badgeProgress >= 0 && tile.badgeProgress <= 1
+                 && tile.minimizedWindow === null && !tile.opensFolder && tile.iconSize >= 20
+        opacity: tile.shownShare
+        z: 4
+
+        width: Math.round(tile.iconSize * 0.78)
+        height: Math.max(4, Math.round(tile.iconSize * 0.09))
+        x: Math.round(icon.x + (icon.width - width) / 2)
+        y: Math.round(icon.y + icon.height - height - Math.max(2, tile.iconSize * 0.06))
+        radius: height / 2
+        color: Qt.rgba(0, 0, 0, 0.58)
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, 0.22)
+
+        Rectangle {
+            x: 1
+            y: 1
+            height: parent.height - 2
+            width: Math.max(0, Math.round((parent.width - 2) * Math.max(0, Math.min(1, tile.badgeProgress))))
+            radius: height / 2
+            color: "#FFFFFF"
+        }
+    }
+
     readonly property string labelText: {
         if (name !== "") {
             return name
@@ -289,6 +360,8 @@ Item {
     property bool lifted: false
     // 0 to load the picture at the size it is shown.
     property real drawnIconSize: 0
+    property int badgeCount: 0
+    property real badgeProgress: -1
     signal minimizedWindowWanted(var window)
     signal dragMoved(real windowX, real windowY)
     readonly property real shownShare: lifted ? 0 : appeared

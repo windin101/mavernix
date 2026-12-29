@@ -22,6 +22,7 @@
 #include "google-workspace.hpp"
 #include "held-keys.hpp"
 #include "icon-files.hpp"
+#include "launcher-badges.hpp"
 #include "lid-watch.hpp"
 #include "main-screen.hpp"
 #include "map-tile-cache.hpp"
@@ -78,6 +79,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<GoogleWorkspace>(uri, major_version, minor_version, "GoogleWorkspace");
     qmlRegisterType<HeldKeys>(uri, major_version, minor_version, "HeldKeys");
     qmlRegisterType<IconFiles>(uri, major_version, minor_version, "IconFiles");
+    qmlRegisterType<LauncherBadges>(uri, major_version, minor_version, "LauncherBadges");
     qmlRegisterType<LidWatch>(uri, major_version, minor_version, "LidWatch");
     qmlRegisterType<MainScreen>(uri, major_version, minor_version, "MainScreen");
     qmlRegisterType<MapTileCache>(uri, major_version, minor_version, "MapTileCache");
