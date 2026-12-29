@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QDir>
 #include <QEvent>
+#include <QFrame>
 #include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QMenu>
@@ -12,6 +13,8 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QPropertyAnimation>
 #include <QPushButton>
@@ -46,6 +49,7 @@
 #include "energy-pane.hpp"
 #include "overview.hpp"
 #include "pane-resets.hpp"
+#include "settings-sidebar.hpp"
 #include "extensions-pane.hpp"
 #include "theme-pane.hpp"
 #include "icons-pane.hpp"
@@ -134,6 +138,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     const QVariantMap wishes = choices.configTable(QStringLiteral("settings"));
     words = wishes.value(QStringLiteral("words")).toMap();
     program_name = wishes.value(QStringLiteral("name"), QStringLiteral("Settings")).toString();
+    sidebar_mode = wishes.value(QStringLiteral("layout")).toString() == QLatin1String("sidebar");
 
     page_motion = choices.themeTable(QStringLiteral("animation")).value(QStringLiteral("settings_page")).toMap();
     resizing = new QVariantAnimation(this);
@@ -141,67 +146,74 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     connect(resizing, &QVariantAnimation::valueChanged, this,
         [this](const QVariant& height) { setFixedHeight(height.toInt()); });
 
-    auto* tool_bar = addToolBar(QStringLiteral("navigation"));
-    tool_bar->setMovable(false);
-    tool_bar->setContextMenuPolicy(Qt::PreventContextMenu);
+    if (!sidebar_mode)
+    {
+        auto* tool_bar = addToolBar(QStringLiteral("navigation"));
+        tool_bar->setMovable(false);
+        tool_bar->setContextMenuPolicy(Qt::PreventContextMenu);
 
-    // Room between the window's sides and the controls at its ends, as on a
-    // Mac (the style adds a little of its own).
-    const auto add_end_room = [tool_bar]() {
-        const int end_room_px = 6;
-        auto* room = new QWidget;
-        room->setFixedWidth(end_room_px);
-        tool_bar->addWidget(room);
-    };
-    add_end_room();
+        // Room between the window's sides and the controls at its ends, as on a
+        // Mac (the style adds a little of its own).
+        const auto add_end_room = [tool_bar]() {
+            const int end_room_px = 6;
+            auto* room = new QWidget;
+            room->setFixedWidth(end_room_px);
+            tool_bar->addWidget(room);
+        };
+        add_end_room();
 
-    back_button = new QToolButton;
-    back_button->setArrowType(Qt::LeftArrow);
-    forward_button = new QToolButton;
-    forward_button->setArrowType(Qt::RightArrow);
-    connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
-    connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
-    tool_bar->addWidget(back_button);
-    tool_bar->addWidget(forward_button);
+        back_button = new QToolButton;
+        back_button->setArrowType(Qt::LeftArrow);
+        forward_button = new QToolButton;
+        forward_button->setArrowType(Qt::RightArrow);
+        connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
+        connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
+        tool_bar->addWidget(back_button);
+        tool_bar->addWidget(forward_button);
 
-    // A gap between the pair and "Show All", so that a style which joins
-    // neighbouring tool buttons into one control joins only the pair.
-    const int gap_between_buttons_px = 8;
-    auto* gap = new QWidget;
-    gap->setFixedWidth(gap_between_buttons_px);
-    tool_bar->addWidget(gap);
+        // A gap between the pair and "Show All", so that a style which joins
+        // neighbouring tool buttons into one control joins only the pair.
+        const int gap_between_buttons_px = 8;
+        auto* gap = new QWidget;
+        gap->setFixedWidth(gap_between_buttons_px);
+        tool_bar->addWidget(gap);
 
-    // A tool button: themes draw tool bar buttons differently
-    // (`[controls.tool_button]`).
-    auto* show_all = new QToolButton;
-    show_all->setText(words.value(QStringLiteral("show_all"), QStringLiteral("Show all")).toString());
-    show_all->setAutoRaise(false);
-    show_all->setFocusPolicy(Qt::TabFocus);
-    connect(show_all, &QToolButton::clicked, this, &SettingsWindow::showOverview);
-    tool_bar->addWidget(show_all);
+        // A tool button: themes draw tool bar buttons differently
+        // (`[controls.tool_button]`).
+        auto* show_all = new QToolButton;
+        show_all->setText(words.value(QStringLiteral("show_all"), QStringLiteral("Show all")).toString());
+        show_all->setAutoRaise(false);
+        show_all->setFocusPolicy(Qt::TabFocus);
+        connect(show_all, &QToolButton::clicked, this, &SettingsWindow::showOverview);
+        tool_bar->addWidget(show_all);
 
-    auto* spring = new QWidget;
-    spring->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    tool_bar->addWidget(spring);
+        auto* spring = new QWidget;
+        spring->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        tool_bar->addWidget(spring);
 
-    // Round at the ends with a magnifying glass, as a search field in a
-    // Mac's tool bar is, in the colours the style gives any text field.
-    search = new QLineEdit;
-    search->setPlaceholderText(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
-    search->setClearButtonEnabled(true);
-    search->addAction(magnifyingGlass(search->palette().color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
-    const int search_width = 164;
-    const int search_height = 22;
-    search->setFixedSize(search_width, search_height);
-    search->setStyleSheet(QStringLiteral("QLineEdit { background: palette(base); color: palette(text);"
-                                         " border: 1px solid palette(mid); border-radius: %1px; padding: 0 2px; }"
-                                         "QLineEdit:focus { border-color: palette(highlight); }")
-            .arg(search_height / 2));
-    tool_bar->addWidget(search);
-    add_end_room();
+        // Round at the ends with a magnifying glass, as a search field in a
+        // Mac's tool bar is, in the colours the style gives any text field.
+        search = new QLineEdit;
+        search->setPlaceholderText(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
+        search->setClearButtonEnabled(true);
+        search->addAction(
+            magnifyingGlass(search->palette().color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
+        const int search_width = 164;
+        const int search_height = 22;
+        search->setFixedSize(search_width, search_height);
+        search->setStyleSheet(QStringLiteral("QLineEdit { background: palette(base); color: palette(text);"
+                                             " border: 1px solid palette(mid); border-radius: %1px; padding: 0 2px; }"
+                                             "QLineEdit:focus { border-color: palette(highlight); }")
+                .arg(search_height / 2));
+        tool_bar->addWidget(search);
+        add_end_room();
+    }
 
     pages = new QStackedWidget;
-    setCentralWidget(pages);
+    if (!sidebar_mode)
+    {
+        setCentralWidget(pages);
+    }
 
     // [settings] groups, else one group of [settings] panes, else all known.
     QList<QStringList> wanted_groups;
@@ -223,7 +235,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     }
 
     QList<QList<Overview::Entry>> groups;
-    pages->addWidget(new QWidget);
+    if (!sidebar_mode)
+    {
+        pages->addWidget(new QWidget);
+    }
     for (const QStringList& wanted : wanted_groups)
     {
         QList<Overview::Entry> group;
@@ -266,7 +281,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
                 page_rows->addWidget(restore, 0, Qt::AlignRight);
             }
             pane_pages.insert(name, pages->addWidget(page));
-            page->installEventFilter(this);
+            if (!sidebar_mode)
+            {
+                page->installEventFilter(this);
+            }
             // A title may be broken in two lines for the overview.
             pane_titles.insert(name, QString(title).replace(QLatin1Char('\n'), QLatin1Char(' ')));
             const QString keywords =
@@ -274,6 +292,103 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             group.append({name, title, QLatin1String(known->icon), keywords});
         }
         groups.append(group);
+    }
+
+    if (sidebar_mode)
+    {
+        QList<QList<SettingsSidebar::Entry>> sidebar_groups;
+        for (const QList<Overview::Entry>& group : groups)
+        {
+            QList<SettingsSidebar::Entry> sg;
+            for (const Overview::Entry& entry : group)
+            {
+                sg.append({entry.name, entry.title, entry.icon, entry.keywords});
+            }
+            sidebar_groups.append(sg);
+        }
+
+        sidebar = new SettingsSidebar(sidebar_groups, words);
+        connect(sidebar, &SettingsSidebar::paneSelected, this, &SettingsWindow::showPane);
+        connect(sidebar, &SettingsSidebar::resetAllRequested, this, &SettingsWindow::resetAll);
+
+        auto* split_host = new QWidget;
+        auto* split = new QHBoxLayout(split_host);
+        split->setContentsMargins(0, 0, 0, 0);
+        split->setSpacing(0);
+        split->addWidget(sidebar);
+
+        auto* divider = new QFrame;
+        divider->setFrameShape(QFrame::VLine);
+        divider->setFixedWidth(1);
+        divider->setStyleSheet(QStringLiteral("QFrame { color: rgba(128, 128, 128, 60); }"));
+        split->addWidget(divider);
+
+        auto* right_col = new QWidget;
+        right_col->setFixedWidth(668);
+        auto* right_layout = new QVBoxLayout(right_col);
+        right_layout->setContentsMargins(0, 0, 0, 0);
+        right_layout->setSpacing(0);
+
+        auto* header = new QWidget;
+        header->setFixedHeight(44);
+        auto* header_layout = new QHBoxLayout(header);
+        header_layout->setContentsMargins(14, 0, 14, 0);
+        header_layout->setSpacing(6);
+
+        back_button = new QToolButton;
+        back_button->setArrowType(Qt::LeftArrow);
+        back_button->setAutoRaise(true);
+        forward_button = new QToolButton;
+        forward_button->setArrowType(Qt::RightArrow);
+        forward_button->setAutoRaise(true);
+        connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
+        connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
+        header_layout->addWidget(back_button);
+        header_layout->addWidget(forward_button);
+        header_layout->addSpacing(10);
+
+        sidebar_header_title = new QLabel;
+        QFont title_font = sidebar_header_title->font();
+        title_font.setPointSize(title_font.pointSize() + 2);
+        title_font.setBold(true);
+        sidebar_header_title->setFont(title_font);
+        header_layout->addWidget(sidebar_header_title);
+        header_layout->addStretch();
+        right_layout->addWidget(header);
+
+        auto* header_line = new QFrame;
+        header_line->setFrameShape(QFrame::HLine);
+        header_line->setFixedHeight(1);
+        header_line->setStyleSheet(QStringLiteral("QFrame { color: rgba(128, 128, 128, 48); }"));
+        right_layout->addWidget(header_line);
+
+        scroll_area = new QScrollArea;
+        scroll_area->setFrameShape(QFrame::NoFrame);
+        scroll_area->setWidgetResizable(true);
+        scroll_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll_area->setWidget(pages);
+        right_layout->addWidget(scroll_area, 1);
+
+        split->addWidget(right_col);
+        setCentralWidget(split_host);
+
+        makeMenus(words);
+
+        setFixedWidth(236 + 1 + 668);
+        setMinimumHeight(480);
+        int initial_height = 600;
+        if (const QScreen* shown_on = screen())
+        {
+            initial_height = std::max(480, std::min(620, shown_on->availableGeometry().height() - 140));
+        }
+        resize(width(), initial_height);
+
+        const QString first_pane = sidebar->firstPaneName();
+        if (!first_pane.isEmpty())
+        {
+            showPane(first_pane);
+        }
+        return;
     }
 
     overview =
@@ -433,11 +548,21 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
         word("menu_back", "Back"), QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), this, [this]() { stepInHistory(-1); });
     forward_action = view->addAction(word("menu_forward", "Forward"), QKeySequence(Qt::CTRL | Qt::Key_BracketRight),
         this, [this]() { stepInHistory(1); });
-    view->addAction(
-        word("menu_show_all", "Show All"), QKeySequence(Qt::CTRL | Qt::Key_L), this, &SettingsWindow::showOverview);
+    if (!sidebar_mode)
+    {
+        view->addAction(
+            word("menu_show_all", "Show All"), QKeySequence(Qt::CTRL | Qt::Key_L), this, &SettingsWindow::showOverview);
+    }
     view->addAction(word("menu_search", "Search"), QKeySequence::Find, this, [this]() {
-        search->setFocus();
-        search->selectAll();
+        if (sidebar_mode && sidebar != nullptr)
+        {
+            sidebar->focusSearch();
+        }
+        else if (search != nullptr)
+        {
+            search->setFocus();
+            search->selectAll();
+        }
     });
     view->addSeparator();
     QStringList names = pane_titles.keys();
@@ -586,6 +711,18 @@ void SettingsWindow::showPane(const QString& name)
 
 void SettingsWindow::showOverview()
 {
+    if (sidebar_mode)
+    {
+        if (history.isEmpty() && sidebar != nullptr && !sidebar->firstPaneName().isEmpty())
+        {
+            visit(sidebar->firstPaneName());
+        }
+        if (sidebar != nullptr)
+        {
+            sidebar->focusSearch();
+        }
+        return;
+    }
     visit(QString());
 }
 
@@ -618,6 +755,31 @@ void SettingsWindow::stepInHistory(int by)
 void SettingsWindow::showPlace()
 {
     const QString name = history.value(history_place);
+    if (sidebar_mode)
+    {
+        const int index = pane_pages.value(name, 0);
+        pages->setCurrentIndex(index);
+        const QString title = pane_titles.value(name, program_name);
+        setWindowTitle(title);
+        if (sidebar_header_title != nullptr)
+        {
+            sidebar_header_title->setText(title);
+        }
+        if (sidebar != nullptr)
+        {
+            sidebar->selectPane(name);
+        }
+        if (scroll_area != nullptr)
+        {
+            scroll_area->verticalScrollBar()->setValue(0);
+        }
+        back_button->setEnabled(history_place > 0);
+        forward_button->setEnabled(history_place + 1 < history.size());
+        back_action->setEnabled(back_button->isEnabled());
+        forward_action->setEnabled(forward_button->isEnabled());
+        return;
+    }
+
     const bool is_overview = name.isEmpty();
     const int index = is_overview ? 0 : pane_pages.value(name);
     const bool animated = isVisible() && index != pages->currentIndex() &&
@@ -660,6 +822,10 @@ static const int screen_room_px = 140;
 
 void SettingsWindow::fitHeight()
 {
+    if (sidebar_mode)
+    {
+        return;
+    }
     // Only the height follows the page: the width is the overview's, fixed.
     pages->updateGeometry();
     // Never taller than the screen leaves room for: a page that doesn't fit
@@ -747,6 +913,10 @@ void SettingsWindow::endTransition()
 
 bool SettingsWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (sidebar_mode)
+    {
+        return QMainWindow::eventFilter(watched, event);
+    }
     if (event->type() == QEvent::LayoutRequest && watched == pages->currentWidget())
     {
         // After the page has laid itself out anew.

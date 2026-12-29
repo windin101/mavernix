@@ -465,7 +465,15 @@ class TestThemes(SessionTestCase):
 
         seq_json = self.home / "sequoia.json"
         self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia.toml", seq_json)
-        self.assertEqual(json.loads(seq_json.read_text())["desktop"], "sequoia")
+        seq_data = json.loads(seq_json.read_text())
+        self.assertEqual(seq_data["desktop"], "sequoia")
+        self.assertEqual(seq_data["config"]["settings"]["layout"], "sidebar")
+        plain_data = json.loads(written_with.read_text())
+        self.assertNotEqual(plain_data["config"].get("settings", {}).get("layout"), "sidebar")
+        bs_json = self.home / "big-sur.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "big-sur.toml", bs_json)
+        bs_data = json.loads(bs_json.read_text())
+        self.assertNotEqual(bs_data["config"].get("settings", {}).get("layout"), "sidebar")
         seq_ini = self.home / "sequoia.ini"
         self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", seq_ini)
         self.assertTrue(seq_ini.is_file())

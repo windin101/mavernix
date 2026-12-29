@@ -1,5 +1,5 @@
 # The Sequoia desktop: inherits Mojave assets with floating pill Dock,
-# Control Center, and tall rounded chrome after macOS 15 Sequoia.
+# Control Center, Sidebar System Settings, and tall rounded chrome after macOS 15 Sequoia.
 
 based_on = "mojave"
 theme = "sequoia"
@@ -9,6 +9,19 @@ right = ["tray", "battery", "network", "search", "control_center", "clock", "not
 
 [settings]
 name = "System Settings"
+layout = "sidebar"
+groups = [
+    ["network", "bluetooth"],
+    ["notifications", "sound"],
+    ["theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
+    ["users", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
+    ["keyboard", "trackpad", "mouse", "printers"],
+]
+
+[settings.words]
+theme_title = "Appearance"
+desktop_title = "Wallpaper"
+dock_title = "Desktop & Dock"
 
 [blur]
 panel_opacity = 0.65

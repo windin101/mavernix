@@ -14,9 +14,12 @@
 
 class Choices;
 class Overview;
+class SettingsSidebar;
 class QAction;
+class QLabel;
 class QLineEdit;
 class QPixmap;
+class QScrollArea;
 class QVariantAnimation;
 class QStackedWidget;
 class QToolButton;
@@ -80,6 +83,10 @@ class SettingsWindow : public QMainWindow
     void showPlace();
 
     Overview* overview = nullptr;
+    SettingsSidebar* sidebar = nullptr;
+    QScrollArea* scroll_area = nullptr;
+    QLabel* sidebar_header_title = nullptr;
+    bool sidebar_mode = false;
     QToolButton* back_button = nullptr;
     QToolButton* forward_button = nullptr;
     QAction* back_action = nullptr;

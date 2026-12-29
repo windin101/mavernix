@@ -1,0 +1,60 @@
+// Ventura–Sequoia style grouped left sidebar for mavernix-settings:
+// live search filter, clickable user profile card, colored rounded-square
+// icon badges, group hairlines, and Reset All Settings button.
+
+#pragma once
+
+#include <QList>
+#include <QString>
+#include <QVariantMap>
+#include <QWidget>
+
+class QFileSystemWatcher;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+
+class SettingsSidebar : public QWidget
+{
+    Q_OBJECT
+
+  public:
+    struct Entry
+    {
+        QString name;
+        QString title;
+        QString icon;
+        QString keywords;
+    };
+
+    SettingsSidebar(const QList<QList<Entry>>& groups, const QVariantMap& words, QWidget* parent = nullptr);
+
+    void selectPane(const QString& name);
+    void focusSearch();
+    QString firstPaneName() const;
+    QLineEdit* searchEdit() const { return search_edit; }
+
+  signals:
+    void paneSelected(const QString& name);
+    void resetAllRequested();
+
+  private:
+    void loadUserInfo();
+    void refreshProfileCard();
+    void filterItems(const QString& text);
+
+    QString first_pane_name;
+    QString username;
+    QString full_name;
+    QString home_dir;
+    QString account_type;
+
+    QLineEdit* search_edit = nullptr;
+    QPushButton* profile_button = nullptr;
+    QLabel* profile_avatar = nullptr;
+    QLabel* profile_name = nullptr;
+    QLabel* profile_role = nullptr;
+    QListWidget* list = nullptr;
+    QFileSystemWatcher* face_watcher = nullptr;
+};
