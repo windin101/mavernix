@@ -17,6 +17,7 @@ PanelWindow {
     required property var settings
     property var confirmDialog: null
     property var outputVolume: null
+    property var backlight: null
     // The shell's root, which items can ask to `run(action)`.
     property var shell: null
     property var extensions: null
@@ -56,6 +57,7 @@ PanelWindow {
     readonly property var font: settings.theme.fonts.panel
     readonly property var layout: settings.config.panel
     readonly property string themeDirectory: settings.theme_directory
+    readonly property real menuGap: looks.menu_gap ?? 0
 
     // One-pixel lines along the panel's inner edge (panel.separator).
     readonly property var separatorColors: looks.separator ?? []
@@ -342,8 +344,9 @@ PanelWindow {
 
         // Hangs from the panel's inner edge, aligned with the title's box.
         menuX: panel.shownTitle ? panel.shownTitle.mapToItem(null, 0, 0).x - panel.shownTitle.boxOverhang : 0
-        menuY: panel.atBottom ? screen.height - panel.height - menuHeight : panel.height
-        squareTop: !panel.atBottom
+        menuY: panel.atBottom ? screen.height - panel.height - menuHeight - panel.menuGap
+                              : panel.height + panel.menuGap
+        squareTop: !panel.atBottom && panel.menuGap <= 0
 
         // The panel stays reachable, so hovering another title switches menus.
         passX: 0

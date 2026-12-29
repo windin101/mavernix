@@ -1,0 +1,4 @@
+# The Sequoia Dark desktop. Everything else is shared with sequoia.toml.
+
+based_on = "sequoia"
+theme = "sequoia-dark"

@@ -22,6 +22,7 @@ item_spacing = 12                     # gap between neighbouring items
 edge_padding = 10                     # gap between the screen edge and the first item
 logo = "images/logo.png"              # optional picture for the "logo" item
 logo_spacing = 8                      # optional: gap after the logo, if it should differ from item_spacing
+menu_gap = 0                          # optional: gap between the panel and its menus/popovers (gives 4 rounded corners)
 ```
 
 If the fill's opacity is below 1 (a translucent picture, say), the desktop shows through the panel.

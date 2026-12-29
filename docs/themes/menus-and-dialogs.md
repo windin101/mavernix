@@ -21,6 +21,7 @@ separator_line_row = 7    # the row of a separator that its line sits on, counti
 separator_color = "#0000001a"
 
 highlight = { image = "images/menu-highlight.png" }   # any fill; covers the selected item edge to edge
+highlight_inset = [0, 0]  # optional: [vertical, horizontal] inset around the selected item's highlight
 highlight_text_color = "#ffffff"
 
 shortcut_end_inset = 11   # from the end of a shortcut (or submenu arrow) to the menu's edge
@@ -72,6 +73,7 @@ The panel's table has a few more fields for how a title looks while its menu is 
 ```toml
 [panel]
 title_highlight = { image = "images/panel-title-highlight.png" }   # any fill, over the panel's full height
+title_highlight_inset = [0, 0]        # optional: [vertical, horizontal] inset around an active title's highlight
 title_highlight_text_color = "#ffffff"
 logo_highlighted = "images/panel-logo-highlighted.png"   # optional: the logo while its menu is open
 logo_highlight_overhang = 7   # optional: how far the highlight reaches past the logo on each side

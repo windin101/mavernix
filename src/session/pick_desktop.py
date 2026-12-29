@@ -10,21 +10,16 @@ choices, the desktop for the time of day takes its place (theme_schedule.py).
 import datetime
 import sys
 
-from themes import theme_available
 from theme_schedule import wanted_desktop
-from user_choices import (default_desktop_path, desktops_sharing_choices, find_desktop_config, load_desktop_config,
-                          user_config_dir, with_user_choices)
+from user_choices import (default_desktop_path, desktop_available, desktops_sharing_choices, find_desktop_config,
+                          load_desktop_config, user_config_dir, with_user_choices)
 
 FALLBACK_DESKTOP = "plain"
 
 
 def can_start(name):
     """Whether the desktop `name` has a config whose theme is there."""
-    config_path = find_desktop_config(name)
-    if config_path is None:
-        return False
-    theme = load_desktop_config(config_path).get("theme")
-    return theme is not None and theme_available(theme)
+    return desktop_available(name)
 
 
 def chosen_desktop():

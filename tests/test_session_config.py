@@ -434,6 +434,42 @@ class TestThemes(SessionTestCase):
         self.assertEqual(self.icon_themes_picked({"programs": "Uninstalled", "dock_and_menu_bar": "Gone"}),
                          ("breeze", "breeze"))
 
+    def import_mojave(self):
+        data = self.home / ".local" / "share" / "mavernix"
+        for theme in ("mojave", "mojave-dark"):
+            shutil.copytree(THEMES_DIR / "plain", data / "themes" / theme)
+        (data / "config").mkdir(parents=True, exist_ok=True)
+        for desktop in ("mojave", "mojave-dark"):
+            shutil.copyfile(LOOKS_DIR / "mojave" / f"{desktop}.toml", data / "config" / f"{desktop}.toml")
+
+    def test_modern_macos_themes_follow_the_format(self):
+        self.import_mojave()
+        for theme in ("big-sur", "big-sur-dark", "sequoia", "sequoia-dark"):
+            with self.subTest(theme=theme):
+                result = self.check(THEMES_DIR / theme)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_modern_macos_desktops_only_appear_when_base_is_available(self):
+        written_without = self.home / "plain-without.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written_without)
+        desktops_without = json.loads(written_without.read_text())["desktops"]
+        for desktop in ("big-sur", "big-sur-dark", "sequoia", "sequoia-dark"):
+            self.assertNotIn(desktop, desktops_without)
+
+        self.import_mojave()
+        written_with = self.home / "plain-with.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written_with)
+        desktops_with = json.loads(written_with.read_text())["desktops"]
+        for desktop in ("big-sur", "big-sur-dark", "sequoia", "sequoia-dark"):
+            self.assertIn(desktop, desktops_with)
+
+        seq_json = self.home / "sequoia.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia.toml", seq_json)
+        self.assertEqual(json.loads(seq_json.read_text())["desktop"], "sequoia")
+        seq_ini = self.home / "sequoia.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", seq_ini)
+        self.assertTrue(seq_ini.is_file())
+
 
 class TestWindowAnimations(SessionTestCase):
     def test_pop_is_our_plugins_and_can_be_shortened(self):

@@ -1,0 +1,15 @@
+# The Big Sur desktop: inherits Mojave assets with floating Dock,
+# Control Center, and rounded translucency after macOS 11 Big Sur.
+
+based_on = "mojave"
+theme = "big-sur"
+
+[panel]
+right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+
+[blur]
+panel_opacity = 0.68
+dock_opacity = 0.72
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after macOS 11 Big Sur"]

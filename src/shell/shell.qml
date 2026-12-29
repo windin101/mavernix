@@ -183,6 +183,7 @@ ShellRoot {
         readonly property var hostApplicationMenu: applicationMenu
         readonly property var hostConfirmDialog: confirmDialog
         readonly property var hostOutputVolume: outputVolume
+        readonly property var hostBacklight: backlight
         readonly property var hostExtensions: extensions
         readonly property var hostUserChoices: userChoices
         model: Quickshell.screens
@@ -193,6 +194,7 @@ ShellRoot {
             applicationMenu: panelHost.hostApplicationMenu
             confirmDialog: panelHost.hostConfirmDialog
             outputVolume: panelHost.hostOutputVolume
+            backlight: panelHost.hostBacklight
             shell: panelHost.hostShell
             extensions: panelHost.hostExtensions
             choices: panelHost.hostUserChoices

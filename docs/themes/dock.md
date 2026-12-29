@@ -46,6 +46,7 @@ height_above_base = [1.0, -4]  # the shelf's height is the base plus this
 shape = "box"
 height_above_base = [1.0, -4]
 flat_bottom = false       # optional: true keeps bottom corners square and flush with the screen's edge
+bottom_gap = 0            # optional: gap in pixels between a box shelf and the screen's bottom edge
 background = { color = "#2b3138e6", radius = 10 }
 ```
 

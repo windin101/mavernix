@@ -1,0 +1,78 @@
+based_on = "mojave"
+
+[theme]
+name = "Sequoia"
+description = "Floating pill Dock, Control Center, and tall rounded chrome after macOS 15 Sequoia."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 28
+
+[window.frame]
+corner_radius = 12
+bottom_corner_radius = 12
+
+[window.shadow]
+color = "#00000098"
+blur_radius = 56
+offset = [0, 22]
+
+[panel]
+height = 28
+background = { color = "#f2f4f7" }
+separator = ["#00000014"]
+highlight = ["#ffffff40"]
+menu_gap = 4
+title_highlight = { color = "#00000016", radius = 6 }
+title_highlight_text_color = "#000000"
+title_highlight_inset = [3, 2]
+logo_highlighted = "images/panel-logo.png"
+
+[menu]
+background = "#f4f6f9dc"
+corner_radius = 10
+padding = 6
+item_height = 22
+text_baseline_row = 15
+highlight = { color = "#007aff", radius = 6 }
+highlight_inset = [0, 5]
+shadow = { color = "#00000048", offset = [0, 12], blur = 24 }
+
+[dock]
+base = [0.0, 12]
+headroom = 5
+end_padding = [0.0, 10]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = false
+bottom_gap = 6
+height_above_base = [1.0, 5]
+background = { color = "#f0f3f7b4", radius = 18, border = { color = "#ffffff96", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#1d1d1fcc", radius = 2 }
+width = 4
+height = 4
+center_height = 9
+
+[dock.separator]
+width = 0.5
+bottom = 12
+top_gap = 8
+color = "#00000033"
+line_width = 1
+
+[notifications.banner]
+backgrounds = [
+    { color = "#f4f6f9e0", radius = 14, border = { color = "#00000016", width = 1 } },
+    { color = "#f4f6f9e0", radius = 14, border = { color = "#00000016", width = 1 } },
+    { color = "#f4f6f9e0", radius = 14, border = { color = "#00000016", width = 1 } },
+]
+
+[search.box]
+background = "#f4f6f9dc"
+corner_radius = 14

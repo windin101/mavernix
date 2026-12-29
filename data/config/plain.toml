@@ -710,7 +710,7 @@ reset_all_question = "Reset all settings?"
 reset_all_note = "Every choice you made is replaced by the desktop's own, including the Dock's contents, app icons and names, and keyboard shortcuts. A copy is kept as %1. Some changes take effect the next time you log in."
 reset_all_button = "Reset All"
 cancel = "Cancel"
-menu_bar_items = { tray = "Icons of running programs", load = "Computer load", bluetooth = "Bluetooth", network = "Wi-Fi", volume = "Volume", battery = "Battery", clock = "Clock", search = "Search", notifications = "Notifications", session = "Session menu" }
+menu_bar_items = { tray = "Icons of running programs", load = "Computer load", bluetooth = "Bluetooth", network = "Wi-Fi", volume = "Volume", battery = "Battery", clock = "Clock", search = "Search", control_center = "Control Center", notifications = "Notifications", session = "Session menu" }
 dock_size = "Icon size:"
 dock_size_small = "Small"
 dock_size_large = "Large"

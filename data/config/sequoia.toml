@@ -1,0 +1,18 @@
+# The Sequoia desktop: inherits Mojave assets with floating pill Dock,
+# Control Center, and tall rounded chrome after macOS 15 Sequoia.
+
+based_on = "mojave"
+theme = "sequoia"
+
+[panel]
+right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+
+[settings]
+name = "System Settings"
+
+[blur]
+panel_opacity = 0.65
+dock_opacity = 0.70
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after macOS 15 Sequoia"]

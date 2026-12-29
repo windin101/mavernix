@@ -1,0 +1,4 @@
+# The Big Sur Dark desktop. Everything else is shared with big-sur.toml.
+
+based_on = "big-sur"
+theme = "big-sur-dark"

@@ -51,8 +51,8 @@ from pathlib import Path
 from make_wayfire_config import load_toml, system_keyboard
 from paths import EXTENSIONS_DIR
 from themes import find_theme, usable_icon_theme
-from user_choices import (choices_path, default_desktop_path, desktop_names, desktops_sharing_choices, load_desktop_config,
-                          with_user_choices)
+from user_choices import (choices_path, default_desktop_path, desktop_available, desktop_names,
+                          desktops_sharing_choices, load_desktop_config, with_user_choices)
 
 
 def user_details():
@@ -153,9 +153,10 @@ def main():
         "shell_icon_theme": shell_theme.get("icons", {}).get("theme", ""),
         "user_choices_file": str(choices_path(arguments.config)),
         "desktop": arguments.config.stem,
-        "desktops": desktop_names(),
+        "desktops": [name for name in desktop_names() if desktop_available(name)],
         # Those with the same user_choices_file: what [theme_schedule] can switch between.
-        "desktops_sharing_choices": desktops_sharing_choices(arguments.config),
+        "desktops_sharing_choices": [name for name in desktops_sharing_choices(arguments.config)
+                                     if desktop_available(name)],
         "default_desktop_file": str(default_desktop_path()),
         "user": user_details(),
         "extensions": found_extensions(config, theme_dir.name),

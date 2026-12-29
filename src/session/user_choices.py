@@ -64,6 +64,44 @@ def desktop_names():
     return sorted({path.stem for folder in (user_config_dir(), CONFIG_DIR) for path in folder.glob("*.toml")})
 
 
+def desktop_available(name):
+    """Whether the desktop `name` has a valid config chain and theme."""
+    from themes import theme_available
+
+    config_path = find_desktop_config(name)
+    if config_path is None:
+        return False
+
+    seen = set()
+    chain = []
+    current = config_path
+    while current is not None:
+        resolved = current.resolve()
+        if resolved in seen:
+            return False
+        seen.add(resolved)
+        try:
+            with open(current, "rb") as file:
+                data = tomllib.load(file)
+        except (OSError, tomllib.TOMLDecodeError):
+            return False
+        chain.append(data)
+        base_name = data.get("based_on")
+        if base_name is None:
+            current = None
+        else:
+            current = find_desktop_config(base_name, beside=current)
+            if current is None:
+                return False
+
+    merged = {}
+    for layer in reversed(chain):
+        own = {key: value for key, value in layer.items() if key != "based_on"}
+        merged = laid_over(merged, own)
+    theme = merged.get("theme")
+    return theme is not None and theme_available(theme)
+
+
 def base_of(config_path, config):
     """The config file a config is based on, or None."""
     name = config.get("based_on")

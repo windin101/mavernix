@@ -45,6 +45,7 @@ Item {
 
     // The theme's [menu] table, or one of the same shape (the dock's).
     property var looks: settings.theme.menu
+    readonly property var highlightInset: menu.looks.highlight_inset ?? [0, 0]
 
     // The pointer tip's x along the bottom edge, from the menu's left edge;
     // negative, or no `pointer` in the looks, for none.
@@ -443,6 +444,10 @@ Item {
 
                     Fill {
                         anchors.fill: parent
+                        anchors.topMargin: menu.highlightInset[0] ?? 0
+                        anchors.bottomMargin: menu.highlightInset[0] ?? 0
+                        anchors.leftMargin: menu.highlightInset[1] ?? 0
+                        anchors.rightMargin: menu.highlightInset[1] ?? 0
                         visible: row.selected
                         fill: menu.looks.highlight
                         themeDirectory: menu.settings.theme_directory

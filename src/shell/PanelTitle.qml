@@ -64,14 +64,16 @@ Item {
         lit ? (panel.looks.title_highlight_text_color ?? panel.looks.text_color)
              : panel.looks.text_color)
 
+    readonly property var highlightInset: title.panel.looks.title_highlight_inset ?? [0, 0]
+
     Fill {
         visible: title.lit && title.panel.looks.title_highlight !== undefined
         fill: title.panel.looks.title_highlight ?? ({})
         themeDirectory: title.panel.themeDirectory
-        x: -title.boxOverhang
-        width: title.width + 2 * title.boxOverhang
-        y: -title.itemRow.y
-        height: title.panel.height
+        x: -title.boxOverhang + (title.highlightInset[1] ?? 0)
+        width: Math.max(0, title.width + 2 * title.boxOverhang - 2 * (title.highlightInset[1] ?? 0))
+        y: -title.itemRow.y + (title.highlightInset[0] ?? 0)
+        height: Math.max(0, title.panel.height - 2 * (title.highlightInset[0] ?? 0))
     }
 
     Text {

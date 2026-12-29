@@ -843,9 +843,11 @@ PanelWindow {
 
     // Space between the screen's edge and the line the tiles stand on.
     readonly property int base: DockLayout.sized(looks.base, tileSize)
-    readonly property int shelfHeight:
-        Math.trunc(base + looks.shelf.height_above_base[0] * tileSize + looks.shelf.height_above_base[1])
     readonly property bool shelfIsSlab: looks.shelf.shape === "slab"
+    readonly property int shelfBottomGap: shelfIsSlab ? 0 : Math.max(0, looks.shelf.bottom_gap ?? 0)
+    readonly property int shelfTop:
+        Math.trunc(base + looks.shelf.height_above_base[0] * tileSize + looks.shelf.height_above_base[1])
+    readonly property int shelfHeight: Math.max(0, shelfTop - shelfBottomGap)
 
     // --- Magnification ----------------------------------------------------------
 
@@ -1136,7 +1138,7 @@ PanelWindow {
         x: dock.shelfEdges.left
         width: dock.shelfEdges.right - dock.shelfEdges.left
         height: dock.shelfHeight
-        y: dock.fromBottom(0, height)
+        y: dock.fromBottom(dock.shelfBottomGap, height)
         sourceComponent: dock.shelfIsSlab ? slabShelf : boxShelf
     }
 
@@ -1188,7 +1190,7 @@ PanelWindow {
             x: dock.shelfEdges.left
             width: dock.shelfEdges.right - dock.shelfEdges.left
             height: dock.shelfHeight
-            y: glassWindow.height - height
+            y: glassWindow.height - height - dock.shelfBottomGap
             opacity: shelf.opacity
             sourceComponent: dock.shelfIsSlab ? slabShelf : boxShelf
         }
@@ -1263,7 +1265,7 @@ PanelWindow {
                     }
                 }
             }
-            height: dock.shelfHeight - looks.bottom - looks.top_gap
+            height: Math.max(0, dock.shelfTop - looks.bottom - looks.top_gap)
             width: tile?.width ?? 0
             x: tile ? Math.floor(tile.x + tile.width / 2 + 0.5) - width / 2 : 0
             y: dock.fromBottom(looks.bottom, height)
