@@ -284,7 +284,12 @@ write_environment() {
         # The mouse pointers, for programs that draw their own (the
         # compositor's come from session.ini, GTK's from dconf).
         environment_line XCURSOR_THEME "$(setting theme cursors theme "")"
-        environment_line XCURSOR_SIZE "$(setting theme cursors size "")"
+        local cursor_size
+        cursor_size=$(setting config input cursor_size "")
+        if [[ -z "$cursor_size" ]]; then
+            cursor_size=$(setting theme cursors size "")
+        fi
+        environment_line XCURSOR_SIZE "$cursor_size"
     } > "$state_dir/desktop.env"
 }
 

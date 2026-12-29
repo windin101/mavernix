@@ -830,7 +830,8 @@ def input_section(config, theme):
     lines += keyboard_lines(config)
     cursors = theme.get("cursors", {})
     lines.append(f"cursor_theme = {cursors.get('theme', 'default')}")
-    lines.append(f"cursor_size = {cursors.get('size', DEFAULT_CURSOR_SIZE)}")
+    cursor_size = wishes.get("cursor_size") or cursors.get("size", DEFAULT_CURSOR_SIZE)
+    lines.append(f"cursor_size = {cursor_size}")
     if "key_repeat_delay_ms" in wishes:
         lines.append(f"kb_repeat_delay = {wishes['key_repeat_delay_ms']}")
     if "key_repeat_per_second" in wishes:
@@ -1272,7 +1273,8 @@ def main():
         sections.append(blur)
     plugins += blur_plugins
 
-    animations, animation_plugins = animation_sections(theme)
+    reduce_motion = config.get("window", {}).get("reduce_motion", False)
+    animations, animation_plugins = animation_sections({} if reduce_motion else theme)
     quick_open_close_ms = config.get("window", {}).get("quick_open_close_ms")
     if quick_open_close_ms is not None:
         shorten_open_and_close(animations, quick_open_close_ms)

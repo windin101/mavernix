@@ -136,6 +136,8 @@ PanelWindow {
         { id: "bluetooth", title: "Bluetooth", icon: "preferences-system-bluetooth", keywords: "pair headphones keyboard mouse speaker devices" },
         { id: "datetime", title: "Date & Time", icon: "preferences-system-time", keywords: "clock time date timezone zone ntp calendar 24 hour seconds" },
         { id: "users", title: "Users & Groups", icon: "system-users", keywords: "account user profile picture avatar face name admin login items" },
+        { id: "printers", title: "Printers & Scanners", icon: "printer", keywords: "print printer scanner cups queue fax paper default" },
+        { id: "accessibility", title: "Accessibility", icon: "preferences-desktop-accessibility", keywords: "cursor pointer size shake reduce motion transparency blur flash keyboard repeat" },
         { id: "extensions", title: "Extensions", icon: "preferences-plugin", keywords: "plugins add-ons addons" }
     ]
 

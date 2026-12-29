@@ -541,9 +541,9 @@ name = "Settings"
 # The panes, grouped as on the first page.
 groups = [
     ["theme", "desktop", "dock", "notifications", "search", "icons", "desktops", "windows", "defaults", "startup", "toolkits"],
-    ["display", "energy", "keyboard", "mouse", "trackpad", "sound"],
+    ["display", "energy", "keyboard", "mouse", "trackpad", "printers", "sound"],
     ["network", "bluetooth"],
-    ["users", "datetime", "extensions"],
+    ["users", "accessibility", "datetime", "extensions"],
 ]
 
 [settings.words]
@@ -586,6 +586,8 @@ datetime_seconds = "Show the time with seconds"
 datetime_day_of_week = "Show the day of the week"
 datetime_date = "Show date"
 users_title = "Users & Groups"
+printers_title = "Printers & Scanners"
+accessibility_title = "Accessibility"
 icons_title = "App icons & names"
 icons_intro = "Give an application another icon, one of the icon theme's or a picture of your own, or another name. They are shown instead of the application's own wherever the desktop shows applications: the dock, the menu bar, the list of all applications, the program switcher and the search."
 icons_search = "Search"

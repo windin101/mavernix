@@ -1821,11 +1821,22 @@ PanelWindow {
             dock.closeFolder()
             folders.openEntry(folders.listedFolder, path)
         }
+        onQuickLookRequested: (path, list) => {
+            const mapped = (list ?? []).map(e => Object.assign({}, e, { isFolder: e.entries !== undefined }))
+            dock.closeFolder()
+            dockQuickLook.showPath(path, mapped)
+        }
         onFolderChosen: {
             dock.closeFolder()
             folders.openWhole(folders.listedFolder)
         }
         onDismissed: dock.closeFolder()
+    }
+
+    QuickLook {
+        id: dockQuickLook
+        screen: dock.screen
+        settings: dock.settings
     }
 
     // The name of the tile under the pointer.

@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "accessibility-pane.hpp"
 #include "bluetooth-pane.hpp"
 #include "choices.hpp"
 #include "datetime-pane.hpp"
@@ -37,6 +38,7 @@
 #include "input-sources-pane.hpp"
 #include "keyboard-pane.hpp"
 #include "notifications-pane.hpp"
+#include "printers-pane.hpp"
 #include "search-pane.hpp"
 #include "sound-pane.hpp"
 #include "startup-pane.hpp"
@@ -99,6 +101,10 @@ static const KnownPane known_panes[] = {
         "clock time date timezone zone ntp calendar 24 hour seconds menu bar"},
     {"users", "system-users", "Users & Groups",
         "account user profile picture avatar face name password admin login items"},
+    {"printers", "printer", "Printers & Scanners",
+        "print printer scanner cups queue fax paper default"},
+    {"accessibility", "preferences-desktop-accessibility", "Accessibility",
+        "cursor pointer size shake reduce motion transparency blur flash keyboard repeat"},
     {"icons", "applications-other", "App Icons & Names", "application program icon picture change name rename"},
     {"theme", "preferences-desktop-theme", "Theme",
         "look appearance dark light colours colors style night day schedule"},
@@ -231,7 +237,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
                     "which this program does not have; known: theme, desktop, dock, icons, sound, trackpad, mouse, "
                     "energy, "
                     "display, desktops, windows, toolkits, extensions, network, bluetooth, keyboard, defaults, "
-                    "notifications, search, datetime, users\n",
+                    "notifications, search, datetime, users, printers, accessibility\n",
                     qPrintable(name));
                 continue;
             }
@@ -542,6 +548,14 @@ QWidget* SettingsWindow::makePane(const QString& name)
         auto* pane = new UsersPane(choices);
         connect(pane, &UsersPane::openPaneRequested, this, &SettingsWindow::showPane);
         return pane;
+    }
+    if (name == QLatin1String("printers"))
+    {
+        return new PrintersPane(choices);
+    }
+    if (name == QLatin1String("accessibility"))
+    {
+        return new AccessibilityPane(choices);
     }
 
     return nullptr;

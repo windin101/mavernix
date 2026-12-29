@@ -7,7 +7,8 @@ moc_sources = qt.compile_moc(
         'desktops-pane.hpp', 'windows-pane.hpp', 'toolkits-pane.hpp', 'extensions-pane.hpp', 'source-list-delegate.hpp', 'bluetooth-pane.hpp',
         'icons-pane.hpp', 'keyboard-pane.hpp', 'defaults-pane.hpp', 'shortcut-editor.hpp', 'program-shortcut-dialog.hpp',
         'shortcut-recorder.hpp', 'compositor-link.hpp', 'input-sources-pane.hpp', 'icon-chooser.hpp', 'startup-pane.hpp', 'display-modes.hpp', 'screen-arrangement.hpp',
-        'notifications-pane.hpp', 'datetime-pane.hpp', 'search-pane.hpp', 'users-pane.hpp'],
+        'notifications-pane.hpp', 'datetime-pane.hpp', 'search-pane.hpp', 'users-pane.hpp',
+        'printers-pane.hpp', 'accessibility-pane.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -63,6 +64,8 @@ executable(
         'search-pane.cpp',
         'clock-format.cpp',
         'users-pane.cpp',
+        'printers-pane.cpp',
+        'accessibility-pane.cpp',
         moc_sources,
     ],
     dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio],

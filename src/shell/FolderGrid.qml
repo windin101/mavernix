@@ -38,6 +38,7 @@ Item {
     required property real freeHeight
 
     signal fileChosen(string path)
+    signal quickLookWanted(string path, var entries)
     signal folderChosen()
 
     readonly property var looks: settings.theme.dock.folder?.grid ?? ({})
@@ -165,6 +166,11 @@ Item {
             moveSelection(0, 1)
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && selectedIndex >= 0) {
             open(selectedIndex)
+        } else if (event.key === Qt.Key_Space && selectedIndex >= 0 && selectedIndex < shownEntries.length) {
+            const file = shownEntries[selectedIndex]
+            if (file !== undefined && (file.path ?? "") !== "") {
+                quickLookWanted(file.path, shownEntries)
+            }
         } else if (event.key === Qt.Key_Backspace && trail.length > 0) {
             goBack()
         } else if (event.text.length === 1 && event.text.trim() !== "") {

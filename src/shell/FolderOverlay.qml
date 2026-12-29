@@ -28,6 +28,7 @@ PanelWindow {
     property real dockThickness: 0
 
     signal fileChosen(string path)
+    signal quickLookRequested(string path, var entries)
     signal folderChosen()
     signal dismissed()
 
@@ -251,6 +252,7 @@ PanelWindow {
             }
 
             onFileChosen: path => overlay.fileChosen(path)
+            onQuickLookWanted: (path, list) => overlay.quickLookRequested(path, list)
             onFolderChosen: overlay.folderChosen()
         }
     }

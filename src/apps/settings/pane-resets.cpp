@@ -82,6 +82,12 @@ QList<Choices::Key> pane_choices(const QString& pane)
                 {QStringLiteral("input"), {QStringLiteral("keyboard_layout"), QStringLiteral("keyboard_variant"),
                                               QStringLiteral("keyboard_switch_key")}}}},
         {QStringLiteral("startup"), {{QStringLiteral("session"), {QStringLiteral("users_autostart")}}}},
+        {QStringLiteral("accessibility"),
+            {{QStringLiteral("input"),
+                 {QStringLiteral("cursor_size"), QStringLiteral("shake_to_find"), QStringLiteral("shake_sensitivity"),
+                     QStringLiteral("key_repeat_delay_ms"), QStringLiteral("key_repeat_per_second")}},
+                {QStringLiteral("window"), {QStringLiteral("reduce_motion")}},
+                {QStringLiteral("screenshot"), {QStringLiteral("flash")}}}},
     };
 
     QList<Choices::Key> keys;
