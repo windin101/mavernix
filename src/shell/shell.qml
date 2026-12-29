@@ -177,17 +177,28 @@ ShellRoot {
         outputVolume: outputVolume
     }
 
-    Panel {
-        screen: shell.mainScreen
-        settings: shell.settings
-        applicationMenu: applicationMenu
-        confirmDialog: confirmDialog
-        outputVolume: outputVolume
-        shell: shell
-        extensions: extensions
-        choices: userChoices
-        // Out of sight while a full-screen overlay covers the screen.
-        concealed: appGrid.open || windowOverview.showing
+    Variants {
+        id: panelHost
+        readonly property var hostShell: shell
+        readonly property var hostApplicationMenu: applicationMenu
+        readonly property var hostConfirmDialog: confirmDialog
+        readonly property var hostOutputVolume: outputVolume
+        readonly property var hostExtensions: extensions
+        readonly property var hostUserChoices: userChoices
+        model: Quickshell.screens
+        Panel {
+            required property var modelData
+            screen: modelData
+            settings: panelHost.hostShell.settings
+            applicationMenu: panelHost.hostApplicationMenu
+            confirmDialog: panelHost.hostConfirmDialog
+            outputVolume: panelHost.hostOutputVolume
+            shell: panelHost.hostShell
+            extensions: panelHost.hostExtensions
+            choices: panelHost.hostUserChoices
+            // Out of sight while a full-screen overlay covers the screen.
+            concealed: appGrid.open || windowOverview.showing
+        }
     }
 
     AppGrid {

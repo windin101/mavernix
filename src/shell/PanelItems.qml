@@ -689,21 +689,22 @@ Row {
             width: clockTitle.width + row.statusGapAdjustment(parent.itemIndex)
             height: row.height
 
+            Component {
+                id: clockPopoverComponent
+                ClockPopover {
+                    panel: row.panel
+                    clockDate: clock.date
+                    dateFormat: row.panel.layout.clock_menu_date_format ?? "dddd, MMMM d, yyyy"
+                }
+            }
+
             PanelTitle {
                 id: clockTitle
                 panel: row.panel
                 itemRow: row
                 boxOverhang: row.statusSpacing / 2
                 text: Qt.formatDateTime(clock.date, row.clockFormat)
-
-                // A date line, if panel.clock_menu_date_format is set.
-                readonly property string dateFormat: row.panel.layout.clock_menu_date_format ?? ""
-                menuItems: dateFormat === "" ? [] : [{
-                    id: 0,
-                    label: clock.date.toLocaleDateString(Qt.locale(), dateFormat),
-                    enabled: false, separator: false, checkable: false, checked: false,
-                    shortcut: [], children: []
-                }]
+                popover: clockPopoverComponent
             }
         }
     }

@@ -27,10 +27,28 @@ PanelWindow {
     // Items the person hid in the settings (Dock & Menu Bar) are left out.
     readonly property var hiddenItems: choices?.value("panel", "hidden") ?? layout.hidden ?? []
     function itemsAt(end) {
-        const listed = (layout[end] ?? []).filter(name => !hiddenItems.includes(name))
+        const defaults = layout[end] ?? []
+        const chosen = choices?.value("panel", end)
+        const baseList = Array.isArray(chosen)
+            ? chosen.concat(defaults.filter(name => !chosen.includes(name)))
+            : defaults
+        const listed = baseList.filter(name => !hiddenItems.includes(name))
         const added = (extensions?.panelItems(end) ?? []).filter(name => !listed.includes(name))
         return end === "right" ? added.concat(listed) : listed.concat(added)
     }
+
+    // Subtly dim inactive monitors on multi-monitor setups (like macOS).
+    readonly property bool isActiveScreen: {
+        if (Quickshell.screens.length <= 1) {
+            return true
+        }
+        const active = ToplevelManager.activeToplevel
+        if (active !== null && (active.screens?.length ?? 0) > 0) {
+            return active.screens.some(s => s.name === panel.screen?.name)
+        }
+        return panel.screen === panel.shell?.mainScreen
+    }
+    readonly property real foregroundOpacity: (isActiveScreen || menuShowing) ? 1.0 : 0.62
     // The native ApplicationMenu for the "menus" item; null for no menus.
     property var applicationMenu: null
 
@@ -135,18 +153,34 @@ PanelWindow {
         }
     }
 
-    PanelItems {
+    Item {
+        id: leftArea
+        clip: true
+        opacity: panel.foregroundOpacity
         anchors {
             left: parent.left
             leftMargin: panel.looks.edge_padding
+            right: rightItems.left
+            rightMargin: Math.max(12, panel.looks.item_spacing)
             top: background.top
             bottom: background.bottom
         }
-        names: panel.itemsAt("left")
-        panel: panel
+
+        PanelItems {
+            id: leftItems
+            anchors {
+                left: parent.left
+                top: parent.top
+                bottom: parent.bottom
+            }
+            names: panel.itemsAt("left")
+            panel: panel
+        }
     }
 
     PanelItems {
+        id: rightItems
+        opacity: panel.foregroundOpacity
         anchors {
             right: parent.right
             rightMargin: panel.looks.edge_padding
@@ -274,6 +308,9 @@ PanelWindow {
         }
         return titles.find(title => {
             if (!title.visible || !title.opensMenu) {
+                return false
+            }
+            if (title.itemRow === leftItems && point.x >= leftArea.x + leftArea.width) {
                 return false
             }
             const local = title.mapFromItem(null, point.x, point.y)

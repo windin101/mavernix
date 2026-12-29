@@ -15,7 +15,7 @@ QList<Choices::Key> pane_choices(const QString& pane)
                      QStringLiteral("window_reflection_opacity")}},
                 {QStringLiteral("blur"),
                     {QStringLiteral("dock_shelf"), QStringLiteral("menu_bar"), QStringLiteral("offset")}},
-                {QStringLiteral("panel"), {QStringLiteral("hidden")}}}},
+                {QStringLiteral("panel"), {QStringLiteral("hidden"), QStringLiteral("right")}}}},
         {QStringLiteral("notifications"),
             {{QStringLiteral("notifications"),
                 {QStringLiteral("banner_seconds"), QStringLiteral("sound"), QStringLiteral("do_not_disturb"),

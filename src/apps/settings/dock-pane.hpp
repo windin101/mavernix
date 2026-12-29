@@ -8,6 +8,8 @@
 class Choices;
 class QCheckBox;
 class QFileSystemWatcher;
+class QListWidget;
+class QPushButton;
 class QSlider;
 
 class DockPane : public QWidget
@@ -23,6 +25,11 @@ class DockPane : public QWidget
     // The dock's settings as the user's file holds them now: the dock's own
     // menu and divider change them too, while this window is open.
     void showCurrent();
+    void populateMenuBarList();
+    void updateMenuBarMoveButtons();
+    void moveMenuBarItem(int delta);
+    void saveMenuBarOrder();
+    void saveMenuBarHidden();
 
     Choices& choices;
     QSlider* size = nullptr;
@@ -31,5 +38,8 @@ class DockPane : public QWidget
     QCheckBox* hides = nullptr;
     QCheckBox* click_minimizes = nullptr;
     QCheckBox* minimize_into_icon = nullptr;
+    QListWidget* menu_bar_list = nullptr;
+    QPushButton* menu_bar_up = nullptr;
+    QPushButton* menu_bar_down = nullptr;
     QFileSystemWatcher* watcher = nullptr;
 };

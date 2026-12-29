@@ -5,10 +5,11 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFormLayout>
-#include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -106,37 +107,36 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
         [this](bool on) { this->choices.set(QStringLiteral("blur"), QStringLiteral("dock_shelf"), on); });
     form->addRow(QString(), dock_blur);
 
-    // The menu bar: which items show at its right end, and the clock's hours.
+    // The menu bar: which items show at its right end and in what order.
     // The shell follows at once.
-    const QVariantMap item_names = words.value(QStringLiteral("menu_bar_items")).toMap();
-    const QStringList listed = choices.value(QStringLiteral("panel"), QStringLiteral("right")).toStringList();
-    // In two columns, so that the list stays short.
-    auto* items = new QWidget;
-    auto* item_rows = new QGridLayout(items);
-    item_rows->setContentsMargins(0, 0, 0, 0);
-    item_rows->setVerticalSpacing(2);
-    item_rows->setHorizontalSpacing(18);
-    const int per_column = (listed.size() + 1) / 2;
-    int place = 0;
-    for (const QString& name : listed)
-    {
-        // Items without a friendly name (a custom one) keep their own.
-        auto* shown = new QCheckBox(item_names.value(name, name).toString());
-        shown->setChecked(
-            !choices.value(QStringLiteral("panel"), QStringLiteral("hidden")).toStringList().contains(name));
-        connect(shown, &QCheckBox::toggled, this, [this, name](bool on) {
-            QStringList hidden = this->choices.value(QStringLiteral("panel"), QStringLiteral("hidden")).toStringList();
-            hidden.removeAll(name);
-            if (!on)
-            {
-                hidden.append(name);
-            }
-            this->choices.set(QStringLiteral("panel"), QStringLiteral("hidden"), hidden);
-        });
-        item_rows->addWidget(shown, place % per_column, place / per_column);
-        place++;
-    }
-    form->addRow(word("menu_bar_show", "Show in the menu bar:"), items);
+    menu_bar_list = new QListWidget;
+    menu_bar_list->setFixedSize(240, 150);
+    menu_bar_list->setUniformItemSizes(true);
+
+    menu_bar_up = new QPushButton(word("menu_bar_move_up", "Move Up"));
+    menu_bar_down = new QPushButton(word("menu_bar_move_down", "Move Down"));
+    connect(menu_bar_list, &QListWidget::currentRowChanged, this, [this]() { updateMenuBarMoveButtons(); });
+    connect(menu_bar_list, &QListWidget::itemChanged, this, [this]() { saveMenuBarHidden(); });
+    connect(menu_bar_up, &QPushButton::clicked, this, [this]() { moveMenuBarItem(-1); });
+    connect(menu_bar_down, &QPushButton::clicked, this, [this]() { moveMenuBarItem(1); });
+
+    auto* move_buttons = new QVBoxLayout;
+    move_buttons->setContentsMargins(0, 0, 0, 0);
+    move_buttons->setSpacing(6);
+    move_buttons->addWidget(menu_bar_up);
+    move_buttons->addWidget(menu_bar_down);
+    move_buttons->addStretch();
+
+    auto* menu_bar_row = new QHBoxLayout;
+    menu_bar_row->setContentsMargins(0, 0, 0, 0);
+    menu_bar_row->setSpacing(8);
+    menu_bar_row->addWidget(menu_bar_list);
+    menu_bar_row->addLayout(move_buttons);
+
+    auto* menu_bar_box = new QWidget;
+    menu_bar_box->setLayout(menu_bar_row);
+    populateMenuBarList();
+    form->addRow(word("menu_bar_show", "Show in the menu bar:"), menu_bar_box);
 
     // Only a translucent menu bar (the Desktop pane's checkbox) shows it.
     auto* menu_bar_blur = new QCheckBox(word("menu_bar_blur", "Blur menu bar"));
@@ -208,6 +208,112 @@ void DockPane::showCurrent()
     click_minimizes->setChecked(choices.current(QStringLiteral("dock"), QStringLiteral("click_minimizes")).toBool());
     const QVariant min_into_icon = choices.current(QStringLiteral("dock"), QStringLiteral("minimize_into_app_icon"));
     minimize_into_icon->setChecked(min_into_icon.isValid() && min_into_icon.toBool());
+
+    populateMenuBarList();
+}
+
+void DockPane::populateMenuBarList()
+{
+    if (menu_bar_list == nullptr)
+    {
+        return;
+    }
+
+    QString selected_key;
+    if (const QListWidgetItem* cur = menu_bar_list->currentItem())
+    {
+        selected_key = cur->data(Qt::UserRole).toString();
+    }
+
+    const QVariantMap words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
+    const QVariantMap item_names = words.value(QStringLiteral("menu_bar_items")).toMap();
+    const QStringList defaults = choices.configTable(QStringLiteral("panel")).value(QStringLiteral("right")).toStringList();
+    const QVariant chosen_val = choices.current(QStringLiteral("panel"), QStringLiteral("right"));
+    QStringList ordered = chosen_val.isValid() ? chosen_val.toStringList() : defaults;
+    for (const QString& name : defaults)
+    {
+        if (!ordered.contains(name))
+        {
+            ordered.append(name);
+        }
+    }
+    const QStringList hidden = choices.current(QStringLiteral("panel"), QStringLiteral("hidden")).toStringList();
+
+    const QSignalBlocker blocker(menu_bar_list);
+    menu_bar_list->clear();
+    int restore_row = -1;
+    for (int i = 0; i < ordered.size(); i++)
+    {
+        const QString& key = ordered[i];
+        auto* item = new QListWidgetItem(item_names.value(key, key).toString(), menu_bar_list);
+        item->setData(Qt::UserRole, key);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(hidden.contains(key) ? Qt::Unchecked : Qt::Checked);
+        if (key == selected_key)
+        {
+            restore_row = i;
+        }
+    }
+    if (restore_row >= 0)
+    {
+        menu_bar_list->setCurrentRow(restore_row);
+    }
+    updateMenuBarMoveButtons();
+}
+
+void DockPane::updateMenuBarMoveButtons()
+{
+    if (menu_bar_list == nullptr || menu_bar_up == nullptr || menu_bar_down == nullptr)
+    {
+        return;
+    }
+    const int row = menu_bar_list->currentRow();
+    menu_bar_up->setEnabled(row > 0);
+    menu_bar_down->setEnabled(row >= 0 && row + 1 < menu_bar_list->count());
+}
+
+void DockPane::moveMenuBarItem(int delta)
+{
+    const int row = menu_bar_list->currentRow();
+    const int target = row + delta;
+    if (row < 0 || target < 0 || target >= menu_bar_list->count())
+    {
+        return;
+    }
+    {
+        const QSignalBlocker blocker(menu_bar_list);
+        QListWidgetItem* item = menu_bar_list->takeItem(row);
+        menu_bar_list->insertItem(target, item);
+        menu_bar_list->setCurrentRow(target);
+    }
+    updateMenuBarMoveButtons();
+    saveMenuBarOrder();
+}
+
+void DockPane::saveMenuBarOrder()
+{
+    QStringList order;
+    for (int i = 0; i < menu_bar_list->count(); i++)
+    {
+        order.append(menu_bar_list->item(i)->data(Qt::UserRole).toString());
+    }
+    choices.set(QStringLiteral("panel"), QStringLiteral("right"), order);
+}
+
+void DockPane::saveMenuBarHidden()
+{
+    QStringList hidden = choices.current(QStringLiteral("panel"), QStringLiteral("hidden")).toStringList();
+    for (int i = 0; i < menu_bar_list->count(); i++)
+    {
+        const QListWidgetItem* item = menu_bar_list->item(i);
+        const QString key = item->data(Qt::UserRole).toString();
+        hidden.removeAll(key);
+        if (item->checkState() != Qt::Checked)
+        {
+            hidden.append(key);
+        }
+    }
+    choices.set(QStringLiteral("panel"), QStringLiteral("hidden"), hidden);
 }
 
 int DockPane::currentIconSize() const
