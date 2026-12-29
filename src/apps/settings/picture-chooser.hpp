@@ -1,38 +1,55 @@
-// The choice of the desktop's picture: the config's [desktop] picture, a
-// full path or a path inside the theme; empty for the theme's background.
+// Visual macOS-style wallpaper chooser: live miniature desktop preview card
+// (with menu-bar translucency feedback), category filter tabs (All, Modern,
+// Theme, Pictures), rounded thumbnail cards with SVG support, and crash-safe
+// async thumbnail decoding.
 
 #pragma once
 
+#include <QMap>
 #include <QString>
 #include <QWidget>
 
 class Choices;
+class DesktopPreviewWidget;
+class QButtonGroup;
+class QLabel;
 class QListWidget;
 class QListWidgetItem;
+class QPushButton;
 
 class PictureChooser : public QWidget
 {
     Q_OBJECT
 
   public:
-    PictureChooser(Choices& choices, QWidget* parent = nullptr);
+    explicit PictureChooser(Choices& choices, QWidget* parent = nullptr);
+
+    void setMenuBarPreview(bool translucent, double opacity);
 
   protected:
     void showEvent(QShowEvent* event) override;
 
   private:
-    void addPicture(const QString& value);
+    void addPicture(const QString& value, const QString& category, const QString& displayName = QString());
     void markChosen();
     void choose(const QString& value);
-    // Read in the background, so the window stays responsive.
-    void loadThumbnail(QListWidgetItem* item);
+    void applyCategoryFilter(const QString& category);
+    void updateCategoryButtons();
+    void loadThumbnail(const QString& value);
+    void updatePreview(const QString& value);
+    QListWidgetItem* findItemByValue(const QString& value) const;
     QString fileOf(const QString& value) const;
-    // Empty if the theme's background is no picture.
     QString themeBackground() const;
 
     Choices& choices;
-    QListWidget* list;
-    // Not before the chooser is first shown: most visits to the settings
-    // never open its pane.
+    DesktopPreviewWidget* preview = nullptr;
+    QLabel* current_title = nullptr;
+    QLabel* current_subtitle = nullptr;
+    QButtonGroup* category_group = nullptr;
+    QMap<QString, QPushButton*> category_buttons;
+    QListWidget* list = nullptr;
+    QString active_category;
+    QString preview_requested_value;
     bool thumbnails_wanted = false;
+    int preview_generation = 0;
 };

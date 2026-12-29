@@ -1,142 +1,477 @@
 #include "picture-chooser.hpp"
 
+#include <QButtonGroup>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QImageReader>
+#include <QLabel>
+#include <QLinearGradient>
 #include <QListWidget>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
 #include "choices.hpp"
-
-static const QSize THUMBNAIL_SIZE(112, 70);
-static const QSize CELL_SIZE(128, 100);
-// Three rows and a bit of the fourth, which says there is more; on a
-// screen too short for that, as little as one row and a bit.
-static const int COLUMNS_SHOWN = 3;
-static const int LIST_HEIGHT_PX = 3 * CELL_SIZE.height() + 35;
-static const int LIST_LEAST_HEIGHT_PX = CELL_SIZE.height() + 35;
-// The list wraps a little before a row is really full; this much more
-// width keeps COLUMNS_SHOWN in a row (found by trying).
-static const int ROW_SLACK_PX = 8;
-// The value that choosing the entry writes.
-static const int VALUE_ROLE = Qt::UserRole;
+#include "pane-parts.hpp"
 
 namespace
 {
-// Asks for LIST_HEIGHT_PX but can be given less, down to its minimum, so a
-// short window shrinks the list rather than drawing the buttons over it.
-class PictureList : public QListWidget
-{
-  public:
-    QSize sizeHint() const override { return {QListWidget::sizeHint().width(), LIST_HEIGHT_PX}; }
-};
-} // namespace
 
-// Scaled to cover the size, the overhang cut off evenly; null if unreadable.
-// Safe off the main thread.
-static QImage thumbnail_of(const QString& file, qreal pixel_ratio)
+const QSize THUMBNAIL_SIZE(124, 74);
+const QSize CELL_SIZE(138, 102);
+const QSize PREVIEW_SIZE(216, 130);
+const int LIST_HEIGHT_PX = 232;
+const int LIST_LEAST_HEIGHT_PX = CELL_SIZE.height() + 14;
+const int MAX_PICTURES_FILES = 36;
+
+enum ItemRoles
 {
+    RoleValue = Qt::UserRole,
+    RoleCategory = Qt::UserRole + 1,
+    RoleLabel = Qt::UserRole + 2,
+};
+
+struct DecodedImage
+{
+    QImage image;
+    QSize original_size;
+};
+
+DecodedImage decode_cropped(const QString& file, const QSize& logicalSize, qreal pixelRatio)
+{
+    DecodedImage result;
     QImageReader reader(file);
     reader.setAutoTransform(true);
     const QSize whole = reader.size();
-    if (!whole.isValid())
+    if (!whole.isValid() || whole.width() <= 0 || whole.height() <= 0)
     {
-        return QImage();
+        return result;
     }
+    result.original_size = whole;
 
-    // Asking the reader for the small size skips most of a large photo's
-    // decoding; a 5K photo still takes about 100 ms.
-    const QSize wanted = THUMBNAIL_SIZE * pixel_ratio;
+    const QSize wanted = logicalSize * pixelRatio;
     const QSize covering = whole.scaled(wanted, Qt::KeepAspectRatioByExpanding);
     reader.setScaledSize(covering);
     const QImage image = reader.read();
     if (image.isNull())
     {
-        return QImage();
+        return result;
     }
 
     const QRect middle((covering.width() - wanted.width()) / 2, (covering.height() - wanted.height()) / 2,
         wanted.width(), wanted.height());
-    QImage picture = image.copy(middle);
-    picture.setDevicePixelRatio(pixel_ratio);
-    return picture;
+    QImage cropped = image.copy(middle);
+    cropped.setDevicePixelRatio(pixelRatio);
+    result.image = cropped;
+    return result;
 }
 
-PictureChooser::PictureChooser(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
+class WallpaperList : public QListWidget
+{
+  public:
+    QSize sizeHint() const override { return QSize(intro_width_px, LIST_HEIGHT_PX); }
+};
+
+class WallpaperThumbDelegate : public QStyledItemDelegate
+{
+  public:
+    explicit WallpaperThumbDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+
+        const bool selected = (option.state & QStyle::State_Selected) != 0;
+        const int x = option.rect.left() + (option.rect.width() - THUMBNAIL_SIZE.width()) / 2;
+        const int y = option.rect.top() + 5;
+        const QRectF thumbRect(x, y, THUMBNAIL_SIZE.width(), THUMBNAIL_SIZE.height());
+
+        if (selected)
+        {
+            painter->setPen(QPen(option.palette.color(QPalette::Highlight), 2.5));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(thumbRect.adjusted(-2.5, -2.5, 2.5, 2.5), 8.0, 8.0);
+        }
+
+        QPainterPath clip;
+        clip.addRoundedRect(thumbRect, 6.0, 6.0);
+        painter->save();
+        painter->setClipPath(clip);
+
+        const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+        const QPixmap pm = icon.pixmap(THUMBNAIL_SIZE, 2.0);
+        if (!pm.isNull())
+        {
+            painter->drawPixmap(thumbRect, pm, pm.rect());
+        }
+        else
+        {
+            painter->fillRect(thumbRect, option.palette.color(QPalette::Midlight));
+        }
+        painter->restore();
+
+        if (!selected)
+        {
+            painter->setPen(QPen(QColor(0, 0, 0, 48), 1.0));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(thumbRect, 6.0, 6.0);
+        }
+
+        const QString text = index.data(RoleLabel).toString();
+        QFont f = option.font;
+        f = scaled_font(f, small_words_scale);
+        f.setBold(selected);
+        painter->setFont(f);
+        painter->setPen(selected ? option.palette.color(QPalette::Highlight)
+                                 : option.palette.color(QPalette::Text));
+        const QRect textRect(option.rect.left() + 4, y + THUMBNAIL_SIZE.height() + 4, option.rect.width() - 8, 18);
+        const QString elided = painter->fontMetrics().elidedText(text, Qt::ElideRight, textRect.width());
+        painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignTop, elided);
+
+        painter->restore();
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return CELL_SIZE; }
+};
+
+QString categoryLabel(const QString& cat)
+{
+    if (cat == QLatin1String("modern")) return QStringLiteral("Modern");
+    if (cat == QLatin1String("theme")) return QStringLiteral("Theme");
+    if (cat == QLatin1String("pictures")) return QStringLiteral("Pictures");
+    return QStringLiteral("All");
+}
+
+} // namespace
+
+// Live miniature desktop preview card showing current wallpaper, menu bar
+// translucency, and floating Dock pill.
+class DesktopPreviewWidget : public QWidget
+{
+  public:
+    explicit DesktopPreviewWidget(QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setFixedSize(PREVIEW_SIZE);
+    }
+
+    void setWallpaper(const QPixmap& pm)
+    {
+        wallpaper = pm;
+        update();
+    }
+
+    void setMenuBarState(bool translucent, double opacity)
+    {
+        bar_translucent = translucent;
+        bar_opacity = qBound(0.2, opacity, 1.0);
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+
+        const QRectF bezel(1.0, 1.0, width() - 2.0, height() - 2.0);
+        p.setPen(QPen(QColor(0, 0, 0, 72), 1.0));
+        p.setBrush(QColor(0x1f, 0x1f, 0x22));
+        p.drawRoundedRect(bezel, 8.0, 8.0);
+
+        const QRectF screen = bezel.adjusted(4.0, 4.0, -4.0, -4.0);
+        QPainterPath clip;
+        clip.addRoundedRect(screen, 5.0, 5.0);
+        p.save();
+        p.setClipPath(clip);
+
+        if (!wallpaper.isNull())
+        {
+            p.drawPixmap(screen, wallpaper, wallpaper.rect());
+        }
+        else
+        {
+            QLinearGradient grad(screen.topLeft(), screen.bottomRight());
+            grad.setColorAt(0.0, QColor(0x3a, 0x5c, 0x82));
+            grad.setColorAt(1.0, QColor(0x1e, 0x2d, 0x42));
+            p.fillRect(screen, grad);
+        }
+
+        // Top menu bar preview reflecting live translucency settings.
+        const int barAlpha = bar_translucent ? qRound(bar_opacity * 255.0) : 245;
+        p.fillRect(QRectF(screen.left(), screen.top(), screen.width(), 12.0), QColor(246, 246, 249, barAlpha));
+        p.fillRect(QRectF(screen.left(), screen.top() + 12.0, screen.width(), 0.75), QColor(0, 0, 0, 42));
+
+        // Miniature menu bar dots.
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 145));
+        p.drawEllipse(QPointF(screen.left() + 8.0, screen.top() + 6.0), 2.2, 2.2);
+        p.drawRoundedRect(QRectF(screen.left() + 15.0, screen.top() + 4.5, 16.0, 3.0), 1.5, 1.5);
+        p.drawRoundedRect(QRectF(screen.right() - 28.0, screen.top() + 4.5, 22.0, 3.0), 1.5, 1.5);
+
+        // Miniature floating Dock pill at bottom.
+        const QRectF dock(screen.center().x() - 48.0, screen.bottom() - 13.0, 96.0, 9.5);
+        p.setPen(QPen(QColor(255, 255, 255, 130), 0.75));
+        p.setBrush(QColor(245, 245, 248, 168));
+        p.drawRoundedRect(dock, 4.0, 4.0);
+
+        const QColor dotColors[5] = {
+            QColor(0x00, 0x7a, 0xff),
+            QColor(0x34, 0xc7, 0x59),
+            QColor(0xff, 0x95, 0x00),
+            QColor(0xaf, 0x52, 0xde),
+            QColor(0xff, 0x3b, 0x30),
+        };
+        p.setPen(Qt::NoPen);
+        for (int i = 0; i < 5; i++)
+        {
+            p.setBrush(dotColors[i]);
+            p.drawRoundedRect(QRectF(dock.left() + 11.0 + i * 16.0, dock.top() + 2.0, 10.0, 5.5), 1.5, 1.5);
+        }
+
+        p.restore();
+    }
+
+  private:
+    QPixmap wallpaper;
+    bool bar_translucent = false;
+    double bar_opacity = 0.8;
+};
+
+PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
+    : QWidget(parent), choices(choices), active_category(QStringLiteral("all"))
 {
     const QVariantMap words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
     const auto word = [&words](const char* key, const char* fallback) {
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    list = new PictureList;
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(12);
+    setMaximumWidth(intro_width_px);
+
+    // --- Live miniature desktop preview card --------------------------------
+    auto* preview_row = new QHBoxLayout;
+    preview_row->setSpacing(16);
+
+    preview = new DesktopPreviewWidget;
+    preview_row->addWidget(preview);
+
+    auto* meta_col = new QVBoxLayout;
+    meta_col->setSpacing(4);
+    meta_col->addStretch();
+
+    current_title = new QLabel(QStringLiteral("Theme Default"));
+    QFont titleFont = current_title->font();
+    titleFont.setPointSize(titleFont.pointSize() + 3);
+    titleFont.setBold(true);
+    current_title->setFont(titleFont);
+    meta_col->addWidget(current_title);
+
+    current_subtitle = new QLabel;
+    current_subtitle->setFont(scaled_font(current_subtitle->font(), small_words_scale));
+    current_subtitle->setEnabled(false);
+    meta_col->addWidget(current_subtitle);
+
+    meta_col->addSpacing(8);
+
+    auto* btn_row = new QHBoxLayout;
+    btn_row->setSpacing(8);
+    auto* choose_file = new QPushButton(word("desktop_picture_choose", "Choose Picture…"));
+    connect(choose_file, &QPushButton::clicked, this, [this, choose_file]() {
+        const QString pictures_folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        const QString heading = choose_file->text().remove(QChar(0x2026));
+        const QString file = QFileDialog::getOpenFileName(
+            this, heading, pictures_folder, QStringLiteral("Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.svg)"));
+        if (!file.isEmpty())
+        {
+            addPicture(file, QStringLiteral("pictures"));
+            updateCategoryButtons();
+            choose(file);
+        }
+    });
+
+    auto* use_default = new QPushButton(word("desktop_picture_default", "Use Default"));
+    connect(use_default, &QPushButton::clicked, this, [this]() { choose(QString()); });
+
+    btn_row->addWidget(choose_file);
+    btn_row->addWidget(use_default);
+    btn_row->addStretch();
+    meta_col->addLayout(btn_row);
+    meta_col->addStretch();
+
+    preview_row->addLayout(meta_col, 1);
+    rows->addLayout(preview_row);
+
+    // --- Category filter tabs -----------------------------------------------
+    auto* tab_row = new QHBoxLayout;
+    tab_row->setSpacing(6);
+    category_group = new QButtonGroup(this);
+    category_group->setExclusive(true);
+
+    const QStringList catIds = {
+        QStringLiteral("all"),
+        QStringLiteral("modern"),
+        QStringLiteral("theme"),
+        QStringLiteral("pictures"),
+    };
+    for (int i = 0; i < catIds.size(); i++)
+    {
+        const QString& cat = catIds[i];
+        auto* btn = new QPushButton(categoryLabel(cat));
+        btn->setCheckable(true);
+        btn->setChecked(i == 0);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setProperty("categoryId", cat);
+        btn->setStyleSheet(QStringLiteral(
+            "QPushButton { padding: 3px 12px; border-radius: 10px; border: 1px solid rgba(128,128,128,55);"
+            " background: transparent; }"
+            "QPushButton:checked { background: palette(highlight); color: palette(highlighted-text);"
+            " border-color: palette(highlight); }"));
+        category_group->addButton(btn, i);
+        category_buttons.insert(cat, btn);
+        tab_row->addWidget(btn);
+    }
+    tab_row->addStretch();
+    rows->addLayout(tab_row);
+
+    connect(category_group, &QButtonGroup::idClicked, this, [this](int id) {
+        if (auto* btn = category_group->button(id))
+        {
+            applyCategoryFilter(btn->property("categoryId").toString());
+        }
+    });
+
+    // --- 4-column rounded thumbnail grid ------------------------------------
+    list = new WallpaperList;
     list->setViewMode(QListView::IconMode);
     list->setResizeMode(QListView::Adjust);
     list->setMovement(QListView::Static);
     list->setIconSize(THUMBNAIL_SIZE);
     list->setGridSize(CELL_SIZE);
-    list->setWordWrap(true);
+    list->setWordWrap(false);
+    list->setUniformItemSizes(true);
     list->setMinimumHeight(LIST_LEAST_HEIGHT_PX);
     list->setMaximumHeight(LIST_HEIGHT_PX);
-    list->setMinimumWidth(COLUMNS_SHOWN * CELL_SIZE.width() + 2 * list->frameWidth() +
-                          list->style()->pixelMetric(QStyle::PM_ScrollBarExtent) + ROW_SLACK_PX);
-    // Shown once there is something in it (addPicture).
-    list->setVisible(false);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setFrameShape(QFrame::StyledPanel);
+    list->setItemDelegate(new WallpaperThumbDelegate(list));
+    rows->addWidget(list);
 
+    // Populate "Modern" category: current theme default + modern shipped SVGs.
+    const QString themeBg = themeBackground();
+    if (!themeBg.isEmpty())
+    {
+        addPicture(themeBg, QStringLiteral("modern"), QStringLiteral("Theme Default"));
+    }
+    const struct
+    {
+        const char* slug;
+        const char* label;
+    } modernLooks[] = {
+        {"big-sur", "Big Sur"},
+        {"big-sur-dark", "Big Sur Dark"},
+        {"sequoia", "Sequoia"},
+        {"sequoia-dark", "Sequoia Dark"},
+    };
+    const QStringList themeRoots = {
+        QStringLiteral("/usr/share/mavernix/themes"),
+        QFileInfo(choices.themeDirectory()).absolutePath(),
+    };
+    for (const auto& look : modernLooks)
+    {
+        for (const QString& rootDir : themeRoots)
+        {
+            const QString candidate =
+                rootDir + QLatin1Char('/') + QLatin1String(look.slug) + QStringLiteral("/images/wallpaper.svg");
+            if (QFileInfo::exists(candidate))
+            {
+                addPicture(candidate, QStringLiteral("modern"), QLatin1String(look.label));
+                break;
+            }
+        }
+    }
+
+    // Populate "Theme" category from desktop.pictures inside the current theme.
     const QString folder_in_theme =
         choices.themeTable(QStringLiteral("desktop")).value(QStringLiteral("pictures")).toString();
+    const QStringList imageFilters = {
+        QStringLiteral("*.jpg"),
+        QStringLiteral("*.jpeg"),
+        QStringLiteral("*.png"),
+        QStringLiteral("*.webp"),
+        QStringLiteral("*.bmp"),
+        QStringLiteral("*.svg"),
+    };
     if (!folder_in_theme.isEmpty())
     {
         const QDir folder(choices.themeDirectory() + QLatin1Char('/') + folder_in_theme);
-        const QStringList files = folder.entryList(
-            {QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.png")}, QDir::Files, QDir::Name);
-        for (const QString& file : files)
+        for (const QString& file : folder.entryList(imageFilters, QDir::Files, QDir::Name))
         {
-            addPicture(folder_in_theme + QLatin1Char('/') + file);
+            addPicture(folder_in_theme + QLatin1Char('/') + file, QStringLiteral("theme"));
         }
     }
 
-    const QString chosen = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
-    if (!chosen.isEmpty())
+    // Populate "Pictures" category from ~/Pictures/Wallpapers and ~/Pictures.
+    const QString picturesRoot = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    const QStringList pictureDirs = {
+        picturesRoot + QStringLiteral("/Wallpapers"),
+        picturesRoot,
+    };
+    int userAdded = 0;
+    for (const QString& dirPath : pictureDirs)
     {
-        addPicture(chosen);
+        if (dirPath.isEmpty() || userAdded >= MAX_PICTURES_FILES)
+        {
+            break;
+        }
+        const QDir dir(dirPath);
+        if (!dir.exists())
+        {
+            continue;
+        }
+        for (const QFileInfo& fi : dir.entryInfoList(imageFilters, QDir::Files, QDir::Name))
+        {
+            if (userAdded >= MAX_PICTURES_FILES)
+            {
+                break;
+            }
+            addPicture(fi.absoluteFilePath(), QStringLiteral("pictures"));
+            userAdded++;
+        }
     }
+
+    // Ensure the currently chosen wallpaper is always listed.
+    const QString chosen = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
+    if (!chosen.isEmpty() && findItemByValue(chosen) == nullptr)
+    {
+        addPicture(chosen, QStringLiteral("pictures"));
+    }
+
+    updateCategoryButtons();
     markChosen();
 
     connect(list, &QListWidget::itemClicked, this,
-        [this](QListWidgetItem* item) { choose(item->data(VALUE_ROLE).toString()); });
+        [this](QListWidgetItem* item) { choose(item->data(RoleValue).toString()); });
+}
 
-    auto* choose_file = new QPushButton(word("desktop_picture_choose", "Choose a picture…"));
-    connect(choose_file, &QPushButton::clicked, this, [this, choose_file]() {
-        const QString pictures_folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-        const QString heading = choose_file->text().remove(QChar(0x2026));
-        const QString file = QFileDialog::getOpenFileName(
-            this, heading, pictures_folder, QStringLiteral("Pictures (*.jpg *.jpeg *.png *.webp *.bmp)"));
-        if (!file.isEmpty())
-        {
-            addPicture(file);
-            choose(file);
-        }
-    });
-
-    auto* use_default = new QPushButton(word("desktop_picture_default", "Use the default"));
-    connect(use_default, &QPushButton::clicked, this, [this]() { choose(QString()); });
-
-    auto* buttons = new QHBoxLayout;
-    buttons->addWidget(choose_file);
-    buttons->addWidget(use_default);
-    buttons->addStretch();
-
-    auto* rows = new QVBoxLayout(this);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->addWidget(list);
-    rows->addLayout(buttons);
+void PictureChooser::setMenuBarPreview(bool translucent, double opacity)
+{
+    if (preview != nullptr)
+    {
+        preview->setMenuBarState(translucent, opacity);
+    }
 }
 
 void PictureChooser::showEvent(QShowEvent* event)
@@ -147,62 +482,99 @@ void PictureChooser::showEvent(QShowEvent* event)
         return;
     }
     thumbnails_wanted = true;
-    // Those around the chosen picture first: the list is scrolled to it.
     const int chosen_row = std::max(list->currentRow(), 0);
     for (int step = 0; step < 2 * list->count(); step++)
     {
-        // chosen_row, then one after, one before, two after, ...
         const int row = chosen_row + (step % 2 == 0 ? -(step / 2) : step / 2 + 1);
         if (row >= 0 && row < list->count())
         {
-            loadThumbnail(list->item(row));
+            loadThumbnail(list->item(row)->data(RoleValue).toString());
         }
     }
 }
 
-void PictureChooser::addPicture(const QString& value)
+void PictureChooser::addPicture(const QString& value, const QString& category, const QString& displayName)
 {
-    for (int row = 0; row < list->count(); row++)
+    if (value.isEmpty() || findItemByValue(value) != nullptr)
     {
-        if (list->item(row)->data(VALUE_ROLE).toString() == value)
-        {
-            return;
-        }
+        return;
+    }
+    const QString fullPath = fileOf(value);
+    if (!QFileInfo::exists(fullPath))
+    {
+        return;
     }
 
-    auto* item = new QListWidgetItem(QFileInfo(value).completeBaseName());
-    item->setData(VALUE_ROLE, value);
-    item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    // So that the list does not shift as the pictures come in.
+    const QString label = displayName.isEmpty() ? QFileInfo(value).completeBaseName() : displayName;
+    auto* item = new QListWidgetItem(label);
+    item->setData(RoleValue, value);
+    item->setData(RoleCategory, category);
+    item->setData(RoleLabel, label);
+    item->setToolTip(label);
     QPixmap blank(THUMBNAIL_SIZE);
     blank.fill(Qt::transparent);
     item->setIcon(blank);
     list->addItem(item);
-    list->setVisible(true);
+
+    if (active_category != QLatin1String("all") && category != active_category)
+    {
+        item->setHidden(true);
+    }
     if (thumbnails_wanted)
     {
-        loadThumbnail(item);
+        loadThumbnail(value);
     }
+}
+
+void PictureChooser::updateCategoryButtons()
+{
+    QMap<QString, int> counts;
+    for (int i = 0; i < list->count(); i++)
+    {
+        counts[list->item(i)->data(RoleCategory).toString()]++;
+    }
+    for (auto it = category_buttons.constBegin(); it != category_buttons.constEnd(); ++it)
+    {
+        if (it.key() == QLatin1String("all"))
+        {
+            it.value()->setVisible(true);
+        }
+        else
+        {
+            it.value()->setVisible(counts.value(it.key(), 0) > 0);
+        }
+    }
+}
+
+void PictureChooser::applyCategoryFilter(const QString& category)
+{
+    active_category = category;
+    for (int i = 0; i < list->count(); i++)
+    {
+        QListWidgetItem* item = list->item(i);
+        const bool show = (category == QLatin1String("all")) ||
+                          (item->data(RoleCategory).toString() == category);
+        item->setHidden(!show);
+    }
+    list->scrollToTop();
 }
 
 void PictureChooser::markChosen()
 {
     QString chosen = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
-    if (chosen.isEmpty())
+    const bool isDefault = chosen.isEmpty();
+    if (isDefault)
     {
         chosen = themeBackground();
     }
 
     list->clearSelection();
-    for (int row = 0; row < list->count(); row++)
+    if (QListWidgetItem* item = findItemByValue(chosen))
     {
-        QListWidgetItem* item = list->item(row);
-        if (item->data(VALUE_ROLE).toString() == chosen)
-        {
-            list->setCurrentItem(item);
-            list->scrollToItem(item);
-        }
+        list->setCurrentItem(item);
+        list->scrollToItem(item);
     }
+    updatePreview(chosen);
 }
 
 void PictureChooser::choose(const QString& value)
@@ -211,17 +583,99 @@ void PictureChooser::choose(const QString& value)
     markChosen();
 }
 
-void PictureChooser::loadThumbnail(QListWidgetItem* item)
+void PictureChooser::loadThumbnail(const QString& value)
 {
-    // The list's items stay as long as the chooser, and the picture is not
-    // handed over if the chooser has gone first.
-    QtConcurrent::run(thumbnail_of, fileOf(item->data(VALUE_ROLE).toString()), devicePixelRatioF())
-        .then(this, [item](const QImage& picture) {
-        if (!picture.isNull())
+    const QString path = fileOf(value);
+    const qreal dpr = devicePixelRatioF();
+    QtConcurrent::run(decode_cropped, path, THUMBNAIL_SIZE, dpr).then(this, [this, value, path, dpr](const DecodedImage& decoded) {
+        QListWidgetItem* item = findItemByValue(value);
+        if (item == nullptr)
         {
-            item->setIcon(QPixmap::fromImage(picture));
+            return;
+        }
+        if (!decoded.image.isNull())
+        {
+            item->setIcon(QIcon(QPixmap::fromImage(decoded.image)));
+        }
+        else if (path.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive))
+        {
+            const QPixmap pm = QIcon(path).pixmap(THUMBNAIL_SIZE * dpr);
+            if (!pm.isNull())
+            {
+                item->setIcon(QIcon(pm));
+            }
         }
     });
+}
+
+void PictureChooser::updatePreview(const QString& value)
+{
+    const QString chosenRaw = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
+    const bool usingDefault = chosenRaw.isEmpty();
+
+    if (value.isEmpty())
+    {
+        current_title->setText(QStringLiteral("Theme Default"));
+        current_subtitle->setText(QStringLiteral("Built-in theme background"));
+        preview->setWallpaper(QPixmap());
+        return;
+    }
+
+    QListWidgetItem* item = findItemByValue(value);
+    const QString title = item != nullptr ? item->data(RoleLabel).toString() : QFileInfo(value).completeBaseName();
+    const QString sourceTag =
+        usingDefault ? QStringLiteral("Theme Default")
+                     : (item != nullptr ? categoryLabel(item->data(RoleCategory).toString()) : QStringLiteral("Custom"));
+    current_title->setText(title);
+    current_subtitle->setText(sourceTag);
+
+    const QString path = fileOf(value);
+    if (!QFileInfo::exists(path))
+    {
+        preview->setWallpaper(QPixmap());
+        return;
+    }
+
+    const int gen = ++preview_generation;
+    preview_requested_value = value;
+    const qreal dpr = devicePixelRatioF();
+
+    QtConcurrent::run(decode_cropped, path, PREVIEW_SIZE, dpr)
+        .then(this, [this, gen, path, sourceTag, dpr](const DecodedImage& decoded) {
+        if (gen != preview_generation)
+        {
+            return;
+        }
+        if (!decoded.image.isNull())
+        {
+            preview->setWallpaper(QPixmap::fromImage(decoded.image));
+            if (decoded.original_size.isValid())
+            {
+                current_subtitle->setText(QStringLiteral("%1 × %2  ·  %3")
+                        .arg(decoded.original_size.width())
+                        .arg(decoded.original_size.height())
+                        .arg(sourceTag));
+            }
+        }
+        else if (path.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive))
+        {
+            preview->setWallpaper(QIcon(path).pixmap(PREVIEW_SIZE * dpr));
+            current_subtitle->setText(QStringLiteral("Vector wallpaper  ·  %1").arg(sourceTag));
+        }
+    });
+}
+
+QListWidgetItem* PictureChooser::findItemByValue(const QString& value) const
+{
+    for (int i = 0; i < list->count(); i++)
+    {
+        QListWidgetItem* item = list->item(i);
+        if (item->data(RoleValue).toString() == value)
+        {
+            return item;
+        }
+    }
+    return nullptr;
 }
 
 QString PictureChooser::fileOf(const QString& value) const
@@ -230,7 +684,6 @@ QString PictureChooser::fileOf(const QString& value) const
     {
         return value;
     }
-
     return choices.themeDirectory() + QLatin1Char('/') + value;
 }
 
