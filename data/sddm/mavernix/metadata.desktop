@@ -1,0 +1,12 @@
+[SddmGreeterTheme]
+Name=Mavernix
+Description=macOS-inspired login screen synced with Mavernix wallpaper, avatar, and era
+Author=Lee Osborne
+License=GPL-3.0-or-later
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=mavernix
+Theme-API=2.0
+QtVersion=6

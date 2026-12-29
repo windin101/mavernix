@@ -1,0 +1,4 @@
+#!/bin/sh
+# Syncs the active Mavernix wallpaper, user avatar, era, accent, and font to
+# the SDDM greeter directory (/var/lib/mavernix-greeter) when writable.
+exec python3 "$(dirname "$(readlink -f "$0")")/../sync_greeter.py" "$@"

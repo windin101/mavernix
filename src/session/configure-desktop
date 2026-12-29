@@ -345,6 +345,10 @@ tell_services() {
     )
 }
 
+sync_greeter() {
+    python3 "$session_dir/sync_greeter.py" "$shell_settings" || true
+}
+
 configure_everything() {
     write_shell_settings
     write_compositor_settings
@@ -354,6 +358,7 @@ configure_everything() {
     write_program_entries
     link_theme_files
     write_environment
+    sync_greeter
 }
 
 # SIGHUP ends the shell (pid from run-shell); keep-running restarts it.

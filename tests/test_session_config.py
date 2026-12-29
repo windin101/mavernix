@@ -1850,5 +1850,99 @@ highlight_text_color = "#ffffff"
         self.assertTrue((state_share / "sounds" / "SiblingSnd").is_symlink())
 
 
+class TestGreeterSync(SessionTestCase):
+    def _write_shell_fixture(self, desktop="sequoia-dark", theme_bg=None, chosen_pic=None, face_path=None):
+        theme_dir = self.user_theme(desktop, "")
+        choices_file = self.home / ".config" / "mavernix" / "plain.json"
+        choices_file.parent.mkdir(parents=True, exist_ok=True)
+        choices = {}
+        if chosen_pic is not None:
+            choices["desktop"] = {"picture": str(chosen_pic)}
+        choices_file.write_text(json.dumps(choices))
+
+        shell_file = self.home / "shell.json"
+        settings = {
+            "desktop": desktop,
+            "theme_directory": str(theme_dir),
+            "user_choices_file": str(choices_file),
+            "config": {"desktop": {}, "panel": {"clock_format": "h:mm AP"}},
+            "theme": {
+                "controls": {"dark": desktop.endswith("-dark"), "highlight_color": "#bf5af2"},
+                "fonts": {"interface": {"family": "Inter", "size": 13}},
+                "desktop": {"background": theme_bg or {"color": "#223344"}},
+            },
+            "user": {"picture": str(face_path) if face_path else ""},
+        }
+        shell_file.write_text(json.dumps(settings))
+        return shell_file, theme_dir
+
+    def test_sync_explicit_wallpaper_and_metadata(self):
+        wp = self.home / "custom.svg"
+        wp.parent.mkdir(parents=True, exist_ok=True)
+        wp.write_text("<svg/>")
+        greeter = self.home / "greeter"
+        greeter.mkdir()
+        shell_file, _ = self._write_shell_fixture(desktop="sequoia-dark", chosen_pic=wp)
+
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
+        copied = greeter / "wallpaper.svg"
+        self.assertTrue(copied.is_file())
+        self.assertEqual(copied.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(copied.read_text(), "<svg/>")
+
+        conf = (greeter / "theme.conf.user").read_text()
+        self.assertIn(f"wallpaper={copied}", conf)
+        self.assertIn("era=modern", conf)
+        self.assertIn("dark=true", conf)
+        self.assertIn("accent=#bf5af2", conf)
+        self.assertIn("font=Inter", conf)
+
+    def test_sync_falls_back_to_theme_bg_and_cleans_stale_wallpaper(self):
+        greeter = self.home / "greeter"
+        greeter.mkdir(parents=True)
+        old_wp = greeter / "wallpaper.svg"
+        old_wp.write_text("stale")
+
+        shell_file, theme_dir = self._write_shell_fixture(
+            desktop="catalina",
+            theme_bg={"image": "wallpapers/day.jpg", "color": "#112233"},
+        )
+        wp = theme_dir / "wallpapers" / "day.jpg"
+        wp.parent.mkdir(parents=True)
+        wp.write_bytes(b"fake-jpg")
+
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
+        self.assertFalse(old_wp.exists())
+        copied = greeter / "wallpaper.jpg"
+        self.assertTrue(copied.is_file())
+        self.assertEqual(copied.read_bytes(), b"fake-jpg")
+        conf = (greeter / "theme.conf.user").read_text()
+        self.assertIn("era=classic", conf)
+        self.assertIn("dark=false", conf)
+
+    def test_sync_copies_and_removes_face_avatar(self):
+        greeter = self.home / "greeter"
+        greeter.mkdir(parents=True)
+        face = self.home / ".face"
+        face.write_bytes(b"png-bytes")
+        shell_file, _ = self._write_shell_fixture(face_path=face)
+
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
+        copied_face = greeter / "face"
+        self.assertTrue(copied_face.is_file())
+        self.assertEqual(copied_face.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(copied_face.read_bytes(), b"png-bytes")
+
+        face.unlink()
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
+        self.assertFalse(copied_face.exists())
+
+    def test_sync_exits_cleanly_when_greeter_dir_missing(self):
+        shell_file, _ = self._write_shell_fixture()
+        missing = self.home / "does-not-exist"
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", missing)
+        self.assertFalse(missing.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

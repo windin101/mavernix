@@ -12,6 +12,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProcess>
 #include <QPushButton>
 #include <QSet>
 #include <QStandardPaths>
@@ -643,6 +644,7 @@ void PictureChooser::markChosen()
 void PictureChooser::choose(const QString& value)
 {
     choices.set(QStringLiteral("desktop"), QStringLiteral("picture"), value);
+    QProcess::startDetached(QStringLiteral("mavernix-sync-greeter"), {});
     markChosen();
 }
 

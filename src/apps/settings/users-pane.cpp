@@ -433,6 +433,7 @@ void UsersPane::openAvatarPicker()
             return;
         }
         avatar_note->setText(QStringLiteral("Removed ~/.face. Lock Screen updates on next reload or login."));
+        QProcess::startDetached(QStringLiteral("mavernix-sync-greeter"), {});
         refreshCurrentAvatar();
         return;
     }
@@ -450,6 +451,7 @@ void UsersPane::openAvatarPicker()
     }
 
     avatar_note->setText(QStringLiteral("Saved to ~/.face. Lock Screen updates on next reload or login."));
+    QProcess::startDetached(QStringLiteral("mavernix-sync-greeter"), {});
     refreshCurrentAvatar();
 }
 

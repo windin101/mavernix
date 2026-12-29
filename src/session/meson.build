@@ -33,6 +33,7 @@ install_data(
     'refresh_desktops.py',
     'refresh_extensions.py',
     'refresh_themes.py',
+    'sync_greeter.py',
     'theme_schedule.py',
     'themes.py',
     'toml_text.py',
@@ -43,6 +44,7 @@ install_data(
 )
 install_data('bin/mavernix-dock-geometry', 'bin/mavernix-switch', 'bin/mavernix-reconfigure', 'bin/mavernix-file-action',
     'bin/mavernix-check-theme', 'bin/mavernix-extensions-changed', 'bin/mavernix-start-program',
+    'bin/mavernix-sync-greeter',
     install_dir: session_dir / 'bin', install_mode: 'rwxr-xr-x')
 install_data('notice/shell.qml', install_dir: session_dir / 'notice')
 install_data('portals/wayfire-portals.conf', install_dir: session_dir / 'portals')
