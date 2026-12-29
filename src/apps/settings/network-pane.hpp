@@ -61,12 +61,33 @@ class NetworkPane : public QWidget
         QString path;
         bool wifi = false;
         QString name;
+        QString interface_name;
+        QString connection_uuid;
+        QString connection_name;
         // NetworkManager's NM_DEVICE_STATE.
         uint state = 0;
+        QString ipv4_method_label;
+        QString ipv4_method_raw;
         QString address;
+        QString subnet_mask;
         QString router;
+        QStringList dns_servers;
+        QStringList search_domains;
+        QString ipv6_address;
+        QString mac_address;
+        QString link_speed;
         QString network_name;
         QList<Network> networks;
+    };
+    struct SavedProfile
+    {
+        QString path;
+        QString uuid;
+        QString id;
+        QString interface_name;
+        QString mac_address;
+        QString ipv4_method;
+        bool has_manual_ipv4 = false;
     };
 
     void readAll();
@@ -78,6 +99,11 @@ class NetworkPane : public QWidget
     void connectChosen();
     void disconnectDevice();
     void forgetChosen();
+    void openDetails();
+    void toggleEthernetActive();
+    void renewDhcpLease();
+    void updateDetailsButton();
+    void setSummaryRowValue(QLabel* label, const QString& value);
     void scan();
     void addAndActivate(const QMap<QString, QVariantMap>& settings, const QString& device, const QString& point);
     // Joining: says so, and follows the joining card's states from now on,
@@ -97,6 +123,7 @@ class NetworkPane : public QWidget
 
     QListWidget* services = nullptr;
     QLabel* status = nullptr;
+    QPushButton* details_button = nullptr;
     QPushButton* switch_button = nullptr;
     QLabel* explanation = nullptr;
     QListWidget* network_list = nullptr;
@@ -104,8 +131,17 @@ class NetworkPane : public QWidget
     QPushButton* forget_button = nullptr;
     QPushButton* hidden_button = nullptr;
     QLabel* progress = nullptr;
+    QWidget* summary_part = nullptr;
+    QLabel* ipv4_method_line = nullptr;
     QLabel* address_line = nullptr;
+    QLabel* subnet_line = nullptr;
     QLabel* router_line = nullptr;
+    QLabel* dns_line = nullptr;
+    QLabel* domains_line = nullptr;
+    QLabel* ipv6_line = nullptr;
+    QWidget* service_actions = nullptr;
+    QPushButton* toggle_active_button = nullptr;
+    QPushButton* renew_lease_button = nullptr;
     QWidget* wifi_part = nullptr;
     QTimer* reading_soon = nullptr;
     QTimer* scanning = nullptr;
@@ -117,6 +153,10 @@ class NetworkPane : public QWidget
     QList<Device> devices;
     // Saved Wi-Fi connections: network name -> connection's object path.
     QMap<QString, QString> saved;
+    // Saved connection metadata keyed by connection object path.
+    QMap<QString, SavedProfile> saved_profiles;
+    // Saved Ethernet profiles for matching disconnected ports.
+    QList<SavedProfile> ethernet_profiles;
     // The network being joined, to say how it went; empty if none.
     QString joining;
     // The card joining it.

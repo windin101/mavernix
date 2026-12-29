@@ -58,6 +58,11 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [],
     },
+    'network-ip-utils': {
+        'sources': [test_sources / 'apps/settings/network-ip-utils.cpp'],
+        'include': test_sources / 'apps/settings',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

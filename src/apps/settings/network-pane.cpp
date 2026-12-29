@@ -11,6 +11,7 @@
 #include <QDBusVariant>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -21,6 +22,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPixmap>
+#include <QProcess>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTimer>
@@ -29,6 +31,8 @@
 #include <algorithm>
 
 #include "choices.hpp"
+#include "network-details-dialog.hpp"
+#include "network-ip-utils.hpp"
 #include "pane-parts.hpp"
 
 // A connection's settings: setting name -> its properties.
@@ -43,6 +47,8 @@ static const QString device_interface = QStringLiteral("org.freedesktop.NetworkM
 static const QString wireless_interface = QStringLiteral("org.freedesktop.NetworkManager.Device.Wireless");
 static const QString point_interface = QStringLiteral("org.freedesktop.NetworkManager.AccessPoint");
 static const QString ip4_interface = QStringLiteral("org.freedesktop.NetworkManager.IP4Config");
+static const QString ip6_interface = QStringLiteral("org.freedesktop.NetworkManager.IP6Config");
+static const QString active_connection_interface = QStringLiteral("org.freedesktop.NetworkManager.Connection.Active");
 static const QString settings_interface = QStringLiteral("org.freedesktop.NetworkManager.Settings");
 static const QString connection_interface = QStringLiteral("org.freedesktop.NetworkManager.Settings.Connection");
 static const QString properties_interface = QStringLiteral("org.freedesktop.DBus.Properties");
@@ -73,6 +79,36 @@ static const int box_width_px = intro_width_px - services_width_px - list_to_box
 // Text in the box is broken into lines no wider than this, by hand: a label
 // that wraps by itself asks for far more height than it fills.
 static const int box_text_px = box_width_px - 2 * box_margin_px - 8;
+// Maximum width for right-hand summary values so long IPv6/DNS strings never
+// push the non-resizable Settings window wider than intro_width_px.
+static const int summary_value_max_px = box_text_px - 135;
+
+static QString read_sysfs_line(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    {
+        return QString();
+    }
+    return QString::fromUtf8(file.readAll()).trimmed();
+}
+
+static QString read_ethernet_speed(const QString& interface_name)
+{
+    if (interface_name.isEmpty())
+    {
+        return QString();
+    }
+    const QString base = QStringLiteral("/sys/class/net/") + interface_name;
+    const QString speed_str = read_sysfs_line(base + QStringLiteral("/speed"));
+    bool ok = false;
+    const int speed_mbps = speed_str.toInt(&ok);
+    if (!ok || speed_mbps <= 0)
+    {
+        return QString();
+    }
+    return QStringLiteral("%1 Mb/s").arg(speed_mbps);
+}
 
 // The network list keeps a network's name here, the services list nothing.
 static const int name_role = Qt::UserRole;
@@ -156,6 +192,8 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     QFont bold = status->font();
     bold.setBold(true);
     status->setFont(bold);
+    details_button = new QPushButton(word("network_details", "Details…"));
+    connect(details_button, &QPushButton::clicked, this, &NetworkPane::openDetails);
     switch_button = new QPushButton;
     connect(switch_button, &QPushButton::clicked, this, [this]() {
         call_async(manager_path, properties_interface, "Set",
@@ -164,6 +202,7 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     auto* status_row = new QHBoxLayout;
     status_row->addWidget(status);
     status_row->addStretch();
+    status_row->addWidget(details_button);
     status_row->addWidget(switch_button);
 
     explanation = new QLabel;
@@ -211,14 +250,48 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     wifi_rows->addLayout(buttons);
     wifi_rows->addWidget(progress);
 
-    address_line = new QLabel;
-    router_line = new QLabel;
-    address_line->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    router_line->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto make_value_label = []() {
+        auto* label = new QLabel;
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setWordWrap(false);
+        label->setMaximumWidth(summary_value_max_px);
+        return label;
+    };
+    ipv4_method_line = make_value_label();
+    address_line = make_value_label();
+    subnet_line = make_value_label();
+    router_line = make_value_label();
+    dns_line = make_value_label();
+    domains_line = make_value_label();
+    ipv6_line = make_value_label();
+
     auto* addresses = new QFormLayout;
+    addresses->setContentsMargins(0, 0, 0, 0);
     addresses->setLabelAlignment(Qt::AlignRight);
+    addresses->setVerticalSpacing(6);
+    addresses->addRow(word("network_ipv4_configured", "IPv4 Configured:"), ipv4_method_line);
     addresses->addRow(word("network_address", "IP Address:"), address_line);
+    addresses->addRow(word("network_subnet_mask", "Subnet Mask:"), subnet_line);
     addresses->addRow(word("network_router", "Router:"), router_line);
+    addresses->addRow(word("network_dns_servers", "DNS Servers:"), dns_line);
+    addresses->addRow(word("network_search_domains", "Search Domains:"), domains_line);
+    addresses->addRow(word("network_ipv6_address", "IPv6 Address:"), ipv6_line);
+
+    summary_part = new QWidget;
+    summary_part->setLayout(addresses);
+
+    toggle_active_button = new QPushButton(word("network_make_inactive", "Make Inactive"));
+    connect(toggle_active_button, &QPushButton::clicked, this, &NetworkPane::toggleEthernetActive);
+    renew_lease_button = new QPushButton(word("network_renew_dhcp", "Renew DHCP Lease"));
+    connect(renew_lease_button, &QPushButton::clicked, this, &NetworkPane::renewDhcpLease);
+
+    service_actions = new QWidget;
+    auto* action_row = new QHBoxLayout(service_actions);
+    action_row->setContentsMargins(0, 0, 0, 0);
+    action_row->setSpacing(8);
+    action_row->addWidget(toggle_active_button);
+    action_row->addWidget(renew_lease_button);
+    action_row->addStretch();
 
     auto* box = new QFrame;
     box->setFrameShape(QFrame::StyledPanel);
@@ -229,7 +302,8 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     box_rows->addLayout(status_row);
     box_rows->addWidget(explanation);
     box_rows->addWidget(wifi_part);
-    box_rows->addLayout(addresses);
+    box_rows->addWidget(summary_part);
+    box_rows->addWidget(service_actions);
     box_rows->addStretch();
 
     auto* columns = new QHBoxLayout(this);
@@ -336,8 +410,10 @@ void NetworkPane::readAll()
     have_network_manager = !manager.isEmpty();
     wifi_on = manager.value(QStringLiteral("WirelessEnabled")).toBool();
 
-    // Saved Wi-Fi connections, by network name.
+    // Saved Wi-Fi and Ethernet connections.
     saved.clear();
+    saved_profiles.clear();
+    ethernet_profiles.clear();
     QDBusInterface settings(service_name, settings_path, settings_interface, QDBusConnection::systemBus());
     settings.setTimeout(call_timeout_ms);
     const QDBusReply<QList<QDBusObjectPath>> listed = settings.call(QStringLiteral("ListConnections"));
@@ -346,11 +422,31 @@ void NetworkPane::readAll()
         QDBusInterface one(service_name, connection.path(), connection_interface, QDBusConnection::systemBus());
         one.setTimeout(call_timeout_ms);
         const QDBusReply<ConnectionSettings> reply = one.call(QStringLiteral("GetSettings"));
-        const QVariantMap wireless = reply.value().value(QStringLiteral("802-11-wireless"));
+        const ConnectionSettings map = reply.value();
+        const QVariantMap conn_info = map.value(QStringLiteral("connection"));
+        const QVariantMap wireless = map.value(QStringLiteral("802-11-wireless"));
+        const QVariantMap ethernet = map.value(QStringLiteral("802-3-ethernet"));
+        const QVariantMap ip4_cfg = map.value(QStringLiteral("ipv4"));
+
+        SavedProfile profile;
+        profile.path = connection.path();
+        profile.uuid = conn_info.value(QStringLiteral("uuid")).toString();
+        profile.id = conn_info.value(QStringLiteral("id")).toString();
+        profile.interface_name = conn_info.value(QStringLiteral("interface-name")).toString();
+        profile.mac_address = ethernet.value(QStringLiteral("mac-address")).toByteArray().toHex(':').toLower();
+        profile.ipv4_method = ip4_cfg.value(QStringLiteral("method")).toString();
+        const auto addr_data = qdbus_cast<QList<QVariantMap>>(ip4_cfg.value(QStringLiteral("address-data")));
+        profile.has_manual_ipv4 = !addr_data.isEmpty();
+        saved_profiles.insert(connection.path(), profile);
+
         const QString name = QString::fromUtf8(wireless.value(QStringLiteral("ssid")).toByteArray());
         if (!name.isEmpty())
         {
             saved.insert(name, connection.path());
+        }
+        if (conn_info.value(QStringLiteral("type")).toString() == QLatin1String("802-3-ethernet"))
+        {
+            ethernet_profiles.append(profile);
         }
     }
 
@@ -371,7 +467,58 @@ void NetworkPane::readAll()
         device.path = path.path();
         device.wifi = type == wifi_type;
         device.name = device.wifi ? word("network_wifi", "Wi-Fi") : word("network_ethernet", "Ethernet");
+        device.interface_name = facts.value(QStringLiteral("Interface")).toString();
+        device.mac_address = facts.value(QStringLiteral("HwAddress")).toString().toLower();
         device.state = facts.value(QStringLiteral("State")).toUInt();
+
+        const QString active_conn = path_of(facts.value(QStringLiteral("ActiveConnection")));
+        if (!active_conn.isEmpty())
+        {
+            const QVariantMap active_props = all_properties(active_conn, active_connection_interface);
+            device.connection_uuid = active_props.value(QStringLiteral("Uuid")).toString();
+            device.connection_name = active_props.value(QStringLiteral("Id")).toString();
+            const QString conn_path = path_of(active_props.value(QStringLiteral("Connection")));
+            if (saved_profiles.contains(conn_path))
+            {
+                const SavedProfile& p = saved_profiles[conn_path];
+                if (device.connection_uuid.isEmpty())
+                {
+                    device.connection_uuid = p.uuid;
+                }
+                if (device.connection_name.isEmpty())
+                {
+                    device.connection_name = p.id;
+                }
+                device.ipv4_method_raw = p.ipv4_method;
+                device.ipv4_method_label = NetworkIpUtils::formatIpv4MethodLabel(p.ipv4_method, p.has_manual_ipv4);
+            }
+        }
+        else if (!device.wifi)
+        {
+            // Match a saved Ethernet profile so disconnected ports still support Make Active and Details….
+            for (const SavedProfile& p : ethernet_profiles)
+            {
+                const bool iface_match = !p.interface_name.isEmpty() && p.interface_name == device.interface_name;
+                const bool mac_match = !p.mac_address.isEmpty() && p.mac_address == device.mac_address;
+                const bool generic_match = p.interface_name.isEmpty() && p.mac_address.isEmpty();
+                if (iface_match || mac_match || (device.connection_uuid.isEmpty() && generic_match))
+                {
+                    device.connection_uuid = p.uuid;
+                    device.connection_name = p.id;
+                    device.ipv4_method_raw = p.ipv4_method;
+                    device.ipv4_method_label = NetworkIpUtils::formatIpv4MethodLabel(p.ipv4_method, p.has_manual_ipv4);
+                    if (iface_match || mac_match)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!device.wifi && device.state == activated_state)
+        {
+            device.link_speed = read_ethernet_speed(device.interface_name);
+        }
 
         const QString ip4 = path_of(facts.value(QStringLiteral("Ip4Config")));
         if (!ip4.isEmpty() && device.state == activated_state)
@@ -381,8 +528,75 @@ void NetworkPane::readAll()
             if (!addresses.isEmpty())
             {
                 device.address = addresses.first().value(QStringLiteral("address")).toString();
+                bool ok = false;
+                const int prefix = addresses.first().value(QStringLiteral("prefix")).toInt(&ok);
+                if (ok)
+                {
+                    device.subnet_mask = NetworkIpUtils::prefixToSubnetMask(prefix);
+                }
             }
             device.router = config.value(QStringLiteral("Gateway")).toString();
+            const auto ns4 = qdbus_cast<QList<QVariantMap>>(config.value(QStringLiteral("NameserverData")));
+            for (const QVariantMap& entry : ns4)
+            {
+                const QString server = entry.value(QStringLiteral("address")).toString();
+                if (!server.isEmpty() && !device.dns_servers.contains(server))
+                {
+                    device.dns_servers.append(server);
+                }
+            }
+            for (const QString& d : config.value(QStringLiteral("Searches")).toStringList())
+            {
+                if (!d.isEmpty() && !device.search_domains.contains(d))
+                {
+                    device.search_domains.append(d);
+                }
+            }
+            for (const QString& d : config.value(QStringLiteral("Domains")).toStringList())
+            {
+                if (!d.isEmpty() && !device.search_domains.contains(d))
+                {
+                    device.search_domains.append(d);
+                }
+            }
+        }
+
+        const QString ip6 = path_of(facts.value(QStringLiteral("Ip6Config")));
+        if (!ip6.isEmpty() && device.state == activated_state)
+        {
+            const QVariantMap config6 = all_properties(ip6, ip6_interface);
+            const auto addresses6 = qdbus_cast<QList<QVariantMap>>(config6.value(QStringLiteral("AddressData")));
+            QString first_v6;
+            for (const QVariantMap& entry : addresses6)
+            {
+                const QString addr = entry.value(QStringLiteral("address")).toString();
+                if (addr.isEmpty())
+                {
+                    continue;
+                }
+                if (first_v6.isEmpty())
+                {
+                    first_v6 = addr;
+                }
+                if (!addr.startsWith(QLatin1String("fe80:"), Qt::CaseInsensitive))
+                {
+                    device.ipv6_address = addr;
+                    break;
+                }
+            }
+            if (device.ipv6_address.isEmpty())
+            {
+                device.ipv6_address = first_v6;
+            }
+            const auto ns6 = qdbus_cast<QList<QVariantMap>>(config6.value(QStringLiteral("NameserverData")));
+            for (const QVariantMap& entry : ns6)
+            {
+                const QString server = entry.value(QStringLiteral("address")).toString();
+                if (!server.isEmpty() && !device.dns_servers.contains(server))
+                {
+                    device.dns_servers.append(server);
+                }
+            }
         }
 
         if (device.wifi)
@@ -500,6 +714,13 @@ const NetworkPane::Network* NetworkPane::chosenNetwork() const
     return nullptr;
 }
 
+void NetworkPane::setSummaryRowValue(QLabel* label, const QString& value)
+{
+    const QString shown = value.isEmpty() ? QStringLiteral("—") : value;
+    label->setToolTip(value);
+    label->setText(label->fontMetrics().elidedText(shown, Qt::ElideRight, summary_value_max_px));
+}
+
 void NetworkPane::showChosen()
 {
     const Device* device = chosenDevice();
@@ -510,13 +731,40 @@ void NetworkPane::showChosen()
     switch_button->setText(
         wifi_on ? word("network_turn_off", "Turn Wi-Fi Off") : word("network_turn_on", "Turn Wi-Fi On"));
     wifi_part->setVisible(wifi && wifi_on);
-    address_line->setText(connected ? device->address : QString());
-    router_line->setText(connected ? device->router : QString());
+    summary_part->setVisible(have_network_manager && device != nullptr && connected);
+    service_actions->setVisible(have_network_manager && device != nullptr);
+    toggle_active_button->setVisible(!wifi);
+    toggle_active_button->setText(
+        connected ? word("network_make_inactive", "Make Inactive") : word("network_make_active", "Make Active"));
+    renew_lease_button->setEnabled(connected && device != nullptr && device->ipv4_method_raw == QLatin1String("auto") &&
+                                   !device->connection_uuid.isEmpty());
+
+    if (connected)
+    {
+        setSummaryRowValue(ipv4_method_line, device->ipv4_method_label);
+        setSummaryRowValue(address_line, device->address);
+        setSummaryRowValue(subnet_line, device->subnet_mask);
+        setSummaryRowValue(router_line, device->router);
+        setSummaryRowValue(dns_line, device->dns_servers.join(QStringLiteral(", ")));
+        setSummaryRowValue(domains_line, device->search_domains.join(QStringLiteral(", ")));
+        setSummaryRowValue(ipv6_line, device->ipv6_address);
+    }
+    else
+    {
+        ipv4_method_line->clear();
+        address_line->clear();
+        subnet_line->clear();
+        router_line->clear();
+        dns_line->clear();
+        domains_line->clear();
+        ipv6_line->clear();
+    }
 
     const QString status_word = word("network_status", "Status:") + QLatin1Char(' ');
     if (!have_network_manager)
     {
         status->setText(QString());
+        details_button->setEnabled(false);
         explain(
             word("network_no_manager", "NetworkManager is not running, so connections cannot be shown or changed."));
         return;
@@ -524,6 +772,7 @@ void NetworkPane::showChosen()
     if (device == nullptr)
     {
         status->setText(QString());
+        details_button->setEnabled(false);
         explain(word("network_none", "This computer has no network connection NetworkManager looks after."));
         return;
     }
@@ -536,10 +785,33 @@ void NetworkPane::showChosen()
     else if (connected)
     {
         status->setText(status_word + word("network_connected", "Connected"));
-        explain(wifi ? word("network_wifi_connected",
-                           "Connected to “%1”. Choose another network below and click Connect to switch.")
-                           .arg(device->network_name)
-                     : word("network_cable_connected", "Connected by cable."));
+        if (wifi)
+        {
+            explain(word("network_wifi_connected",
+                        "Connected to “%1”. Choose another network below and click Connect to switch.")
+                        .arg(device->network_name));
+        }
+        else
+        {
+            QString subtitle;
+            if (!device->connection_name.isEmpty() && !device->interface_name.isEmpty())
+            {
+                subtitle = QStringLiteral("%1 (%2)").arg(device->connection_name, device->interface_name);
+            }
+            else if (!device->interface_name.isEmpty())
+            {
+                subtitle = device->interface_name;
+            }
+            else
+            {
+                subtitle = word("network_cable_connected", "Connected by cable.");
+            }
+            if (!device->link_speed.isEmpty())
+            {
+                subtitle += QStringLiteral(" · %1").arg(device->link_speed);
+            }
+            explain(subtitle);
+        }
     }
     else if (device->state <= unavailable_state && !wifi)
     {
@@ -549,13 +821,15 @@ void NetworkPane::showChosen()
     else
     {
         status->setText(status_word + word("network_not_connected", "Not Connected"));
-        explain(wifi ? word("network_wifi_choose", "Choose a network below and click Connect.") : QString());
+        explain(wifi ? word("network_wifi_choose", "Choose a network below and click Connect.")
+                     : (!device->interface_name.isEmpty() ? device->interface_name : QString()));
     }
 
     if (wifi && wifi_on)
     {
         showNetworks(*device);
     }
+    updateDetailsButton();
 }
 
 void NetworkPane::showNetworks(const Device& device)
@@ -613,6 +887,130 @@ void NetworkPane::showButtons()
     connect_button->setText(in_use ? word("network_disconnect", "Disconnect") : word("network_connect", "Connect"));
     connect_button->setEnabled(in_use || (network != nullptr && !network->access_point.isEmpty()));
     forget_button->setEnabled(network != nullptr && !network->saved.isEmpty());
+    updateDetailsButton();
+}
+
+void NetworkPane::updateDetailsButton()
+{
+    const Device* device = chosenDevice();
+    if (device == nullptr || !have_network_manager)
+    {
+        details_button->setEnabled(false);
+        return;
+    }
+    if (!device->connection_uuid.isEmpty())
+    {
+        details_button->setEnabled(true);
+        return;
+    }
+    if (device->wifi)
+    {
+        const Network* network = chosenNetwork();
+        details_button->setEnabled(network != nullptr && !network->saved.isEmpty() &&
+                                   saved_profiles.contains(network->saved) &&
+                                   !saved_profiles[network->saved].uuid.isEmpty());
+        return;
+    }
+    details_button->setEnabled(false);
+}
+
+void NetworkPane::openDetails()
+{
+    const Device* device = chosenDevice();
+    if (device == nullptr)
+    {
+        return;
+    }
+    QString uuid = device->connection_uuid;
+    QString name = device->connection_name;
+    const bool connected = device->state == activated_state;
+    if (uuid.isEmpty() && device->wifi)
+    {
+        const Network* network = chosenNetwork();
+        if (network != nullptr && saved_profiles.contains(network->saved))
+        {
+            const SavedProfile& p = saved_profiles[network->saved];
+            uuid = p.uuid;
+            name = p.id;
+        }
+    }
+    if (uuid.isEmpty())
+    {
+        return;
+    }
+    NetworkDetailsDialog dialog(uuid, name, device->interface_name, device->wifi, connected, this);
+    if (dialog.exec() == QDialog::Accepted)
+    {
+        readAll();
+        if (!reading_soon->isActive())
+        {
+            reading_soon->start();
+        }
+    }
+}
+
+void NetworkPane::toggleEthernetActive()
+{
+    const Device* device = chosenDevice();
+    if (device == nullptr || device->wifi)
+    {
+        return;
+    }
+    if (device->state == activated_state)
+    {
+        disconnectDevice();
+        return;
+    }
+    QStringList args;
+    if (!device->connection_uuid.isEmpty())
+    {
+        args << QStringLiteral("connection") << QStringLiteral("up") << device->connection_uuid;
+    }
+    else if (!device->interface_name.isEmpty())
+    {
+        args << QStringLiteral("device") << QStringLiteral("connect") << device->interface_name;
+    }
+    else
+    {
+        return;
+    }
+
+    toggle_active_button->setEnabled(false);
+    auto* proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+        [this, proc](int exitCode, QProcess::ExitStatus status) {
+            const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+            proc->deleteLater();
+            toggle_active_button->setEnabled(true);
+            if (status != QProcess::NormalExit || exitCode != 0)
+            {
+                explain(err.isEmpty() ? QStringLiteral("Could not activate connection.") : err);
+            }
+            readAll();
+        });
+    proc->start(QStringLiteral("nmcli"), args);
+}
+
+void NetworkPane::renewDhcpLease()
+{
+    const Device* device = chosenDevice();
+    if (device == nullptr || device->connection_uuid.isEmpty())
+    {
+        return;
+    }
+    renew_lease_button->setEnabled(false);
+    auto* proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+        [this, proc](int exitCode, QProcess::ExitStatus status) {
+            const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+            proc->deleteLater();
+            if (status != QProcess::NormalExit || exitCode != 0)
+            {
+                explain(err.isEmpty() ? QStringLiteral("Could not renew DHCP lease.") : err);
+            }
+            readAll();
+        });
+    proc->start(QStringLiteral("nmcli"), {QStringLiteral("connection"), QStringLiteral("up"), device->connection_uuid});
 }
 
 void NetworkPane::addAndActivate(
