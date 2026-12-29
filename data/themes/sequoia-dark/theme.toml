@@ -76,3 +76,8 @@ backgrounds = [
 [search.box]
 background = "#23272cdc"
 corner_radius = 14
+
+[about]
+layout = "card"
+width = 300
+height = 446

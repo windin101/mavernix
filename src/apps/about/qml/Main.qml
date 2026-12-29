@@ -114,17 +114,20 @@ Window {
     readonly property real footerPitch: looks.footer_pitch ?? 16
 
     title: wishes.name ?? "About"
-    flags: tabbed ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
-    color: tabbed ? "transparent" : ThemeValues.color(looks.background ?? "#f4f4f4")
+    readonly property bool cardLayout: looks.layout === "card"
+    readonly property bool tabbed: looks.layout === "tabs"
+    readonly property bool frameless: tabbed || cardLayout
+    flags: frameless ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
+    color: frameless ? "transparent" : ThemeValues.color(looks.background ?? "#f4f4f4")
     // The window cannot be resized: it is as large as what it shows.
     // (The smallest and largest sizes are tied to what is wanted, not to
     // `width` and `height`: those are also set by the compositor, and a
     // size it sets once would then stay for good.)
-    readonly property bool tabbed: looks.layout === "tabs"
-    readonly property real wantedWidth: looks.width ?? (tabbed ? 586 : 320)
-    readonly property real wantedHeight: tabbed
-        ? (looks.height ?? 354)
-        : (footer.y + footerLines.length * footerPitch + (looks.bottom_gap ?? 16))
+    readonly property real wantedWidth: cardLayout ? (looks.width ?? 300) : (looks.width ?? (tabbed ? 586 : 320))
+    readonly property real wantedHeight: cardLayout
+        ? (looks.height ?? 446)
+        : (tabbed ? (looks.height ?? 354)
+                  : (footer.y + footerLines.length * footerPitch + (looks.bottom_gap ?? 16)))
     property int activeTab: 0
     readonly property var tabNames: [
         words.tab_overview ?? "Overview",
@@ -694,9 +697,271 @@ Window {
         }
     }
 
+    // --- Ventura-Sequoia vertical card layout -----------------------------------
+    Rectangle {
+        id: cardRoot
+        visible: window.cardLayout
+        anchors.fill: parent
+        readonly property real cornerRadius: theme.window?.frame?.corner_radius ?? 12
+        radius: cornerRadius
+        color: ThemeValues.color(looks.background ?? "#f4f4f4")
+
+        Item {
+            id: cardTitleStrip
+            width: parent.width
+            height: 34
+
+            MouseArea {
+                anchors.fill: parent
+                onPressed: window.startSystemMove()
+            }
+
+            Row {
+                id: cardTrafficLights
+                readonly property var btnLooks: theme.window?.buttons ?? ({})
+                readonly property int btnW: btnLooks.size?.[0] ?? 14
+                readonly property int btnH: btnLooks.size?.[1] ?? 14
+                readonly property bool hoverTogether: btnLooks.hover_together ?? true
+                property bool groupHovered: false
+                x: (btnLooks.edge_inset ?? 8) + 4
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: btnLooks.spacing ?? 4
+
+                function buttonImage(kind, hovered, pressed, enabled) {
+                    const spec = btnLooks[kind] ?? ({})
+                    let entry = null
+                    if (!enabled) {
+                        entry = spec.disabled ?? spec.inactive ?? spec.normal
+                    } else if (!window.active) {
+                        entry = spec.inactive ?? spec.normal
+                    } else if (pressed) {
+                        entry = spec.pressed ?? spec.hover ?? spec.normal
+                    } else if (hovered || (hoverTogether && groupHovered)) {
+                        entry = spec.hover ?? spec.normal
+                    } else {
+                        entry = spec.normal
+                    }
+                    const rel = entry?.image ?? ""
+                    return rel !== "" ? ("file://" + window.themeDirectory + "/" + rel) : ""
+                }
+
+                Item {
+                    width: cardTrafficLights.btnW
+                    height: cardTrafficLights.btnH
+                    Image {
+                        anchors.fill: parent
+                        source: cardTrafficLights.buttonImage("close", cardCloseArea.containsMouse, cardCloseArea.pressed, true)
+                    }
+                    MouseArea {
+                        id: cardCloseArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: cardTrafficLights.groupHovered = true
+                        onExited: cardTrafficLights.groupHovered = cardMinArea.containsMouse
+                        onClicked: window.close()
+                    }
+                }
+                Item {
+                    width: cardTrafficLights.btnW
+                    height: cardTrafficLights.btnH
+                    Image {
+                        anchors.fill: parent
+                        source: cardTrafficLights.buttonImage("minimize", cardMinArea.containsMouse, cardMinArea.pressed, true)
+                    }
+                    MouseArea {
+                        id: cardMinArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: cardTrafficLights.groupHovered = true
+                        onExited: cardTrafficLights.groupHovered = cardCloseArea.containsMouse
+                        onClicked: window.showMinimized()
+                    }
+                }
+                Item {
+                    width: cardTrafficLights.btnW
+                    height: cardTrafficLights.btnH
+                    Image {
+                        anchors.fill: parent
+                        source: cardTrafficLights.buttonImage("maximize", false, false, false)
+                    }
+                }
+            }
+        }
+
+        Column {
+            anchors.top: cardTitleStrip.bottom
+            anchors.topMargin: 10
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 20
+            anchors.rightMargin: 20
+            spacing: 0
+
+            // Centered 112x112 circular wallpaper emblem.
+            Item {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 112
+                height: 112
+
+                Rectangle {
+                    id: cardMask
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: width / 2
+                    visible: false
+                    layer.enabled: true
+                }
+                Shell.Fill {
+                    id: cardWallpaper
+                    anchors.fill: cardMask
+                    visible: false
+                    themeDirectory: window.themeDirectory
+                    fill: window.theme.desktop?.background ?? ({ color: "#2d6a4f" })
+                }
+                MultiEffect {
+                    anchors.fill: cardMask
+                    source: cardWallpaper
+                    maskEnabled: true
+                    maskSource: cardMask
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: "transparent"
+                    border.width: 3
+                    border.color: ThemeValues.color(looks.circle_border ?? "#ffffff40")
+                }
+            }
+
+            Item { width: 1; height: 18 }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: window.factFor("host_name") || window.factFor("computer") || window.filled(wishes.heading ?? "{os_name}")
+                color: ThemeValues.color(looks.text_color ?? "#000000")
+                font.family: window.typeFor("about_heading").family
+                font.pixelSize: 20
+                font.bold: true
+            }
+
+            Item { width: 1; height: 3 }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: window.versionLines.length > 0 ? window.versionLines[window.versionIndex % window.versionLines.length] : ""
+                color: ThemeValues.color(looks.version_color ?? "#808080")
+                font.family: window.typeFor("about_version").family
+                font.pixelSize: window.typeFor("about_version").size
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: window.versionIndex += 1
+                }
+            }
+
+            Item { width: 1; height: 22 }
+
+            // Centered two-column spec table.
+            Column {
+                id: cardRows
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                spacing: 6
+
+                Repeater {
+                    model: window.rows
+                    Row {
+                        required property var modelData
+                        width: cardRows.width
+                        spacing: 10
+
+                        Text {
+                            width: Math.round(parent.width * 0.38)
+                            horizontalAlignment: Text.AlignRight
+                            text: modelData.label
+                            color: ThemeValues.color(looks.text_color ?? "#000000")
+                            font.family: window.typeFor("about_label").family
+                            font.pixelSize: window.typeFor("about_label").size
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            width: parent.width - Math.round(parent.width * 0.38) - 10
+                            horizontalAlignment: Text.AlignLeft
+                            text: modelData.value
+                            color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#606060")
+                            font.family: window.typeFor("about_value").family
+                            font.pixelSize: window.typeFor("about_value").size
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+
+            Item { width: 1; height: 24 }
+
+            Shell.PushButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                looks: window.looks
+                fonts: window.fonts
+                labelFont: window.typeFor("about_button")
+                themeDirectory: window.themeDirectory
+                text: words.more ?? "More Info…"
+                width: Math.max(wantedWidth, looks.button_width ?? 116)
+                enabled: window.moreStartsProgram || window.moreHasRows
+                visible: enabled || window.keepsIdleButtons || window.showsMore
+                onClicked: {
+                    if (window.moreStartsProgram) {
+                        launcher.run(wishes.more_command)
+                    } else {
+                        window.showsMore = true
+                    }
+                }
+            }
+        }
+
+        Column {
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 14
+            width: parent.width
+            spacing: 2
+
+            Repeater {
+                model: window.footerLines
+                Text {
+                    required property string modelData
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: modelData
+                    color: ThemeValues.color(looks.footer_color ?? looks.text_color ?? "#707070")
+                    font.family: window.typeFor("about_footer").family
+                    font.pixelSize: window.typeFor("about_footer").size
+                }
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: cardRoot.cornerRadius
+            color: "transparent"
+            border.width: 1
+            border.color: ThemeValues.color(
+                window.active
+                    ? (theme.window?.frame?.rim?.[0] ?? "#00000040")
+                    : (theme.window?.frame?.rim_inactive?.[0] ?? "#00000028"))
+        }
+    }
+
     // --- Classic vertical layout (Mavericks / Sea Lion) -------------------------
     Item {
-        visible: !window.tabbed
+        visible: !window.tabbed && !window.cardLayout
         anchors.fill: parent
 
     // The picture, where the theme has one.

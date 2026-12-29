@@ -38,3 +38,7 @@ restore_window = "<ctrl> <alt> KEY_BACKSPACE"
 
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 15 Sequoia"]
+more_command = ["mavernix-settings"]
+
+[about.words]
+more = "More Info…"

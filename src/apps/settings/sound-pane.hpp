@@ -1,11 +1,16 @@
-// The settings of sound: which loudspeaker and microphone are used, whether
-// the desktop's own sounds are played, and from which sound pack.
+// macOS-style Sound Preferences pane: three tabs (Sound Effects, Output,
+// Input) above a persistent Output volume / Mute bar and menu-bar toggle.
 
 #pragma once
 
+#include <QStringList>
 #include <QWidget>
 
 class Choices;
+class QCheckBox;
+class QLabel;
+class QListWidget;
+class QSlider;
 
 class SoundPane : public QWidget
 {
@@ -15,7 +20,19 @@ class SoundPane : public QWidget
     SoundPane(Choices& choices, QWidget* parent = nullptr);
 
   private:
-    // The data folders' sounds/NAME that hold a stereo/ folder.
     static QStringList packs();
     static QStringList alertsOf(const QString& pack);
+
+    void refreshAlerts(const QString& packName);
+    void refreshVolumeControl(const QString& target, QSlider* slider, QLabel* percentLabel, QCheckBox* muteBox);
+
+    Choices& choices;
+    QString default_alert_label;
+    QListWidget* alert_list = nullptr;
+    QSlider* output_slider = nullptr;
+    QLabel* output_percent = nullptr;
+    QCheckBox* output_mute = nullptr;
+    QSlider* input_slider = nullptr;
+    QLabel* input_percent = nullptr;
+    QCheckBox* input_mute = nullptr;
 };

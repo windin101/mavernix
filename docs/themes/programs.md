@@ -105,7 +105,7 @@ about_button  = { family = "DejaVu Sans", size = 12 }
 about_footer  = { family = "DejaVu Sans", size = 11 }                # the closing lines
 
 [about]
-layout = "tabs"                  # optional: "tabs" for Yosemite-Catalina tabbed layout
+layout = "tabs"                  # optional: "tabs" (Yosemite-Catalina) or "card" (Ventura-Sequoia)
 width = 380
 height = 354                     # optional; used when layout = "tabs"
 background = "#f4f4f4"
