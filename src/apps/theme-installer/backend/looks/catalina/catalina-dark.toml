@@ -1,0 +1,4 @@
+# The Catalina Dark desktop. Everything else is shared with catalina.toml.
+
+based_on = "catalina"
+theme = "catalina-dark"

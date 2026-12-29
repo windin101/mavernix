@@ -1,0 +1,4 @@
+# The El Capitan Dark desktop. Everything else is shared with el-capitan.toml.
+
+based_on = "el-capitan"
+theme = "el-capitan-dark"

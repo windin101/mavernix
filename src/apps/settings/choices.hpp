@@ -61,6 +61,8 @@ class Choices
     QString themeDirectory() const;
     // The theme's own icon theme, before the user's pick; empty if it names none.
     QString themeIconTheme() const;
+    // The theme's own interface font family, before the user's pick.
+    QString themeFontFamily() const;
 
     // defaultDesktopFile() holds which desktop starts when none is named.
     QStringList desktops() const;

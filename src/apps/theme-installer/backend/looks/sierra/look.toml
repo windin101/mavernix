@@ -1,0 +1,28 @@
+name = "Sierra"
+description = "The flat translucent light and dark looks of macOS 10.12 Sierra, built from CoreUI artwork."
+source = "macOS 10.12 Sierra"
+drop_hint = "macOS 10.12 Sierra installer (an .iso, InstallESD.dmg or Install macOS Sierra.app)"
+licence_note = "The themes keep Apple's artwork, fonts, sounds, and wallpapers on your computer and never share them."
+
+order = 12
+builder = "coreui"
+version_prefix = "10.12"
+theme_name = "Sierra"
+icon_theme = "Sierra"
+sound_theme = "Sierra"
+wallpaper_prefix = "Sierra"
+
+themes = ["sierra", "sierra-dark"]
+desktops = ["sierra", "sierra-dark"]
+
+recognise = ["BaseSystem.dmg", "Packages/Essentials.pkg"]
+recognise_hints = ["sierra", "10.12"]
+wrapped_in = "InstallESD.dmg"
+inside_program = "Contents/SharedSupport/InstallESD.dmg"
+
+part_order = ["BaseSystem", "Essentials", "MediaFiles"]
+
+[parts]
+BaseSystem = "BaseSystem.dmg"
+Essentials = "Packages/Essentials.pkg"
+MediaFiles = "Packages/MediaFiles.pkg"

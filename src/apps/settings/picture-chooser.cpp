@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -409,7 +410,9 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         }
     }
 
-    // Populate "Theme" category from desktop.pictures inside the current theme.
+    // Populate "Theme" category from desktop.pictures inside the current theme,
+    // plus wallpapers/ from every other imported/installed theme so users can
+    // pick Mojave/Catalina/etc. wallpapers regardless of which desktop is active.
     const QString folder_in_theme =
         choices.themeTable(QStringLiteral("desktop")).value(QStringLiteral("pictures")).toString();
     const QStringList imageFilters = {
@@ -420,12 +423,66 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         QStringLiteral("*.bmp"),
         QStringLiteral("*.svg"),
     };
+    QSet<QString> scannedDirs;
+    QSet<QString> seenThemeFiles;
     if (!folder_in_theme.isEmpty())
     {
-        const QDir folder(choices.themeDirectory() + QLatin1Char('/') + folder_in_theme);
-        for (const QString& file : folder.entryList(imageFilters, QDir::Files, QDir::Name))
+        const QString activePath = choices.themeDirectory() + QLatin1Char('/') + folder_in_theme;
+        const QDir folder(activePath);
+        if (folder.exists())
         {
-            addPicture(folder_in_theme + QLatin1Char('/') + file, QStringLiteral("theme"));
+            const QString canon = QFileInfo(activePath).canonicalFilePath();
+            if (!canon.isEmpty())
+            {
+                scannedDirs.insert(canon);
+            }
+            for (const QString& file : folder.entryList(imageFilters, QDir::Files, QDir::Name))
+            {
+                seenThemeFiles.insert(file.toLower());
+                addPicture(folder_in_theme + QLatin1Char('/') + file, QStringLiteral("theme"));
+            }
+        }
+    }
+
+    const QStringList allThemeRoots = {
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mavernix/themes"),
+        QFileInfo(choices.themeDirectory()).absolutePath(),
+        QStringLiteral("/usr/share/mavernix/themes"),
+    };
+    for (const QString& rootPath : allThemeRoots)
+    {
+        const QDir rootDir(rootPath);
+        if (rootPath.isEmpty() || !rootDir.exists())
+        {
+            continue;
+        }
+        for (const QFileInfo& themeInfo : rootDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+        {
+            const QString wpPath = themeInfo.absoluteFilePath() + QStringLiteral("/wallpapers");
+            const QDir wpDir(wpPath);
+            if (!wpDir.exists())
+            {
+                continue;
+            }
+            const QString canon = QFileInfo(wpPath).canonicalFilePath();
+            if (!canon.isEmpty() && scannedDirs.contains(canon))
+            {
+                continue;
+            }
+            if (!canon.isEmpty())
+            {
+                scannedDirs.insert(canon);
+            }
+            for (const QFileInfo& fi : wpDir.entryInfoList(imageFilters, QDir::Files, QDir::Name))
+            {
+                const QString key = fi.fileName().toLower();
+                if (seenThemeFiles.contains(key))
+                {
+                    continue;
+                }
+                seenThemeFiles.insert(key);
+                addPicture(fi.absoluteFilePath(), QStringLiteral("theme"));
+            }
         }
     }
 

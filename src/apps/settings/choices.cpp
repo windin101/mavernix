@@ -249,6 +249,20 @@ QString Choices::themeIconTheme() const
     return settings.value(QStringLiteral("theme_icon_theme")).toString();
 }
 
+QString Choices::themeFontFamily() const
+{
+    const QString raw = settings.value(QStringLiteral("theme_font_family")).toString();
+    if (!raw.isEmpty())
+    {
+        return raw;
+    }
+    return themeTable(QStringLiteral("fonts"))
+        .value(QStringLiteral("interface"))
+        .toMap()
+        .value(QStringLiteral("family"))
+        .toString();
+}
+
 QStringList Choices::desktops() const
 {
     return settings.value(QStringLiteral("desktops")).toStringList();

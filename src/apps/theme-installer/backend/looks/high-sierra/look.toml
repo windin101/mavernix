@@ -1,0 +1,26 @@
+name = "High Sierra"
+description = "The flat translucent light and dark looks of macOS 10.13 High Sierra, built from CoreUI artwork."
+source = "macOS 10.13 High Sierra"
+drop_hint = "macOS 10.13 High Sierra installer (an .iso, InstallESD.dmg or Install macOS High Sierra.app)"
+licence_note = "The themes keep Apple's artwork, fonts, sounds, and wallpapers on your computer and never share them."
+
+order = 13
+builder = "coreui"
+version_prefix = "10.13"
+theme_name = "High Sierra"
+icon_theme = "HighSierra"
+sound_theme = "HighSierra"
+wallpaper_prefix = "High Sierra"
+
+themes = ["high-sierra", "high-sierra-dark"]
+desktops = ["high-sierra", "high-sierra-dark"]
+
+recognise = ["Packages/Core.pkg"]
+recognise_hints = ["high sierra", "high-sierra", "highsierra", "10.13"]
+wrapped_in = "InstallESD.dmg"
+inside_program = "Contents/SharedSupport/InstallESD.dmg"
+
+part_order = ["Core"]
+
+[parts]
+Core = "Packages/Core.pkg"

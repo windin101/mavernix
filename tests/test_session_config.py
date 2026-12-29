@@ -1350,11 +1350,27 @@ class TestMojaveTheme(SessionTestCase):
                 installer_image.Member("BaseSystem.dmg", 10),
                 installer_image.Member("Packages/Essentials.pkg", 20),
             ],
+            "Install-OS-X-Yosemite.iso": [
+                installer_image.Member("Install OS X Yosemite.app/Contents/SharedSupport/InstallESD.dmg", 40),
+            ],
+            "El-Capitan-10.11.dmg": [
+                installer_image.Member("BaseSystem.dmg", 10),
+                installer_image.Member("Packages/Essentials.pkg", 20),
+            ],
+            "macOS-Sierra-10.12.iso": [
+                installer_image.Member("Install macOS Sierra.app/Contents/SharedSupport/InstallESD.dmg", 40),
+            ],
+            "macOS-High-Sierra-10.13.iso": [
+                installer_image.Member("Install macOS High Sierra.app/Contents/SharedSupport/InstallESD.dmg", 40),
+            ],
             "mojave-esd.dmg": [
                 installer_image.Member("Packages/Core.pkg", 30),
             ],
-            "Install-Mojave.iso": [
-                installer_image.Member("Install macOS Mojave.app/Contents/SharedSupport/InstallESD.dmg", 40),
+            "Install-macOS-Catalina.iso": [
+                installer_image.Member("Install macOS Catalina.app/Contents/SharedSupport/InstallESD.dmg", 40),
+            ],
+            "InstallESD.dmg": [
+                installer_image.Member("Packages/Core.pkg", 30),
             ],
             "not-macos.iso": [
                 installer_image.Member("README.txt", 5),
@@ -1370,10 +1386,96 @@ class TestMojaveTheme(SessionTestCase):
             (dummy_dir / name).write_bytes(b"stub")
 
         self.assertEqual(import_theme.identify(dummy_dir / "mavericks.dmg", list_image=fake_list), "sea-lion")
+        self.assertEqual(import_theme.identify(dummy_dir / "Install-OS-X-Yosemite.iso", list_image=fake_list), "yosemite")
+        self.assertEqual(import_theme.identify(dummy_dir / "El-Capitan-10.11.dmg", list_image=fake_list), "el-capitan")
+        self.assertEqual(import_theme.identify(dummy_dir / "macOS-Sierra-10.12.iso", list_image=fake_list), "sierra")
+        self.assertEqual(import_theme.identify(dummy_dir / "macOS-High-Sierra-10.13.iso", list_image=fake_list), "high-sierra")
         self.assertEqual(import_theme.identify(dummy_dir / "mojave-esd.dmg", list_image=fake_list), "mojave")
-        self.assertEqual(import_theme.identify(dummy_dir / "Install-Mojave.iso", list_image=fake_list), "mojave")
+        self.assertEqual(import_theme.identify(dummy_dir / "Install-macOS-Catalina.iso", list_image=fake_list), "catalina")
+        with self.assertRaises(installer_image.InstallerProblem):
+            import_theme.identify(dummy_dir / "InstallESD.dmg", list_image=fake_list)
         with self.assertRaises(installer_image.InstallerProblem):
             import_theme.identify(dummy_dir / "not-macos.iso", list_image=fake_list)
+
+        look_order = list(import_theme.read_looks().keys())
+        self.assertEqual(
+            look_order,
+            ["sea-lion", "yosemite", "el-capitan", "sierra", "high-sierra", "mojave", "catalina"],
+        )
+
+    def test_catalina_and_high_sierra_coreui_generation_and_icon_fallback(self):
+        from PIL import Image
+
+        sys.path.insert(0, str(LOOKS_DIR.parent))
+        self.addCleanup(sys.path.remove, str(LOOKS_DIR.parent))
+        import make_icons
+
+        # Catalina System/Applications/ + Music.app resolution
+        cat_root = Path(self.folder.name) / "cat-root"
+        for rel in ("System/Applications/Preview.app/Contents", "System/Applications/Music.app/Contents"):
+            (cat_root / rel).mkdir(parents=True)
+            (cat_root / rel / "Info.plist").write_text("<plist/>")
+        self.assertEqual(make_icons.resolve_source(cat_root, "Applications/Preview.app"),
+                         "System/Applications/Preview.app")
+        self.assertEqual(make_icons.resolve_source(cat_root, "Applications/iTunes.app"),
+                         "System/Applications/Music.app")
+
+        # Synthetic theme generation for Catalina (DarkAquaAppearance) and High Sierra (DarkAppearance only)
+        backend = LOOKS_DIR.parent
+        for slug, theme_name, icon_theme, sound_theme, macos_ver, wp_rel, dark_dir in (
+            ("catalina", "Catalina", "Catalina", "Catalina", "macOS 10.15 Catalina",
+             "System/Library/Desktop Pictures/Catalina.jpg", "dark-aqua-appearance"),
+            ("high-sierra", "High Sierra", "HighSierra", "HighSierra", "macOS 10.13 High Sierra",
+             "Library/Desktop Pictures/High Sierra.jpg", "dark-appearance"),
+        ):
+            with self.subTest(look=slug):
+                work = Path(self.folder.name) / f"{slug}-work"
+                root = work / "root"
+                wp_name = Path(wp_rel).name
+                (root / wp_rel).parent.mkdir(parents=True)
+                (root / "System/Library/Fonts").mkdir(parents=True)
+                (root / "System/Library/Sounds").mkdir(parents=True)
+                (root / "System/Library/CoreServices/CoreTypes.bundle/Contents/Resources").mkdir(parents=True)
+                Image.new("RGB", (64, 36), (120, 160, 200)).save(root / wp_rel)
+                Image.new("RGBA", (12, 12), (255, 95, 87, 255)).save(
+                    root / "System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/TrashIcon.png"
+                )
+                for car_dir in ("system-appearance", dark_dir):
+                    d = work / "artwork" / car_dir / "assets"
+                    d.mkdir(parents=True)
+                    Image.new("RGBA", (12, 12), (255, 95, 87, 255)).save(d / "close.png")
+                    (work / "artwork" / car_dir / "index.json").write_text(json.dumps([{
+                        "name": "close", "source_name": "titlebar_close",
+                        "width": 12, "height": 12, "scale": 1,
+                        "theme_state": 0, "theme_presentation_state": 0,
+                        "file": "assets/close.png",
+                    }]))
+                    (work / "artwork" / car_dir / "colors.json").write_text(json.dumps({
+                        "controlAccentColor": "#0a60ff",
+                        "windowBackgroundColor": "#ececec" if car_dir == "system-appearance" else "#323232",
+                    }))
+
+                light_out = Path(self.folder.name) / f"themes-{slug}" / slug
+                dark_out = Path(self.folder.name) / f"themes-{slug}" / f"{slug}-dark"
+                common = ["--theme-name", theme_name, "--icon-theme", icon_theme,
+                          "--sound-theme", sound_theme, "--macos-version", macos_ver,
+                          "--wallpaper-prefix", theme_name]
+                subprocess.run([sys.executable, str(backend / "make_mojave_theme.py"), str(work), str(light_out),
+                                "--variant", "light", *common], check=True)
+                subprocess.run([sys.executable, str(backend / "make_mojave_theme.py"), str(work), str(dark_out),
+                                "--variant", "dark", "--light-theme", str(light_out), *common], check=True)
+
+                for out, expected_name, expected_icon in (
+                    (light_out, theme_name, icon_theme),
+                    (dark_out, f"{theme_name} Dark", f"{icon_theme}Dark"),
+                ):
+                    check = self.run_script("check_theme.py", out, may_fail=True)
+                    self.assertEqual((check.returncode, check.stdout, check.stderr), (0, "", ""))
+                    cfg = tomllib.loads((out / "theme.toml").read_text())
+                    self.assertEqual(cfg["theme"]["name"], expected_name)
+                    self.assertEqual(cfg["icons"]["theme"], expected_icon)
+                    self.assertEqual(cfg["sounds"]["pack"], sound_theme)
+                    self.assertEqual(cfg["desktop"]["background"]["image"], f"wallpapers/{wp_name}")
 
     def test_generated_mojave_themes_pass_check_theme(self):
         from PIL import Image
@@ -1594,6 +1696,158 @@ class TestMojaveTheme(SessionTestCase):
         self.assertIn("binding_media_play_pause = KEY_PLAYPAUSE", lines)
         self.assertIn("binding_media_next = KEY_NEXTSONG", lines)
         self.assertIn("binding_media_previous = KEY_PREVIOUSSONG", lines)
+
+    def test_refresh_shell_desktops_updates_shell_json_atomically(self):
+        sys.path.insert(0, str(LOOKS_DIR.parent))
+        self.addCleanup(sys.path.remove, str(LOOKS_DIR.parent))
+        import import_theme
+
+        shell_file = Path(self.folder.name) / "shell.json"
+        shell_file.write_text(json.dumps({
+            "desktops": ["mojave", "plain"],
+            "desktops_sharing_choices": ["mojave", "plain"],
+            "user_choices_file": "/home/test/.config/mavernix/plain.json",
+        }))
+        with unittest.mock.patch.dict(os.environ, {"DESKTOP_SHELL_SETTINGS": str(shell_file)}):
+            import_theme.refresh_shell_desktops({"desktops": ["catalina", "catalina-dark"]})
+
+        updated = json.loads(shell_file.read_text())
+        self.assertEqual(updated["desktops"], ["catalina", "catalina-dark", "mojave", "plain"])
+        self.assertEqual(updated["desktops_sharing_choices"], ["catalina", "catalina-dark", "mojave", "plain"])
+
+
+class TestAppearanceMixAndMatch(SessionTestCase):
+    def _import_session_module(self, name):
+        # Ensure the test's synthetic `paths` module is loaded first.
+        paths_dir = str(Path(self.folder.name))
+        added_paths = paths_dir not in sys.path
+        if added_paths:
+            sys.path.insert(0, paths_dir)
+            self.addCleanup(sys.path.remove, paths_dir)
+        added_src = str(SESSION_SOURCE_DIR) not in sys.path
+        if added_src:
+            sys.path.insert(0, str(SESSION_SOURCE_DIR))
+            self.addCleanup(sys.path.remove, str(SESSION_SOURCE_DIR))
+        sys.modules.pop("paths", None)
+        sys.modules.pop(name, None)
+        with unittest.mock.patch.dict(os.environ, self.environment):
+            return importlib.import_module(name)
+
+    def test_apply_font_family(self):
+        themes = self._import_session_module("themes")
+        original = {
+            "fonts": {
+                "interface": {"family": "System Font", "size": 13},
+                "window_title": {"family": "Old Face", "size": 14, "bold": True},
+                "plain_note": "ignored",
+            }
+        }
+        updated = themes.apply_font_family(original, "Inter")
+        self.assertEqual(updated["fonts"]["interface"], {"family": "Inter", "size": 13})
+        self.assertEqual(updated["fonts"]["window_title"], {"family": "Inter", "size": 14, "bold": True})
+        self.assertEqual(updated["fonts"]["plain_note"], "ignored")
+        self.assertEqual(original["fonts"]["interface"]["family"], "System Font")
+
+        self.assertIs(themes.apply_font_family(original, ""), original)
+        self.assertIs(themes.apply_font_family(original, "  default  "), original)
+
+    def test_make_shell_config_applies_font_and_preserves_theme_font_family(self):
+        choices = self.home / ".config" / "mavernix" / "plain.json"
+        choices.parent.mkdir(parents=True, exist_ok=True)
+        choices.write_text(json.dumps({"appearance": {"font": "JetBrains Mono"}}))
+        output = self.home / "shell.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", output)
+        data = json.loads(output.read_text())
+        plain_theme = tomllib.loads((THEMES_DIR / "plain" / "theme.toml").read_text())
+        expected_raw = plain_theme.get("fonts", {}).get("interface", {}).get("family", "")
+        self.assertEqual(data["theme_font_family"], expected_raw)
+        for spec in data["theme"].get("fonts", {}).values():
+            if isinstance(spec, dict) and "family" in spec:
+                self.assertEqual(spec["family"], "JetBrains Mono")
+
+    def test_make_app_theme_font_writes_gtk_and_kde_without_leaking_into_colors(self):
+        theme_dir = self.user_theme("font-test", """
+[fonts]
+interface = { family = "Theme Default Font", size = 16 }
+
+[controls]
+kvantum_base = "KvFlatLight"
+window_color = "#ececec"
+text_color = "#111111"
+base_color = "#ffffff"
+highlight_color = "#007aff"
+highlight_text_color = "#ffffff"
+""")
+        out_dir = self.home / "app-theme"
+        self.run_script("make_app_theme.py", theme_dir, out_dir, "--font", "Cantarell")
+
+        gtk_ini = (out_dir / "xdg" / "gtk-3.0" / "settings.ini").read_text()
+        self.assertIn("gtk-font-name=Cantarell 12", gtk_ini)
+
+        kdeglobals = (out_dir / "xdg" / "kdeglobals").read_text()
+        self.assertIn("[General]\nfont=Cantarell,12,-1,5,400,0,0,0,0,0", kdeglobals)
+        self.assertIn("menuFont=Cantarell,12,-1,5,400,0,0,0,0,0", kdeglobals)
+        self.assertIn("toolBarFont=Cantarell,12,-1,5,400,0,0,0,0,0", kdeglobals)
+        self.assertIn("smallestReadableFont=Cantarell,10.5,-1,5,400,0,0,0,0,0", kdeglobals)
+
+        colors_file = out_dir / "share" / "color-schemes" / "DesktopTheme.colors"
+        self.assertTrue(colors_file.is_file())
+        self.assertNotIn("font=", colors_file.read_text())
+
+    def test_make_wayfire_config_writes_title_font_family(self):
+        choices = self.home / ".config" / "mavernix" / "plain.json"
+        choices.parent.mkdir(parents=True, exist_ok=True)
+        choices.write_text(json.dumps({"appearance": {"font": "Noto Sans"}}))
+        written = self.home / "plain.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "plain.toml", written)
+        settings = configparser.ConfigParser(interpolation=None, strict=False)
+        settings.read(written)
+        self.assertEqual(settings["themed-decoration"]["title_font_family"], "Noto Sans")
+
+    def test_icon_theme_folders_and_usable_icon_theme_find_sibling_theme_icons(self):
+        themes = self._import_session_module("themes")
+        active_dir = self.user_theme("active-era", '[icons]\ntheme = "ActiveIcons"\n')
+        sibling_dir = self.user_theme("other-era", '[icons]\ntheme = "OtherIcons"\n')
+        other_icons = sibling_dir / "share" / "icons" / "OtherIcons"
+        other_icons.mkdir(parents=True)
+        (other_icons / "index.theme").write_text("[Icon Theme]\nName=Other Icons\nDirectories=48x48\n")
+
+        with unittest.mock.patch.dict(os.environ, self.environment):
+            folders = themes.icon_theme_folders(active_dir)
+            self.assertIn(sibling_dir / "share" / "icons", folders)
+            resolved = themes.usable_icon_theme({"icons": {"theme": "ActiveIcons"}}, active_dir, "OtherIcons")
+            self.assertEqual(resolved["icons"]["theme"], "OtherIcons")
+
+    def test_link_theme_share_merges_and_atomically_replaces(self):
+        themes = self._import_session_module("themes")
+        active = self.user_theme("era-active", "")
+        sibling = self.user_theme("era-sibling", "")
+
+        (active / "share" / "icons" / "Shared").mkdir(parents=True)
+        (active / "share" / "icons" / "Shared" / "marker").write_text("active")
+        (active / "share" / "sounds" / "ActiveSnd").mkdir(parents=True)
+
+        (sibling / "share" / "icons" / "Shared").mkdir(parents=True)
+        (sibling / "share" / "icons" / "Shared" / "marker").write_text("sibling")
+        (sibling / "share" / "icons" / "SiblingOnly").mkdir(parents=True)
+        (sibling / "share" / "sounds" / "SiblingSnd").mkdir(parents=True)
+
+        state_dir = self.home / "state"
+        state_dir.mkdir(parents=True)
+        state_share = state_dir / "theme-share"
+        stale_dir = state_dir / "theme-share.d.999999"
+        stale_dir.mkdir()
+        state_share.symlink_to(stale_dir.name)
+
+        with unittest.mock.patch.dict(os.environ, self.environment):
+            themes.link_theme_share(active, state_share)
+
+        self.assertTrue(state_share.is_symlink())
+        self.assertFalse(stale_dir.exists())
+        self.assertEqual((state_share / "icons" / "Shared" / "marker").read_text(), "active")
+        self.assertTrue((state_share / "icons" / "SiblingOnly").is_symlink())
+        self.assertTrue((state_share / "sounds" / "ActiveSnd").is_symlink())
+        self.assertTrue((state_share / "sounds" / "SiblingSnd").is_symlink())
 
 
 if __name__ == "__main__":

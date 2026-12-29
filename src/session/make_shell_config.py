@@ -50,7 +50,7 @@ from pathlib import Path
 
 from make_wayfire_config import load_toml, system_keyboard
 from paths import EXTENSIONS_DIR
-from themes import apply_accent_color, find_theme, usable_icon_theme
+from themes import apply_accent_color, apply_font_family, find_theme, usable_icon_theme
 from user_choices import (choices_path, default_desktop_path, desktop_available, desktop_names,
                           desktops_sharing_choices, load_desktop_config, with_user_choices)
 
@@ -134,8 +134,10 @@ def main():
     if "theme" not in config:
         sys.exit(f"make_shell_config: {arguments.config} does not name a theme")
     theme_dir = find_theme(config["theme"])
-    theme = apply_accent_color(load_toml(theme_dir / "theme.toml"),
-                               config.get("appearance", {}).get("accent", ""))
+    raw_theme = load_toml(theme_dir / "theme.toml")
+    appearance = config.get("appearance", {})
+    theme = apply_accent_color(raw_theme, appearance.get("accent", ""))
+    theme = apply_font_family(theme, appearance.get("font", ""))
     # The icon themes picked in Settings, App Style, each in the theme's place.
     picked_icons = config.get("icons", {})
     shell_theme = usable_icon_theme(theme, theme_dir, picked_icons.get("dock_and_menu_bar"))
@@ -151,6 +153,7 @@ def main():
         "theme": usable_icon_theme(theme, theme_dir, picked_icons.get("programs")),
         "theme_directory": str(theme_dir),
         "theme_icon_theme": theme.get("icons", {}).get("theme", ""),
+        "theme_font_family": raw_theme.get("fonts", {}).get("interface", {}).get("family", ""),
         "shell_icon_theme": shell_theme.get("icons", {}).get("theme", ""),
         "user_choices_file": str(choices_path(arguments.config)),
         "desktop": arguments.config.stem,

@@ -1,0 +1,28 @@
+name = "El Capitan"
+description = "The flat translucent light and dark looks of OS X 10.11 El Capitan, built from CoreUI artwork."
+source = "OS X 10.11 El Capitan"
+drop_hint = "OS X 10.11 El Capitan installer (an .iso, InstallESD.dmg or Install OS X El Capitan.app)"
+licence_note = "The themes keep Apple's artwork, fonts, sounds, and wallpapers on your computer and never share them."
+
+order = 11
+builder = "coreui"
+version_prefix = "10.11"
+theme_name = "El Capitan"
+icon_theme = "ElCapitan"
+sound_theme = "ElCapitan"
+wallpaper_prefix = "El Capitan"
+
+themes = ["el-capitan", "el-capitan-dark"]
+desktops = ["el-capitan", "el-capitan-dark"]
+
+recognise = ["BaseSystem.dmg", "Packages/Essentials.pkg"]
+recognise_hints = ["el capitan", "el-capitan", "elcapitan", "10.11"]
+wrapped_in = "InstallESD.dmg"
+inside_program = "Contents/SharedSupport/InstallESD.dmg"
+
+part_order = ["BaseSystem", "Essentials", "MediaFiles"]
+
+[parts]
+BaseSystem = "BaseSystem.dmg"
+Essentials = "Packages/Essentials.pkg"
+MediaFiles = "Packages/MediaFiles.pkg"

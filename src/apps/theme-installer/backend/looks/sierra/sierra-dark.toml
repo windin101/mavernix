@@ -1,0 +1,4 @@
+# The Sierra Dark desktop. Everything else is shared with sierra.toml.
+
+based_on = "sierra"
+theme = "sierra-dark"

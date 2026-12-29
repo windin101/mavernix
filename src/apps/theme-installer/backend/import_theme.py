@@ -163,14 +163,15 @@ def missing_programs():
 
 
 def read_looks():
-    """{look id: look.toml's table, with `folder` added}, for every look."""
-    looks = {}
+    """{look id: look.toml's table, with `folder` added}, ordered chronologically."""
+    loaded = []
     for look_file in sorted(LOOKS_DIR.glob("*/look.toml")):
         with open(look_file, "rb") as file:
             look = tomllib.load(file)
         look["folder"] = look_file.parent
-        looks[look_file.parent.name] = look
-    return looks
+        loaded.append((look.get("order", 100), look_file.parent.name, look))
+    loaded.sort(key=lambda entry: (entry[0], entry[1]))
+    return {look_id: look for _order, look_id, look in loaded}
 
 
 def look_states():
@@ -221,6 +222,25 @@ def look_image(source, look):
     return source / look["inside_program"] if source.is_dir() else source
 
 
+def _disambiguate_looks(matches, source):
+    """Picks the look with the longest matching recognise_hints entry."""
+    source_lower = source.name.lower()
+    scored = []
+    for look_id, look, paths in matches:
+        best_len = 0
+        for hint in look.get("recognise_hints", []):
+            h = hint.lower()
+            if h in source_lower or any(h in p.lower() for p in paths):
+                if len(h) > best_len:
+                    best_len = len(h)
+        if best_len > 0:
+            scored.append((best_len, look_id))
+    if not scored:
+        return None
+    scored.sort(key=lambda entry: (-entry[0], entry[1]))
+    return scored[0][1]
+
+
 def identify(source, list_image=installer_image.list_archive):
     """The id of the look whose installer SOURCE is. Reads only the image's
     list of files (with `list_image`)."""
@@ -236,14 +256,27 @@ def identify(source, list_image=installer_image.list_archive):
                 listed[image] = []
         return listed[image]
 
-    # 1. Exact directory/inner archive match on `recognise` (e.g. BaseSystem.dmg + Core.pkg vs Essentials.pkg).
+    # 1. Exact directory/inner archive match on `recognise`.
+    direct_matches = []
     for look_id, look in looks.items():
         image = look_image(source, look)
         if not image.is_file():
             continue
         paths = get_paths(image)
         if all(holds(paths, suffix) for suffix in look["recognise"]):
-            return look_id
+            direct_matches.append((look_id, look, paths))
+
+    if len(direct_matches) == 1:
+        return direct_matches[0][0]
+    if len(direct_matches) > 1:
+        chosen = _disambiguate_looks(direct_matches, source)
+        if chosen is not None:
+            return chosen
+        names = ", ".join(look["name"] for _id, look, _paths in direct_matches)
+        raise InstallerProblem(
+            f"{source.name} matches multiple macOS versions ({names}). "
+            "Include the macOS version name or number in the file name (for example, Catalina or 10.15)."
+        )
 
     # 2. Wrapped archive (e.g. .iso/.dmg holding InstallESD.dmg): disambiguate using outer paths/name.
     wrapped_matches = []
@@ -258,11 +291,14 @@ def identify(source, list_image=installer_image.list_archive):
     if len(wrapped_matches) == 1:
         return wrapped_matches[0][0]
     if len(wrapped_matches) > 1:
-        source_lower = source.name.lower()
-        for look_id, look, paths in wrapped_matches:
-            hints = [h.lower() for h in look.get("recognise_hints", [])]
-            if any(h in source_lower for h in hints) or any(any(h in p.lower() for h in hints) for p in paths):
-                return look_id
+        chosen = _disambiguate_looks(wrapped_matches, source)
+        if chosen is not None:
+            return chosen
+        names = ", ".join(look["name"] for _id, look, _paths in wrapped_matches)
+        raise InstallerProblem(
+            f"{source.name} contains an installer matching multiple macOS versions ({names}). "
+            "Include the macOS version name or number in the file name (for example, Catalina or 10.15)."
+        )
 
     raise InstallerProblem(f"{source.name} is not an installer the Theme Installer knows. "
                            "The looks it can make, and what each is made from, are on its first page.")
@@ -467,22 +503,35 @@ def build_sea_lion(root, work, staging, report):
         report.fraction(1)
 
 
-def build_mojave(root, work, staging, report):
-    """Builds Mojave (light + dark) from macOS 10.14 artwork."""
+def build_coreui_look(look_id, look, root, work, staging, report):
+    """Builds a CoreUI .car-based macOS look (10.10-10.15) light + dark."""
     report.stage("decode")
-    # Its files are not checked against checksums (needed-files.txt), and
-    # 10.15's installer holds the same kind of files: the version decides.
+    version_prefix = str(look.get("version_prefix", "10.14"))
+    source_label = look.get("source", f"macOS {version_prefix}")
+    theme_name = look.get("theme_name", look.get("name", look_id.replace("-", " ").title()))
+    icon_theme = look.get("icon_theme", theme_name.replace(" ", ""))
+    sound_theme = look.get("sound_theme", icon_theme)
+    wallpaper_prefix = look.get("wallpaper_prefix", theme_name)
+    light_id = look["themes"][0]
+    dark_id = look["themes"][1] if len(look["themes"]) > 1 else f"{light_id}-dark"
+
+    # Their files are not checked against positional checksums (needed-files.txt),
+    # and 10.10-10.15 installers hold the same kind of files: the version decides.
     version_file = root / "System/Library/CoreServices/SystemVersion.plist"
     if version_file.is_file():
         with open(version_file, "rb") as file:
             version = str(plistlib.load(file).get("ProductVersion", ""))
-        if version != "10.14" and not version.startswith("10.14."):
-            raise InstallerProblem(f"This is the installer of macOS {version}; the Mojave look is made from "
-                                   "macOS 10.14 Mojave's installer.")
+        if version != version_prefix and not version.startswith(version_prefix + "."):
+            raise InstallerProblem(
+                f"This is the installer of macOS {version}; the {theme_name} look is made from "
+                f"{source_label}'s installer."
+            )
     appearance = root / "System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources"
     has_dark = (appearance / "DarkAquaAppearance.car").is_file() or (appearance / "DarkAppearance.car").is_file()
     if not (appearance / "SystemAppearance.car").is_file() or not has_dark:
-        raise InstallerProblem("This image does not contain macOS 10.14 Mojave's SystemAppearance.car and DarkAquaAppearance.car.")
+        raise InstallerProblem(
+            f"This image does not contain {source_label}'s SystemAppearance.car and dark appearance catalogue."
+        )
 
     artwork = work / "artwork"
     car_targets = [
@@ -499,23 +548,37 @@ def build_mojave(root, work, staging, report):
         run_tool("carfile.py", src_file, out_dir)
         report.fraction((number + 1) / len(available))
 
-    light, dark = staging / "mojave", staging / "mojave-dark"
+    light, dark = staging / light_id, staging / dark_id
+    common_args = [
+        "--theme-name", theme_name,
+        "--icon-theme", icon_theme,
+        "--sound-theme", sound_theme,
+        "--macos-version", source_label,
+        "--wallpaper-prefix", wallpaper_prefix,
+    ]
     for stage_id, detail, tool, arguments in [
         ("theme", "Window frames, panel, flat dock, menus and slide-over notifications",
-         "make_mojave_theme.py", [work, light, "--variant", "light"]),
+         "make_mojave_theme.py", [work, light, "--variant", "light", *common_args]),
         ("icons", "Icons for files, folders and programs",
-         "make_icons.py", [work, light, "--theme-name", "Mojave", "--allow-missing"]),
+         "make_icons.py", [work, light, "--theme-name", icon_theme, "--allow-missing"]),
         ("cursors", "The arrow, the text beam, the hands and the other pointers",
-         "make_cursors.py", [work, light, "--theme-name", "Mojave", "--allow-missing"]),
+         "make_cursors.py", [work, light, "--theme-name", icon_theme, "--allow-missing"]),
         ("sounds", "The alert and event sounds",
-         "make_sounds.py", [work, light, "--theme-name", "Mojave", "--allow-missing"]),
-        ("dark", "The Mojave Dark variant",
-         "make_mojave_theme.py", [work, dark, "--variant", "dark", "--light-theme", light]),
+         "make_sounds.py", [work, light, "--theme-name", sound_theme, "--allow-missing"]),
+        ("dark", f"The {theme_name} Dark variant",
+         "make_mojave_theme.py", [work, dark, "--variant", "dark", "--light-theme", light, *common_args]),
     ]:
         report.stage(stage_id)
         report.detail(detail)
         run_tool(tool, *arguments)
         report.fraction(1)
+
+
+def build_mojave(root, work, staging, report):
+    """Builds Mojave (light + dark) from macOS 10.14 artwork."""
+    with open(LOOKS_DIR / "mojave" / "look.toml", "rb") as file:
+        look = tomllib.load(file)
+    build_coreui_look("mojave", look, root, work, staging, report)
 
 
 def build(source, work, staging, look_dir, report):
@@ -535,8 +598,8 @@ def build(source, work, staging, look_dir, report):
     look_id = look_dir.name
     if look_id == "sea-lion":
         build_sea_lion(root, work, staging, report)
-    elif look_id == "mojave":
-        build_mojave(root, work, staging, report)
+    elif look.get("builder") == "coreui" or look_id == "mojave":
+        build_coreui_look(look_id, look, root, work, staging, report)
     else:
         raise InstallerProblem(f"Unknown look '{look_id}'.")
 
@@ -550,6 +613,47 @@ def check_themes(staging, look, report):
         result = subprocess.run(["mavernix-check-theme", str(staging / name)], capture_output=True, text=True)
         for line in result.stdout.splitlines():
             report.detail(f"Not in the theme format: {line}")
+
+
+def refresh_shell_desktops(look):
+    """Adds newly installed desktops to the running shell's shell.json so they
+    appear in Settings immediately without restarting the shell."""
+    shell_env = os.environ.get("DESKTOP_SHELL_SETTINGS")
+    if not shell_env:
+        return
+    shell_path = Path(shell_env)
+    if not shell_path.is_file():
+        return
+    try:
+        data = json.loads(shell_path.read_text())
+        if not isinstance(data, dict):
+            return
+        new_desktops = look.get("desktops", [])
+        if not new_desktops:
+            return
+        existing = data.get("desktops") if isinstance(data.get("desktops"), list) else []
+        data["desktops"] = sorted(set(existing) | set(new_desktops))
+        user_choices_file = str(data.get("user_choices_file", ""))
+        if isinstance(data.get("desktops_sharing_choices"), list) and user_choices_file.endswith("/plain.json"):
+            data["desktops_sharing_choices"] = sorted(set(data["desktops_sharing_choices"]) | set(new_desktops))
+        fresh = shell_path.with_name(f".{shell_path.name}.new")
+        fresh.write_text(json.dumps(data, indent=2) + "\n")
+        fresh.replace(shell_path)
+        theme_dir = data.get("theme_directory")
+        if theme_dir:
+            for themes_py in (
+                Path(__file__).resolve().parents[3] / "session" / "themes.py",
+                Path("/usr/lib/mavernix/session/themes.py"),
+            ):
+                if themes_py.is_file():
+                    subprocess.run(
+                        [sys.executable, str(themes_py), "--link-share", str(theme_dir),
+                         str(shell_path.with_name("theme-share"))],
+                        check=False,
+                    )
+                    break
+    except (OSError, ValueError):
+        pass
 
 
 def install(staging, look, report):
@@ -595,6 +699,7 @@ def install(staging, look, report):
         link.symlink_to(fonts)
         if shutil.which("fc-cache"):
             subprocess.run(["fc-cache", str(link)], capture_output=True)
+    refresh_shell_desktops(look)
     report.fraction(1)
 
 

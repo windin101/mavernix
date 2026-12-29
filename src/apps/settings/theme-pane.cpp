@@ -4,9 +4,11 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QConicalGradient>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
@@ -21,9 +23,11 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTimeEdit>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "icon-theme-names.hpp"
 #include "pane-parts.hpp"
 
 static const QString switch_command = QStringLiteral("mavernix-switch");
@@ -114,13 +118,18 @@ class ThemePreviewCard : public QPushButton
         const bool selected = isChecked();
         const bool isDark = desktop_name.endsWith(QLatin1String("-dark"));
         const bool isYosemite = desktop_name.startsWith(QLatin1String("yosemite"));
+        const bool isElCapitan = desktop_name.startsWith(QLatin1String("el-capitan"));
+        const bool isSierra = desktop_name.startsWith(QLatin1String("sierra"));
+        const bool isHighSierra = desktop_name.startsWith(QLatin1String("high-sierra"));
         const bool isBigSur = desktop_name.startsWith(QLatin1String("big-sur"));
         const bool isMonterey = desktop_name.startsWith(QLatin1String("monterey"));
         const bool isSonoma = desktop_name.startsWith(QLatin1String("sonoma"));
         const bool isSequoia = desktop_name.startsWith(QLatin1String("sequoia"));
         const bool isMojave = desktop_name.startsWith(QLatin1String("mojave"));
+        const bool isCatalina = desktop_name.startsWith(QLatin1String("catalina"));
         const bool isSeaLion = desktop_name.startsWith(QLatin1String("sea-lion"));
         const bool isFloatingDock = isBigSur || isMonterey || isSonoma || isSequoia;
+        const bool isFlushFlatDock = isYosemite || isElCapitan || isSierra || isHighSierra || isMojave || isCatalina;
 
         if (selected)
         {
@@ -147,6 +156,54 @@ class ThemePreviewCard : public QPushButton
             wall.setColorAt(0.0, QColor(0x0b, 0x14, 0x2c));
             wall.setColorAt(0.55, QColor(0x22, 0x2a, 0x5c));
             wall.setColorAt(1.0, QColor(0x9e, 0x6d, 0x7d));
+        }
+        else if (isElCapitan && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x2b, 0x4c, 0x8c));
+            wall.setColorAt(0.52, QColor(0x7d, 0x8f, 0xb8));
+            wall.setColorAt(1.0, QColor(0xe6, 0x9b, 0x7a));
+        }
+        else if (isElCapitan && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0d, 0x13, 0x26));
+            wall.setColorAt(0.55, QColor(0x2d, 0x33, 0x57));
+            wall.setColorAt(1.0, QColor(0x6e, 0x48, 0x5e));
+        }
+        else if (isSierra && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x4a, 0x7d, 0xb8));
+            wall.setColorAt(0.55, QColor(0xc4, 0x94, 0xa8));
+            wall.setColorAt(1.0, QColor(0x8c, 0x4f, 0x4a));
+        }
+        else if (isSierra && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x13, 0x18, 0x2e));
+            wall.setColorAt(0.55, QColor(0x4d, 0x31, 0x4d));
+            wall.setColorAt(1.0, QColor(0x26, 0x1d, 0x28));
+        }
+        else if (isHighSierra && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x3b, 0x74, 0xb8));
+            wall.setColorAt(0.52, QColor(0x8a, 0xa6, 0xc2));
+            wall.setColorAt(1.0, QColor(0x3f, 0x62, 0x4e));
+        }
+        else if (isHighSierra && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x17, 0x29));
+            wall.setColorAt(0.55, QColor(0x25, 0x3b, 0x4a));
+            wall.setColorAt(1.0, QColor(0x15, 0x24, 0x21));
+        }
+        else if (isCatalina && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x2d, 0x76, 0xb8));
+            wall.setColorAt(0.52, QColor(0x52, 0xa2, 0x9e));
+            wall.setColorAt(1.0, QColor(0xc9, 0xa4, 0x78));
+        }
+        else if (isCatalina && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x08, 0x14, 0x26));
+            wall.setColorAt(0.55, QColor(0x18, 0x3c, 0x52));
+            wall.setColorAt(1.0, QColor(0x1b, 0x20, 0x30));
         }
         else if (isBigSur && !isDark)
         {
@@ -249,12 +306,12 @@ class ThemePreviewCard : public QPushButton
             p.setPen(QPen(isDark ? QColor(255, 255, 255, 65) : QColor(255, 255, 255, 175), 0.6));
             p.drawRoundedRect(dock, 3.0, 3.0);
         }
-        else if (isYosemite || isMojave)
+        else if (isFlushFlatDock)
         {
             const QRectF dock(preview.center().x() - 34.0, preview.bottom() - 6.0, 68.0, 6.0);
             p.setBrush(isDark ? QColor(28, 30, 36, 195) : QColor(240, 240, 245, 195));
             p.setPen(Qt::NoPen);
-            p.drawRoundedRect(dock, isYosemite ? 1.0 : 2.0, isYosemite ? 1.0 : 2.0);
+            p.drawRoundedRect(dock, (isYosemite || isElCapitan) ? 1.0 : 2.0, (isYosemite || isElCapitan) ? 1.0 : 2.0);
         }
         else if (isSeaLion)
         {
@@ -546,6 +603,150 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     form->addRow(word("appearance_accent", "Accent color:"),
         with_note_under(swatch_wrap,
             word("appearance_accent_note", "Applies to menus, Control Center, selections, and newly opened apps."), 0));
+
+    // Shared debounce timer for Icons & System font pickers so scrolling
+    // through a dropdown does not restart the shell on every step.
+    constexpr int mix_rest_ms = 700;
+    const auto apply_appearance_switch = [card_group, current, problem]() {
+        QString target = current;
+        if (auto* checkedCard = static_cast<ThemePreviewCard*>(card_group->checkedButton()))
+        {
+            target = checkedCard->desktopName();
+        }
+        if (!target.isEmpty())
+        {
+            QProcess::startDetached(switch_command, {target});
+        }
+        problem->clear();
+    };
+    auto* mix_rest = new QTimer(this);
+    mix_rest->setSingleShot(true);
+    mix_rest->setInterval(mix_rest_ms);
+    connect(mix_rest, &QTimer::timeout, this, apply_appearance_switch);
+    connect(qApp, &QCoreApplication::aboutToQuit, mix_rest, [mix_rest, apply_appearance_switch]() {
+        if (mix_rest->isActive())
+        {
+            mix_rest->stop();
+            apply_appearance_switch();
+        }
+    });
+
+    // --- Icon theme (mix and match across all themes) -----------------------
+    auto* icon_combo = new QComboBox;
+    icon_combo->setMinimumContentsLength(22);
+    icon_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    const QString own_icons = choices.themeIconTheme();
+    icon_combo->addItem(
+        own_icons.isEmpty() ? word("appearance_icons_default", "Theme Default")
+                            : QStringLiteral("%1 (%2)").arg(word("appearance_icons_default", "Theme Default"), own_icons),
+        QString());
+    icon_combo->insertSeparator(1);
+    for (const InstalledIconTheme& it : installed_icon_themes())
+    {
+        icon_combo->addItem(it.name, it.folder);
+    }
+    const QString prog_icons = choices.current(QStringLiteral("icons"), QStringLiteral("programs")).toString();
+    const QString desk_icons = choices.current(QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar")).toString();
+    if (prog_icons != desk_icons)
+    {
+        const QString custom_sentinel = QStringLiteral("__custom__");
+        icon_combo->addItem(word("appearance_icons_custom", "Custom (App Style)"), custom_sentinel);
+        icon_combo->setCurrentIndex(icon_combo->findData(custom_sentinel));
+    }
+    else
+    {
+        if (!prog_icons.isEmpty() && icon_combo->findData(prog_icons) < 0)
+        {
+            icon_combo->addItem(prog_icons, prog_icons);
+        }
+        icon_combo->setCurrentIndex(std::max(0, icon_combo->findData(prog_icons)));
+    }
+
+    connect(icon_combo, &QComboBox::activated, this, [&choices, icon_combo, mix_rest, problem](int index) {
+        const QString folder = icon_combo->itemData(index).toString();
+        if (folder == QLatin1String("__custom__"))
+        {
+            return;
+        }
+        QString err;
+        if (folder.isEmpty())
+        {
+            err = choices.remove({{QStringLiteral("icons"), QStringLiteral("programs")},
+                {QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar")}});
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("icons"), QStringLiteral("programs"), folder);
+            if (err.isEmpty())
+            {
+                err = choices.set(QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar"), folder);
+            }
+        }
+        if (!err.isEmpty())
+        {
+            problem->setText(err);
+            return;
+        }
+        mix_rest->start();
+    });
+    form->addRow(word("appearance_icons", "Icons:"),
+        with_note_under(icon_combo,
+            word("appearance_icons_note",
+                "Applies to Dock, menu bar, and newly opened apps. Use App Style to set them separately."),
+            0));
+
+    // --- System font (mix and match) ----------------------------------------
+    auto* font_combo = new QComboBox;
+    font_combo->setMinimumContentsLength(22);
+    font_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    font_combo->setMaxVisibleItems(16);
+    const QString own_font = choices.themeFontFamily();
+    font_combo->addItem(
+        own_font.isEmpty() ? word("appearance_font_default", "Theme Default")
+                           : QStringLiteral("%1 (%2)").arg(word("appearance_font_default", "Theme Default"), own_font),
+        QString());
+    font_combo->insertSeparator(1);
+    QStringList families = QFontDatabase::families(QFontDatabase::Latin);
+    families.sort(Qt::CaseInsensitive);
+    const int combo_pt = font_combo->font().pointSize();
+    for (const QString& family : families)
+    {
+        const int row = font_combo->count();
+        font_combo->addItem(family, family);
+        if (combo_pt > 0)
+        {
+            font_combo->setItemData(row, QFont(family, combo_pt), Qt::FontRole);
+        }
+    }
+    const QString picked_font =
+        choices.current(QStringLiteral("appearance"), QStringLiteral("font")).toString().trimmed();
+    if (!picked_font.isEmpty() && font_combo->findData(picked_font) < 0)
+    {
+        font_combo->addItem(picked_font, picked_font);
+    }
+    font_combo->setCurrentIndex(std::max(0, font_combo->findData(picked_font)));
+
+    connect(font_combo, &QComboBox::activated, this, [&choices, font_combo, mix_rest, problem](int index) {
+        const QString family = font_combo->itemData(index).toString();
+        QString err;
+        if (family.isEmpty())
+        {
+            err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("font")}});
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("appearance"), QStringLiteral("font"), family);
+        }
+        if (!err.isEmpty())
+        {
+            problem->setText(err);
+            return;
+        }
+        mix_rest->start();
+    });
+    form->addRow(word("appearance_font", "System font:"),
+        with_note_under(font_combo,
+            word("appearance_font_note", "Applies to menu bar, Dock, window titles, and newly opened apps."), 0));
 
     auto* layout_combo = new QComboBox;
     layout_combo->addItem(word("settings_layout_auto", "Automatic (Follow Theme)"), QString());

@@ -491,6 +491,7 @@ SOURCE_FALLBACKS = {
     "Applications/Utilities/Grab.app": ["Applications/Utilities/Screenshot.app"],
     "Applications/Utilities/AppleScript Editor.app": ["Applications/Utilities/Script Editor.app"],
     "Applications/iBooks.app": ["Applications/Books.app"],
+    "Applications/iTunes.app": ["System/Applications/Music.app"],
     "System/Library/PreferencePanes/Appearance.prefPane/Contents/Resources/General.icns": [
         "System/Library/PreferencePanes/Appearance.prefPane",
     ],
@@ -528,8 +529,14 @@ OPTIONAL_ICONS = {
 
 
 def resolve_source(root, source):
-    """Returns the matching relative source path, checking fallbacks if absent."""
-    candidates = [source] + SOURCE_FALLBACKS.get(source, [])
+    """Returns the matching relative source path, checking fallbacks and
+    macOS 10.15+ System/Applications/ equivalents if absent."""
+    base_candidates = [source] + SOURCE_FALLBACKS.get(source, [])
+    candidates = []
+    for candidate in base_candidates:
+        candidates.append(candidate)
+        if candidate.startswith("Applications/"):
+            candidates.append("System/" + candidate)
     for candidate in candidates:
         if candidate.endswith(".icns"):
             path = (root / candidate) if "/" in candidate else (root / SYSTEM_ICONS / candidate)

@@ -1,0 +1,28 @@
+name = "Yosemite"
+description = "The flat translucent light and dark looks of OS X 10.10 Yosemite, built from CoreUI artwork."
+source = "OS X 10.10 Yosemite"
+drop_hint = "OS X 10.10 Yosemite installer (an .iso, InstallESD.dmg or Install OS X Yosemite.app)"
+licence_note = "The themes keep Apple's artwork, fonts, sounds, and wallpapers on your computer and never share them."
+
+order = 10
+builder = "coreui"
+version_prefix = "10.10"
+theme_name = "Yosemite"
+icon_theme = "Yosemite"
+sound_theme = "Yosemite"
+wallpaper_prefix = "Yosemite"
+
+themes = ["yosemite", "yosemite-dark"]
+desktops = ["yosemite", "yosemite-dark"]
+
+recognise = ["BaseSystem.dmg", "Packages/Essentials.pkg"]
+recognise_hints = ["yosemite", "10.10"]
+wrapped_in = "InstallESD.dmg"
+inside_program = "Contents/SharedSupport/InstallESD.dmg"
+
+part_order = ["BaseSystem", "Essentials", "MediaFiles"]
+
+[parts]
+BaseSystem = "BaseSystem.dmg"
+Essentials = "Packages/Essentials.pkg"
+MediaFiles = "Packages/MediaFiles.pkg"

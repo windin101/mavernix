@@ -97,13 +97,14 @@ write_compositor_settings() {
 # Toolkit themes from the desktop theme (none without [controls]). Failing
 # here must not stop the desktop; applications then keep their own look.
 write_application_themes() {
-    local theme_directory icon_theme accent
+    local theme_directory icon_theme accent font_family
     theme_directory=$(setting theme_directory "")
     # The icon theme picked for programs in Settings, App Style; empty for the theme's.
     icon_theme=$(setting config icons programs "")
     accent=$(setting config appearance accent "")
+    font_family=$(setting config appearance font "")
     rm -rf "$app_theme"
-    if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme" --accent "$accent"; then
+    if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme" --accent "$accent" --font "$font_family"; then
         echo "configure-desktop: could not write the themes for applications (message above)." >&2
         echo "configure-desktop: the desktop starts anyway; applications keep their own look." >&2
         rm -rf "$app_theme"
@@ -220,16 +221,12 @@ write_mime_cache() {
     } > "$folder/mimeinfo.cache"
 }
 
-# The theme's share/ folder (an icon theme) behind a fixed link, so a switch
-# only repoints the link.
+# The themes' share/ folders (icons and sounds) merged behind a fixed link,
+# so any imported icon theme is usable regardless of which desktop is active.
 link_theme_files() {
     local theme_directory
     theme_directory=$(setting theme_directory "")
-    if [[ -d "$theme_directory/share" ]]; then
-        ln -sfn "$theme_directory/share" "$state_dir/theme-share"
-    else
-        rm -f "$state_dir/theme-share"
-    fi
+    python3 "$session_dir/themes.py" --link-share "$theme_directory" "$state_dir/theme-share"
 }
 
 # One line of the environment file: NAME=VALUE, or with VALUE empty the value

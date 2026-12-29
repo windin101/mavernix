@@ -31,8 +31,8 @@ import tomllib
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-from themes import apply_accent_color, usable_icon_theme
-from write_interface_settings import wanted_interface_values
+from themes import apply_accent_color, apply_font_family, usable_icon_theme
+from write_interface_settings import POINTS_PER_PIXEL, wanted_interface_values
 
 try:
     from PIL import Image
@@ -1035,7 +1035,21 @@ def write_kde_settings(theme, output_directory):
             f"inactiveForeground={kde_color(mixed(text, header_inactive_bg))}",
             "",
         ]
-    if not lines:
+    font = theme.get("fonts", {}).get("interface")
+    font_lines = []
+    if font and font.get("family") and font.get("size"):
+        family = font["family"]
+        pt = round(font["size"] * POINTS_PER_PIXEL, 2)
+        small_pt = max(8, round((font["size"] - 2) * POINTS_PER_PIXEL, 2))
+        font_lines = [
+            "[General]",
+            f"font={family},{pt:g},-1,5,400,0,0,0,0,0",
+            f"menuFont={family},{pt:g},-1,5,400,0,0,0,0,0",
+            f"toolBarFont={family},{pt:g},-1,5,400,0,0,0,0,0",
+            f"smallestReadableFont={family},{small_pt:g},-1,5,400,0,0,0,0,0",
+            "",
+        ]
+    if not lines and not font_lines:
         return
 
     # KDE programs also build their palette from a named colour scheme,
@@ -1055,6 +1069,7 @@ def write_kde_settings(theme, output_directory):
             (schemes_directory / f"{scheme}.colors").write_text(
                 "\n".join(["[General]", f"ColorScheme={scheme}", f"Name={name}", ""] + color_lines))
 
+    lines += font_lines
     settings_directory = output_directory / "xdg"
     settings_directory.mkdir(parents=True, exist_ok=True)
     (settings_directory / "kdeglobals").write_text("\n".join(lines))
@@ -1127,6 +1142,7 @@ def main():
     parser.add_argument("output", type=Path, help="directory to write the toolkit themes into")
     parser.add_argument("--icon-theme", default="", help="the icon theme the user picked, if any")
     parser.add_argument("--accent", default="", help="the accent colour name the user picked, if any")
+    parser.add_argument("--font", default="", help="the system font family the user picked, if any")
     arguments = parser.parse_args()
 
     theme_file = arguments.theme / "theme.toml"
@@ -1135,6 +1151,7 @@ def main():
     with open(theme_file, "rb") as file:
         theme = usable_icon_theme(tomllib.load(file), arguments.theme, arguments.icon_theme)
     theme = apply_accent_color(theme, arguments.accent)
+    theme = apply_font_family(theme, arguments.font)
 
     if "controls" not in theme:
         print(f"{theme_file} has no [controls] table; applications keep their own look")

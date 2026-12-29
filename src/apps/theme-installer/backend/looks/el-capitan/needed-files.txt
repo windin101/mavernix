@@ -1,0 +1,69 @@
+# Files taken out of the OS X 10.11 El Capitan installer (Part\tSHA256\tPath-or-glob).
+# Globs avoid failing on optional paths that vary across minor point releases.
+
+# The system version lives in OS X Base System on 10.10-10.12
+BaseSystem	*	System/Library/CoreServices/SystemVersion.plist
+
+# Appearance .car catalogues
+Essentials	*	System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/*.car
+
+# Dock artwork & CoreTypes system icons
+Essentials	*	System/Library/CoreServices/Dock.app/Contents/Resources/*
+Essentials	*	System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/*
+Essentials	*	System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist
+Essentials	*	System/Library/PrivateFrameworks/Slideshows.framework/Versions/A/Frameworks/OpusFoundation.framework/Versions/A/Resources/OpusFoundation.bundle/poof*.png
+
+# Menu Extras & Search / SystemUIServer glyphs
+Essentials	*	System/Library/CoreServices/Menu Extras/*.menu/Contents/Resources/*
+Essentials	*	System/Library/CoreServices/Search.bundle/Contents/Resources/*
+Essentials	*	System/Library/CoreServices/SystemUIServer.app/Contents/Resources/*
+Essentials	*	System/Library/CoreServices/Spotlight.app/Contents/Resources/*.car
+Essentials	*	System/Library/PrivateFrameworks/BatteryUIKit.framework/Versions/A/Resources/Battery*.pdf
+Essentials	*	System/Library/PrivateFrameworks/CoreWLANKit.framework/Versions/A/Resources/*.car
+Essentials	*	System/Library/PrivateFrameworks/ConsoleKit.framework/Versions/A/Resources/search-glyph*.pdf
+Essentials	*	System/Library/CoreServices/OSDUIHelper.app/Contents/Resources/*.pdf
+Essentials	*	System/Library/CoreServices/loginwindow.app/Contents/Resources/*.tiff
+Essentials	*	System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/*.icns
+
+# Fonts
+Essentials	*	System/Library/Fonts/SFNS*
+Essentials	*	System/Library/Fonts/HelveticaNeue*
+
+# Desktop Pictures (in MediaFiles on 10.10-10.12)
+MediaFiles	*	Library/Desktop Pictures/*.jpg
+MediaFiles	*	Library/Desktop Pictures/*.jpeg
+MediaFiles	*	Library/Desktop Pictures/*.png
+MediaFiles	*	Library/Desktop Pictures/*.heic
+
+# Cursors & CoreGraphics / SkyLight
+Essentials	*	System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Resources/cursors/*
+Essentials	*	System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+Essentials	*	System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+Essentials	*	System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/*
+
+# Sounds
+Essentials	*	System/Library/Sounds/*.aiff
+Essentials	*	System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/*
+Essentials	*	System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff
+Essentials	*	System/Library/PrivateFrameworks/ToneLibrary.framework/Versions/A/Resources/AlertTones/sms-received1.caf
+
+# Applications & Utilities (icon bundles for make_icons.py)
+Essentials	*	Applications/*.app/Contents/Info.plist
+Essentials	*	Applications/*.app/Contents/Resources/*.icns
+Essentials	*	Applications/Utilities/*.app/Contents/Info.plist
+Essentials	*	Applications/Utilities/*.app/Contents/Resources/*.icns
+Essentials	*	System/Library/CoreServices/*.app/Contents/Info.plist
+Essentials	*	System/Library/CoreServices/*.app/Contents/Resources/*.icns
+Essentials	*	System/Library/CoreServices/Applications/*.app/Contents/Info.plist
+Essentials	*	System/Library/CoreServices/Applications/*.app/Contents/Resources/*.icns
+Essentials	*	System/Library/PreferencePanes/*.prefPane/Contents/Info.plist
+Essentials	*	System/Library/PreferencePanes/*.prefPane/Contents/Resources/*.icns
+Essentials	*	System/Library/PreferencePanes/*.prefPane/Contents/Resources/*.car
+
+# Pictures for the App Store apps (APP_PICTURES in make_mojave_theme.py)
+Essentials	*	Applications/Notes.app/Contents/Resources/Assets.car
+Essentials	*	Applications/Preview.app/Contents/Resources/Assets.car
+Essentials	*	Applications/Font Book.app/Contents/Resources/Assets.car
+Essentials	*	Applications/Mail.app/Contents/Resources/Assets.car
+Essentials	*	Applications/Mail.app/Contents/Resources/Sidebar*.icns
+Essentials	*	Applications/Utilities/Activity Monitor.app/Contents/Resources/toolbar_stop.pdf

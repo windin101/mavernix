@@ -468,15 +468,20 @@ void SettingsWindow::restoreDefaults(const QString& name)
     {
         return;
     }
-    // The icon themes are the choices here that the session must rewrite its
-    // files for at once; the others are read at the next login or by the shell.
+    // The icon themes and appearance overrides are the choices here that the
+    // session must rewrite its files for at once; the others are read at the
+    // next login or by the shell.
     const QStringList icon_themes = icon_theme_choices(choices);
+    const QVariant prev_accent = choices.current(QStringLiteral("appearance"), QStringLiteral("accent"));
+    const QVariant prev_font = choices.current(QStringLiteral("appearance"), QStringLiteral("font"));
     const QString problem = choices.remove(pane_choices(name));
     if (!problem.isEmpty())
     {
         QMessageBox::warning(this, windowTitle(), problem);
     }
-    if (icon_theme_choices(choices) != icon_themes)
+    if (icon_theme_choices(choices) != icon_themes ||
+        choices.current(QStringLiteral("appearance"), QStringLiteral("accent")) != prev_accent ||
+        choices.current(QStringLiteral("appearance"), QStringLiteral("font")) != prev_font)
     {
         apply_icon_theme(choices);
     }
@@ -496,15 +501,19 @@ void SettingsWindow::resetAll()
     {
         return;
     }
-    // As in restoreDefaults; this also covers an icon theme picked just
-    // before, whose wait to apply ends with its pane.
+    // As in restoreDefaults; this also covers an icon theme or font picked
+    // just before, whose wait to apply ends with its pane.
     const QStringList icon_themes = icon_theme_choices(choices);
+    const QVariant prev_accent = choices.current(QStringLiteral("appearance"), QStringLiteral("accent"));
+    const QVariant prev_font = choices.current(QStringLiteral("appearance"), QStringLiteral("font"));
     const QString problem = choices.removeAll();
     if (!problem.isEmpty())
     {
         QMessageBox::warning(this, windowTitle(), problem);
     }
-    if (icon_theme_choices(choices) != icon_themes)
+    if (icon_theme_choices(choices) != icon_themes ||
+        choices.current(QStringLiteral("appearance"), QStringLiteral("accent")) != prev_accent ||
+        choices.current(QStringLiteral("appearance"), QStringLiteral("font")) != prev_font)
     {
         apply_icon_theme(choices);
     }

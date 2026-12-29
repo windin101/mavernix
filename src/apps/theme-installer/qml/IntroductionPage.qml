@@ -16,9 +16,17 @@ Item {
         themeDirectory: window.themeDirectory
     }
 
-    Column {
+    Flickable {
         anchors { fill: pane; margins: window.looks.pane_padding }
-        spacing: window.looks.paragraph_gap
+        clip: true
+        contentWidth: width
+        contentHeight: contentColumn.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+
+        Column {
+            id: contentColumn
+            width: parent.width
+            spacing: window.looks.paragraph_gap
 
         BodyText {
             text: window.words.introduction ??
@@ -115,6 +123,7 @@ Item {
                         + "\n\n" + (window.words.on_arch ?? "On Arch Linux:") + " sudo pacman -S --needed " + job.sandboxPackage
                 }
             }
+        }
         }
     }
 }

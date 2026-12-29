@@ -1,0 +1,4 @@
+# The Yosemite Dark desktop. Everything else is shared with yosemite.toml.
+
+based_on = "yosemite"
+theme = "yosemite-dark"

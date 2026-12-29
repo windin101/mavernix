@@ -4,6 +4,14 @@ source = "macOS 10.14 Mojave"
 drop_hint = "macOS 10.14 Mojave installer (an .iso, InstallESD.dmg or Install macOS Mojave.app)"
 licence_note = "The themes keep Apple's artwork, fonts, sounds, and wallpapers on your computer and never share them."
 
+order = 14
+builder = "coreui"
+version_prefix = "10.14"
+theme_name = "Mojave"
+icon_theme = "Mojave"
+sound_theme = "Mojave"
+wallpaper_prefix = "Mojave"
+
 themes = ["mojave", "mojave-dark"]
 desktops = ["mojave", "mojave-dark"]
 

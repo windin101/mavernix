@@ -1,0 +1,4 @@
+# The High Sierra Dark desktop. Everything else is shared with high-sierra.toml.
+
+based_on = "high-sierra"
+theme = "high-sierra-dark"

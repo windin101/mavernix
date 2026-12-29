@@ -133,6 +133,21 @@ def apply_accent_color(theme, accent_name):
 
     return out
 
+
+def apply_font_family(theme, font_family):
+    """Returns a copy of `theme` with all [fonts] families replaced by `font_family`."""
+    family = (font_family or "").strip()
+    if not family or family.lower() == "default":
+        return theme
+    out = copy.deepcopy(theme)
+    fonts = out.get("fonts")
+    if isinstance(fonts, dict):
+        for spec in fonts.values():
+            if isinstance(spec, dict) and "family" in spec:
+                spec["family"] = family
+    return out
+
+
 THEME_FILE = "theme.toml"
 FORMAT_KEYS_FILE = DATA_DIR / "theme-keys.json"
 
@@ -229,13 +244,103 @@ def joined(base, upper, tables, path=""):
 
 def icon_theme_folders(theme_dir):
     """Where icon themes are looked for, as the icon theme specification
-    lists them, and the theme's own share/icons/."""
+    lists them, the theme's own share/icons/, and every installed theme's
+    share/icons/ so users can mix and match across imported eras."""
     data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
     data_dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
     folders = [Path.home() / ".icons", Path(data_home) / "icons"]
     folders += [Path(folder) / "icons" for folder in data_dirs if folder]
     folders.append(Path(theme_dir) / "share" / "icons")
+    seen = set()
+    for folder in folders:
+        try:
+            seen.add(folder.resolve())
+        except OSError:
+            seen.add(folder)
+    for parent in theme_folders():
+        if not parent.is_dir():
+            continue
+        for candidate in sorted(parent.iterdir()):
+            icons_dir = candidate / "share" / "icons"
+            if not icons_dir.is_dir():
+                continue
+            try:
+                resolved = icons_dir.resolve()
+            except OSError:
+                resolved = icons_dir
+            if resolved not in seen:
+                seen.add(resolved)
+                folders.append(icons_dir)
     return folders
+
+
+def link_theme_share(theme_dir, state_share):
+    """Builds a merged share/ directory across the active theme and all other
+    installed/imported themes (icons/ and sounds/), then atomically repoints
+    `state_share` to it. Active theme entries win, then user themes, then
+    system themes."""
+    state_share = Path(state_share)
+    state_share.parent.mkdir(parents=True, exist_ok=True)
+    staging = state_share.with_name(f"{state_share.name}.d.{os.getpid()}")
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+
+    has_entries = False
+    active_share = Path(theme_dir) / "share" if theme_dir else None
+    if active_share is not None and active_share.is_dir():
+        for entry in sorted(active_share.iterdir()):
+            if entry.name in ("icons", "sounds") and entry.is_dir():
+                sub_dir = staging / entry.name
+                sub_dir.mkdir(parents=True, exist_ok=True)
+                for child in sorted(entry.iterdir()):
+                    target = sub_dir / child.name
+                    if not target.exists() and not target.is_symlink():
+                        target.symlink_to(child.resolve())
+                        has_entries = True
+            else:
+                target = staging / entry.name
+                if not target.exists() and not target.is_symlink():
+                    target.symlink_to(entry.resolve())
+                    has_entries = True
+
+    for parent in theme_folders():
+        if not parent.is_dir():
+            continue
+        for candidate in sorted(parent.iterdir()):
+            share = candidate / "share"
+            if not share.is_dir():
+                continue
+            for sub in ("icons", "sounds"):
+                src_sub = share / sub
+                if not src_sub.is_dir():
+                    continue
+                dst_sub = staging / sub
+                dst_sub.mkdir(parents=True, exist_ok=True)
+                for child in sorted(src_sub.iterdir()):
+                    target = dst_sub / child.name
+                    if not target.exists() and not target.is_symlink():
+                        target.symlink_to(child.resolve())
+                        has_entries = True
+
+    if not has_entries:
+        shutil.rmtree(staging, ignore_errors=True)
+        if state_share.is_symlink() or state_share.is_file():
+            state_share.unlink()
+        elif state_share.is_dir():
+            shutil.rmtree(state_share, ignore_errors=True)
+    else:
+        tmp_link = state_share.with_name(f"{state_share.name}.link.{os.getpid()}")
+        if tmp_link.is_symlink() or tmp_link.exists():
+            tmp_link.unlink()
+        tmp_link.symlink_to(staging.name)
+        if state_share.exists() and not state_share.is_symlink() and state_share.is_dir():
+            shutil.rmtree(state_share, ignore_errors=True)
+        os.replace(tmp_link, state_share)
+
+    prefix = f"{state_share.name}.d."
+    for sibling in state_share.parent.iterdir():
+        if sibling.name.startswith(prefix) and sibling.name != staging.name and sibling.is_dir():
+            shutil.rmtree(sibling, ignore_errors=True)
 
 
 def usable_icon_theme(theme, theme_dir, chosen=None):
@@ -302,3 +407,7 @@ def find_theme(name):
     shutil.rmtree(folder, ignore_errors=True)
     fresh.rename(folder)
     return folder
+
+
+if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "--link-share":
+    link_theme_share(sys.argv[2], Path(sys.argv[3]))

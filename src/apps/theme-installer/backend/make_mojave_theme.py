@@ -563,6 +563,16 @@ def catalog_pictures(catalog, name, variant):
     return found.get(variant == "dark") or found.get(False, {})
 
 
+def _resolve_app_path(root, rel):
+    """Checks root/rel, falling back to root/System/rel for macOS 10.15+."""
+    path = root / rel
+    if not path.exists() and rel.startswith("Applications/"):
+        alt = root / ("System/" + rel)
+        if alt.exists():
+            return alt
+    return path
+
+
 def make_app_pictures(root, catalogs, variant, images_dir):
     """Writes images/apps/APP/: APP_PICTURES, at the densities Apple drew.
     A picture the installer lacks is left out."""
@@ -579,7 +589,7 @@ def make_app_pictures(root, catalogs, variant, images_dir):
                 if not found:
                     print(f"warning: no picture {source[1]} in {source[0]} for {app}'s {name}", file=sys.stderr)
                 continue
-            path = root / source
+            path = _resolve_app_path(root, source)
             if not path.is_file():
                 print(f"warning: {path} is missing; {app} draws its {name}", file=sys.stderr)
             elif path.suffix == ".pdf":
@@ -608,14 +618,14 @@ def ensure_catalogs(work, root):
     catalogs = {}
     for key, (rel_car, out_dir) in targets.items():
         if not (out_dir / "index.json").is_file():
-            src_car = root / rel_car
+            src_car = _resolve_app_path(root, rel_car)
             if src_car.is_file():
                 carfile.decode(src_car, out_dir)
         if (out_dir / "index.json").is_file():
             catalogs[key] = CarCatalog(out_dir)
 
     if "system" not in catalogs and "dark_aqua" not in catalogs and "dark" not in catalogs:
-        fail("No Mojave CoreUI artwork (SystemAppearance / DarkAquaAppearance) found in work/artwork or installer root/.")
+        fail("No CoreUI appearance artwork (SystemAppearance / DarkAquaAppearance / DarkAppearance) found in work/artwork or installer root/.")
     return catalogs
 
 
@@ -625,9 +635,18 @@ def primary_catalog(catalogs, is_dark):
     return catalogs.get("system") or catalogs.get("dark_aqua") or catalogs.get("dark") or next(iter(catalogs.values()))
 
 
-def build_palette(variant, catalogs):
+def build_palette(variant, catalogs, theme_name="Mojave", icon_theme="Mojave",
+                  macos_version="macOS 10.14 Mojave"):
     """Builds variant colour tokens seeded by CoreUI colors.json where present."""
     palette = dict(VARIANT_DEFAULTS[variant])
+    if variant == "dark":
+        palette["theme_name"] = f"{theme_name} Dark"
+        palette["description"] = f"The dark look of {macos_version}."
+        palette["icon_theme"] = f"{icon_theme}Dark"
+    else:
+        palette["theme_name"] = theme_name
+        palette["description"] = f"The look of {macos_version}."
+        palette["icon_theme"] = icon_theme
     primary = primary_catalog(catalogs, palette["dark"])
 
     color_map = {
@@ -1116,27 +1135,31 @@ def trim_control_group(controls_dir, normal_name, all_names):
         cropped.resize((cw // 2, ch // 2), Image.LANCZOS).save(p1)
 
 
-def extract_wallpapers(root, output_dir):
-    """Extracts Mojave Light & Dark wallpapers from Desktop Pictures (or Mojave.heic)."""
-    source_dir = root / DESKTOP_PICTURES_DIR
+def extract_wallpapers(root, output_dir, wallpaper_prefix="Mojave"):
+    """Extracts light & dark wallpapers from Desktop Pictures (static JPEGs or dynamic .heic)."""
+    source_dirs = [
+        d for d in (root / DESKTOP_PICTURES_DIR, root / ("System/" + DESKTOP_PICTURES_DIR))
+        if d.is_dir()
+    ]
     dest_dir = output_dir / "wallpapers"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    if not source_dir.is_dir():
-        return "Mojave Day.jpg", "Mojave Night.jpg"
+    day_file = f"{wallpaper_prefix} Day.jpg"
+    night_file = f"{wallpaper_prefix} Night.jpg"
+    if not source_dirs:
+        return day_file, night_file
 
-    day_file = "Mojave Day.jpg"
-    night_file = "Mojave Night.jpg"
-    for pic in sorted(source_dir.iterdir()):
-        if not pic.is_file():
-            continue
-        if pic.suffix.lower() in (".jpg", ".jpeg", ".png"):
-            target_name = pic.stem + ".jpg"
-            target = dest_dir / target_name
-            if not target.exists():
-                if pic.suffix.lower() in (".jpg", ".jpeg"):
-                    shutil.copyfile(pic, target)
-                else:
-                    Image.open(pic).convert("RGB").save(target, quality=92)
+    for source_dir in source_dirs:
+        for pic in sorted(source_dir.iterdir()):
+            if not pic.is_file():
+                continue
+            if pic.suffix.lower() in (".jpg", ".jpeg", ".png"):
+                target_name = pic.stem + ".jpg"
+                target = dest_dir / target_name
+                if not target.exists():
+                    if pic.suffix.lower() in (".jpg", ".jpeg"):
+                        shutil.copyfile(pic, target)
+                    else:
+                        Image.open(pic).convert("RGB").save(target, quality=92)
 
     def mean_luminance(image_path):
         with Image.open(image_path) as im:
@@ -1145,7 +1168,9 @@ def extract_wallpapers(root, output_dir):
             return sum(0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in pixels) / len(pixels)
 
     if not ((dest_dir / day_file).is_file() and (dest_dir / night_file).is_file()):
-        heic_candidates = sorted(source_dir.glob("Mojave*.heic"))
+        heic_candidates = []
+        for source_dir in source_dirs:
+            heic_candidates.extend(sorted(source_dir.glob(f"{wallpaper_prefix}*.heic")))
         if heic_candidates and (shutil.which("heif-convert") or shutil.which("magick")):
             heic = heic_candidates[0]
             with tempfile.TemporaryDirectory() as scratch:
@@ -1171,10 +1196,22 @@ def extract_wallpapers(root, output_dir):
 
     available = sorted(p.name for p in dest_dir.glob("*.jpg"))
     if available:
+        prefix_matches = sorted(p.name for p in dest_dir.glob(f"{wallpaper_prefix}*.jpg"))
+        exact_day = f"{wallpaper_prefix}.jpg"
         if not (dest_dir / day_file).is_file():
-            day_file = available[0]
+            if exact_day in prefix_matches:
+                day_file = exact_day
+            elif prefix_matches:
+                day_file = prefix_matches[0]
+            else:
+                day_file = available[0]
         if not (dest_dir / night_file).is_file():
-            night_file = available[-1]
+            if len(prefix_matches) > 1:
+                night_file = prefix_matches[-1]
+            elif prefix_matches:
+                night_file = prefix_matches[0]
+            else:
+                night_file = available[-1]
     return day_file, night_file
 
 
@@ -1184,7 +1221,10 @@ def detect_font_families(fonts_dir):
     if (fonts_dir / "SFNSText.ttf").is_file():
         text_family = ".SF NS Text"
     elif fonts_dir.is_dir():
-        for probe in sorted(fonts_dir.glob("SFNS*.ttf")) + sorted(fonts_dir.glob("*.ttf")) + sorted(fonts_dir.glob("*.otf")):
+        for probe in (sorted(fonts_dir.glob("SFNS*.ttf"))
+                      + sorted(fonts_dir.glob("*.ttf"))
+                      + sorted(fonts_dir.glob("*.otf"))
+                      + sorted(fonts_dir.glob("*.ttc"))):
             try:
                 name = ImageFont.truetype(str(probe), 13).getname()[0]
                 if name:
@@ -1197,7 +1237,7 @@ def detect_font_families(fonts_dir):
 
 
 def extract_fonts(root, output_dir):
-    """Copies SF Pro / system fonts and returns (text_family, display_family)."""
+    """Copies SF Pro / Helvetica Neue / system fonts and returns (text_family, display_family)."""
     source_dir = root / FONTS_DIR
     dest_dir = output_dir / "fonts"
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1208,7 +1248,10 @@ def extract_fonts(root, output_dir):
     for pattern in ("SFNSDisplay*.otf", "SFNSDisplay*.ttf", "SFNSText*.otf", "SFNSText*.ttf", "SFNS*.ttf"):
         preferred.extend(sorted(source_dir.glob(pattern)))
     if not preferred:
-        for pattern in ("*.ttf", "*.otf"):
+        for pattern in ("HelveticaNeue*.ttc", "HelveticaNeue*.ttf", "HelveticaNeue*.otf"):
+            preferred.extend(sorted(source_dir.glob(pattern)))
+    if not preferred:
+        for pattern in ("*.ttf", "*.otf", "*.ttc"):
             preferred.extend(sorted(source_dir.glob(pattern)))
 
     for font_path in preferred:
@@ -1218,7 +1261,8 @@ def extract_fonts(root, output_dir):
 
 
 def build_theme_text(variant, palette, font_family, button_size, status_icons, dialog_icons, wallpaper_name,
-                     has_volume_pictures=False, display_font_family=None):
+                     has_volume_pictures=False, display_font_family=None,
+                     sound_theme=SOUND_THEME_NAME, macos_version="macOS 10.14 Mojave"):
     """Formats the complete schema-valid theme.toml for Mojave Light or Dark."""
     display_family = display_font_family or font_family
     bw, bh = button_size
@@ -1255,7 +1299,7 @@ def build_theme_text(variant, palette, font_family, button_size, status_icons, d
     spacing = max(2, 8 - 2 * overhang)
     edge_inset = max(4, 8 - overhang)
 
-    return f"""# {palette["theme_name"]} theme, built from macOS 10.14 Mojave assets.
+    return f"""# {palette["theme_name"]} theme, built from {macos_version} assets.
 [theme]
 name = "{palette["theme_name"]}"
 description = "{palette["description"]}"
@@ -1972,7 +2016,7 @@ swings = [-14, 14, -14, 8, -8, 6]
 swing_ms = 67
 
 [sounds]
-pack = "{SOUND_THEME_NAME}"
+pack = "{sound_theme}"
 
 [icons]
 theme = "{icon_theme}"
@@ -2141,8 +2185,9 @@ band = {{ color = "#ffffff26", border_color = "#ffffff91", border_width = 1 }}
 """
 
 
-def link_dark_shared_assets(light_dir, output_dir):
-    """Links fonts, wallpapers, icons, cursors and sounds from Mojave Light into Mojave Dark."""
+def link_dark_shared_assets(light_dir, output_dir, light_icon_theme=LIGHT_ICON_THEME,
+                            dark_icon_theme=DARK_ICON_THEME):
+    """Links fonts, wallpapers, icons, cursors and sounds from the light variant into the dark variant."""
     if not light_dir or not light_dir.is_dir():
         return
     for shared in ("fonts", "wallpapers"):
@@ -2151,10 +2196,10 @@ def link_dark_shared_assets(light_dir, output_dir):
         if src.exists() and not dst.exists():
             dst.symlink_to(Path("..") / light_dir.name / shared)
 
-    light_icons = light_dir / "share" / "icons" / LIGHT_ICON_THEME
+    light_icons = light_dir / "share" / "icons" / light_icon_theme
     if light_icons.is_dir():
         share = output_dir / "share"
-        dark_icons = share / "icons" / DARK_ICON_THEME
+        dark_icons = share / "icons" / dark_icon_theme
         dark_icons.mkdir(parents=True, exist_ok=True)
         for child in sorted(light_icons.iterdir()):
             if child.is_dir():
@@ -2168,11 +2213,11 @@ def link_dark_shared_assets(light_dir, output_dir):
                         with Image.open(src_png) as im:
                             tint_mask(im, "#c8c8cc").save(target_png)
                 elif not dst_dir.exists():
-                    dst_dir.symlink_to(Path("../../../..") / light_dir.name / "share" / "icons" / LIGHT_ICON_THEME / child.name)
+                    dst_dir.symlink_to(Path("../../../..") / light_dir.name / "share" / "icons" / light_icon_theme / child.name)
         idx = light_icons / "index.theme"
         if idx.is_file():
             text = idx.read_text()
-            text = re.sub(r"^Name=.*$", f"Name={DARK_ICON_THEME}", text, count=1, flags=re.M)
+            text = re.sub(r"^Name=.*$", f"Name={dark_icon_theme}", text, count=1, flags=re.M)
             text = re.sub(r"^Inherits=.*$", f"Inherits={make_dark_theme.ICON_PARENTS}", text, count=1, flags=re.M)
             (dark_icons / "index.theme").write_text(text)
 
@@ -2190,16 +2235,24 @@ def main():
     parser.add_argument("output", type=Path, help="output theme folder")
     parser.add_argument("--variant", choices=("light", "dark"), default="light")
     parser.add_argument("--light-theme", type=Path, default=None,
-                        help="built Mojave Light folder (used by --variant dark to link shared assets)")
+                        help="built light theme folder (used by --variant dark to link shared assets)")
+    parser.add_argument("--theme-name", default="Mojave", help="human-readable theme base name")
+    parser.add_argument("--icon-theme", default=LIGHT_ICON_THEME, help="light icon/cursor theme name")
+    parser.add_argument("--sound-theme", default=SOUND_THEME_NAME, help="sound pack name")
+    parser.add_argument("--macos-version", default="macOS 10.14 Mojave", help="macOS release label")
+    parser.add_argument("--wallpaper-prefix", default="Mojave", help="default wallpaper filename prefix")
     arguments = parser.parse_args()
 
     work = arguments.work
     root = work / "root"
     output = arguments.output
     variant = arguments.variant
+    light_icon_theme = arguments.icon_theme
+    dark_icon_theme = f"{light_icon_theme}Dark"
 
     catalogs = ensure_catalogs(work, root)
-    palette = build_palette(variant, catalogs)
+    palette = build_palette(variant, catalogs, theme_name=arguments.theme_name,
+                            icon_theme=light_icon_theme, macos_version=arguments.macos_version)
 
     output.mkdir(parents=True, exist_ok=True)
     for child in list(output.iterdir()):
@@ -2221,16 +2274,21 @@ def main():
     make_app_pictures(root, catalogs, variant, images_dir)
 
     if variant == "light" or arguments.light_theme is None:
-        day_wp, night_wp = extract_wallpapers(root, output)
+        day_wp, night_wp = extract_wallpapers(root, output, wallpaper_prefix=arguments.wallpaper_prefix)
         wallpaper_name = day_wp if variant == "light" else night_wp
         font_family, display_font_family = extract_fonts(root, output)
     else:
-        link_dark_shared_assets(arguments.light_theme, output)
+        link_dark_shared_assets(arguments.light_theme, output,
+                                light_icon_theme=light_icon_theme, dark_icon_theme=dark_icon_theme)
         wallpapers_dir = arguments.light_theme / "wallpapers"
-        night_wp = "Mojave Night.jpg"
+        night_wp = f"{arguments.wallpaper_prefix} Night.jpg"
         if wallpapers_dir.is_dir() and not (wallpapers_dir / night_wp).is_file():
+            prefix_pics = sorted(p.name for p in wallpapers_dir.glob(f"{arguments.wallpaper_prefix}*.jpg"))
             pics = sorted(p.name for p in wallpapers_dir.glob("*.jpg"))
-            night_wp = pics[-1] if pics else night_wp
+            if prefix_pics:
+                night_wp = prefix_pics[-1]
+            elif pics:
+                night_wp = pics[-1]
         wallpaper_name = night_wp
         if not (arguments.light_theme / "fonts").is_dir():
             font_family, display_font_family = extract_fonts(root, arguments.light_theme)
@@ -2240,9 +2298,10 @@ def main():
     theme_text = build_theme_text(
         variant, palette, font_family, button_size, status_icons, dialog_icons, wallpaper_name,
         has_volume_pictures=has_volume_pictures, display_font_family=display_font_family,
+        sound_theme=arguments.sound_theme, macos_version=arguments.macos_version,
     )
     (output / "theme.toml").write_text(theme_text)
-    print(f"wrote Mojave {variant} theme into {output}")
+    print(f"wrote {arguments.theme_name} {variant} theme into {output}")
 
 
 if __name__ == "__main__":
