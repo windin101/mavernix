@@ -87,6 +87,14 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'map-tile-cache': {
+        'sources': [
+            test_sources / 'shell/native/map-tile-cache.cpp',
+            qt.compile_moc(headers: test_sources / 'shell/native/map-tile-cache.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

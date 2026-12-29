@@ -299,6 +299,7 @@ PanelWindow {
                                                 : widgetCard.modelData.type === "now_playing" ? prevNowPlaying
                                                 : widgetCard.modelData.type === "sticky_note" ? prevNote
                                                 : widgetCard.modelData.type === "home_assistant" ? prevHomeAssistant
+                                                : widgetCard.modelData.type === "find_my" ? prevFindMy
                                                 : widgetCard.modelData.type === "screen_time" ? prevScreenTime
                                                 : widgetCard.modelData.type === "tips" ? prevTips
                                                 : widgetCard.modelData.type === "stocks" ? prevStocks
@@ -387,6 +388,16 @@ PanelWindow {
                                             Component {
                                                 id: prevHomeAssistant
                                                 HomeAssistantWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevFindMy
+                                                FindMyWidget {
                                                     size: "medium"
                                                     isDark: gallery.isDark
                                                     accentColor: gallery.accentColor

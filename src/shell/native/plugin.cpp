@@ -22,6 +22,7 @@
 #include "icon-files.hpp"
 #include "lid-watch.hpp"
 #include "main-screen.hpp"
+#include "map-tile-cache.hpp"
 #include "menu-registrar.hpp"
 #include "overview-gesture.hpp"
 #include "recent-items.hpp"
@@ -75,6 +76,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<IconFiles>(uri, major_version, minor_version, "IconFiles");
     qmlRegisterType<LidWatch>(uri, major_version, minor_version, "LidWatch");
     qmlRegisterType<MainScreen>(uri, major_version, minor_version, "MainScreen");
+    qmlRegisterType<MapTileCache>(uri, major_version, minor_version, "MapTileCache");
     qmlRegisterType<MenuRegistrar>(uri, major_version, minor_version, "MenuRegistrar");
     qmlRegisterType<OverviewGesture>(uri, major_version, minor_version, "OverviewGesture");
     qmlRegisterType<RecentItems>(uri, major_version, minor_version, "RecentItems");

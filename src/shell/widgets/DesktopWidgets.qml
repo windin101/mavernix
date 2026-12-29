@@ -88,6 +88,7 @@ Item {
     Component { id: stickyNoteComponent; StickyNoteWidget {} }
     Component { id: photosComponent; PhotosWidget {} }
     Component { id: homeAssistantComponent; HomeAssistantWidget {} }
+    Component { id: findMyComponent; FindMyWidget {} }
     Component { id: screenTimeComponent; ScreenTimeWidget {} }
     Component { id: tipsComponent; TipsWidget {} }
     Component { id: stocksComponent; StocksWidget {} }
@@ -121,6 +122,9 @@ Item {
         }
         if (type === "home_assistant") {
             return homeAssistantComponent
+        }
+        if (type === "find_my") {
+            return findMyComponent
         }
         if (type === "screen_time") {
             return screenTimeComponent

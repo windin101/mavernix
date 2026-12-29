@@ -100,6 +100,15 @@ function widgetCatalog() {
             configurable: true
         },
         {
+            type: "find_my",
+            title: "Find My",
+            category: "Home",
+            description: "People and device locations, battery, and zones via Home Assistant.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: true
+        },
+        {
             type: "screen_time",
             title: "Screen Time",
             category: "System",

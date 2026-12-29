@@ -571,6 +571,7 @@ PanelWindow {
                         Component { id: sbNote; Widgets.StickyNoteWidget {} }
                         Component { id: sbPhotos; Widgets.PhotosWidget {} }
                         Component { id: sbHomeAssistant; Widgets.HomeAssistantWidget {} }
+                        Component { id: sbFindMy; Widgets.FindMyWidget {} }
                         Component { id: sbScreenTime; Widgets.ScreenTimeWidget {} }
                         Component { id: sbTips; Widgets.TipsWidget {} }
                         Component { id: sbStocks; Widgets.StocksWidget {} }
@@ -608,6 +609,7 @@ PanelWindow {
                                             : sbCard.modelData === "sticky_note" ? sbNote
                                             : sbCard.modelData === "photos" ? sbPhotos
                                             : sbCard.modelData === "home_assistant" ? sbHomeAssistant
+                                            : sbCard.modelData === "find_my" ? sbFindMy
                                             : sbCard.modelData === "screen_time" ? sbScreenTime
                                             : sbCard.modelData === "tips" ? sbTips
                                             : sbCard.modelData === "stocks" ? sbStocks

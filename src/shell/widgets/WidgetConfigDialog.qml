@@ -45,6 +45,7 @@ PanelWindow {
     property bool haFetching: false
     property string haFetchError: ""
     property var haFoundEntities: []
+    property bool findMyShowMap: true
 
     // Stocks / News / Podcasts draft fields.
     property string stocksSymbolsText: ""
@@ -52,7 +53,7 @@ PanelWindow {
 
     readonly property string homeDir: Quickshell.env("HOME") ?? ""
     readonly property string resolvedHaTokenPath: {
-        if (!open || widgetType !== "home_assistant") {
+        if (!open || (widgetType !== "home_assistant" && widgetType !== "find_my")) {
             return ""
         }
         const p = haTokenFile.trim() !== "" ? haTokenFile.trim() : "~/.config/mavernix/ha-token"
@@ -123,6 +124,23 @@ PanelWindow {
             haFetching = false
             haFetchError = ""
             haFoundEntities = []
+        } else if (widgetType === "find_my") {
+            widgetTitle = "Find My (Home Assistant)"
+            let defaultUrl = String(cfg.url ?? "")
+            if (defaultUrl === "") {
+                const otherHa = items.find(w => w && (w.type === "home_assistant" || w.type === "find_my") && w.config && w.config.url)
+                if (otherHa) {
+                    defaultUrl = String(otherHa.config.url ?? "")
+                }
+            }
+            haUrl = defaultUrl
+            haTokenFile = String(cfg.tokenFile ?? "~/.config/mavernix/ha-token")
+            const ents = WidgetLayout.toArray(cfg.entities)
+            haEntitiesText = ents.map(e => typeof e === "string" ? e : (e?.entityId ?? "")).filter(Boolean).join(", ")
+            findMyShowMap = (cfg.showMap !== false)
+            haFetching = false
+            haFetchError = ""
+            haFoundEntities = []
         } else if (widgetType === "stocks") {
             const rawSyms = WidgetLayout.toArray(cfg.symbols)
             widgetTitle = "Stocks Watchlist"
@@ -150,7 +168,7 @@ PanelWindow {
                 noteBodyEdit.forceActiveFocus()
             } else if (widgetType === "photos") {
                 photoPathInput.forceActiveFocus()
-            } else if (widgetType === "home_assistant") {
+            } else if (widgetType === "home_assistant" || widgetType === "find_my") {
                 haUrlInput.forceActiveFocus()
             } else if (widgetType === "stocks") {
                 stocksInput.forceActiveFocus()
@@ -224,7 +242,10 @@ PanelWindow {
             }
             try {
                 const list = JSON.parse(xhr.responseText)
-                const allowed = { light: true, switch: true, fan: true, scene: true, script: true, lock: true, sensor: true, binary_sensor: true, input_boolean: true }
+                const isFindMy = (cfgDialog.widgetType === "find_my")
+                const allowed = isFindMy
+                    ? { person: true, device_tracker: true }
+                    : { light: true, switch: true, fan: true, scene: true, script: true, lock: true, sensor: true, binary_sensor: true, input_boolean: true }
                 const filtered = []
                 for (let i = 0; i < list.length; i++) {
                     const item = list[i]
@@ -238,7 +259,16 @@ PanelWindow {
                         })
                     }
                 }
-                filtered.sort((a, b) => a.entityId.localeCompare(b.entityId))
+                filtered.sort((a, b) => {
+                    if (isFindMy) {
+                        const aPerson = a.entityId.startsWith("person.") ? 0 : 1
+                        const bPerson = b.entityId.startsWith("person.") ? 0 : 1
+                        if (aPerson !== bPerson) {
+                            return aPerson - bPerson
+                        }
+                    }
+                    return a.entityId.localeCompare(b.entityId)
+                })
                 cfgDialog.haFoundEntities = filtered.slice(0, 60)
             } catch (e) {
                 cfgDialog.haFetchError = "Unexpected response from Home Assistant."
@@ -314,6 +344,17 @@ PanelWindow {
                 url: base,
                 tokenFile: haTokenFile.trim() || "~/.config/mavernix/ha-token",
                 entities: parsedHaEntities()
+            }
+        } else if (widgetType === "find_my") {
+            let base = haUrl.trim()
+            while (base.endsWith("/")) {
+                base = base.slice(0, -1)
+            }
+            newCfg = {
+                url: base,
+                tokenFile: haTokenFile.trim() || "~/.config/mavernix/ha-token",
+                entities: parsedHaEntities(),
+                showMap: findMyShowMap
             }
         } else if (widgetType === "stocks") {
             const syms = stocksSymbolsText
@@ -824,9 +865,9 @@ PanelWindow {
                 }
             }
 
-            // --- Home Assistant Config ---
+            // --- Home Assistant / Find My Config ---
             Column {
-                visible: cfgDialog.widgetType === "home_assistant"
+                visible: cfgDialog.widgetType === "home_assistant" || cfgDialog.widgetType === "find_my"
                 width: parent.width
                 spacing: 8
 
@@ -906,7 +947,9 @@ PanelWindow {
 
                         Text {
                             anchors.centerIn: parent
-                            text: cfgDialog.haFetching ? "Loading…" : "Fetch Entities"
+                            text: cfgDialog.haFetching
+                                ? "Loading…"
+                                : (cfgDialog.widgetType === "find_my" ? "Fetch People" : "Fetch Entities")
                             color: "#ffffff"
                             font.family: cfgDialog.family
                             font.pixelSize: 11
@@ -929,7 +972,9 @@ PanelWindow {
                 }
 
                 Text {
-                    text: "Entities (comma-separated, up to 8)"
+                    text: cfgDialog.widgetType === "find_my"
+                        ? "People & trackers (comma-separated, up to 8)"
+                        : "Entities (comma-separated, up to 8)"
                     color: cfgDialog.fgSecondary
                     font.family: cfgDialog.family
                     font.pixelSize: 11
@@ -989,7 +1034,9 @@ PanelWindow {
                                     anchors.rightMargin: 8
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight
-                                    text: modelData.name + "  (" + modelData.entityId + ")"
+                                    text: cfgDialog.widgetType === "find_my"
+                                        ? (modelData.name + "  (" + modelData.entityId + ") · " + modelData.state)
+                                        : (modelData.name + "  (" + modelData.entityId + ")")
                                     color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
                                     font.family: cfgDialog.family
                                     font.pixelSize: 11
@@ -999,6 +1046,42 @@ PanelWindow {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: cfgDialog.toggleHaEntity(modelData.entityId)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    visible: cfgDialog.widgetType === "find_my"
+                    spacing: 8
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Show map:"
+                        color: cfgDialog.fgSecondary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                    }
+                    Repeater {
+                        model: [{ label: "On", val: true }, { label: "Off", val: false }]
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.findMyShowMap === modelData.val
+                            width: 48
+                            height: 26
+                            radius: 8
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 12
+                                font.bold: parent.chosen
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.findMyShowMap = modelData.val
                             }
                         }
                     }
