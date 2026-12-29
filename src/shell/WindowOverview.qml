@@ -143,6 +143,7 @@ PanelWindow {
     onShowingChanged: {
         if (!showing) {
             allWindows = []
+            filterAppId = ""
         }
     }
 
@@ -185,6 +186,9 @@ PanelWindow {
         }
     }
 
+    // Non-empty when opened as Active-App Exposé (shows only that app's windows).
+    property string filterAppId: ""
+
     function toggle() {
         pendingScrub = false
         pendingScrubEnded = false
@@ -195,6 +199,7 @@ PanelWindow {
         if (open) {
             open = false
         } else {
+            filterAppId = ""
             // Opens once the pictures have arrived (onOverviewTaken).
             if (pictures.takeOverview === undefined) {
                 console.warn("window overview: the shell's native module is older than this file;",
@@ -205,6 +210,29 @@ PanelWindow {
             desktops.refresh()
             pictures.takeOverview(pictureSide)
         }
+    }
+
+    function toggleApp(appId) {
+        const target = (appId ?? "") !== "" ? appId : (ToplevelManager.activeToplevel?.appId ?? "")
+        if (target === "") {
+            toggle()
+            return
+        }
+        pendingScrub = false
+        pendingScrubEnded = false
+        if (open && filterAppId.toLowerCase() === target.toLowerCase()) {
+            open = false
+            return
+        }
+        filterAppId = target
+        if (open) {
+            return
+        }
+        if (pictures.takeOverview === undefined) {
+            return
+        }
+        desktops.refresh()
+        pictures.takeOverview(pictureSide)
     }
 
     // All windows as the compositor listed them, most recently used last (on
@@ -223,7 +251,10 @@ PanelWindow {
     }
 
     function windowsOn(desktop) {
-        return allWindows.filter(window => desktopOf(window) === desktop)
+        const wanted = filterAppId.toLowerCase()
+        return allWindows.filter(window =>
+            desktopOf(window) === desktop
+            && (wanted === "" || (window.appId ?? "").toLowerCase() === wanted))
     }
 
     readonly property real stageWidth: width > 0 ? width : (screen?.width ?? 0)

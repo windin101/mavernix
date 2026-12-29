@@ -3,6 +3,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QLabel>
 #include <QSpinBox>
 
 #include "choices.hpp"
@@ -86,4 +88,60 @@ DesktopsPane::DesktopsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     form->addRow(
         QString(), with_note(group_icons, word("desktops_show_group_icons_note",
                                               "When turned off, window names appear when you point at a window.")));
+
+    // Hot Corners: 2x2 grid of corner action pickers.
+    auto* corners_box = new QWidget;
+    auto* corners_grid = new QGridLayout(corners_box);
+    corners_grid->setContentsMargins(0, 0, 0, 0);
+    corners_grid->setHorizontalSpacing(12);
+    corners_grid->setVerticalSpacing(6);
+
+    const struct
+    {
+        const char* id;
+        const char* label;
+    } corner_actions[] = {
+        {"none", "—"},
+        {"window_overview", "Window Overview"},
+        {"app_expose", "Application Windows"},
+        {"app_grid", "App Grid"},
+        {"notification_list", "Notification Center"},
+        {"search", "Spotlight Search"},
+        {"lock", "Lock Screen"},
+    };
+    const struct
+    {
+        const char* key;
+        const char* caption;
+        int row;
+        int col;
+    } corner_defs[] = {
+        {"top_left", "Top Left", 0, 0},
+        {"top_right", "Top Right", 0, 1},
+        {"bottom_left", "Bottom Left", 1, 0},
+        {"bottom_right", "Bottom Right", 1, 1},
+    };
+    for (const auto& def : corner_defs)
+    {
+        auto* cell = new QWidget;
+        auto* cell_layout = new QFormLayout(cell);
+        cell_layout->setContentsMargins(0, 0, 0, 0);
+        auto* combo = new QComboBox;
+        const QString current = choices.value(QStringLiteral("hot_corners"), QLatin1String(def.key)).toString();
+        for (const auto& act : corner_actions)
+        {
+            const QString id = QLatin1String(act.id);
+            combo->addItem(QLatin1String(act.label), id);
+            if (current == id)
+            {
+                combo->setCurrentIndex(combo->count() - 1);
+            }
+        }
+        connect(combo, &QComboBox::activated, this, [this, combo, key = QLatin1String(def.key)](int index) {
+            this->choices.set(QStringLiteral("hot_corners"), key, combo->itemData(index).toString());
+        });
+        cell_layout->addRow(QLatin1String(def.caption), combo);
+        corners_grid->addWidget(cell, def.row, def.col);
+    }
+    form->addRow(word("desktops_hot_corners", "Hot Corners:"), corners_box);
 }

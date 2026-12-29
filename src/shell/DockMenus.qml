@@ -37,6 +37,7 @@ QtObject {
     readonly property int settingsId: 9
     readonly property int originalSizeId: 10
     readonly property int minimizeIntoIconId: 11
+    readonly property int showAllWindowsId: 12
     // Ranges of ids, kept in ascending order: the dock tests them from the
     // highest down. A program's windows, a folder's orders and views, a
     // program's own entries (its desktop entry's actions), a listed folder's
@@ -122,6 +123,7 @@ QtObject {
             items.push(ticked(windowBaseId + number, windows[number].title, windows[number].activated))
         }
         if (windows.length > 0) {
+            items.push(entry(showAllWindowsId, words.show_all_windows ?? "Show All Windows"))
             items.push(separator())
         }
 

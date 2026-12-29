@@ -1679,6 +1679,8 @@ PanelWindow {
             choices.set("dock", "magnification", !magnificationWanted)
         } else if (id === menus.minimizeIntoIconId) {
             choices.set("dock", "minimize_into_app_icon", !minimizeIntoAppIcon)
+        } else if (id === menus.showAllWindowsId) {
+            dock.shell?.showAppExpose(tile.windows[0]?.appId ?? tile.appId ?? "")
         } else if (id === menus.originalSizeId) {
             // Left out of the user's file, the size is the desktop's again.
             choices.set("dock", "icon_size", undefined)

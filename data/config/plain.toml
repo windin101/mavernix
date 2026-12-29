@@ -297,6 +297,12 @@ still = ["dock", "panel"]
 # Fingers for a sideways touchpad swipe between desktops; 0 for none.
 swipe_fingers = 3
 
+[hot_corners]
+top_left = "none"
+top_right = "none"
+bottom_left = "none"
+bottom_right = "none"
+
 [gestures]
 # Three- and four-finger swipes and pinches ("in", "out"): an action named
 # as under [shortcuts], or { run = ["program", "argument"] }.
@@ -317,6 +323,8 @@ folders = ["~"]
 depth = 4
 most_of_a_kind = 5
 show_applications = true
+show_calculator = true
+show_settings = true
 show_files = true
 show_folders = true
 show_web = true
@@ -412,6 +420,7 @@ keep = "Keep in dock"
 remove = "Remove from dock"
 open = "Open"
 open_named = "Show “%1”"
+show_all_windows = "Show All Windows"
 quit = "Quit"
 empty_trash = "Empty wastebasket"
 magnification_on = "Enlarge icons under the pointer"
@@ -630,6 +639,8 @@ desktops_swipe_four = "Four fingers"
 desktops_drag_to_edge = "A window held at the screen's side goes to the next desktop"
 desktops_show_group_icons = "Show application icons under windows"
 desktops_show_group_icons_note = "When turned off, window names appear when you point at a window."
+desktops_hot_corners = "Hot Corners:"
+shortcut_app_expose = "Application Windows"
 windows_title = "Windows"
 windows_snap = "Windows snap to the screen's sides"
 windows_snap_note = "Dragging a window to a side, a corner or the top resizes it, so it fills that half, quarter or the whole screen."

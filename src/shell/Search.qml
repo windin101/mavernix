@@ -14,6 +14,7 @@ import Quickshell.Wayland
 import Shell.Native
 import "ApplicationMatch.js" as ApplicationMatch
 import "ApplicationName.js" as ApplicationName
+import "SearchMath.js" as SearchMath
 import "StartProgram.js" as StartProgram
 import "ThemeValues.js" as ThemeValues
 
@@ -98,8 +99,55 @@ PanelWindow {
     readonly property bool showFiles: search.choices?.value("search", "show_files") ?? wishes.show_files ?? true
     readonly property bool showFolders: search.choices?.value("search", "show_folders") ?? wishes.show_folders ?? true
     readonly property bool showWeb: search.choices?.value("search", "show_web") ?? wishes.show_web ?? true
+    readonly property bool showCalculator: search.choices?.value("search", "show_calculator") ?? wishes.show_calculator ?? true
+    readonly property bool showSettings: search.choices?.value("search", "show_settings") ?? wishes.show_settings ?? true
     // One letter is in nearly every name, so files wait for this many.
     readonly property int fewestLettersForFiles: 2
+
+    TextEdit {
+        id: clipboardHelper
+        visible: false
+        function copyText(value) {
+            text = value
+            selectAll()
+            copy()
+        }
+    }
+
+    readonly property var settingsPanes: [
+        { id: "theme", title: "Theme", icon: "preferences-desktop-theme", keywords: "look appearance dark light colors colours style night day schedule" },
+        { id: "desktop", title: "Desktop", icon: "preferences-desktop-wallpaper", keywords: "wallpaper background picture image name icons files" },
+        { id: "dock", title: "Dock & Menu Bar", icon: "preferences-dock", keywords: "taskbar launcher magnification hide autohide size menu bar status icons" },
+        { id: "notifications", title: "Notifications", icon: "preferences-system-notifications", keywords: "alerts banners do not disturb dnd quiet silent mute sound schedule" },
+        { id: "search", title: "Spotlight", icon: "system-search", keywords: "search find files folders privacy exclude index web calculator" },
+        { id: "icons", title: "App Icons & Names", icon: "applications-other", keywords: "application program icon picture change name rename" },
+        { id: "desktops", title: "Mission Control", icon: "preferences-desktop-virtual", keywords: "desktops workspaces spaces virtual overview hot corners expose" },
+        { id: "windows", title: "Windows", icon: "preferences-system-windows", keywords: "snap tile title bar buttons double click drag move resize" },
+        { id: "defaults", title: "Default Apps", icon: "applications-other", keywords: "default programs browser mail open with" },
+        { id: "startup", title: "Startup", icon: "preferences-system-startup", keywords: "login autostart start programs items" },
+        { id: "toolkits", title: "App Style", icon: "preferences-system", keywords: "gtk qt kde programs apps look theme icons" },
+        { id: "display", title: "Display", icon: "preferences-desktop-display", keywords: "screen monitor resolution refresh rate scale size brightness arrange" },
+        { id: "energy", title: "Energy", icon: "preferences-system-power-management", keywords: "power battery sleep suspend screen off lock lid saver" },
+        { id: "keyboard", title: "Keyboard", icon: "input-keyboard", keywords: "shortcuts keys hotkeys layout language input sources typing repeat" },
+        { id: "mouse", title: "Mouse", icon: "input-mouse", keywords: "pointer cursor speed acceleration scroll wheel left handed button" },
+        { id: "trackpad", title: "Trackpad", icon: "input-touchpad", keywords: "touchpad tap click scroll natural gestures" },
+        { id: "sound", title: "Sound", icon: "preferences-desktop-sound", keywords: "volume audio speaker headphones microphone input output alert beep" },
+        { id: "network", title: "Network", icon: "preferences-system-network", keywords: "wifi wi-fi wlan wireless internet ethernet cable lan ip router password" },
+        { id: "bluetooth", title: "Bluetooth", icon: "preferences-system-bluetooth", keywords: "pair headphones keyboard mouse speaker devices" },
+        { id: "datetime", title: "Date & Time", icon: "preferences-system-time", keywords: "clock time date timezone zone ntp calendar 24 hour seconds" },
+        { id: "extensions", title: "Extensions", icon: "preferences-plugin", keywords: "plugins add-ons addons" }
+    ]
+
+    readonly property var foundSettingsPanes: {
+        if (!showSettings || wanted === "") {
+            return []
+        }
+        const matches = settingsPanes.filter(pane =>
+            pane.title.toLowerCase().includes(wantedLowerCase) ||
+            pane.keywords.toLowerCase().includes(wantedLowerCase))
+        matches.sort((a, b) => closerMatchFirst(a.title, b.title))
+        return matches.slice(0, mostOfAKind)
+    }
 
     // Names starting with the text come first, then shorter ones.
     function closerMatchFirst(firstName, secondName) {
@@ -221,11 +269,28 @@ PanelWindow {
             result.push(Object.assign({}, entry, { heading: number === 0 ? heading : "" }))
         })
 
+        if (showCalculator) {
+            const calc = SearchMath.evaluate(wanted)
+            if (calc !== null) {
+                add(wishes.calculator_label ?? "Calculator", [{
+                    name: calc.display,
+                    icon: themeIcons.path("accessories-calculator", "application-x-executable"),
+                    open: () => clipboardHelper.copyText(calc.result)
+                }])
+            }
+        }
         if (showApplications) {
             add(wishes.applications_label ?? "Applications", foundApplications.map(entry => ({
                 name: ApplicationName.of(entry, search.choices),
                 icon: themeIcons.forEntry(entry, "application-x-executable"),
                 open: () => StartProgram.start(Quickshell, entry, null)
+            })))
+        }
+        if (showSettings && foundSettingsPanes.length > 0) {
+            add(wishes.settings_label ?? "System Preferences", foundSettingsPanes.map(pane => ({
+                name: pane.title,
+                icon: themeIcons.path(pane.icon, "preferences-system"),
+                open: () => Quickshell.execDetached(["mavernix-settings", pane.id])
             })))
         }
         if (showFiles) {

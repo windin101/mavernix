@@ -79,7 +79,9 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     auto* cat_rows = new QVBoxLayout(categories);
     cat_rows->setContentsMargins(0, 0, 0, 0);
     cat_rows->setSpacing(4);
+    cat_rows->addWidget(addCategory("show_calculator", "search_cat_calc", "Calculator"));
     cat_rows->addWidget(addCategory("show_applications", "search_cat_apps", "Applications"));
+    cat_rows->addWidget(addCategory("show_settings", "search_cat_settings", "System Preferences"));
     cat_rows->addWidget(addCategory("show_files", "search_cat_files", "Files"));
     cat_rows->addWidget(addCategory("show_folders", "search_cat_folders", "Folders"));
     cat_rows->addWidget(addCategory("show_web", "search_cat_web", "Web Searches"));
