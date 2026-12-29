@@ -1023,6 +1023,7 @@ class TestGameSettings(SessionTestCase):
         self.assertIn("force_xwayland_scaling = true", self.make.workarounds_section(sharp))
         self.assertIn("force_xwayland_scaling = false", self.make.workarounds_section({}))
         self.assertIn("disable_primary_selection = false", self.make.workarounds_section({}))
+        self.assertIn("focus_main_surface_instead_of_popup = true", self.make.workarounds_section({}))
         self.assertIn("disable_primary_selection = true",
                       self.make.workarounds_section({"input": {"middle_click_paste": False}}))
         with self.assertRaises(SystemExit):

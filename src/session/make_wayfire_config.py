@@ -772,12 +772,16 @@ def workarounds_section(config):
     """[input] middle_click_paste: false takes the primary selection away,
     which Wayfire reads only when it starts. [display] sharp_x11: X11
     programs are drawn at the screen's own pixels instead of stretched,
-    sizing themselves by Xft.dpi (x11_settings_section)."""
+    sizing themselves by Xft.dpi (x11_settings_section).
+    focus_main_surface_instead_of_popup keeps Wayfire's keyboard focus on
+    the main window so Qt 6 context-menu Copy/Paste (e.g. Konsole) works
+    on Wayland; per-user overrides in ~/.config/mavernix/wayfire.ini win."""
     paste = config.get("input", {}).get("middle_click_paste", True)
     if not isinstance(paste, bool):
         fail("[input] middle_click_paste must be true or false")
     return ["[workarounds]", f"disable_primary_selection = {yes_or_no(not paste)}",
-            f"force_xwayland_scaling = {yes_or_no(display_flag(config, 'sharp_x11', False))}"]
+            f"force_xwayland_scaling = {yes_or_no(display_flag(config, 'sharp_x11', False))}",
+            "focus_main_surface_instead_of_popup = true"]
 
 
 def yes_or_no(value):
