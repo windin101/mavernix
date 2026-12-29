@@ -2,10 +2,17 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
 #include <QSpinBox>
+#include <QVBoxLayout>
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
@@ -15,6 +22,106 @@
 static const int usual_edge_wait_ms = 900;
 // The compositor's word for "never".
 static const int never = -1;
+
+namespace
+{
+
+struct CornerAction
+{
+    const char* id;
+    const char* label;
+};
+
+const CornerAction kCornerActions[] = {
+    {"none", "—"},
+    {"window_overview", "Window Overview"},
+    {"app_expose", "Application Windows"},
+    {"app_grid", "App Grid"},
+    {"notification_list", "Notification Center"},
+    {"search", "Spotlight Search"},
+    {"lock", "Lock Screen"},
+};
+
+const char* const kCornerKeys[] = {"top_left", "top_right", "bottom_left", "bottom_right"};
+
+QString hotCornerSummary(const Choices& choices)
+{
+    int active = 0;
+    for (const char* key : kCornerKeys)
+    {
+        const QString val = choices.value(QStringLiteral("hot_corners"), QLatin1String(key)).toString();
+        if (!val.isEmpty() && val != QLatin1String("none"))
+        {
+            active++;
+        }
+    }
+    if (active == 0)
+    {
+        return QStringLiteral("None set");
+    }
+    return active == 1 ? QStringLiteral("1 active") : QStringLiteral("%1 active").arg(active);
+}
+
+class ScreenPreviewWidget : public QWidget
+{
+  public:
+    explicit ScreenPreviewWidget(QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setFixedSize(240, 148);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF bezel(6.0, 4.0, width() - 12.0, height() - 8.0);
+        p.setPen(QPen(QColor(0, 0, 0, 80), 1.0));
+        p.setBrush(QColor(0x22, 0x22, 0x26));
+        p.drawRoundedRect(bezel, 10.0, 10.0);
+
+        const QRectF screen = bezel.adjusted(7.0, 7.0, -7.0, -7.0);
+        QPainterPath clip;
+        clip.addRoundedRect(screen, 4.0, 4.0);
+        p.save();
+        p.setClipPath(clip);
+
+        // Mojave-inspired gradient desktop.
+        QLinearGradient wall(screen.topLeft(), screen.bottomRight());
+        wall.setColorAt(0.0, QColor(0x28, 0x4c, 0x7c));
+        wall.setColorAt(0.55, QColor(0x6c, 0x5c, 0x8e));
+        wall.setColorAt(1.0, QColor(0xd2, 0x88, 0x6b));
+        p.fillRect(screen, wall);
+
+        // Top menu bar strip.
+        p.fillRect(QRectF(screen.left(), screen.top(), screen.width(), 10.0), QColor(255, 255, 255, 200));
+
+        // Bottom Dock pill.
+        const QRectF dock(screen.center().x() - 42.0, screen.bottom() - 14.0, 84.0, 10.0);
+        p.setPen(QPen(QColor(255, 255, 255, 110), 0.75));
+        p.setBrush(QColor(255, 255, 255, 130));
+        p.drawRoundedRect(dock, 3.0, 3.0);
+
+        // Corner indicator dots.
+        const QPointF corners[4] = {
+            QPointF(screen.left() + 6.0, screen.top() + 16.0),
+            QPointF(screen.right() - 6.0, screen.top() + 16.0),
+            QPointF(screen.left() + 6.0, screen.bottom() - 6.0),
+            QPointF(screen.right() - 6.0, screen.bottom() - 6.0),
+        };
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 190));
+        for (const QPointF& pt : corners)
+        {
+            p.drawEllipse(pt, 2.5, 2.5);
+        }
+
+        p.restore();
+    }
+};
+
+} // namespace
 
 DesktopsPane::DesktopsPane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
@@ -89,59 +196,79 @@ DesktopsPane::DesktopsPane(Choices& choices, QWidget* parent) : QWidget(parent),
         QString(), with_note(group_icons, word("desktops_show_group_icons_note",
                                               "When turned off, window names appear when you point at a window.")));
 
-    // Hot Corners: 2x2 grid of corner action pickers.
-    auto* corners_box = new QWidget;
-    auto* corners_grid = new QGridLayout(corners_box);
-    corners_grid->setContentsMargins(0, 0, 0, 0);
-    corners_grid->setHorizontalSpacing(12);
-    corners_grid->setVerticalSpacing(6);
+    // Hot Corners button opening the visual "Active Screen Corners" dialog.
+    auto* corners_btn = new QPushButton(word("desktops_hot_corners_btn", "Hot Corners…"));
+    auto* corners_summary = new QLabel(hotCornerSummary(choices));
+    corners_summary->setEnabled(false);
 
-    const struct
-    {
-        const char* id;
-        const char* label;
-    } corner_actions[] = {
-        {"none", "—"},
-        {"window_overview", "Window Overview"},
-        {"app_expose", "Application Windows"},
-        {"app_grid", "App Grid"},
-        {"notification_list", "Notification Center"},
-        {"search", "Spotlight Search"},
-        {"lock", "Lock Screen"},
-    };
-    const struct
-    {
-        const char* key;
-        const char* caption;
-        int row;
-        int col;
-    } corner_defs[] = {
-        {"top_left", "Top Left", 0, 0},
-        {"top_right", "Top Right", 0, 1},
-        {"bottom_left", "Bottom Left", 1, 0},
-        {"bottom_right", "Bottom Right", 1, 1},
-    };
-    for (const auto& def : corner_defs)
-    {
-        auto* cell = new QWidget;
-        auto* cell_layout = new QFormLayout(cell);
-        cell_layout->setContentsMargins(0, 0, 0, 0);
-        auto* combo = new QComboBox;
-        const QString current = choices.value(QStringLiteral("hot_corners"), QLatin1String(def.key)).toString();
-        for (const auto& act : corner_actions)
+    connect(corners_btn, &QPushButton::clicked, this, [this, corners_summary]() {
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("Active Screen Corners"));
+        dialog.setModal(true);
+
+        auto* root = new QVBoxLayout(&dialog);
+        root->setContentsMargins(20, 18, 20, 16);
+        root->setSpacing(14);
+
+        auto* grid = new QGridLayout;
+        grid->setHorizontalSpacing(14);
+        grid->setVerticalSpacing(10);
+
+        const struct
         {
-            const QString id = QLatin1String(act.id);
-            combo->addItem(QLatin1String(act.label), id);
-            if (current == id)
+            const char* key;
+            int row;
+            int col;
+            Qt::Alignment align;
+        } corner_defs[] = {
+            {"top_left", 0, 0, Qt::AlignRight | Qt::AlignBottom},
+            {"top_right", 0, 2, Qt::AlignLeft | Qt::AlignBottom},
+            {"bottom_left", 2, 0, Qt::AlignRight | Qt::AlignTop},
+            {"bottom_right", 2, 2, Qt::AlignLeft | Qt::AlignTop},
+        };
+
+        for (const auto& def : corner_defs)
+        {
+            auto* combo = new QComboBox;
+            combo->setMinimumWidth(155);
+            const QString current = this->choices.value(QStringLiteral("hot_corners"), QLatin1String(def.key)).toString();
+            for (const auto& act : kCornerActions)
             {
-                combo->setCurrentIndex(combo->count() - 1);
+                const QString id = QLatin1String(act.id);
+                combo->addItem(QLatin1String(act.label), id);
+                if (current == id)
+                {
+                    combo->setCurrentIndex(combo->count() - 1);
+                }
             }
+            connect(combo, &QComboBox::activated, &dialog,
+                [this, combo, corners_summary, key = QLatin1String(def.key)](int index) {
+                this->choices.set(QStringLiteral("hot_corners"), key, combo->itemData(index).toString());
+                corners_summary->setText(hotCornerSummary(this->choices));
+            });
+            grid->addWidget(combo, def.row, def.col, def.align);
         }
-        connect(combo, &QComboBox::activated, this, [this, combo, key = QLatin1String(def.key)](int index) {
-            this->choices.set(QStringLiteral("hot_corners"), key, combo->itemData(index).toString());
-        });
-        cell_layout->addRow(QLatin1String(def.caption), combo);
-        corners_grid->addWidget(cell, def.row, def.col);
-    }
-    form->addRow(word("desktops_hot_corners", "Hot Corners:"), corners_box);
+
+        grid->addWidget(new ScreenPreviewWidget, 1, 1, Qt::AlignCenter);
+        root->addLayout(grid);
+
+        auto* buttons = new QHBoxLayout;
+        buttons->addStretch();
+        auto* done_btn = new QPushButton(QStringLiteral("Done"));
+        done_btn->setDefault(true);
+        connect(done_btn, &QPushButton::clicked, &dialog, &QDialog::accept);
+        buttons->addWidget(done_btn);
+        root->addLayout(buttons);
+
+        dialog.exec();
+        corners_summary->setText(hotCornerSummary(this->choices));
+    });
+
+    auto* corners_row = new QHBoxLayout;
+    corners_row->setSpacing(10);
+    corners_row->addWidget(corners_btn);
+    corners_row->addWidget(corners_summary);
+    auto* corners_wrap = new QWidget;
+    corners_wrap->setLayout(corners_row);
+    form->addRow(word("desktops_hot_corners", "Hot Corners:"), corners_wrap);
 }

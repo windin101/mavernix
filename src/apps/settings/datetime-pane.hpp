@@ -1,11 +1,12 @@
-// The Date & Time pane: system time/NTP/time zone via timedatectl, and
-// menu bar clock formatting.
+// The Date & Time pane: analog clock + system time/NTP/time zone via
+// timedatectl, and menu bar clock formatting with a Mojave menu-bar preview.
 
 #pragma once
 
 #include <QStringList>
 #include <QWidget>
 
+class AnalogClockWidget;
 class Choices;
 class QCheckBox;
 class QComboBox;
@@ -36,6 +37,7 @@ class DateTimePane : public QWidget
     QStringList all_timezones;
     QString clock_format;
 
+    AnalogClockWidget* analog_clock = nullptr;
     QLabel* current_time_label = nullptr;
     QCheckBox* auto_time = nullptr;
     QLabel* ntp_status_label = nullptr;

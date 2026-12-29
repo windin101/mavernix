@@ -6,12 +6,16 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QLineEdit>
 #include <QLocale>
+#include <QPainter>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTimeZone>
@@ -21,6 +25,97 @@
 #include "choices.hpp"
 #include "clock-format.hpp"
 #include "pane-parts.hpp"
+
+// Painted macOS-style analog clock face for the Date & Time tab.
+class AnalogClockWidget : public QWidget
+{
+  public:
+    explicit AnalogClockWidget(int size = 116, QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setFixedSize(size, size);
+    }
+
+    void setTime(const QTime& t)
+    {
+        current = t;
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const int side = qMin(width(), height());
+        p.translate(width() / 2.0, height() / 2.0);
+        p.scale(side / 116.0, side / 116.0);
+
+        // Metallic outer bezel.
+        QLinearGradient bezel(0, -56, 0, 56);
+        bezel.setColorAt(0.0, QColor(0xe5, 0xe5, 0xea));
+        bezel.setColorAt(0.5, QColor(0xb0, 0xb0, 0xb6));
+        bezel.setColorAt(1.0, QColor(0x8e, 0x8e, 0x93));
+        p.setPen(QPen(QColor(0, 0, 0, 70), 1.0));
+        p.setBrush(bezel);
+        p.drawEllipse(QPointF(0, 0), 54.0, 54.0);
+
+        // Light clock face.
+        QRadialGradient face(0, -14, 52);
+        face.setColorAt(0.0, QColor(0xff, 0xff, 0xff));
+        face.setColorAt(1.0, QColor(0xf2, 0xf2, 0xf5));
+        p.setPen(QPen(QColor(0, 0, 0, 55), 0.8));
+        p.setBrush(face);
+        p.drawEllipse(QPointF(0, 0), 48.0, 48.0);
+
+        // 12 hour tick marks.
+        for (int i = 0; i < 12; i++)
+        {
+            p.save();
+            p.rotate(i * 30.0);
+            const bool cardinal = (i % 3 == 0);
+            p.setPen(QPen(cardinal ? QColor(0x1c, 0x1c, 0x1e) : QColor(0x63, 0x63, 0x66),
+                cardinal ? 2.4 : 1.4, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(0, cardinal ? -42.5 : -43.0), QPointF(0, -37.0));
+            p.restore();
+        }
+
+        const QTime t = current.isValid() ? current : QTime::currentTime();
+
+        // Hour hand.
+        p.save();
+        p.rotate(30.0 * (t.hour() % 12 + t.minute() / 60.0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x1c, 0x1c, 0x1e));
+        p.drawRoundedRect(QRectF(-2.2, -26.0, 4.4, 30.0), 2.2, 2.2);
+        p.restore();
+
+        // Minute hand.
+        p.save();
+        p.rotate(6.0 * (t.minute() + t.second() / 60.0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x1c, 0x1c, 0x1e));
+        p.drawRoundedRect(QRectF(-1.6, -36.5, 3.2, 41.5), 1.6, 1.6);
+        p.restore();
+
+        // Second hand.
+        p.save();
+        p.rotate(6.0 * t.second());
+        p.setPen(QPen(QColor(0xd7, 0x00, 0x15), 1.3, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(0, 9.0), QPointF(0, -40.0));
+        p.restore();
+
+        // Center cap.
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x1c, 0x1c, 0x1e));
+        p.drawEllipse(QPointF(0, 0), 3.4, 3.4);
+        p.setBrush(QColor(0xd7, 0x00, 0x15));
+        p.drawEllipse(QPointF(0, 0), 1.7, 1.7);
+    }
+
+  private:
+    QTime current;
+};
 
 DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
@@ -36,21 +131,41 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
 
     // --- Tab 1: Date & Time -------------------------------------------------
     auto* system_tab = new QWidget;
-    auto* system_form = new QFormLayout(system_tab);
-    system_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    system_form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    system_form->setVerticalSpacing(14);
-    system_form->setContentsMargins(20, 20, 20, 20);
+    auto* system_layout = new QHBoxLayout(system_tab);
+    system_layout->setContentsMargins(20, 22, 20, 20);
+    system_layout->setSpacing(24);
 
+    // Left column: painted analog clock face.
+    auto* clock_col = new QVBoxLayout;
+    clock_col->setSpacing(8);
+    analog_clock = new AnalogClockWidget(116);
+    clock_col->addWidget(analog_clock, 0, Qt::AlignHCenter);
     current_time_label = new QLabel;
+    current_time_label->setWordWrap(true);
+    current_time_label->setAlignment(Qt::AlignCenter);
+    current_time_label->setMaximumWidth(160);
     QFont time_font = current_time_label->font();
     time_font.setBold(true);
+    time_font = scaled_font(time_font, small_words_scale);
     current_time_label->setFont(time_font);
-    system_form->addRow(word("datetime_current", "Current time:"), current_time_label);
+    clock_col->addWidget(current_time_label, 0, Qt::AlignHCenter);
+    clock_col->addStretch();
+    system_layout->addLayout(clock_col);
+
+    auto* vsep = new QFrame;
+    vsep->setFrameShape(QFrame::VLine);
+    vsep->setFrameShadow(QFrame::Sunken);
+    system_layout->addWidget(vsep);
+
+    // Right column: NTP + time zone controls.
+    auto* system_form = new QFormLayout;
+    system_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
+    system_form->setVerticalSpacing(14);
+    system_form->setContentsMargins(0, 4, 0, 0);
 
     auto_time = new QCheckBox(word("datetime_auto", "Set date and time automatically"));
     ntp_status_label = new QLabel;
-    ntp_status_label->setFont(scaled_font(ntp_status_label->font(), 0.85));
+    ntp_status_label->setFont(scaled_font(ntp_status_label->font(), small_words_scale));
     ntp_status_label->setEnabled(false);
 
     auto* ntp_group = new QWidget;
@@ -83,12 +198,12 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
     zone_filter = new QLineEdit;
     zone_filter->setPlaceholderText(word("datetime_zone_filter", "Filter time zones…"));
     zone_filter->setClearButtonEnabled(true);
-    zone_filter->setMinimumWidth(260);
+    zone_filter->setMinimumWidth(240);
     connect(zone_filter, &QLineEdit::textChanged, this, &DateTimePane::filterTimeZones);
     system_form->addRow(word("datetime_timezone", "Time zone:"), zone_filter);
 
     zone_combo = new QComboBox;
-    zone_combo->setMinimumWidth(260);
+    zone_combo->setMinimumWidth(210);
     connect(zone_combo, &QComboBox::currentTextChanged, this, [this]() { updateSetZoneButton(); });
 
     set_zone_button = new QPushButton(word("datetime_set_zone", "Set Time Zone"));
@@ -115,30 +230,53 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
     });
 
     auto* zone_row = new QHBoxLayout;
-    zone_row->addWidget(zone_combo);
+    zone_row->addWidget(zone_combo, 1);
     zone_row->addWidget(set_zone_button);
-    zone_row->addStretch();
     system_form->addRow(QString(), zone_row);
 
     problem_label = new QLabel;
     problem_label->setWordWrap(true);
+    problem_label->setFont(scaled_font(problem_label->font(), small_words_scale));
     system_form->addRow(QString(), problem_label);
 
+    system_layout->addLayout(system_form, 1);
     tabs->addTab(system_tab, word("datetime_tab_system", "Date & Time"));
 
     // --- Tab 2: Clock -------------------------------------------------------
     auto* clock_tab = new QWidget;
-    auto* clock_form = new QFormLayout(clock_tab);
-    clock_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    clock_form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    clock_form->setVerticalSpacing(12);
-    clock_form->setContentsMargins(20, 20, 20, 20);
+    auto* clock_tab_layout = new QVBoxLayout(clock_tab);
+    clock_tab_layout->setContentsMargins(20, 20, 20, 20);
+    clock_tab_layout->setSpacing(16);
+
+    // Mojave-style menu-bar strip preview.
+    auto* bar_strip = new QFrame;
+    bar_strip->setFixedHeight(32);
+    bar_strip->setStyleSheet(QStringLiteral(
+        "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,220), stop:1 rgba(232,232,236,220)); "
+        "border: 1px solid rgba(0,0,0,48); border-radius: 5px; }"));
+    auto* bar_layout = new QHBoxLayout(bar_strip);
+    bar_layout->setContentsMargins(12, 0, 12, 0);
+    bar_layout->setSpacing(10);
+
+    auto* apple_dot = new QLabel(QStringLiteral("Menu Bar Preview"));
+    apple_dot->setStyleSheet(QStringLiteral("QLabel { color: rgba(0,0,0,120); background: transparent; border: none; }"));
+    apple_dot->setFont(scaled_font(apple_dot->font(), small_words_scale));
+    bar_layout->addWidget(apple_dot);
+    bar_layout->addStretch();
 
     clock_preview = new QLabel;
+    clock_preview->setStyleSheet(QStringLiteral("QLabel { color: #1c1c1e; background: transparent; border: none; }"));
     QFont preview_font = clock_preview->font();
     preview_font.setBold(true);
     clock_preview->setFont(preview_font);
-    clock_form->addRow(word("datetime_clock_preview", "Preview:"), clock_preview);
+    bar_layout->addWidget(clock_preview);
+
+    clock_tab_layout->addWidget(bar_strip);
+
+    auto* clock_form = new QFormLayout;
+    clock_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
+    clock_form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    clock_form->setVerticalSpacing(12);
 
     show_in_bar = new QCheckBox(word("datetime_show_clock", "Show date and time in menu bar"));
     connect(show_in_bar, &QCheckBox::toggled, this, [this](bool on) {
@@ -163,6 +301,8 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
         clock_form->addRow(QString(), box);
     }
 
+    clock_tab_layout->addLayout(clock_form);
+    clock_tab_layout->addStretch();
     tabs->addTab(clock_tab, word("datetime_tab_clock", "Clock"));
 
     loadTimeZones();
@@ -330,7 +470,11 @@ void DateTimePane::updateSetZoneButton()
 void DateTimePane::updateLiveLabels()
 {
     const QDateTime now = QDateTime::currentDateTime();
-    current_time_label->setText(QLocale().toString(now, QLocale::LongFormat));
+    if (analog_clock != nullptr)
+    {
+        analog_clock->setTime(now.time());
+    }
+    current_time_label->setText(QLocale().toString(now, QLocale::ShortFormat));
     clock_preview->setText(now.toString(clock_format.isEmpty() ? QStringLiteral("HH:mm") : clock_format));
 }
 
