@@ -25,6 +25,8 @@ Item {
     property var extensionInfo: null
     property var extensionRunning: null
     property var stats: null
+    property var screenTime: null
+    property var shell: null
 
     signal moved(string id, real newX, real newY)
     signal resized(string id, string newSize)
@@ -204,6 +206,12 @@ Item {
         if ("stats" in loaded) {
             loaded.stats = Qt.binding(() => frame.stats)
         }
+        if ("screenTime" in loaded) {
+            loaded.screenTime = Qt.binding(() => frame.screenTime)
+        }
+        if ("shell" in loaded) {
+            loaded.shell = Qt.binding(() => frame.shell)
+        }
         if ("requestConfigure" in loaded) {
             loaded.requestConfigure = () => frame.configureRequested(frame.widgetId)
         }
@@ -260,6 +268,7 @@ Item {
     // Edit-mode remove badge (top-left minus circle).
     Rectangle {
         visible: frame.editMode
+        z: 10
         x: -7
         y: -7
         width: 24

@@ -48,7 +48,9 @@ ShellRoot {
             showsFiles: modelData === shell.mainScreen
             // (Not named `userChoices` there, which would shadow this id.)
             choices: userChoices
-            extensions: extensions
+            extensionHost: extensions
+            screenTimeTracker: screenTime
+            shellRoot: shell
             hasActiveWindow: activeWindow.appId !== ""
             editWidgetsMode: widgetGallery.open
             onEditWidgetsRequested: widgetGallery.open = true
@@ -56,12 +58,25 @@ ShellRoot {
         }
     }
 
+    IdleMonitor {
+        id: screenTimeIdle
+        timeout: 120
+    }
+
+    ScreenTime {
+        id: screenTime
+        currentAppId: activeWindow.appId
+        paused: lockScreen.locked || screenTimeIdle.isIdle
+    }
+
     Widgets.WidgetGallery {
         id: widgetGallery
         screen: shell.mainScreen
         settings: shell.settings
         choices: userChoices
-        extensions: extensions
+        extensionHost: extensions
+        screenTimeTracker: screenTime
+        shellRoot: shell
     }
 
     Widgets.WidgetConfigDialog {
@@ -158,8 +173,9 @@ ShellRoot {
         settings: shell.settings
         banners: banners
         choices: userChoices
-        shell: shell
-        extensions: extensions
+        shellRoot: shell
+        extensionHost: extensions
+        screenTimeTracker: screenTime
     }
 
     UserChoices {

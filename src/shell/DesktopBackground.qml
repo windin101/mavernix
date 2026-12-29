@@ -16,7 +16,9 @@ PanelWindow {
     property bool showsFiles: false
     // The shell's UserChoices, which keep the order of the desktop's files and widgets.
     property var choices: null
-    property var extensions: null
+    property var extensionHost: null
+    property var screenTimeTracker: null
+    property var shellRoot: null
     property bool hasActiveWindow: false
     property bool editWidgetsMode: false
     signal editWidgetsRequested()
@@ -86,7 +88,9 @@ PanelWindow {
             userChoices: background.choices
             screen: background.screen
             wallpaperItem: wallpaperFill
-            extensions: background.extensions
+            extensions: background.extensionHost
+            screenTime: background.screenTimeTracker
+            shell: background.shellRoot
             hasActiveWindow: background.hasActiveWindow
             editMode: background.editWidgetsMode
             onEditWidgetsRequested: background.editWidgetsRequested()

@@ -71,6 +71,22 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'screen-time': {
+        'sources': [
+            test_sources / 'shell/native/screen-time.cpp',
+            qt.compile_moc(headers: test_sources / 'shell/native/screen-time.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_widgets],
+    },
+    'feed-reader': {
+        'sources': [
+            test_sources / 'shell/native/feed-reader.cpp',
+            qt.compile_moc(headers: test_sources / 'shell/native/feed-reader.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

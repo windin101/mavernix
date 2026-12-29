@@ -14,6 +14,7 @@
 #include "bluetooth-agent.hpp"
 #include "desktop-aside.hpp"
 #include "desktops.hpp"
+#include "feed-reader.hpp"
 #include "file-kind.hpp"
 #include "folder-contents.hpp"
 #include "folder-watch.hpp"
@@ -25,6 +26,7 @@
 #include "overview-gesture.hpp"
 #include "recent-items.hpp"
 #include "running-apps.hpp"
+#include "screen-time.hpp"
 #include "session-watch.hpp"
 #include "shortcut-pause.hpp"
 #include "sound-pack.hpp"
@@ -65,6 +67,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<BluetoothAgent>(uri, major_version, minor_version, "BluetoothAgent");
     qmlRegisterType<DesktopAside>(uri, major_version, minor_version, "DesktopAside");
     qmlRegisterType<Desktops>(uri, major_version, minor_version, "Desktops");
+    qmlRegisterType<FeedReader>(uri, major_version, minor_version, "FeedReader");
     qmlRegisterType<FileKind>(uri, major_version, minor_version, "FileKind");
     qmlRegisterType<FolderContents>(uri, major_version, minor_version, "FolderContents");
     qmlRegisterType<FolderWatch>(uri, major_version, minor_version, "FolderWatch");
@@ -76,6 +79,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<OverviewGesture>(uri, major_version, minor_version, "OverviewGesture");
     qmlRegisterType<RecentItems>(uri, major_version, minor_version, "RecentItems");
     qmlRegisterType<RunningApps>(uri, major_version, minor_version, "RunningApps");
+    qmlRegisterType<ScreenTime>(uri, major_version, minor_version, "ScreenTime");
     qmlRegisterType<SessionWatch>(uri, major_version, minor_version, "SessionWatch");
     qmlRegisterType<ShortcutPause>(uri, major_version, minor_version, "ShortcutPause");
     qmlRegisterType<SoundPack>(uri, major_version, minor_version, "SoundPack");

@@ -98,6 +98,51 @@ function widgetCatalog() {
             sizes: ["small", "medium", "large"],
             defaultSize: "medium",
             configurable: true
+        },
+        {
+            type: "screen_time",
+            title: "Screen Time",
+            category: "System",
+            description: "Daily and 7-day application usage tracked locally.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: false
+        },
+        {
+            type: "tips",
+            title: "Tips",
+            category: "Info",
+            description: "Quick Mavernix shortcuts and desktop tips.",
+            sizes: ["small", "medium"],
+            defaultSize: "medium",
+            configurable: false
+        },
+        {
+            type: "stocks",
+            title: "Stocks",
+            category: "Info",
+            description: "Watchlist quotes and intraday sparkline charts.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: true
+        },
+        {
+            type: "news",
+            title: "News",
+            category: "Info",
+            description: "Top headlines from RSS and Atom news feeds.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: true
+        },
+        {
+            type: "podcasts",
+            title: "Podcasts",
+            category: "Media",
+            description: "Latest episodes from podcast RSS feeds.",
+            sizes: ["small", "medium", "large"],
+            defaultSize: "medium",
+            configurable: true
         }
     ]
 }
@@ -196,4 +241,22 @@ function formatStorageSize(gb) {
 
 function newWidgetId(type) {
     return type + "-" + Date.now() + "-" + Math.floor(Math.random() * 10000)
+}
+
+// Converts native JS arrays AND Qt 6 QVariantList sequence proxies into plain JS arrays.
+function toArray(val) {
+    if (val === null || val === undefined || typeof val === "string") {
+        return []
+    }
+    if (Array.isArray(val)) {
+        return val.slice()
+    }
+    if (typeof val === "object" && typeof val.length === "number") {
+        var out = []
+        for (var i = 0; i < val.length; i++) {
+            out.push(val[i])
+        }
+        return out
+    }
+    return []
 }

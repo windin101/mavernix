@@ -12,7 +12,9 @@ PanelWindow {
 
     required property var settings
     required property var choices
-    property var extensions: null
+    property var extensionHost: null
+    property var screenTimeTracker: null
+    property var shellRoot: null
 
     property bool open: false
     property string selectedCategory: "All"
@@ -25,7 +27,12 @@ PanelWindow {
         now_playing: "medium",
         sticky_note: "small",
         photos: "small",
-        home_assistant: "medium"
+        home_assistant: "medium",
+        screen_time: "medium",
+        tips: "medium",
+        stocks: "medium",
+        news: "medium",
+        podcasts: "medium"
     })
 
     readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
@@ -44,7 +51,7 @@ PanelWindow {
     readonly property color fgSecondary: isDark ? "#b8b8be" : "#5e5e64"
 
     readonly property var fullCatalog: WidgetLayout.widgetCatalog()
-        .concat(extensions ? extensions.desktopWidgets() : [])
+        .concat(extensionHost ? extensionHost.desktopWidgets() : [])
 
     readonly property var categories: {
         const list = ["All"]
@@ -65,6 +72,9 @@ PanelWindow {
     }
 
     visible: open
+    mask: Region {
+        item: drawer
+    }
     exclusionMode: ExclusionMode.Ignore
     anchors {
         top: true
@@ -73,7 +83,7 @@ PanelWindow {
         right: true
     }
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     WlrLayershell.namespace: "desktop-widget-gallery"
     color: "transparent"
 
@@ -95,8 +105,7 @@ PanelWindow {
 
     function addWidget(entry) {
         const size = sizeFor(entry)
-        const existingRaw = choices.value("desktop_widgets", "items")
-        const existing = Array.isArray(existingRaw) ? existingRaw : []
+        const existing = WidgetLayout.toArray(choices.value("desktop_widgets", "items"))
         const onScreen = existing.filter(w => !w.screen || w.screen === screen.name)
         const topInset = settings.theme?.panel?.height ?? 28
         const bottomInset = (settings.theme?.dock?.height ?? 60) + 16
@@ -116,17 +125,11 @@ PanelWindow {
         choices.set("desktop_widgets", "items", existing.concat([newItem]))
     }
 
-    // Dismiss backdrop (keeps bottom drawer interactive).
-    MouseArea {
-        anchors.fill: parent
-        focus: gallery.open
-        Keys.onEscapePressed: gallery.open = false
-        onClicked: gallery.open = false
-    }
-
-    // Bottom glass drawer.
+    // Bottom glass drawer (input mask lets clicks outside reach desktop widgets for drag/remove).
     Rectangle {
         id: drawer
+        focus: gallery.open
+        Keys.onEscapePressed: gallery.open = false
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -296,6 +299,11 @@ PanelWindow {
                                                 : widgetCard.modelData.type === "now_playing" ? prevNowPlaying
                                                 : widgetCard.modelData.type === "sticky_note" ? prevNote
                                                 : widgetCard.modelData.type === "home_assistant" ? prevHomeAssistant
+                                                : widgetCard.modelData.type === "screen_time" ? prevScreenTime
+                                                : widgetCard.modelData.type === "tips" ? prevTips
+                                                : widgetCard.modelData.type === "stocks" ? prevStocks
+                                                : widgetCard.modelData.type === "news" ? prevNews
+                                                : widgetCard.modelData.type === "podcasts" ? prevPodcasts
                                                 : prevPhotos
 
                                             Component {
@@ -386,6 +394,56 @@ PanelWindow {
                                                     fonts: gallery.settings.theme?.fonts ?? ({})
                                                 }
                                             }
+                                            Component {
+                                                id: prevScreenTime
+                                                ScreenTimeWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevTips
+                                                TipsWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevStocks
+                                                StocksWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevNews
+                                                NewsWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
+                                            Component {
+                                                id: prevPodcasts
+                                                PodcastsWidget {
+                                                    size: "medium"
+                                                    isDark: gallery.isDark
+                                                    accentColor: gallery.accentColor
+                                                    previewMode: true
+                                                    fonts: gallery.settings.theme?.fonts ?? ({})
+                                                }
+                                            }
                                         }
 
                                         Loader {
@@ -401,8 +459,8 @@ PanelWindow {
                                                 if ("accentColor" in item) item.accentColor = gallery.accentColor
                                                 if ("previewMode" in item) item.previewMode = true
                                                 if ("fonts" in item) item.fonts = gallery.settings.theme?.fonts ?? ({})
-                                                if ("extension" in item && gallery.extensions) item.extension = gallery.extensions.info(widgetCard.modelData.extensionName)
-                                                if ("running" in item && gallery.extensions) item.running = gallery.extensions.running(widgetCard.modelData.extensionName)
+                                                if ("extension" in item && gallery.extensionHost) item.extension = gallery.extensionHost.info(widgetCard.modelData.extensionName)
+                                                if ("running" in item && gallery.extensionHost) item.running = gallery.extensionHost.running(widgetCard.modelData.extensionName)
                                             }
                                         }
                                     }

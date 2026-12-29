@@ -5,6 +5,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "WidgetLayout.js" as WidgetLayout
 
 Item {
     id: haRoot
@@ -66,8 +67,8 @@ Item {
                 { entityId: "scene.movie_night", label: "Movie Scene" }
             ]
         }
-        const raw = config?.entities
-        if (!Array.isArray(raw)) {
+        const raw = WidgetLayout.toArray(config?.entities)
+        if (raw.length === 0) {
             return []
         }
         const out = []

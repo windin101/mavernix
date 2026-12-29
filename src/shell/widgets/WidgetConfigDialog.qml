@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import "../ThemeValues.js" as ThemeValues
+import "WidgetLayout.js" as WidgetLayout
 
 PanelWindow {
     id: cfgDialog
@@ -45,6 +46,10 @@ PanelWindow {
     property string haFetchError: ""
     property var haFoundEntities: []
 
+    // Stocks / News / Podcasts draft fields.
+    property string stocksSymbolsText: ""
+    property string feedsText: ""
+
     readonly property string homeDir: Quickshell.env("HOME") ?? ""
     readonly property string resolvedHaTokenPath: {
         if (!open || widgetType !== "home_assistant") {
@@ -79,8 +84,7 @@ PanelWindow {
     readonly property color fieldBorder: isDark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.14)
 
     function openFor(id) {
-        const raw = choices.value("desktop_widgets", "items")
-        const items = Array.isArray(raw) ? raw : []
+        const items = WidgetLayout.toArray(choices.value("desktop_widgets", "items"))
         const entry = items.find(w => w && w.id === id)
         if (!entry) {
             return
@@ -114,11 +118,26 @@ PanelWindow {
             widgetTitle = "Home Assistant Settings"
             haUrl = String(cfg.url ?? "")
             haTokenFile = String(cfg.tokenFile ?? "~/.config/mavernix/ha-token")
-            const ents = Array.isArray(cfg.entities) ? cfg.entities : []
+            const ents = WidgetLayout.toArray(cfg.entities)
             haEntitiesText = ents.map(e => typeof e === "string" ? e : (e?.entityId ?? "")).filter(Boolean).join(", ")
             haFetching = false
             haFetchError = ""
             haFoundEntities = []
+        } else if (widgetType === "stocks") {
+            const rawSyms = WidgetLayout.toArray(cfg.symbols)
+            widgetTitle = "Stocks Watchlist"
+            const syms = rawSyms.length > 0 ? rawSyms : ["AAPL", "MSFT", "NVDA", "BTC-USD"]
+            stocksSymbolsText = syms.join(", ")
+        } else if (widgetType === "news") {
+            const rawFeeds = WidgetLayout.toArray(cfg.feeds)
+            widgetTitle = "News Feeds (RSS / Atom)"
+            const feeds = rawFeeds.length > 0
+                ? rawFeeds : ["https://feeds.bbci.co.uk/news/world/rss.xml", "https://www.rnz.co.nz/rss/national.xml"]
+            feedsText = feeds.join("\n")
+        } else if (widgetType === "podcasts") {
+            widgetTitle = "Podcast RSS Feeds"
+            const feeds = WidgetLayout.toArray(cfg.feeds)
+            feedsText = feeds.join("\n")
         } else {
             return
         }
@@ -133,8 +152,23 @@ PanelWindow {
                 photoPathInput.forceActiveFocus()
             } else if (widgetType === "home_assistant") {
                 haUrlInput.forceActiveFocus()
+            } else if (widgetType === "stocks") {
+                stocksInput.forceActiveFocus()
+            } else if (widgetType === "news" || widgetType === "podcasts") {
+                feedsEdit.forceActiveFocus()
             }
         })
+    }
+
+    function toggleFeedUrl(url) {
+        const lines = feedsText.split("\n").map(s => s.trim()).filter(Boolean)
+        const idx = lines.indexOf(url)
+        if (idx >= 0) {
+            lines.splice(idx, 1)
+        } else {
+            lines.push(url)
+        }
+        feedsText = lines.join("\n")
     }
 
     function parsedHaEntities() {
@@ -249,8 +283,7 @@ PanelWindow {
     }
 
     function save() {
-        const raw = choices.value("desktop_widgets", "items")
-        const items = Array.isArray(raw) ? raw : []
+        const items = WidgetLayout.toArray(choices.value("desktop_widgets", "items"))
         let newCfg = {}
 
         if (widgetType === "weather") {
@@ -282,6 +315,19 @@ PanelWindow {
                 tokenFile: haTokenFile.trim() || "~/.config/mavernix/ha-token",
                 entities: parsedHaEntities()
             }
+        } else if (widgetType === "stocks") {
+            const syms = stocksSymbolsText
+                .split(",")
+                .map(s => s.trim().toUpperCase())
+                .filter(Boolean)
+                .slice(0, 6)
+            newCfg = { symbols: syms }
+        } else if (widgetType === "news" || widgetType === "podcasts") {
+            const urls = feedsText
+                .split("\n")
+                .map(s => s.trim())
+                .filter(Boolean)
+            newCfg = { feeds: urls }
         }
 
         const next = items.map(entry => {
@@ -953,6 +999,169 @@ PanelWindow {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: cfgDialog.toggleHaEntity(modelData.entityId)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Stocks Config ---
+            Column {
+                visible: cfgDialog.widgetType === "stocks"
+                width: parent.width
+                spacing: 8
+
+                Text {
+                    text: "Ticker symbols (comma-separated, up to 6)"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 8
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    TextInput {
+                        id: stocksInput
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: cfgDialog.stocksSymbolsText
+                        onTextChanged: cfgDialog.stocksSymbolsText = text
+                        color: cfgDialog.fgPrimary
+                        selectionColor: cfgDialog.accentColor
+                        font.family: cfgDialog.family
+                        font.pixelSize: 12
+                        clip: true
+                    }
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    Repeater {
+                        model: [
+                            { label: "Tech", val: "AAPL, MSFT, NVDA, GOOGL" },
+                            { label: "Indices", val: "^GSPC, ^IXIC, ^NZ50, ^DJI" },
+                            { label: "Crypto", val: "BTC-USD, ETH-USD, SOL-USD" },
+                            { label: "NZD FX", val: "NZDUSD=X, NZDAUD=X, NZDEUR=X" }
+                        ]
+                        Rectangle {
+                            required property var modelData
+                            width: stkChipLbl.implicitWidth + 18
+                            height: 24
+                            radius: 12
+                            color: cfgDialog.fieldBg
+                            border.width: 1
+                            border.color: cfgDialog.fieldBorder
+
+                            Text {
+                                id: stkChipLbl
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.stocksSymbolsText = modelData.val
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- News / Podcasts RSS Feeds Config ---
+            Column {
+                visible: cfgDialog.widgetType === "news" || cfgDialog.widgetType === "podcasts"
+                width: parent.width
+                spacing: 8
+
+                Text {
+                    text: "RSS / Atom feed URLs (one per line)"
+                    color: cfgDialog.fgSecondary
+                    font.family: cfgDialog.family
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 110
+                    radius: 10
+                    color: cfgDialog.fieldBg
+                    border.width: 1
+                    border.color: cfgDialog.fieldBorder
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        contentWidth: width
+                        contentHeight: Math.max(height, feedsEdit.contentHeight)
+                        clip: true
+
+                        TextEdit {
+                            id: feedsEdit
+                            width: parent.width
+                            height: Math.max(parent.height, contentHeight)
+                            text: cfgDialog.feedsText
+                            onTextChanged: cfgDialog.feedsText = text
+                            wrapMode: TextEdit.NoWrap
+                            color: cfgDialog.fgPrimary
+                            selectionColor: cfgDialog.accentColor
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                            Keys.onEscapePressed: cfgDialog.open = false
+                        }
+                    }
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    Repeater {
+                        model: cfgDialog.widgetType === "news" ? [
+                            { label: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+                            { label: "RNZ National", url: "https://www.rnz.co.nz/rss/national.xml" },
+                            { label: "Ars Technica", url: "https://feeds.arstechnica.com/arstechnica/index" },
+                            { label: "Hacker News", url: "https://hnrss.org/frontpage" }
+                        ] : [
+                            { label: "Darknet Diaries", url: "https://feeds.megaphone.fm/darknetdiaries" },
+                            { label: "Linux Unplugged", url: "https://feeds.jupiterbroadcasting.com/lup" },
+                            { label: "Hard Fork", url: "https://feeds.simplecast.com/l2i9YnTd" },
+                            { label: "99% Invisible", url: "https://feeds.simplecast.com/BqbsxVfO" }
+                        ]
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool chosen: cfgDialog.feedsText.split("\n").map(s => s.trim()).includes(modelData.url)
+                            width: feedChipLbl.implicitWidth + 16
+                            height: 24
+                            radius: 12
+                            color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBg
+                            border.width: 1
+                            border.color: chosen ? cfgDialog.accentColor : cfgDialog.fieldBorder
+
+                            Text {
+                                id: feedChipLbl
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: parent.chosen ? "#ffffff" : cfgDialog.fgPrimary
+                                font.family: cfgDialog.family
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: cfgDialog.toggleFeedUrl(modelData.url)
                             }
                         }
                     }

@@ -28,8 +28,9 @@ PanelWindow {
     required property var settings
     required property var banners
     property var choices: null
-    property var shell: null
-    property var extensions: null
+    property var shellRoot: null
+    property var extensionHost: null
+    property var screenTimeTracker: null
 
     property bool customizingToday: false
 
@@ -50,7 +51,8 @@ PanelWindow {
 
     readonly property var todayTypes: {
         const raw = choices ? choices.value("notification_widgets", "items") : undefined
-        return Array.isArray(raw) ? raw : ["clock", "calendar", "system_monitor"]
+        const list = WidgetLayout.toArray(raw)
+        return raw === undefined ? ["clock", "calendar", "system_monitor"] : list
     }
 
     function toggleTodayType(type) {
@@ -71,8 +73,7 @@ PanelWindow {
         if (!choices) {
             return ({})
         }
-        const raw = choices.value("desktop_widgets", "items")
-        const items = Array.isArray(raw) ? raw : []
+        const items = WidgetLayout.toArray(choices.value("desktop_widgets", "items"))
         const match = items.find(w => w && w.type === type)
         return match ? (match.config ?? ({})) : ({})
     }
@@ -570,6 +571,11 @@ PanelWindow {
                         Component { id: sbNote; Widgets.StickyNoteWidget {} }
                         Component { id: sbPhotos; Widgets.PhotosWidget {} }
                         Component { id: sbHomeAssistant; Widgets.HomeAssistantWidget {} }
+                        Component { id: sbScreenTime; Widgets.ScreenTimeWidget {} }
+                        Component { id: sbTips; Widgets.TipsWidget {} }
+                        Component { id: sbStocks; Widgets.StocksWidget {} }
+                        Component { id: sbNews; Widgets.NewsWidget {} }
+                        Component { id: sbPodcasts; Widgets.PodcastsWidget {} }
 
                         Repeater {
                             model: list.todayTypes
@@ -602,6 +608,11 @@ PanelWindow {
                                             : sbCard.modelData === "sticky_note" ? sbNote
                                             : sbCard.modelData === "photos" ? sbPhotos
                                             : sbCard.modelData === "home_assistant" ? sbHomeAssistant
+                                            : sbCard.modelData === "screen_time" ? sbScreenTime
+                                            : sbCard.modelData === "tips" ? sbTips
+                                            : sbCard.modelData === "stocks" ? sbStocks
+                                            : sbCard.modelData === "news" ? sbNews
+                                            : sbCard.modelData === "podcasts" ? sbPodcasts
                                             : null
                                         onLoaded: {
                                             if (!item) {
@@ -613,6 +624,8 @@ PanelWindow {
                                             if ("config" in item) item.config = Qt.binding(() => list.configForType(sbCard.modelData))
                                             if ("fonts" in item) item.fonts = Qt.binding(() => list.theme.fonts ?? ({}))
                                             if ("stats" in item) item.stats = sidebarStats
+                                            if ("screenTime" in item) item.screenTime = list.screenTimeTracker
+                                            if ("shell" in item) item.shell = list.shellRoot
                                         }
                                     }
                                 }
@@ -645,8 +658,8 @@ PanelWindow {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     list.open = false
-                                    if (list.shell) {
-                                        list.shell.run("edit_widgets")
+                                    if (list.shellRoot) {
+                                        list.shellRoot.run("edit_widgets")
                                     }
                                 }
                             }

@@ -13,6 +13,8 @@ Item {
     required property var screen
     property var wallpaperItem: null
     property var extensions: null
+    property var screenTime: null
+    property var shell: null
     property bool hasActiveWindow: false
     property bool editMode: false
 
@@ -53,10 +55,7 @@ Item {
         return hasActiveWindow
     }
 
-    readonly property var allItems: {
-        const raw = userChoices.value("desktop_widgets", "items")
-        return Array.isArray(raw) ? raw : []
-    }
+    readonly property var allItems: WidgetLayout.toArray(userChoices.value("desktop_widgets", "items"))
 
     readonly property var screenItems: allItems.filter(w => {
         if (!w || typeof w !== "object") {
@@ -89,6 +88,11 @@ Item {
     Component { id: stickyNoteComponent; StickyNoteWidget {} }
     Component { id: photosComponent; PhotosWidget {} }
     Component { id: homeAssistantComponent; HomeAssistantWidget {} }
+    Component { id: screenTimeComponent; ScreenTimeWidget {} }
+    Component { id: tipsComponent; TipsWidget {} }
+    Component { id: stocksComponent; StocksWidget {} }
+    Component { id: newsComponent; NewsWidget {} }
+    Component { id: podcastsComponent; PodcastsWidget {} }
 
     function componentFor(type) {
         if (type === "clock") {
@@ -117,6 +121,21 @@ Item {
         }
         if (type === "home_assistant") {
             return homeAssistantComponent
+        }
+        if (type === "screen_time") {
+            return screenTimeComponent
+        }
+        if (type === "tips") {
+            return tipsComponent
+        }
+        if (type === "stocks") {
+            return stocksComponent
+        }
+        if (type === "news") {
+            return newsComponent
+        }
+        if (type === "podcasts") {
+            return podcastsComponent
         }
         return null
     }
@@ -166,6 +185,8 @@ Item {
             extensionInfo: (isExt && widgetHost.extensions) ? widgetHost.extensions.info(meta.extensionName) : null
             extensionRunning: (isExt && widgetHost.extensions) ? widgetHost.extensions.running(meta.extensionName) : null
             stats: systemStats
+            screenTime: widgetHost.screenTime
+            shell: widgetHost.shell
 
             onMoved: (id, newX, newY) => widgetHost.updateWidget(id, { x: newX, y: newY })
             onResized: (id, newSize) => widgetHost.resizeWidget(id, newSize)
