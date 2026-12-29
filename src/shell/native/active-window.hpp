@@ -10,7 +10,9 @@
 
 #pragma once
 
+#include <QMap>
 #include <QObject>
+#include <QRect>
 #include <QTimer>
 
 #include "compositor-socket.hpp"
@@ -30,6 +32,8 @@ class ActiveWindow : public QObject
     QString appId() const;
     QString menuService() const;
     QString menuPath() const;
+
+    Q_INVOKABLE void tile(const QString& preset, int marginPx = 0);
 
   signals:
     void changed();
@@ -55,4 +59,7 @@ class ActiveWindow : public QObject
     // event for it, so the address is polled a few times.
     QTimer askAgain;
     int askAgainCount = 0;
+
+    // Pre-tile geometry per view ID, for "Return to Previous Size".
+    QMap<int, QRect> savedGeometries;
 };

@@ -45,6 +45,7 @@ static const QList<Category>& categories()
                 {"snap_down", "Snap Window Down"},
                 {"maximize_window", "Fill the Screen"},
                 {"restore_window", "Restore Window Size"},
+                {"center_window", "Center Window"},
                 {"tile_left", "Left Half"},
                 {"tile_right", "Right Half"},
                 {"tile_top", "Upper Half"},

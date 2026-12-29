@@ -630,7 +630,9 @@ QWidget* SettingsWindow::makePane(const QString& name)
     }
     if (name == QLatin1String("windows"))
     {
-        return new WindowsPane(choices);
+        auto* pane = new WindowsPane(choices);
+        connect(pane, &WindowsPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
     }
     if (name == QLatin1String("extensions"))
     {

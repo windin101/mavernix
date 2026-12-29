@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QFormLayout>
 #include <QProcess>
+#include <QPushButton>
 #include <QSlider>
 
 #include "choices.hpp"
@@ -81,6 +82,22 @@ WindowsPane::WindowsPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     auto* snap_row = with_end_words(snap_distance, word("windows_snap_near", "Close"), word("windows_snap_far", "Far"));
     snap_row->setEnabled(snap->isChecked());
     connect(snap, &QCheckBox::toggled, snap_row, &QWidget::setEnabled);
+
+    const QVariant tile_margins_chosen = choices.value(table, QStringLiteral("tile_margins"));
+    auto* tile_margins = new QCheckBox(word("windows_tile_margins", "Tiled windows have margins"));
+    tile_margins->setChecked(tile_margins_chosen.isValid() && tile_margins_chosen.toBool());
+    connect(tile_margins, &QCheckBox::toggled, this,
+        [this, table](bool on) { this->choices.set(table, QStringLiteral("tile_margins"), on); });
+
+    const QVariant chosen_margin = choices.value(table, QStringLiteral("tile_margin_px"));
+    auto* tile_margin_slider =
+        stops_slider({4, 6, 8, 12, 16, 20}, chosen_margin.isValid() ? chosen_margin.toDouble() : 8,
+            [this, table](double value) { this->choices.set(table, QStringLiteral("tile_margin_px"), qRound(value)); });
+    auto* margin_row =
+        with_end_words(tile_margin_slider, word("windows_margin_tight", "Tight"), word("windows_margin_wide", "Wide"));
+    margin_row->setEnabled(tile_margins->isChecked());
+    connect(tile_margins, &QCheckBox::toggled, margin_row, &QWidget::setEnabled);
+
     const QVariant chosen_reach = choices.value(table, QStringLiteral("resize_reach"));
     auto* resize_reach = stops_slider({2, 4, 6, 8, 12, 16, 24}, chosen_reach.isValid() ? chosen_reach.toDouble() : 8,
         [this, table](double value) { this->choices.set(table, QStringLiteral("resize_reach"), qRound(value)); });
@@ -180,8 +197,16 @@ WindowsPane::WindowsPane(Choices& choices, QWidget* parent) : QWidget(parent), c
         with_note(borderless, word("windows_borderless_note",
                                   "Games open full screen on the screen they chose, so borderless ones fill it too.")));
     form->addRow(word("windows_snap_distance", "Snap when this close:"), snap_row);
+    form->addRow(QString(),
+        with_note(tile_margins, word("windows_tile_margins_note",
+                                    "Leaves a small breathing gap around windows tiled from the Window menu.")));
+    form->addRow(word("windows_tile_margin_size", "Tile margin:"), margin_row);
     form->addRow(word("windows_resize_reach", "Edge to resize by:"), reach_row);
     form->addRow(word("windows_drag_key", "Move and resize a window by holding:"), drag_key);
     form->addRow(word("windows_double_click", "A double click on a title bar:"), double_click);
     form->addRow(word("windows_buttons", "Window buttons:"), button_side);
+
+    auto* shortcuts_btn = new QPushButton(word("windows_tiling_shortcuts", "Tiling Shortcuts…"));
+    connect(shortcuts_btn, &QPushButton::clicked, this, [this]() { emit openPaneRequested(QStringLiteral("keyboard")); });
+    form->addRow(QString(), shortcuts_btn);
 }

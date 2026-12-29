@@ -27,5 +27,14 @@ dock_title = "Desktop & Dock"
 panel_opacity = 0.65
 dock_opacity = 0.70
 
+[window]
+tile_margins = true
+tile_margin_px = 8
+
+[shortcuts]
+center_window = "<ctrl> <alt> KEY_C"
+maximize_window = "<ctrl> <alt> KEY_ENTER"
+restore_window = "<ctrl> <alt> KEY_BACKSPACE"
+
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 15 Sequoia"]

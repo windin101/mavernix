@@ -53,6 +53,11 @@ tests = {
         'include': test_sources / 'apps/settings',
         'dependencies': [],
     },
+    'window-tile': {
+        'sources': [test_sources / 'shell/native/window-tile-math.cpp'],
+        'include': test_sources / 'shell/native',
+        'dependencies': [],
+    },
 }
 
 foreach name, test_parts : tests

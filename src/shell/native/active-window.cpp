@@ -3,6 +3,7 @@
 #include <QJsonArray>
 
 #include "menu-registrar.hpp"
+#include "window-tile-math.hpp"
 
 namespace
 {
@@ -48,6 +49,85 @@ QString ActiveWindow::menuService() const
 QString ActiveWindow::menuPath() const
 {
     return currentMenuPath;
+}
+
+void ActiveWindow::tile(const QString& preset, int marginPx)
+{
+    if (windowId < 0 || !compositor.isConnected())
+    {
+        return;
+    }
+
+    const int targetId = windowId;
+
+    if (preset == QLatin1String("restore"))
+    {
+        if (savedGeometries.contains(targetId))
+        {
+            const QRect r = savedGeometries.take(targetId);
+            const QJsonObject geo{{"x", r.x()}, {"y", r.y()}, {"width", r.width()}, {"height", r.height()}};
+            compositor.request("window-rules/configure-view", {{"id", targetId}, {"geometry", geo}},
+                [](const QJsonObject&) {});
+            return;
+        }
+        compositor.request("grid/restore", {{"view_id", targetId}}, [](const QJsonObject&) {});
+        return;
+    }
+
+    static const QMap<QString, QString> gridMethods = {
+        {QStringLiteral("left"), QStringLiteral("grid/slot_l")},
+        {QStringLiteral("right"), QStringLiteral("grid/slot_r")},
+        {QStringLiteral("top"), QStringLiteral("grid/slot_t")},
+        {QStringLiteral("bottom"), QStringLiteral("grid/slot_b")},
+        {QStringLiteral("top_left"), QStringLiteral("grid/slot_tl")},
+        {QStringLiteral("top_right"), QStringLiteral("grid/slot_tr")},
+        {QStringLiteral("bottom_left"), QStringLiteral("grid/slot_bl")},
+        {QStringLiteral("bottom_right"), QStringLiteral("grid/slot_br")},
+        {QStringLiteral("fill"), QStringLiteral("grid/slot_c")},
+    };
+
+    if (marginPx <= 0 && gridMethods.contains(preset))
+    {
+        savedGeometries.remove(targetId);
+        compositor.request(gridMethods.value(preset), {{"view_id", targetId}}, [](const QJsonObject&) {});
+        return;
+    }
+
+    compositor.request("window-rules/view-info", {{"id", targetId}},
+        [this, targetId, preset, marginPx](const QJsonObject& viewAnswer) {
+        const QJsonObject info = viewAnswer.value("info").toObject();
+        const QJsonObject geoObj = info.value("geometry").toObject();
+        const int outputId = info.value("output-id").toInt(-1);
+        if (outputId < 0)
+        {
+            return;
+        }
+        const QRect currentGeo(qRound(geoObj.value("x").toDouble()), qRound(geoObj.value("y").toDouble()),
+            qRound(geoObj.value("width").toDouble()), qRound(geoObj.value("height").toDouble()));
+
+        compositor.request("window-rules/output-info", {{"id", outputId}},
+            [this, targetId, preset, marginPx, currentGeo](const QJsonObject& outAnswer) {
+            const QJsonObject outInfo = outAnswer.value("info").toObject();
+            const QJsonObject workObj =
+                outInfo.contains("workarea") ? outInfo.value("workarea").toObject()
+                                             : outInfo.value("geometry").toObject();
+            const QRect workarea(qRound(workObj.value("x").toDouble()), qRound(workObj.value("y").toDouble()),
+                qRound(workObj.value("width").toDouble()), qRound(workObj.value("height").toDouble()));
+            const QRect target = compute_tile_rect(preset, workarea, currentGeo, marginPx);
+            if (!target.isValid())
+            {
+                return;
+            }
+            if (!savedGeometries.contains(targetId) && currentGeo.isValid())
+            {
+                savedGeometries.insert(targetId, currentGeo);
+            }
+            const QJsonObject geo{
+                {"x", target.x()}, {"y", target.y()}, {"width", target.width()}, {"height", target.height()}};
+            compositor.request("window-rules/configure-view", {{"id", targetId}, {"geometry", geo}},
+                [](const QJsonObject&) {});
+        });
+    });
 }
 
 void ActiveWindow::startWatching()

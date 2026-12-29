@@ -246,9 +246,17 @@ ShellRoot {
     // For menus that offer to empty it.
     readonly property bool trashIsEmpty: dock.trashIsEmpty
     readonly property bool doNotDisturbActive: banners.doNotDisturbActive
+    readonly property int tileMarginPx:
+        (userChoices.value("window", "tile_margins") ?? settings.config.window?.tile_margins ?? false)
+        ? Math.max(0, Math.round(userChoices.value("window", "tile_margin_px") ?? settings.config.window?.tile_margin_px ?? 8))
+        : 0
 
     function toggleDoNotDisturb() {
         userChoices.set("notifications", "do_not_disturb", !banners.dndManual)
+    }
+
+    function tileWindow(preset) {
+        activeWindow.tile(preset, tileMarginPx)
     }
 
     // [sounds] volume_step, a share of the full loudness.
@@ -297,11 +305,13 @@ ShellRoot {
             quitActiveApp()
         } else if (action === "force_quit") {
             forceQuitDialog.showDialog()
+        } else if (action === "center_window") {
+            tileWindow("center")
         } else {
             console.warn("shell: the config asks for an action the shell does not have:", action,
                          "- known: app_grid, volume_up, volume_down, volume_mute, brightness_up, brightness_down,",
                          "media_play_pause, media_next, media_previous, lock, notification_list, search,",
-                         "window_overview, app_expose, switch_program, switch_program_back, empty_trash, quit_app, force_quit")
+                         "window_overview, app_expose, switch_program, switch_program_back, empty_trash, quit_app, force_quit, center_window")
         }
     }
 

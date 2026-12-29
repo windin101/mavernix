@@ -65,6 +65,7 @@ shared_module(
         'window-attention.cpp',
         'window-picture-provider.cpp',
         'window-pictures.cpp',
+        'window-tile-math.cpp',
         moc_sources,
     ],
     dependencies: [qt_native, librsvg],

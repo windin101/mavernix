@@ -601,6 +601,34 @@ Row {
                                 checkable: false, checked: false, shortcut: [], children: []
                             },
                             {
+                                id: -29, label: "Move & Resize",
+                                enabled: active !== null,
+                                separator: false, checkable: false, checked: false,
+                                hasSubmenu: true, shortcut: [],
+                                children: [
+                                    { id: -1, label: "Halves", enabled: false, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -30, label: "Left", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -31, label: "Right", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -32, label: "Top", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -33, label: "Bottom", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -1, label: "Quarters", enabled: false, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -34, label: "Top Left", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -35, label: "Top Right", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -36, label: "Bottom Left", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -37, label: "Bottom Right", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -38, label: "Fill", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -39, label: "Center", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] },
+                                    { id: -40, label: "Return to Previous Size", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] }
+                                ]
+                            },
+                            {
+                                id: -1, label: "", enabled: true, separator: true,
+                                checkable: false, checked: false, shortcut: [], children: []
+                            },
+                            {
                                 id: -25, label: "Bring All to Front",
                                 enabled: windows.length > 0,
                                 separator: false, checkable: false, checked: false,
@@ -633,7 +661,22 @@ Row {
                     onOpening: rebuildWindowMenu()
                     onChosen: id => {
                         const active = ToplevelManager.activeToplevel
-                        if (id === -20) {
+                        const tileMap = {
+                            "-30": "left",
+                            "-31": "right",
+                            "-32": "top",
+                            "-33": "bottom",
+                            "-34": "top_left",
+                            "-35": "top_right",
+                            "-36": "bottom_left",
+                            "-37": "bottom_right",
+                            "-38": "fill",
+                            "-39": "center",
+                            "-40": "restore"
+                        }
+                        if (tileMap[String(id)] !== undefined) {
+                            row.panel.shell?.tileWindow(tileMap[String(id)])
+                        } else if (id === -20) {
                             if (active !== null) {
                                 active.minimized = true
                             }

@@ -14,6 +14,8 @@ title_double_click = "maximize"
 snap_to_edges = true
 snap_distance = 12
 snap_corner_distance = 60
+tile_margins = false
+tile_margin_px = 8
 # Held, lets a window be moved (main button) or resized (secondary button)
 # from anywhere on it. "" for no such key.
 drag_key = "<super>"
@@ -648,6 +650,7 @@ desktops_show_group_icons = "Show application icons under windows"
 desktops_show_group_icons_note = "When turned off, window names appear when you point at a window."
 desktops_hot_corners = "Hot Corners:"
 shortcut_app_expose = "Application Windows"
+shortcut_center_window = "Center Window"
 windows_title = "Windows"
 windows_snap = "Windows snap to the screen's sides"
 windows_snap_note = "Dragging a window to a side, a corner or the top resizes it, so it fills that half, quarter or the whole screen."

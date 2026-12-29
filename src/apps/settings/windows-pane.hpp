@@ -16,6 +16,9 @@ class WindowsPane : public QWidget
   public:
     WindowsPane(Choices& choices, QWidget* parent = nullptr);
 
+  signals:
+    void openPaneRequested(const QString& name);
+
   private:
     Choices& choices;
 };
