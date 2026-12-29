@@ -1,14 +1,18 @@
 #include "machine.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QMap>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QSet>
 #include <QStorageInfo>
 #include <QSysInfo>
 
+#include <algorithm>
 #include <cmath>
 
 // --- Reading small files ---------------------------------------------------------
@@ -440,6 +444,361 @@ QVariantMap Machine::storageStats() const
     stats.insert(QStringLiteral("used_gb"), used > 0 ? used / toGb : 0.0);
     stats.insert(QStringLiteral("used_fraction"), total > 0 ? static_cast<double>(used) / total : 0.0);
     return stats;
+}
+
+static QString parent_disk_name(const QString& device_basename)
+{
+    if (device_basename.isEmpty())
+    {
+        return QString();
+    }
+    const QString canonical = QFileInfo(QStringLiteral("/sys/class/block/") + device_basename).canonicalFilePath();
+    if (canonical.isEmpty())
+    {
+        return device_basename;
+    }
+    if (QFileInfo::exists(canonical + QStringLiteral("/partition")))
+    {
+        return QFileInfo(canonical).dir().dirName();
+    }
+    return QFileInfo(canonical).fileName();
+}
+
+static QString disk_model_for_device(const QString& device_basename)
+{
+    if (device_basename.isEmpty())
+    {
+        return QString();
+    }
+    const QString disk = parent_disk_name(device_basename);
+    if (!disk.isEmpty())
+    {
+        const QString model = file_text(QStringLiteral("/sys/class/block/") + disk + QStringLiteral("/device/model"));
+        if (!model.isEmpty())
+        {
+            return model;
+        }
+    }
+    return file_text(QStringLiteral("/sys/class/block/") + device_basename + QStringLiteral("/device/model"));
+}
+
+static bool is_physical_disk_name(const QString& name)
+{
+    static const QRegularExpression re(QStringLiteral("^(nvme[0-9]+n[0-9]+|sd[a-z]+|vd[a-z]+|hd[a-z]+|mmcblk[0-9]+)$"));
+    return re.match(name).hasMatch();
+}
+
+static int mount_preference_tier(const QString& mount)
+{
+    if (mount == QLatin1String("/"))
+    {
+        return 0;
+    }
+    if (mount.startsWith(QLatin1String("/mnt/")) || mount.startsWith(QLatin1String("/media/")) ||
+        mount.startsWith(QLatin1String("/run/media/")))
+    {
+        return 1;
+    }
+    if (mount.startsWith(QLatin1String("/home/")))
+    {
+        return 3;
+    }
+    return 2;
+}
+
+static bool is_better_mount(const QString& candidate, const QString& current)
+{
+    const int cand_tier = mount_preference_tier(candidate);
+    const int curr_tier = mount_preference_tier(current);
+    if (cand_tier != curr_tier)
+    {
+        return cand_tier < curr_tier;
+    }
+    return candidate.size() < current.size();
+}
+
+static bool is_useful_screen_id(const QString& value)
+{
+    return !value.isEmpty() && value.compare(QLatin1String("Unknown"), Qt::CaseInsensitive) != 0;
+}
+
+QVariantList Machine::displays() const
+{
+    QVariantList result;
+    if (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) == nullptr)
+    {
+        return result;
+    }
+
+    for (QScreen* screen : QGuiApplication::screens())
+    {
+        if (screen == nullptr)
+        {
+            continue;
+        }
+        const QString name = screen->name().trimmed();
+        const QSize logical = screen->size();
+        const double dpr = screen->devicePixelRatio();
+        const int pixel_width = qRound(logical.width() * dpr);
+        const int pixel_height = qRound(logical.height() * dpr);
+        const double raw_rate = screen->refreshRate();
+        const double refresh_rate = (std::isfinite(raw_rate) && raw_rate > 0.0) ? raw_rate : 0.0;
+
+        int diagonal_inches = 0;
+        const QSizeF phys = screen->physicalSize();
+        if (phys.width() > 0.0 && phys.height() > 0.0)
+        {
+            const double diag = std::hypot(phys.width(), phys.height()) / 25.4;
+            if (diag >= 7.0 && diag <= 120.0)
+            {
+                diagonal_inches = qRound(diag);
+            }
+        }
+
+        const QString manufacturer = screen->manufacturer().trimmed();
+        const QString model = screen->model().trimmed();
+        QString title;
+        if (is_useful_screen_id(model))
+        {
+            if (is_useful_screen_id(manufacturer) && !model.startsWith(manufacturer, Qt::CaseInsensitive))
+            {
+                title = manufacturer + QLatin1Char(' ') + model;
+            }
+            else
+            {
+                title = model;
+            }
+        }
+        else if (diagonal_inches > 0)
+        {
+            title = QStringLiteral("%1-inch Display").arg(diagonal_inches);
+        }
+        else
+        {
+            title = name.isEmpty() ? QStringLiteral("Display") : name;
+        }
+
+        if (!name.isEmpty() && !title.contains(name, Qt::CaseInsensitive))
+        {
+            title += QStringLiteral(" (%1)").arg(name);
+        }
+
+        QVariantMap entry;
+        entry.insert(QStringLiteral("name"), name);
+        entry.insert(QStringLiteral("title"), title);
+        entry.insert(QStringLiteral("logical_width"), logical.width());
+        entry.insert(QStringLiteral("logical_height"), logical.height());
+        entry.insert(QStringLiteral("pixel_width"), pixel_width);
+        entry.insert(QStringLiteral("pixel_height"), pixel_height);
+        entry.insert(QStringLiteral("device_pixel_ratio"), dpr);
+        entry.insert(QStringLiteral("refresh_rate"), refresh_rate);
+        entry.insert(QStringLiteral("diagonal_inches"), diagonal_inches);
+        result.append(entry);
+    }
+    return result;
+}
+
+QVariantList Machine::storageVolumes() const
+{
+    static const QSet<QString> excluded_fs = {
+        QStringLiteral("tmpfs"),
+        QStringLiteral("devtmpfs"),
+        QStringLiteral("proc"),
+        QStringLiteral("sysfs"),
+        QStringLiteral("cgroup"),
+        QStringLiteral("cgroup2"),
+        QStringLiteral("squashfs"),
+        QStringLiteral("overlay"),
+        QStringLiteral("efivarfs"),
+        QStringLiteral("ramfs"),
+        QStringLiteral("autofs"),
+        QStringLiteral("fusectl"),
+        QStringLiteral("debugfs"),
+        QStringLiteral("tracefs"),
+        QStringLiteral("securityfs"),
+        QStringLiteral("pstore"),
+        QStringLiteral("mqueue"),
+        QStringLiteral("hugetlbfs"),
+        QStringLiteral("configfs"),
+        QStringLiteral("bpf"),
+        QStringLiteral("nsfs"),
+        QStringLiteral("swap"),
+        QStringLiteral("iso9660"),
+        // Network filesystems
+        QStringLiteral("cifs"),
+        QStringLiteral("smb3"),
+        QStringLiteral("nfs"),
+        QStringLiteral("nfs4"),
+        QStringLiteral("sshfs"),
+        QStringLiteral("fuse.sshfs"),
+        QStringLiteral("davfs"),
+        QStringLiteral("glusterfs"),
+        QStringLiteral("ceph"),
+        QStringLiteral("9p"),
+    };
+
+    struct VolumeRecord
+    {
+        QString canonical_device;
+        QString device_basename;
+        QString mount_point;
+        QString fs_type;
+        QString label;
+        qint64 total = 0;
+        qint64 available = 0;
+    };
+
+    QMap<QString, VolumeRecord> by_device;
+    for (const QStorageInfo& vol : QStorageInfo::mountedVolumes())
+    {
+        if (!vol.isValid() || !vol.isReady() || vol.bytesTotal() <= 0)
+        {
+            continue;
+        }
+        const QString fs = QString::fromLatin1(vol.fileSystemType()).toLower();
+        if (excluded_fs.contains(fs))
+        {
+            continue;
+        }
+        const QString raw_dev = QString::fromLocal8Bit(vol.device());
+        if (!raw_dev.startsWith(QLatin1String("/dev/")))
+        {
+            continue;
+        }
+        const QString canonical = QFileInfo(raw_dev).canonicalFilePath();
+        const QString dev_path = canonical.isEmpty() ? raw_dev : canonical;
+        const QString dev_name = QFileInfo(dev_path).fileName();
+        if (dev_name.startsWith(QLatin1String("loop")) || dev_name.startsWith(QLatin1String("zram")) ||
+            dev_name.startsWith(QLatin1String("ram")) || dev_name.startsWith(QLatin1String("sr")))
+        {
+            continue;
+        }
+
+        const QString mount = vol.rootPath();
+        if (mount == QLatin1String("/boot/efi") || mount == QLatin1String("/efi") || mount == QLatin1String("/boot") ||
+            mount.startsWith(QLatin1String("/var/lib/snapd/")) || mount.startsWith(QLatin1String("/snap/")) ||
+            mount.startsWith(QLatin1String("/run/docker/")) || mount.startsWith(QLatin1String("/run/credentials/")))
+        {
+            continue;
+        }
+
+        if (by_device.contains(dev_path) && !is_better_mount(mount, by_device[dev_path].mount_point))
+        {
+            continue;
+        }
+
+        VolumeRecord rec;
+        rec.canonical_device = dev_path;
+        rec.device_basename = dev_name;
+        rec.mount_point = mount;
+        rec.fs_type = fs;
+        rec.label = vol.name().trimmed();
+        rec.total = vol.bytesTotal();
+        rec.available = vol.bytesAvailable();
+        by_device.insert(dev_path, rec);
+    }
+
+    const double toGb = 1000.0 * 1000.0 * 1000.0;
+    QSet<QString> covered_disks;
+    QList<QVariantMap> entries;
+
+    for (auto it = by_device.cbegin(); it != by_device.cend(); ++it)
+    {
+        const VolumeRecord& rec = it.value();
+        const bool is_startup = (rec.mount_point == QLatin1String("/"));
+        const QString model = disk_model_for_device(rec.device_basename);
+        const QString parent = parent_disk_name(rec.device_basename);
+        if (!parent.isEmpty())
+        {
+            covered_disks.insert(parent);
+        }
+
+        const QString name =
+            !rec.label.isEmpty() ? rec.label : (!model.isEmpty() ? model : rec.device_basename);
+        const qint64 used = qMax<qint64>(0, rec.total - rec.available);
+
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), name);
+        map.insert(QStringLiteral("model"), model);
+        map.insert(QStringLiteral("mount_point"), rec.mount_point);
+        map.insert(QStringLiteral("fs_type"), rec.fs_type);
+        map.insert(QStringLiteral("device"), rec.canonical_device);
+        map.insert(QStringLiteral("is_startup"), is_startup);
+        map.insert(QStringLiteral("mounted"), true);
+        map.insert(QStringLiteral("total_gb"), rec.total > 0 ? rec.total / toGb : 0.0);
+        map.insert(QStringLiteral("available_gb"), rec.available > 0 ? rec.available / toGb : 0.0);
+        map.insert(QStringLiteral("used_gb"), used > 0 ? used / toGb : 0.0);
+        map.insert(QStringLiteral("used_fraction"), rec.total > 0 ? static_cast<double>(used) / rec.total : 0.0);
+        entries.append(map);
+    }
+
+    // Include installed unmounted physical disks from /sys/class/block.
+    const QDir block_dir(QStringLiteral("/sys/class/block"));
+    for (const QString& disk_name : block_dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+    {
+        if (!is_physical_disk_name(disk_name) || covered_disks.contains(disk_name))
+        {
+            continue;
+        }
+        const QString disk_path = block_dir.filePath(disk_name);
+        if (QFileInfo::exists(disk_path + QStringLiteral("/partition")))
+        {
+            continue;
+        }
+        bool ok = false;
+        const qint64 sectors = file_text(disk_path + QStringLiteral("/size")).toLongLong(&ok);
+        if (!ok || sectors <= 0)
+        {
+            continue;
+        }
+        const double total_bytes = static_cast<double>(sectors) * 512.0;
+        const QString model = disk_model_for_device(disk_name);
+
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), !model.isEmpty() ? model : disk_name);
+        map.insert(QStringLiteral("model"), model);
+        map.insert(QStringLiteral("mount_point"), QString());
+        map.insert(QStringLiteral("fs_type"), QString());
+        map.insert(QStringLiteral("device"), QStringLiteral("/dev/") + disk_name);
+        map.insert(QStringLiteral("is_startup"), false);
+        map.insert(QStringLiteral("mounted"), false);
+        map.insert(QStringLiteral("total_gb"), total_bytes / toGb);
+        map.insert(QStringLiteral("available_gb"), 0.0);
+        map.insert(QStringLiteral("used_gb"), 0.0);
+        map.insert(QStringLiteral("used_fraction"), 0.0);
+        entries.append(map);
+    }
+
+    std::sort(entries.begin(), entries.end(), [](const QVariantMap& a, const QVariantMap& b) {
+        const bool a_startup = a.value(QStringLiteral("is_startup")).toBool();
+        const bool b_startup = b.value(QStringLiteral("is_startup")).toBool();
+        if (a_startup != b_startup)
+        {
+            return a_startup;
+        }
+        const bool a_mounted = a.value(QStringLiteral("mounted")).toBool();
+        const bool b_mounted = b.value(QStringLiteral("mounted")).toBool();
+        if (a_mounted != b_mounted)
+        {
+            return a_mounted;
+        }
+        const double a_total = a.value(QStringLiteral("total_gb")).toDouble();
+        const double b_total = b.value(QStringLiteral("total_gb")).toDouble();
+        if (a_total != b_total)
+        {
+            return a_total > b_total;
+        }
+        return a.value(QStringLiteral("name")).toString().localeAwareCompare(
+                   b.value(QStringLiteral("name")).toString()) < 0;
+    });
+
+    QVariantList result;
+    result.reserve(entries.size());
+    for (const QVariantMap& map : entries)
+    {
+        result.append(map);
+    }
+    return result;
 }
 
 // --- The system ----------------------------------------------------------------------

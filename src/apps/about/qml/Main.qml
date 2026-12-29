@@ -136,6 +136,19 @@ Window {
         words.tab_support ?? "Support",
         words.tab_service ?? "Service"
     ]
+    function formatStorageSize(gb) {
+        const value = gb ?? 0
+        if (value >= 1000) {
+            return (value / 1000).toFixed(2).replace(/\.?0+$/, "") + " TB"
+        }
+        if (value >= 1) {
+            return value.toFixed(1) + " GB"
+        }
+        return Math.round(value * 1000) + " MB"
+    }
+
+    readonly property var displayList: machine.displays()
+    readonly property var storageVolumes: machine.storageVolumes()
     readonly property var storageInfo: machine.storageStats()
     width: wantedWidth
     height: wantedHeight
@@ -465,58 +478,81 @@ Window {
             anchors.right: parent.right
             anchors.bottom: tabbedFooter.top
 
-            Column {
-                anchors.centerIn: parent
-                width: window.wantedWidth - 80
-                spacing: 14
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: 36
+                anchors.rightMargin: 36
+                anchors.topMargin: 16
+                anchors.bottomMargin: 12
+                contentWidth: width
+                contentHeight: displaysCol.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
 
-                Repeater {
-                    model: Qt.application.screens
+                Column {
+                    id: displaysCol
+                    width: parent.width
+                    y: displaysCol.implicitHeight < parent.height
+                        ? Math.round((parent.height - displaysCol.implicitHeight) / 2)
+                        : 0
+                    spacing: 14
 
-                    Rectangle {
-                        required property var modelData
-                        width: parent.width
-                        height: 68
-                        radius: 8
-                        color: ThemeValues.color(looks.card_bg ?? "#14000000")
-                        border.width: 1
-                        border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
+                    Repeater {
+                        model: window.displayList
 
-                        Row {
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 16
+                        Rectangle {
+                            required property var modelData
+                            width: parent.width
+                            height: 68
+                            radius: 8
+                            color: ThemeValues.color(looks.card_bg ?? "#14000000")
+                            border.width: 1
+                            border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
 
-                            Rectangle {
-                                width: 58
-                                height: 38
-                                anchors.verticalCenter: parent.verticalCenter
-                                radius: 4
-                                color: ThemeValues.color(looks.accent_color ?? "#2478d8")
-                                border.width: 2
-                                border.color: ThemeValues.color(looks.circle_border ?? "#ffffff")
-                            }
+                            Row {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 16
 
-                            Column {
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 3
-
-                                Text {
-                                    text: modelData.name + (modelData.devicePixelRatio > 1 ? "  (Retina)" : "")
-                                    color: ThemeValues.color(looks.text_color ?? "#000000")
-                                    font.family: window.typeFor("about_label").family
-                                    font.pixelSize: 13
-                                    font.bold: true
+                                Rectangle {
+                                    width: 58
+                                    height: 38
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    radius: 4
+                                    color: ThemeValues.color(looks.accent_color ?? "#2478d8")
+                                    border.width: 2
+                                    border.color: ThemeValues.color(looks.circle_border ?? "#ffffff")
                                 }
-                                Text {
-                                    readonly property int pxW: Math.round(modelData.width * modelData.devicePixelRatio)
-                                    readonly property int pxH: Math.round(modelData.height * modelData.devicePixelRatio)
-                                    text: pxW + " × " + pxH
-                                          + " (" + modelData.width + " × " + modelData.height + " logical @ "
-                                          + Math.round(modelData.refreshRate) + " Hz)"
-                                    color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
-                                    font.family: window.typeFor("about_value").family
-                                    font.pixelSize: 11
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 74
+                                    spacing: 3
+
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: modelData.title + (modelData.device_pixel_ratio > 1 ? "  (Retina)" : "")
+                                        color: ThemeValues.color(looks.text_color ?? "#000000")
+                                        font.family: window.typeFor("about_label").family
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        readonly property string baseRes: modelData.device_pixel_ratio > 1
+                                            ? modelData.pixel_width + " × " + modelData.pixel_height
+                                              + " (" + modelData.logical_width + " × " + modelData.logical_height + " logical)"
+                                            : modelData.pixel_width + " × " + modelData.pixel_height
+                                        readonly property string hzSuffix: modelData.refresh_rate > 0
+                                            ? " @ " + Math.round(modelData.refresh_rate) + " Hz"
+                                            : ""
+                                        text: baseRes + hzSuffix
+                                        color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
+                                        font.family: window.typeFor("about_value").family
+                                        font.pixelSize: 11
+                                    }
                                 }
                             }
                         }
@@ -533,66 +569,120 @@ Window {
             anchors.right: parent.right
             anchors.bottom: tabbedFooter.top
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: window.wantedWidth - 80
-                height: 112
-                radius: 8
-                color: ThemeValues.color(looks.card_bg ?? "#14000000")
-                border.width: 1
-                border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: 32
+                anchors.rightMargin: 32
+                anchors.topMargin: 14
+                anchors.bottomMargin: 10
+                contentWidth: width
+                contentHeight: storageCol.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
 
                 Column {
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    spacing: 10
+                    id: storageCol
+                    width: parent.width
+                    y: storageCol.implicitHeight < parent.height
+                        ? Math.round((parent.height - storageCol.implicitHeight) / 2)
+                        : 0
+                    spacing: 8
 
-                    Row {
-                        width: parent.width
-
-                        Text {
-                            width: parent.width * 0.55
-                            elide: Text.ElideRight
-                            text: window.storageInfo.name || "Startup Disk"
-                            color: ThemeValues.color(looks.text_color ?? "#000000")
-                            font.family: window.typeFor("about_label").family
-                            font.pixelSize: 14
-                            font.bold: true
-                        }
-                        Text {
-                            width: parent.width * 0.45
-                            horizontalAlignment: Text.AlignRight
-                            text: (window.storageInfo.available_gb ?? 0).toFixed(1) + " GB available of "
-                                  + (window.storageInfo.total_gb ?? 0).toFixed(1) + " GB"
-                            color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
-                            font.family: window.typeFor("about_value").family
-                            font.pixelSize: 11
-                        }
-                    }
-
-                    Rectangle {
-                        width: parent.width
-                        height: 22
-                        radius: 4
-                        color: ThemeValues.color(looks.tab_bg ?? "#dcdcdc")
-                        border.width: 1
-                        border.color: ThemeValues.color(looks.tab_border ?? "#bdbdbd")
+                    Repeater {
+                        model: window.storageVolumes
 
                         Rectangle {
-                            x: 1
-                            y: 1
-                            height: parent.height - 2
-                            width: Math.max(4, (parent.width - 2) * Math.min(1, Math.max(0, window.storageInfo.used_fraction ?? 0)))
-                            radius: 3
-                            color: ThemeValues.color(looks.accent_color ?? "#2478d8")
-                        }
-                    }
+                            required property var modelData
+                            width: parent.width
+                            height: 76
+                            radius: 8
+                            color: ThemeValues.color(looks.card_bg ?? "#14000000")
+                            border.width: 1
+                            border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
 
-                    Text {
-                        text: (window.storageInfo.used_gb ?? 0).toFixed(1) + " GB used on /"
-                        color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
-                        font.family: window.typeFor("about_value").family
-                        font.pixelSize: 11
+                            Column {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                anchors.topMargin: 10
+                                anchors.bottomMargin: 10
+                                spacing: 6
+
+                                Row {
+                                    width: parent.width
+
+                                    Text {
+                                        width: parent.width * 0.52
+                                        elide: Text.ElideRight
+                                        text: modelData.name || "Storage"
+                                        color: ThemeValues.color(looks.text_color ?? "#000000")
+                                        font.family: window.typeFor("about_label").family
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        width: parent.width * 0.48
+                                        horizontalAlignment: Text.AlignRight
+                                        elide: Text.ElideLeft
+                                        text: modelData.mounted
+                                            ? window.formatStorageSize(modelData.available_gb) + " available of "
+                                              + window.formatStorageSize(modelData.total_gb)
+                                            : window.formatStorageSize(modelData.total_gb) + " (Not Mounted)"
+                                        color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
+                                        font.family: window.typeFor("about_value").family
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 14
+                                    radius: 4
+                                    color: ThemeValues.color(looks.tab_bg ?? "#dcdcdc")
+                                    border.width: 1
+                                    border.color: ThemeValues.color(looks.tab_border ?? "#bdbdbd")
+
+                                    Rectangle {
+                                        visible: modelData.mounted
+                                        x: 1
+                                        y: 1
+                                        height: parent.height - 2
+                                        width: Math.max(4, (parent.width - 2) * Math.min(1, Math.max(0, modelData.used_fraction ?? 0)))
+                                        radius: 3
+                                        color: ThemeValues.color(looks.accent_color ?? "#2478d8")
+                                    }
+                                }
+
+                                Row {
+                                    width: parent.width
+
+                                    Text {
+                                        width: modelData.model !== "" && modelData.model !== modelData.name
+                                            ? parent.width * 0.65
+                                            : parent.width
+                                        elide: Text.ElideRight
+                                        text: modelData.mounted
+                                            ? window.formatStorageSize(modelData.used_gb) + " used · "
+                                              + modelData.mount_point
+                                              + (modelData.fs_type !== "" ? " (" + modelData.fs_type + ")" : "")
+                                            : "Unmounted disk · " + modelData.device
+                                        color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
+                                        font.family: window.typeFor("about_value").family
+                                        font.pixelSize: 11
+                                    }
+                                    Text {
+                                        visible: modelData.model !== "" && modelData.model !== modelData.name
+                                        width: parent.width * 0.35
+                                        horizontalAlignment: Text.AlignRight
+                                        elide: Text.ElideRight
+                                        text: modelData.model
+                                        color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
+                                        font.family: window.typeFor("about_value").family
+                                        font.pixelSize: 11
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

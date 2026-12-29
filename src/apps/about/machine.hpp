@@ -11,6 +11,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 
 class Machine : public QObject
@@ -23,6 +24,8 @@ class Machine : public QObject
     // Empty for a name that is not known or a fact that was not found.
     Q_INVOKABLE QString fact(const QString& name) const;
     Q_INVOKABLE QVariantMap storageStats() const;
+    Q_INVOKABLE QVariantList displays() const;
+    Q_INVOKABLE QVariantList storageVolumes() const;
 
     QString processor() const;
     QString memory() const;
