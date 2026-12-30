@@ -218,6 +218,16 @@ tests = {
         'include': test_sources / 'apps/about',
         'dependencies': [qt_widgets],
     },
+    'settings-controls': {
+        'sources': [
+            test_sources / 'apps/settings/pane-parts.cpp',
+            test_sources / 'apps/settings/settings-controls.cpp',
+            qt.compile_moc(headers: test_sources / 'apps/settings/settings-controls.hpp', dependencies: qt_widgets),
+            qt.compile_resources(name: 'test_settings_icons', sources: test_sources / 'apps/settings/icons.qrc'),
+        ],
+        'include': test_sources / 'apps/settings',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

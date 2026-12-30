@@ -19,6 +19,7 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
@@ -30,10 +31,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include "choices.hpp"
 #include "icon-theme-names.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 static const QString switch_command = QStringLiteral("mavernix-switch");
 static const QString installer_command = QStringLiteral("mavernix-theme-installer");
@@ -106,10 +109,15 @@ class ThemePreviewCard : public QPushButton
     {
         setCheckable(true);
         setFixedSize(142, 88);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         setFlat(true);
+        setProperty("modernCustom", true);
         setToolTip(label);
     }
+
+    QSize sizeHint() const override { return QSize(142, 88); }
+    QSize minimumSizeHint() const override { return QSize(142, 88); }
 
     QString desktopName() const { return desktop_name; }
 
@@ -389,10 +397,15 @@ class AccentSwatchButton : public QPushButton
     {
         setCheckable(true);
         setFixedSize(26, 26);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         setFlat(true);
+        setProperty("modernCustom", true);
         setToolTip(label);
     }
+
+    QSize sizeHint() const override { return QSize(26, 26); }
+    QSize minimumSizeHint() const override { return QSize(26, 26); }
 
     QString accentId() const { return accent_id; }
 
@@ -442,6 +455,375 @@ class AccentSwatchButton : public QPushButton
     bool is_default = false;
 };
 
+class AppearanceModeCard : public QPushButton
+{
+  public:
+    enum Mode
+    {
+        Light,
+        Dark,
+        Auto,
+    };
+
+    AppearanceModeCard(Mode mode, const QString& label, QWidget* parent = nullptr)
+        : QPushButton(parent), card_mode(mode), card_label(label)
+    {
+        setCheckable(true);
+        setFixedSize(88, 76);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        setCursor(Qt::PointingHandCursor);
+        setFlat(true);
+        setProperty("modernCustom", true);
+    }
+
+    QSize sizeHint() const override { return QSize(88, 76); }
+    QSize minimumSizeHint() const override { return QSize(88, 76); }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF preview(5.0, 4.0, width() - 10.0, 50.0);
+        const bool selected = isChecked();
+
+        if (selected)
+        {
+            p.setPen(QPen(palette().color(QPalette::Highlight), 2.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(preview.adjusted(-2.5, -2.5, 2.5, 2.5), 9.0, 9.0);
+        }
+
+        const auto drawHalf = [&](const QRectF& clipRect, bool darkSide) {
+            p.save();
+            p.setClipRect(clipRect);
+            QLinearGradient wall(preview.topLeft(), preview.bottomRight());
+            if (darkSide)
+            {
+                wall.setColorAt(0.0, QColor(0x16, 0x2b, 0x5c));
+                wall.setColorAt(0.55, QColor(0x28, 0x1c, 0x45));
+                wall.setColorAt(1.0, QColor(0x0b, 0x14, 0x26));
+            }
+            else
+            {
+                wall.setColorAt(0.0, QColor(0x2d, 0x82, 0xe0));
+                wall.setColorAt(0.55, QColor(0x63, 0xc3, 0xda));
+                wall.setColorAt(1.0, QColor(0xf2, 0xb8, 0x80));
+            }
+            p.fillRect(preview, wall);
+
+            // Mini menu bar.
+            p.fillRect(QRectF(preview.left(), preview.top(), preview.width(), 6.5),
+                darkSide ? QColor(20, 20, 26, 175) : QColor(255, 255, 255, 190));
+
+            // Mini window.
+            const QRectF win(preview.left() + 12.0, preview.top() + 14.0, preview.width() - 24.0, 29.0);
+            p.setPen(QPen(darkSide ? QColor(255, 255, 255, 42) : QColor(0, 0, 0, 32), 0.75));
+            p.setBrush(darkSide ? QColor(36, 36, 40, 240) : QColor(248, 248, 250, 242));
+            p.drawRoundedRect(win, 4.5, 4.5);
+
+            // Traffic dots.
+            const QColor dots[3] = {QColor(0xff, 0x5f, 0x57), QColor(0xff, 0xbd, 0x2e), QColor(0x28, 0xc9, 0x40)};
+            p.setPen(Qt::NoPen);
+            for (int i = 0; i < 3; i++)
+            {
+                p.setBrush(dots[i]);
+                p.drawEllipse(QPointF(win.left() + 6.0 + i * 5.0, win.top() + 5.0), 1.5, 1.5);
+            }
+            // Mini sidebar bar.
+            p.setBrush(darkSide ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 18));
+            p.drawRoundedRect(QRectF(win.left() + 3.5, win.top() + 10.0, 12.0, win.height() - 13.0), 2.0, 2.0);
+            // Mini accent highlight row.
+            p.setBrush(palette().color(QPalette::Highlight));
+            p.drawRoundedRect(QRectF(win.left() + 4.5, win.top() + 13.0, 10.0, 3.0), 1.0, 1.0);
+            p.restore();
+        };
+
+        QPainterPath clip;
+        clip.addRoundedRect(preview, 6.5, 6.5);
+        p.save();
+        p.setClipPath(clip);
+        if (card_mode == Light)
+        {
+            drawHalf(preview, false);
+        }
+        else if (card_mode == Dark)
+        {
+            drawHalf(preview, true);
+        }
+        else
+        {
+            const qreal mid = preview.left() + preview.width() / 2.0;
+            drawHalf(QRectF(preview.left(), preview.top(), preview.width() / 2.0, preview.height()), false);
+            drawHalf(QRectF(mid, preview.top(), preview.width() / 2.0, preview.height()), true);
+            p.setPen(QPen(QColor(255, 255, 255, 120), 1.0));
+            p.drawLine(QPointF(mid, preview.top()), QPointF(mid, preview.bottom()));
+        }
+        p.restore();
+
+        if (!selected)
+        {
+            p.setPen(QPen(QColor(0, 0, 0, 50), 1.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(preview, 6.5, 6.5);
+        }
+
+        QFont f = font();
+        f.setBold(selected);
+        f = scaled_font(f, small_words_scale);
+        p.setFont(f);
+        p.setPen(selected ? palette().color(QPalette::Text) : SettingsUI::mutedTextColor(palette()));
+        p.drawText(QRectF(0.0, 58.0, width(), 16.0), Qt::AlignCenter, card_label);
+    }
+
+  private:
+    Mode card_mode;
+    QString card_label;
+};
+
+class LiquidGlassPreviewWidget : public QWidget
+{
+  public:
+    explicit LiquidGlassPreviewWidget(double opacity, bool dark, QWidget* parent = nullptr)
+        : QWidget(parent), glass_opacity(qBound(0.0, opacity, 1.0)), is_dark(dark)
+    {
+        setFixedSize(316, 122);
+    }
+
+    void setGlassOpacity(double opacity)
+    {
+        glass_opacity = qBound(0.0, opacity, 1.0);
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF bounds(0.5, 0.5, width() - 1.0, height() - 1.0);
+        QPainterPath clip;
+        clip.addRoundedRect(bounds, 11.0, 11.0);
+        p.save();
+        p.setClipPath(clip);
+
+        // Coastal sunlit backdrop (Golden Gate tones).
+        QLinearGradient sky(bounds.topLeft(), QPointF(bounds.left(), bounds.bottom() - 28.0));
+        if (is_dark)
+        {
+            sky.setColorAt(0.0, QColor(0x13, 0x22, 0x3f));
+            sky.setColorAt(0.55, QColor(0x52, 0x35, 0x4d));
+            sky.setColorAt(1.0, QColor(0xb8, 0x6a, 0x4a));
+        }
+        else
+        {
+            sky.setColorAt(0.0, QColor(0x3a, 0x7d, 0xc8));
+            sky.setColorAt(0.55, QColor(0x88, 0xbe, 0xe8));
+            sky.setColorAt(1.0, QColor(0xf2, 0xd1, 0xa8));
+        }
+        p.fillRect(bounds, sky);
+
+        // Soft distant hillside layers.
+        QPainterPath hill1;
+        hill1.moveTo(bounds.left(), bounds.bottom());
+        hill1.lineTo(bounds.left(), bounds.bottom() - 56.0);
+        hill1.cubicTo(bounds.left() + 85.0, bounds.bottom() - 82.0, bounds.left() + 185.0, bounds.bottom() - 40.0,
+            bounds.right(), bounds.bottom() - 62.0);
+        hill1.lineTo(bounds.right(), bounds.bottom());
+        hill1.closeSubpath();
+        p.setPen(Qt::NoPen);
+        p.setBrush(is_dark ? QColor(0x1f, 0x2d, 0x3d) : QColor(0x2d, 0x5c, 0x4a));
+        p.drawPath(hill1);
+
+        // Stylised curved white architectural pavilion on the right.
+        QPainterPath arch;
+        arch.moveTo(bounds.left() + 172.0, bounds.bottom() - 28.0);
+        arch.cubicTo(bounds.left() + 190.0, bounds.top() + 34.0, bounds.left() + 258.0, bounds.top() + 18.0,
+            bounds.right(), bounds.top() + 22.0);
+        arch.lineTo(bounds.right(), bounds.bottom() - 28.0);
+        arch.closeSubpath();
+        QLinearGradient bldg(bounds.left() + 172.0, bounds.top() + 20.0, bounds.right(), bounds.bottom() - 28.0);
+        bldg.setColorAt(0.0, is_dark ? QColor(0x8c, 0x93, 0x9e) : QColor(0xee, 0xf0, 0xf4));
+        bldg.setColorAt(1.0, is_dark ? QColor(0x4a, 0x50, 0x5c) : QColor(0xc2, 0xc9, 0xd4));
+        p.setBrush(bldg);
+        p.drawPath(arch);
+
+        // Horizontal window stripes on pavilion.
+        p.setPen(QPen(is_dark ? QColor(20, 26, 38, 175) : QColor(70, 95, 125, 130), 2.5));
+        for (int i = 0; i < 3; ++i)
+        {
+            const qreal yy = bounds.top() + 42.0 + i * 16.0;
+            p.drawArc(QRectF(bounds.left() + 186.0, yy, 180.0, 48.0), 100 * 16, 75 * 16);
+        }
+
+        // Bottom caption strip responding to glass_opacity.
+        const int stripAlpha = qRound(60 + glass_opacity * 190);
+        const QColor stripBg = is_dark ? QColor(34, 34, 38, stripAlpha) : QColor(246, 244, 240, stripAlpha);
+        p.setPen(Qt::NoPen);
+        p.setBrush(stripBg);
+        p.drawRect(QRectF(bounds.left(), bounds.bottom() - 29.0, bounds.width(), 29.0));
+
+        QFont capFont = font();
+        capFont.setBold(true);
+        capFont.setPixelSize(13);
+        p.setFont(capFont);
+        p.setPen(is_dark ? QColor(255, 255, 255, 235) : QColor(28, 28, 30, 235));
+        p.drawText(QRectF(bounds.left() + 12.0, bounds.bottom() - 29.0, bounds.width() - 24.0, 29.0),
+            Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Welcome to Liquid Glass"));
+
+        // Floating frosted toolbar pills whose opacity tracks the slider live.
+        const int pillAlpha = qRound(52 + glass_opacity * 186);
+        const QColor pillBg = is_dark ? QColor(42, 42, 48, pillAlpha) : QColor(255, 255, 255, pillAlpha);
+        const QColor pillBorder = is_dark ? QColor(255, 255, 255, qRound(70 + glass_opacity * 45))
+                                          : QColor(255, 255, 255, qRound(140 + glass_opacity * 80));
+        const QColor pillFg = is_dark ? QColor(255, 255, 255, 230) : QColor(36, 36, 38, 225);
+
+        const auto drawPill = [&](const QRectF& r) {
+            p.setPen(QPen(pillBorder, 1.0));
+            p.setBrush(pillBg);
+            p.drawRoundedRect(r, r.height() / 2.0, r.height() / 2.0);
+        };
+
+        const QRectF actionPill(12.0, 12.0, 62.0, 28.0);
+        drawPill(actionPill);
+        p.setPen(QPen(pillFg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        // Share arrow glyph.
+        p.drawRoundedRect(QRectF(23.0, 24.0, 9.0, 7.0), 1.5, 1.5);
+        p.drawLine(QPointF(27.5, 26.0), QPointF(27.5, 19.0));
+        p.drawLine(QPointF(24.8, 21.8), QPointF(27.5, 19.0));
+        p.drawLine(QPointF(30.2, 21.8), QPointF(27.5, 19.0));
+        // Ellipsis dots.
+        p.setPen(Qt::NoPen);
+        p.setBrush(pillFg);
+        for (int i = 0; i < 3; ++i)
+        {
+            p.drawEllipse(QPointF(48.0 + i * 6.0, 26.0), 1.4, 1.4);
+        }
+
+        const QRectF copyPill(82.0, 12.0, 32.0, 28.0);
+        drawPill(copyPill);
+        p.setPen(QPen(pillFg, 1.35));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(92.0, 20.0, 8.5, 8.5), 2.0, 2.0);
+        p.drawRoundedRect(QRectF(96.0, 23.5, 8.5, 8.5), 2.0, 2.0);
+
+        const QRectF searchPill(122.0, 12.0, 182.0, 28.0);
+        drawPill(searchPill);
+        p.setPen(QPen(pillFg, 1.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawEllipse(QRectF(133.0, 21.0, 7.5, 7.5));
+        p.drawLine(QPointF(139.5, 27.5), QPointF(142.5, 30.5));
+
+        QFont sf = font();
+        sf.setPixelSize(12);
+        p.setFont(sf);
+        p.setPen(QColor(pillFg.red(), pillFg.green(), pillFg.blue(), 190));
+        p.drawText(QRectF(149.0, 12.0, 140.0, 28.0), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Search"));
+
+        p.restore();
+        p.setPen(QPen(SettingsUI::cardBorderColor(palette()), 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(bounds, 11.0, 11.0);
+    }
+
+  private:
+    double glass_opacity = 0.55;
+    bool is_dark = false;
+};
+
+class IconStyleTile : public QPushButton
+{
+  public:
+    IconStyleTile(const QString& value, const QString& label, const QColor& accent, QWidget* parent = nullptr)
+        : QPushButton(parent), style_value(value), tile_label(label), tint_accent(accent)
+    {
+        setCheckable(true);
+        setFixedSize(62, 68);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        setCursor(Qt::PointingHandCursor);
+        setFlat(true);
+        setProperty("modernCustom", true);
+    }
+
+    QSize sizeHint() const override { return QSize(62, 68); }
+    QSize minimumSizeHint() const override { return QSize(62, 68); }
+
+    QString styleValue() const { return style_value; }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF box(9.0, 4.0, 44.0, 44.0);
+        const bool selected = isChecked();
+        if (selected)
+        {
+            p.setPen(QPen(palette().color(QPalette::Highlight), 2.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(box.adjusted(-3.0, -3.0, 3.0, 3.0), 12.0, 12.0);
+        }
+
+        const bool isClear = (style_value == QLatin1String("clear"));
+        const bool isTinted = (style_value == QLatin1String("tinted"));
+
+        QLinearGradient bg(box.topLeft(), box.bottomLeft());
+        if (isClear)
+        {
+            bg.setColorAt(0.0, QColor(150, 154, 162, 180));
+            bg.setColorAt(1.0, QColor(102, 106, 114, 210));
+        }
+        else if (isTinted)
+        {
+            bg.setColorAt(0.0, tint_accent.lighter(128));
+            bg.setColorAt(1.0, tint_accent.darker(110));
+        }
+        else
+        {
+            bg.setColorAt(0.0, QColor(0x47, 0xa8, 0xff));
+            bg.setColorAt(1.0, QColor(0x0b, 0x6b, 0xd8));
+        }
+        p.setPen(QPen(isClear ? QColor(255, 255, 255, 160) : QColor(0, 0, 0, 35), 1.0));
+        p.setBrush(bg);
+        p.drawRoundedRect(box, 10.0, 10.0);
+
+        // Mini sun + cloud weather icon glyph.
+        p.setPen(Qt::NoPen);
+        if (isClear)
+        {
+            p.setBrush(QColor(255, 255, 255, 195));
+        }
+        else if (isTinted)
+        {
+            p.setBrush(QColor(255, 255, 255, 215));
+        }
+        else
+        {
+            p.setBrush(QColor(0xff, 0xc8, 0x2c));
+        }
+        p.drawEllipse(QPointF(box.left() + 26.0, box.top() + 18.0), 7.5, 7.5);
+
+        p.setBrush(isClear ? QColor(255, 255, 255, 230) : QColor(255, 255, 255, 248));
+        p.drawEllipse(QRectF(box.left() + 10.0, box.top() + 20.0, 15.0, 13.0));
+        p.drawEllipse(QRectF(box.left() + 18.0, box.top() + 17.0, 14.0, 15.0));
+        p.drawRoundedRect(QRectF(box.left() + 12.0, box.top() + 25.0, 20.0, 9.0), 4.5, 4.5);
+
+        QFont f = font();
+        f.setBold(selected);
+        f = scaled_font(f, small_words_scale);
+        p.setFont(f);
+        p.setPen(selected ? palette().color(QPalette::Text) : SettingsUI::mutedTextColor(palette()));
+        p.drawText(QRectF(0.0, 52.0, width(), 15.0), Qt::AlignCenter, tile_label);
+    }
+
+  private:
+    QString style_value;
+    QString tile_label;
+    QColor tint_accent;
+};
+
 } // namespace
 
 ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
@@ -466,8 +848,8 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(14);
-    setMaximumWidth(intro_width_px);
+    root->setSpacing(12);
+    setFixedWidth(intro_width_px);
 
     auto* problem = new QLabel;
     problem->setWordWrap(true);
@@ -477,56 +859,12 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         problem->setText(choices.set(schedule, QLatin1String(key), value));
     };
 
-    // --- Header + Visual Theme Cards ----------------------------------------
-    auto* header = new QHBoxLayout;
-    auto* heading = new QLabel(word("theme_choice", "Theme:"));
-    QFont headingFont = heading->font();
-    headingFont.setBold(true);
-    heading->setFont(headingFont);
-    header->addWidget(heading);
-    header->addStretch();
-
-    auto* more = new QPushButton(word("theme_more", "Get More Themes…"));
-    connect(more, &QPushButton::clicked, this, []() { QProcess::startDetached(installer_command, {}); });
-    header->addWidget(more);
-    root->addLayout(header);
-
-    auto* card_grid_host = new QWidget;
-    auto* card_grid = new QGridLayout(card_grid_host);
-    card_grid->setContentsMargins(0, 0, 0, 0);
-    card_grid->setHorizontalSpacing(10);
-    card_grid->setVerticalSpacing(8);
-
-    auto* card_group = new QButtonGroup(this);
-    card_group->setExclusive(true);
-
     const QStringList desktops = choices.desktops();
-    for (int i = 0; i < desktops.size(); i++)
-    {
-        const QString name = desktops[i];
-        auto* card = new ThemePreviewCard(name, readable_name(name));
-        card->setChecked(name == current);
-        card_group->addButton(card, i);
-        card_grid->addWidget(card, i / 4, i % 4);
-    }
-
-    if (desktops.size() > 8)
-    {
-        auto* scroll = new QScrollArea;
-        scroll->setWidget(card_grid_host);
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll->viewport()->setAutoFillBackground(false);
-        card_grid_host->setAutoFillBackground(false);
-        scroll->setFixedHeight(200);
-        root->addWidget(scroll);
-    }
-    else
-    {
-        root->addWidget(card_grid_host);
-    }
+    const bool is_dark_now = current.endsWith(QLatin1String("-dark"));
+    const QString base_family = is_dark_now ? current.left(current.size() - 5) : current;
+    const QString light_variant = base_family;
+    const QString dark_variant = base_family + QStringLiteral("-dark");
+    const bool has_dark_pair = desktops.contains(light_variant) && desktops.contains(dark_variant);
 
     const auto switch_to_desktop = [&choices, choice_file, problem, scheduled, save_schedule](const QString& name) {
         if (scheduled("enabled", false).toBool() && name != scheduled("night", QString()).toString() &&
@@ -552,56 +890,206 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         }
     };
 
-    connect(card_group, &QButtonGroup::idClicked, this, [card_group, switch_to_desktop](int id) {
-        if (auto* card = static_cast<ThemePreviewCard*>(card_group->button(id)))
+    // Declare pointers shared across cards.
+    auto* card_group = new QButtonGroup(this);
+    card_group->setExclusive(true);
+    auto at_night_switch_ref = std::make_shared<QPointer<SettingsUI::ToggleSwitch>>();
+
+    // --- Card 1: Appearance Mode + Live Liquid Glass Preview ----------------
+    auto* top_card = new SettingsUI::SettingsCard(this);
+
+    if (has_dark_pair)
+    {
+        auto* mode_host = new QWidget;
+        auto* mode_row = new QHBoxLayout(mode_host);
+        mode_row->setContentsMargins(0, 0, 0, 0);
+        mode_row->setSpacing(6);
+
+        auto* mode_group = new QButtonGroup(this);
+        mode_group->setExclusive(true);
+        auto* light_card = new AppearanceModeCard(AppearanceModeCard::Light, word("appearance_light", "Light"));
+        auto* dark_card = new AppearanceModeCard(AppearanceModeCard::Dark, word("appearance_dark", "Dark"));
+        auto* auto_card = new AppearanceModeCard(AppearanceModeCard::Auto, word("appearance_auto", "Auto"));
+
+        const bool schedule_on = scheduled("enabled", false).toBool();
+        if (schedule_on)
         {
-            switch_to_desktop(card->desktopName());
+            auto_card->setChecked(true);
         }
+        else if (is_dark_now)
+        {
+            dark_card->setChecked(true);
+        }
+        else
+        {
+            light_card->setChecked(true);
+        }
+
+        mode_group->addButton(light_card, 0);
+        mode_group->addButton(dark_card, 1);
+        mode_group->addButton(auto_card, 2);
+        mode_row->addWidget(light_card);
+        mode_row->addWidget(dark_card);
+        mode_row->addWidget(auto_card);
+
+        connect(mode_group, &QButtonGroup::idClicked, this,
+            [light_variant, dark_variant, switch_to_desktop, save_schedule, at_night_switch_ref](int id) {
+            SettingsUI::ToggleSwitch* sw = at_night_switch_ref->data();
+            if (id == 0)
+            {
+                save_schedule("enabled", false);
+                if (sw != nullptr)
+                {
+                    const QSignalBlocker block(sw);
+                    sw->setChecked(false);
+                }
+                switch_to_desktop(light_variant);
+            }
+            else if (id == 1)
+            {
+                save_schedule("enabled", false);
+                if (sw != nullptr)
+                {
+                    const QSignalBlocker block(sw);
+                    sw->setChecked(false);
+                }
+                switch_to_desktop(dark_variant);
+            }
+            else if (id == 2)
+            {
+                save_schedule("day", light_variant);
+                save_schedule("night", dark_variant);
+                save_schedule("enabled", true);
+                if (sw != nullptr)
+                {
+                    const QSignalBlocker block(sw);
+                    sw->setChecked(true);
+                }
+            }
+        });
+
+        top_card->addRow(word("appearance_mode", "Appearance"), mode_host);
+    }
+
+    // Live Liquid Glass preview + slider.
+    const QVariant saved_glass = choices.current(QStringLiteral("appearance"), QStringLiteral("glass_opacity"));
+    const bool has_glass_override = saved_glass.isValid() && !saved_glass.isNull();
+    const int initial_glass = has_glass_override
+                                  ? std::clamp(static_cast<int>(std::lround(saved_glass.toDouble() * 100.0)), 0, 100)
+                                  : (current.startsWith(QLatin1String("tahoe"))
+                                         ? 25
+                                         : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70));
+
+    auto* glass_col_host = new QWidget;
+    auto* glass_col = new QVBoxLayout(glass_col_host);
+    glass_col->setContentsMargins(0, 0, 0, 0);
+    glass_col->setSpacing(8);
+
+    auto* glass_preview = new LiquidGlassPreviewWidget(initial_glass / 100.0, is_dark_now);
+    glass_col->addWidget(glass_preview, 0, Qt::AlignRight);
+
+    auto* glass_slider = new QSlider(Qt::Horizontal);
+    glass_slider->setRange(0, 100);
+    glass_slider->setValue(initial_glass);
+    glass_slider->setFixedWidth(186);
+
+    auto* glass_value = new QLabel(has_glass_override ? QStringLiteral("%1%").arg(initial_glass)
+                                                      : word("appearance_glass_auto", "Auto"));
+    glass_value->setFixedWidth(36);
+    glass_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    glass_value->setFont(scaled_font(glass_value->font(), small_words_scale));
+
+    auto* glass_auto_btn = new QPushButton(word("appearance_glass_reset", "Auto"));
+    glass_auto_btn->setEnabled(has_glass_override);
+
+    auto* glass_row = new QHBoxLayout;
+    glass_row->setContentsMargins(0, 0, 0, 0);
+    glass_row->setSpacing(6);
+    auto* clear_lbl = new QLabel(word("appearance_glass_clear", "Clear"));
+    clear_lbl->setFont(scaled_font(clear_lbl->font(), 0.85));
+    auto* solid_lbl = new QLabel(word("appearance_glass_solid", "Solid"));
+    solid_lbl->setFont(scaled_font(solid_lbl->font(), 0.85));
+    glass_row->addWidget(clear_lbl);
+    glass_row->addWidget(glass_slider, 1);
+    glass_row->addWidget(solid_lbl);
+    glass_row->addWidget(glass_value);
+    glass_row->addWidget(glass_auto_btn);
+    glass_col->addLayout(glass_row);
+
+    connect(glass_slider, &QSlider::valueChanged, this,
+        [&choices, glass_preview, glass_value, glass_auto_btn, problem](int val) {
+        glass_preview->setGlassOpacity(val / 100.0);
+        const QString err = choices.set(QStringLiteral("appearance"), QStringLiteral("glass_opacity"), val / 100.0);
+        problem->setText(err);
+        glass_value->setText(QStringLiteral("%1%").arg(val));
+        glass_auto_btn->setEnabled(true);
+    });
+    connect(glass_auto_btn, &QPushButton::clicked, this,
+        [&choices, glass_preview, glass_slider, glass_value, glass_auto_btn, current, problem]() {
+        const QString err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("glass_opacity")}});
+        problem->setText(err);
+        const int fallback = current.startsWith(QLatin1String("tahoe"))
+                                 ? 25
+                                 : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70);
+        const QSignalBlocker block(glass_slider);
+        glass_slider->setValue(fallback);
+        glass_preview->setGlassOpacity(fallback / 100.0);
+        glass_value->setText(QStringLiteral("Auto"));
+        glass_auto_btn->setEnabled(false);
     });
 
-    auto* note = new QLabel(
-        word("desktop_note",
-            "The desktop changes at once; windows that are open keep their look until they are opened again."));
-    note->setWordWrap(true);
-    note->setFont(scaled_font(note->font(), small_words_scale));
-    note->setEnabled(false);
-    root->addWidget(note);
+    top_card->addRow(word("appearance_glass", "Liquid Glass"), glass_col_host,
+        word("appearance_glass_note", "Adjusts menu bar, Dock, Control Center, and widget translucency live."));
+    root->addWidget(top_card);
 
-    // --- Accent color & Settings layout form --------------------------------
-    auto* form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setVerticalSpacing(12);
-    form->setHorizontalSpacing(12);
+    // --- Section: Theme (Color, Font, Layout) -------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("appearance_theme_heading", "Theme")));
+    auto* theme_card = new SettingsUI::SettingsCard(this);
 
     const QString current_accent =
         choices.current(QStringLiteral("appearance"), QStringLiteral("accent")).toString().trimmed().toLower();
     const QString active_accent = current_accent.isEmpty() ? QStringLiteral("default") : current_accent;
-    const bool is_dark_now = current.endsWith(QLatin1String("-dark"));
 
+    auto* accent_wrap = new QWidget;
+    auto* accent_col = new QVBoxLayout(accent_wrap);
+    accent_col->setContentsMargins(0, 0, 0, 0);
+    accent_col->setSpacing(4);
     auto* swatch_row = new QHBoxLayout;
     swatch_row->setContentsMargins(0, 0, 0, 0);
-    swatch_row->setSpacing(6);
+    swatch_row->setSpacing(5);
     auto* accent_group = new QButtonGroup(this);
     accent_group->setExclusive(true);
+    QString active_accent_label = QStringLiteral("Multicolor");
     for (int i = 0; i < kAccentCount; i++)
     {
         const AccentDef& def = kAccents[i];
         const QString id = QLatin1String(def.id);
-        auto* btn = new AccentSwatchButton(
-            id, QLatin1String(def.label), is_dark_now ? def.dark : def.light, i == 0);
+        const QString label = (i == 0) ? QStringLiteral("Multicolor") : QLatin1String(def.label);
+        auto* btn = new AccentSwatchButton(id, label, is_dark_now ? def.dark : def.light, i == 0);
         btn->setChecked(active_accent == id);
+        if (active_accent == id)
+        {
+            active_accent_label = label;
+        }
         accent_group->addButton(btn, i);
         swatch_row->addWidget(btn);
     }
-    swatch_row->addStretch();
+    accent_col->addLayout(swatch_row);
+    auto* accent_name_lbl = new QLabel(active_accent_label);
+    accent_name_lbl->setAlignment(Qt::AlignRight);
+    accent_name_lbl->setFont(scaled_font(accent_name_lbl->font(), small_words_scale));
+    accent_name_lbl->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    accent_col->addWidget(accent_name_lbl);
 
     connect(accent_group, &QButtonGroup::idClicked, this,
-        [&choices, card_group, accent_group, current, problem](int id) {
+        [&choices, card_group, accent_group, accent_name_lbl, current, problem](int id) {
         auto* btn = static_cast<AccentSwatchButton*>(accent_group->button(id));
         if (btn == nullptr)
         {
             return;
         }
+        accent_name_lbl->setText(btn->toolTip());
         const QString chosen_id = btn->accentId();
         QString err;
         if (chosen_id == QLatin1String("default"))
@@ -630,97 +1118,10 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         problem->clear();
     });
 
-    auto* swatch_wrap = new QWidget;
-    swatch_wrap->setLayout(swatch_row);
-    form->addRow(word("appearance_accent", "Accent color:"),
-        with_note_under(swatch_wrap,
-            word("appearance_accent_note", "Applies to menus, Control Center, selections, and newly opened apps."), 0));
+    theme_card->addRow(word("appearance_accent", "Color"), accent_wrap,
+        word("appearance_accent_note", "Applies to menus, Control Center, selections, and newly opened apps."));
 
-    // --- Liquid Glass transparency slider (live, no restart) ----------------
-    auto* glass_slider = new QSlider(Qt::Horizontal);
-    glass_slider->setRange(0, 100);
-    const QVariant saved_glass = choices.current(QStringLiteral("appearance"), QStringLiteral("glass_opacity"));
-    const bool has_glass_override = saved_glass.isValid() && !saved_glass.isNull();
-    const int initial_glass = has_glass_override
-                                  ? std::clamp(static_cast<int>(std::lround(saved_glass.toDouble() * 100.0)), 0, 100)
-                                  : (current.startsWith(QLatin1String("tahoe"))
-                                         ? 25
-                                         : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70));
-    glass_slider->setValue(initial_glass);
-
-    auto* glass_value = new QLabel(has_glass_override ? QStringLiteral("%1%").arg(initial_glass)
-                                                      : word("appearance_glass_auto", "Auto"));
-    glass_value->setMinimumWidth(42);
-    glass_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-
-    auto* glass_auto_btn = new QPushButton(word("appearance_glass_reset", "Auto"));
-    glass_auto_btn->setEnabled(has_glass_override);
-
-    auto* glass_row = new QHBoxLayout;
-    glass_row->setContentsMargins(0, 0, 0, 0);
-    glass_row->setSpacing(8);
-    glass_row->addWidget(new QLabel(word("appearance_glass_clear", "Clear")));
-    glass_row->addWidget(glass_slider, 1);
-    glass_row->addWidget(new QLabel(word("appearance_glass_solid", "Solid")));
-    glass_row->addWidget(glass_value);
-    glass_row->addWidget(glass_auto_btn);
-
-    connect(glass_slider, &QSlider::valueChanged, this,
-        [&choices, glass_value, glass_auto_btn, problem](int val) {
-        const QString err = choices.set(QStringLiteral("appearance"), QStringLiteral("glass_opacity"), val / 100.0);
-        problem->setText(err);
-        glass_value->setText(QStringLiteral("%1%").arg(val));
-        glass_auto_btn->setEnabled(true);
-    });
-    connect(glass_auto_btn, &QPushButton::clicked, this,
-        [&choices, glass_slider, glass_value, glass_auto_btn, current, problem]() {
-        const QString err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("glass_opacity")}});
-        problem->setText(err);
-        const int fallback = current.startsWith(QLatin1String("tahoe"))
-                                 ? 25
-                                 : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70);
-        const QSignalBlocker block(glass_slider);
-        glass_slider->setValue(fallback);
-        glass_value->setText(QStringLiteral("Auto"));
-        glass_auto_btn->setEnabled(false);
-    });
-
-    auto* glass_wrap = new QWidget;
-    glass_wrap->setLayout(glass_row);
-    form->addRow(word("appearance_glass", "Liquid Glass:"),
-        with_note_under(glass_wrap,
-            word("appearance_glass_note", "Adjusts menu bar, Dock, Control Center, and widget translucency live."), 0));
-
-    // --- Icon & Widget style (live, no restart) -----------------------------
-    auto* icon_style_combo = new QComboBox;
-    icon_style_combo->addItem(word("appearance_icon_style_default", "Default (Full Color)"), QString());
-    icon_style_combo->addItem(word("appearance_icon_style_clear", "Clear (Liquid Glass)"), QStringLiteral("clear"));
-    icon_style_combo->addItem(word("appearance_icon_style_tinted", "Tinted (Accent Color)"), QStringLiteral("tinted"));
-    const QString saved_style =
-        choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
-    const int style_idx = icon_style_combo->findData(saved_style);
-    icon_style_combo->setCurrentIndex(style_idx >= 0 ? style_idx : 0);
-
-    connect(icon_style_combo, &QComboBox::activated, this, [&choices, icon_style_combo, problem](int index) {
-        const QString val = icon_style_combo->itemData(index).toString();
-        QString err;
-        if (val.isEmpty())
-        {
-            err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("icon_style")}});
-        }
-        else
-        {
-            err = choices.set(QStringLiteral("appearance"), QStringLiteral("icon_style"), val);
-        }
-        problem->setText(err);
-    });
-    form->addRow(word("appearance_icon_style", "Icons & widgets:"),
-        with_note_under(icon_style_combo,
-            word("appearance_icon_style_note", "Switches Dock icons and desktop widgets between Full Color, Clear, and Tinted live."),
-            0));
-
-    // Shared debounce timer for Icons & System font pickers so scrolling
-    // through a dropdown does not restart the shell on every step.
+    // Shared debounce timer for Icons & System font pickers.
     constexpr int mix_rest_ms = 700;
     const auto apply_appearance_switch = [card_group, current, problem]() {
         QString target = current;
@@ -746,71 +1147,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         }
     });
 
-    // --- Icon theme (mix and match across all themes) -----------------------
-    auto* icon_combo = new QComboBox;
-    icon_combo->setMinimumContentsLength(22);
-    icon_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    const QString own_icons = choices.themeIconTheme();
-    icon_combo->addItem(
-        own_icons.isEmpty() ? word("appearance_icons_default", "Theme Default")
-                            : QStringLiteral("%1 (%2)").arg(word("appearance_icons_default", "Theme Default"), own_icons),
-        QString());
-    icon_combo->insertSeparator(1);
-    for (const InstalledIconTheme& it : installed_icon_themes())
-    {
-        icon_combo->addItem(it.name, it.folder);
-    }
-    const QString prog_icons = choices.current(QStringLiteral("icons"), QStringLiteral("programs")).toString();
-    const QString desk_icons = choices.current(QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar")).toString();
-    if (prog_icons != desk_icons)
-    {
-        const QString custom_sentinel = QStringLiteral("__custom__");
-        icon_combo->addItem(word("appearance_icons_custom", "Custom (App Style)"), custom_sentinel);
-        icon_combo->setCurrentIndex(icon_combo->findData(custom_sentinel));
-    }
-    else
-    {
-        if (!prog_icons.isEmpty() && icon_combo->findData(prog_icons) < 0)
-        {
-            icon_combo->addItem(prog_icons, prog_icons);
-        }
-        icon_combo->setCurrentIndex(std::max(0, icon_combo->findData(prog_icons)));
-    }
-
-    connect(icon_combo, &QComboBox::activated, this, [&choices, icon_combo, mix_rest, problem](int index) {
-        const QString folder = icon_combo->itemData(index).toString();
-        if (folder == QLatin1String("__custom__"))
-        {
-            return;
-        }
-        QString err;
-        if (folder.isEmpty())
-        {
-            err = choices.remove({{QStringLiteral("icons"), QStringLiteral("programs")},
-                {QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar")}});
-        }
-        else
-        {
-            err = choices.set(QStringLiteral("icons"), QStringLiteral("programs"), folder);
-            if (err.isEmpty())
-            {
-                err = choices.set(QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar"), folder);
-            }
-        }
-        if (!err.isEmpty())
-        {
-            problem->setText(err);
-            return;
-        }
-        mix_rest->start();
-    });
-    form->addRow(word("appearance_icons", "Icons:"),
-        with_note_under(icon_combo,
-            word("appearance_icons_note",
-                "Applies to Dock, menu bar, and newly opened apps. Use App Style to set them separately."),
-            0));
-
-    // --- System font (mix and match) ----------------------------------------
+    // --- System font picker -------------------------------------------------
     auto* font_combo = new QComboBox;
     font_combo->setMinimumContentsLength(22);
     font_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -840,7 +1177,6 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         font_combo->addItem(picked_font, picked_font);
     }
     font_combo->setCurrentIndex(std::max(0, font_combo->findData(picked_font)));
-
     connect(font_combo, &QComboBox::activated, this, [&choices, font_combo, mix_rest, problem](int index) {
         const QString family = font_combo->itemData(index).toString();
         QString err;
@@ -859,10 +1195,10 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         }
         mix_rest->start();
     });
-    form->addRow(word("appearance_font", "System font:"),
-        with_note_under(font_combo,
-            word("appearance_font_note", "Applies to menu bar, Dock, window titles, and newly opened apps."), 0));
+    theme_card->addRow(word("appearance_font", "System font"), font_combo,
+        word("appearance_font_note", "Applies to menu bar, Dock, window titles, and newly opened apps."));
 
+    // --- Settings layout picker ---------------------------------------------
     auto* layout_combo = new QComboBox;
     layout_combo->addItem(word("settings_layout_auto", "Automatic (Follow Theme)"), QString());
     layout_combo->addItem(word("settings_layout_sidebar", "Sidebar (Ventura–Golden Gate)"), QStringLiteral("sidebar"));
@@ -870,7 +1206,6 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     const QString override_layout = user_layout_override(choices);
     const int layout_idx = layout_combo->findData(override_layout);
     layout_combo->setCurrentIndex(layout_idx >= 0 ? layout_idx : 0);
-
     connect(layout_combo, &QComboBox::activated, this, [&choices, layout_combo, problem](int index) {
         const QString val = layout_combo->itemData(index).toString();
         QString err;
@@ -885,24 +1220,194 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         }
         problem->setText(err);
     });
-    form->addRow(word("settings_layout", "Settings layout:"),
-        with_note_under(layout_combo,
-            word("settings_layout_note", "Takes effect the next time System Settings opens."), 0));
+    theme_card->addRow(word("settings_layout", "Settings layout"), layout_combo,
+        word("settings_layout_note", "Takes effect the next time System Settings opens."));
+    root->addWidget(theme_card);
 
-    root->addLayout(form);
+    // --- Card 3: Icon & Widget Style + Icon Theme ---------------------------
+    auto* icons_card = new SettingsUI::SettingsCard(this);
 
-    // --- Night schedule -----------------------------------------------------
-    auto* sep = new QFrame;
-    sep->setFrameShape(QFrame::HLine);
-    sep->setFrameShadow(QFrame::Sunken);
-    root->addWidget(sep);
+    const QString saved_style =
+        choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
+    auto* style_tiles_host = new QWidget;
+    auto* style_tiles_row = new QHBoxLayout(style_tiles_host);
+    style_tiles_row->setContentsMargins(0, 0, 0, 0);
+    style_tiles_row->setSpacing(6);
+    auto* style_group = new QButtonGroup(this);
+    style_group->setExclusive(true);
 
-    auto* schedule_form = new QFormLayout;
-    schedule_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    schedule_form->setVerticalSpacing(10);
-    schedule_form->setHorizontalSpacing(12);
+    const QColor active_tint = palette().color(QPalette::Highlight);
+    auto* default_tile = new IconStyleTile(QString(), word("appearance_icon_style_default_short", "Default"), active_tint);
+    auto* clear_tile = new IconStyleTile(QStringLiteral("clear"), word("appearance_icon_style_clear_short", "Clear"), active_tint);
+    auto* tinted_tile = new IconStyleTile(QStringLiteral("tinted"), word("appearance_icon_style_tinted_short", "Tinted"), active_tint);
+    default_tile->setChecked(saved_style.isEmpty());
+    clear_tile->setChecked(saved_style == QLatin1String("clear"));
+    tinted_tile->setChecked(saved_style == QLatin1String("tinted"));
+    style_group->addButton(default_tile, 0);
+    style_group->addButton(clear_tile, 1);
+    style_group->addButton(tinted_tile, 2);
+    style_tiles_row->addWidget(default_tile);
+    style_tiles_row->addWidget(clear_tile);
+    style_tiles_row->addWidget(tinted_tile);
 
-    auto* at_night = new QCheckBox(word("theme_night", "At night, use"));
+    connect(style_group, &QButtonGroup::idClicked, this, [&choices, style_group, problem](int id) {
+        auto* tile = static_cast<IconStyleTile*>(style_group->button(id));
+        if (tile == nullptr)
+        {
+            return;
+        }
+        const QString val = tile->styleValue();
+        QString err;
+        if (val.isEmpty())
+        {
+            err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("icon_style")}});
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("appearance"), QStringLiteral("icon_style"), val);
+        }
+        problem->setText(err);
+    });
+    icons_card->addRow(word("appearance_icon_style", "Icon & widget style"), style_tiles_host,
+        word("appearance_icon_style_note",
+            "Switches Dock icons and desktop widgets between Full Color, Clear, and Tinted live."));
+
+    auto* icon_combo = new QComboBox;
+    icon_combo->setMinimumContentsLength(22);
+    icon_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    const QString own_icons = choices.themeIconTheme();
+    icon_combo->addItem(
+        own_icons.isEmpty() ? word("appearance_icons_default", "Theme Default")
+                            : QStringLiteral("%1 (%2)").arg(word("appearance_icons_default", "Theme Default"), own_icons),
+        QString());
+    icon_combo->insertSeparator(1);
+    for (const InstalledIconTheme& it : installed_icon_themes())
+    {
+        icon_combo->addItem(it.name, it.folder);
+    }
+    const QString prog_icons = choices.current(QStringLiteral("icons"), QStringLiteral("programs")).toString();
+    const QString desk_icons = choices.current(QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar")).toString();
+    if (prog_icons != desk_icons)
+    {
+        const QString custom_sentinel = QStringLiteral("__custom__");
+        icon_combo->addItem(word("appearance_icons_custom", "Custom (App Style)"), custom_sentinel);
+        icon_combo->setCurrentIndex(icon_combo->findData(custom_sentinel));
+    }
+    else
+    {
+        if (!prog_icons.isEmpty() && icon_combo->findData(prog_icons) < 0)
+        {
+            icon_combo->addItem(prog_icons, prog_icons);
+        }
+        icon_combo->setCurrentIndex(std::max(0, icon_combo->findData(prog_icons)));
+    }
+    connect(icon_combo, &QComboBox::activated, this, [&choices, icon_combo, mix_rest, problem](int index) {
+        const QString folder = icon_combo->itemData(index).toString();
+        if (folder == QLatin1String("__custom__"))
+        {
+            return;
+        }
+        QString err;
+        if (folder.isEmpty())
+        {
+            err = choices.remove({{QStringLiteral("icons"), QStringLiteral("programs")},
+                {QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar")}});
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("icons"), QStringLiteral("programs"), folder);
+            if (err.isEmpty())
+            {
+                err = choices.set(QStringLiteral("icons"), QStringLiteral("dock_and_menu_bar"), folder);
+            }
+        }
+        if (!err.isEmpty())
+        {
+            problem->setText(err);
+            return;
+        }
+        mix_rest->start();
+    });
+    icons_card->addRow(word("appearance_icons", "Icon theme"), icon_combo,
+        word("appearance_icons_note",
+            "Applies to Dock, menu bar, and newly opened apps. Use App Style to set them separately."));
+    root->addWidget(icons_card);
+
+    // --- Section: Desktop Themes Gallery ------------------------------------
+    auto* gallery_header = new QHBoxLayout;
+    gallery_header->setContentsMargins(4, 4, 0, 0);
+    auto* gallery_heading = new QLabel(word("theme_choice", "Desktop Themes"));
+    QFont ghf = gallery_heading->font();
+    ghf.setBold(true);
+    gallery_heading->setFont(ghf);
+    gallery_header->addWidget(gallery_heading);
+    gallery_header->addStretch();
+    auto* more = new QPushButton(word("theme_more", "Get More Themes…"));
+    connect(more, &QPushButton::clicked, this, []() { QProcess::startDetached(installer_command, {}); });
+    gallery_header->addWidget(more);
+    root->addLayout(gallery_header);
+
+    auto* gallery_card = new SettingsUI::SettingsCard(this);
+    auto* card_grid_host = new QWidget;
+    auto* card_grid = new QGridLayout(card_grid_host);
+    card_grid->setContentsMargins(0, 0, 0, 0);
+    card_grid->setHorizontalSpacing(6);
+    card_grid->setVerticalSpacing(8);
+
+    for (int i = 0; i < desktops.size(); i++)
+    {
+        const QString name = desktops[i];
+        auto* card = new ThemePreviewCard(name, readable_name(name));
+        card->setChecked(name == current);
+        card_group->addButton(card, i);
+        card_grid->addWidget(card, i / 4, i % 4);
+    }
+
+    if (desktops.size() > 8)
+    {
+        auto* scroll = new QScrollArea;
+        scroll->setWidget(card_grid_host);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        scroll->viewport()->setAutoFillBackground(false);
+        card_grid_host->setAutoFillBackground(false);
+        scroll->setFixedHeight(204);
+        gallery_card->addCustomWidget(scroll, 12, 12);
+    }
+    else
+    {
+        gallery_card->addCustomWidget(card_grid_host, 12, 12);
+    }
+
+    connect(card_group, &QButtonGroup::idClicked, this, [card_group, switch_to_desktop](int id) {
+        if (auto* card = static_cast<ThemePreviewCard*>(card_group->button(id)))
+        {
+            switch_to_desktop(card->desktopName());
+        }
+    });
+    root->addWidget(gallery_card);
+
+    auto* note = new QLabel(
+        word("desktop_note",
+            "The desktop changes at once; windows that are open keep their look until they are opened again."));
+    note->setWordWrap(true);
+    note->setContentsMargins(4, 0, 4, 0);
+    note->setFont(scaled_font(note->font(), small_words_scale));
+    note->setStyleSheet(QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    root->addWidget(note);
+
+    // --- Section: Night Schedule --------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("theme_schedule", "Night Schedule")));
+    auto* sched_card = new SettingsUI::SettingsCard(this);
+
+    const bool on = scheduled("enabled", false).toBool();
+    auto* at_night_switch = sched_card->addToggleRow(word("theme_night", "Switch automatically at night"), on,
+        word("theme_night_note",
+            "A banner says so a few minutes before. A theme you pick in between stays until the next change."));
+    *at_night_switch_ref = at_night_switch;
+
     auto* night = new QComboBox;
     QString night_name = scheduled("night", QString()).toString();
     if (night_name.isEmpty())
@@ -920,10 +1425,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         }
     }
     night->setCurrentIndex(std::max(0, night->findData(night_name)));
-    auto* night_row = new QHBoxLayout;
-    night_row->addWidget(at_night);
-    night_row->addWidget(night);
-    night_row->addStretch();
+    auto* night_theme_row = sched_card->addRow(word("theme_night_theme", "Night theme"), night);
 
     const QString time_format = QStringLiteral("HH:mm");
     const auto time_box = [&](const char* key, const char* fallback) {
@@ -938,31 +1440,26 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     };
     auto* night_from = time_box("night_from", "19:00");
     auto* day_from = time_box("day_from", "07:00");
-    auto* hours_row = new QHBoxLayout;
+    auto* hours_host = new QWidget;
+    auto* hours_row = new QHBoxLayout(hours_host);
+    hours_row->setContentsMargins(0, 0, 0, 0);
     hours_row->setSpacing(6);
-    hours_row->addWidget(new QLabel(word("theme_night_from", "from")));
+    hours_row->addWidget(new QLabel(word("theme_night_from", "From")));
     hours_row->addWidget(night_from);
     hours_row->addWidget(new QLabel(word("theme_night_until", "until")));
     hours_row->addWidget(day_from);
-    hours_row->addStretch();
+    auto* hours_entry_row = sched_card->addRow(word("theme_night_hours", "Schedule hours"), hours_host);
 
-    auto* night_note = new QLabel(word("theme_night_note",
-        "A banner says so a few minutes before. A theme you pick in between stays until the next change."));
-    night_note->setWordWrap(true);
-    night_note->setFont(scaled_font(night_note->font(), small_words_scale));
-    night_note->setEnabled(false);
-
-    const auto show_on = [night, night_from, day_from, night_note](bool on) {
-        for (QWidget* part : std::initializer_list<QWidget*>{night, night_from, day_from, night_note})
-        {
-            part->setEnabled(on);
-        }
+    const auto show_on = [night, night_from, day_from, night_theme_row, hours_entry_row](bool enabled) {
+        night->setEnabled(enabled);
+        night_from->setEnabled(enabled);
+        day_from->setEnabled(enabled);
+        night_theme_row->setEnabled(enabled);
+        hours_entry_row->setEnabled(enabled);
     };
-    const bool on = scheduled("enabled", false).toBool();
-    at_night->setChecked(on);
     show_on(on);
 
-    connect(at_night, &QCheckBox::toggled, this, [=](bool enabled) {
+    connect(at_night_switch, &QAbstractButton::toggled, this, [=](bool enabled) {
         show_on(enabled);
         if (enabled)
         {
@@ -985,9 +1482,6 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     connect(day_from, &QTimeEdit::timeChanged, this,
         [=](const QTime& time) { save_schedule("day_from", time.toString(time_format)); });
 
-    schedule_form->addRow(word("theme_schedule", "Schedule:"), night_row);
-    schedule_form->addRow(QString(), hours_row);
-    schedule_form->addRow(QString(), night_note);
-    root->addLayout(schedule_form);
+    root->addWidget(sched_card);
     root->addWidget(problem);
 }

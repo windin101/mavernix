@@ -25,6 +25,7 @@
 #include "avatar-picker.hpp"
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 static QPixmap roundAvatarPixmap(const QPixmap& source, int size)
 {
@@ -212,8 +213,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     header_text->setSpacing(3);
     header_text->addStretch();
     display_name_label = new QLabel;
-    QFont name_font = display_name_label->font();
-    name_font.setPointSize(name_font.pointSize() + 4);
+    QFont name_font = SettingsUI::adjustedFont(display_name_label->font(), 4);
     name_font.setBold(true);
     display_name_label->setFont(name_font);
     header_text->addWidget(display_name_label);

@@ -1,5 +1,5 @@
-// macOS-style Sound Preferences pane: three tabs (Sound Effects, Output,
-// Input) above a persistent Output volume / Mute bar and menu-bar toggle.
+// Golden Gate-style Sound Settings pane: grouped Sound Effects card above an
+// Output & Input card with a SegmentedControl switcher.
 
 #pragma once
 
@@ -7,10 +7,14 @@
 #include <QWidget>
 
 class Choices;
-class QCheckBox;
+class QComboBox;
 class QLabel;
-class QListWidget;
 class QSlider;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class SoundPane : public QWidget
 {
@@ -24,15 +28,16 @@ class SoundPane : public QWidget
     static QStringList alertsOf(const QString& pack);
 
     void refreshAlerts(const QString& packName);
-    void refreshVolumeControl(const QString& target, QSlider* slider, QLabel* percentLabel, QCheckBox* muteBox);
+    void refreshVolumeControl(
+        const QString& target, QSlider* slider, QLabel* percentLabel, SettingsUI::ToggleSwitch* muteSwitch);
 
     Choices& choices;
     QString default_alert_label;
-    QListWidget* alert_list = nullptr;
+    QComboBox* alert_combo = nullptr;
     QSlider* output_slider = nullptr;
     QLabel* output_percent = nullptr;
-    QCheckBox* output_mute = nullptr;
+    SettingsUI::ToggleSwitch* output_mute = nullptr;
     QSlider* input_slider = nullptr;
     QLabel* input_percent = nullptr;
-    QCheckBox* input_mute = nullptr;
+    SettingsUI::ToggleSwitch* input_mute = nullptr;
 };

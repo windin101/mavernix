@@ -23,6 +23,7 @@
 #include "choices.hpp"
 #include "installed-applications.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 namespace
 {
@@ -281,8 +282,7 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
     moon_label->setPixmap(dndMoonIcon(32).pixmap(32, 32));
     dnd_header->addWidget(moon_label);
     auto* dnd_title = new QLabel(word("notifications_dnd_label", "Do Not Disturb"));
-    QFont title_font = dnd_title->font();
-    title_font.setPointSize(title_font.pointSize() + 3);
+    QFont title_font = SettingsUI::adjustedFont(dnd_title->font(), 3);
     title_font.setBold(true);
     dnd_title->setFont(title_font);
     dnd_header->addWidget(dnd_title);

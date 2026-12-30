@@ -3,6 +3,7 @@
 #include "choices.hpp"
 #include "machine.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -99,12 +100,17 @@ QFrame* makeCard(QWidget* parent)
     auto* card = new QFrame(parent);
     card->setFrameShape(QFrame::StyledPanel);
     card->setFrameShadow(QFrame::Plain);
-    card->setStyleSheet(QStringLiteral(
-        "QFrame#aboutCard { background-color: palette(base); border: 1px solid palette(mid); border-radius: 10px; }"
-        "QFrame#aboutCard QLabel { border: none; background: transparent; }"
-        "QFrame#aboutCard QProgressBar { border: 1px solid palette(mid); border-radius: 4px;"
-        " background-color: palette(window); text-align: center; }"
-        "QFrame#aboutCard QProgressBar::chunk { background-color: palette(highlight); border-radius: 3px; }"));
+    const QPalette pal = parent != nullptr ? parent->palette() : QApplication::palette();
+    card->setStyleSheet(
+        QStringLiteral(
+            "QFrame#aboutCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }"
+            "QFrame#aboutCard QLabel { border: none; background: transparent; }"
+            "QFrame#aboutCard QProgressBar { border: none; border-radius: 4px;"
+            " background-color: %3; text-align: center; }"
+            "QFrame#aboutCard QProgressBar::chunk { background-color: palette(highlight); border-radius: 4px; }")
+            .arg(SettingsUI::cssRgba(SettingsUI::cardColor(pal)),
+                SettingsUI::cssRgba(SettingsUI::cardBorderColor(pal)),
+                SettingsUI::cssRgba(SettingsUI::isDarkPalette(pal) ? QColor(255, 255, 255, 30) : QColor(0, 0, 0, 22))));
     card->setObjectName(QStringLiteral("aboutCard"));
     return card;
 }
@@ -114,7 +120,8 @@ QFrame* makeDivider()
     auto* line = new QFrame;
     line->setFrameShape(QFrame::HLine);
     line->setFixedHeight(1);
-    line->setStyleSheet(QStringLiteral("background-color: palette(mid); border: none;"));
+    line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                            .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(QApplication::palette()))));
     return line;
 }
 
@@ -322,9 +329,8 @@ void AboutPane::populate()
     hero_text->setSpacing(2);
 
     auto* title = new QLabel(!host.isEmpty() ? host : (!model.isEmpty() ? model : QStringLiteral("This Computer")));
-    QFont tf = title->font();
+    QFont tf = SettingsUI::adjustedFont(title->font(), 3);
     tf.setBold(true);
-    tf.setPointSize(tf.pointSize() + 3);
     title->setFont(tf);
     title->setTextInteractionFlags(Qt::TextSelectableByMouse);
     hero_text->addWidget(title);

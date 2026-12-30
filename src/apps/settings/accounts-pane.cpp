@@ -4,6 +4,7 @@
 #include "google-account.hpp"
 #include "pane-parts.hpp"
 #include "secret-store.hpp"
+#include "settings-controls.hpp"
 
 #include <QCheckBox>
 #include <QDesktopServices>
@@ -83,12 +84,17 @@ QPixmap makeRoundAvatar(const QPixmap& source, int size)
 QFrame* makeCard(QWidget* parent)
 {
     auto* card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("settingsCard"));
     card->setFrameShape(QFrame::StyledPanel);
     card->setFrameShadow(QFrame::Plain);
-    card->setStyleSheet(QStringLiteral(
-        "QFrame { background-color: palette(base); border: 1px solid palette(mid); border-radius: 10px; }"
-        "QFrame QLabel { border: none; background: transparent; }"
-        "QFrame QCheckBox { border: none; background: transparent; }"));
+    const QPalette pal = parent != nullptr ? parent->palette() : card->palette();
+    card->setStyleSheet(
+        QStringLiteral(
+            "QFrame#settingsCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }"
+            "QFrame#settingsCard QLabel { border: none; background: transparent; }"
+            "QFrame#settingsCard QCheckBox { border: none; background: transparent; }")
+            .arg(SettingsUI::cssRgba(SettingsUI::cardColor(pal)),
+                SettingsUI::cssRgba(SettingsUI::cardBorderColor(pal))));
     return card;
 }
 
@@ -97,7 +103,8 @@ QFrame* makeDivider()
     auto* line = new QFrame;
     line->setFrameShape(QFrame::HLine);
     line->setFixedHeight(1);
-    line->setStyleSheet(QStringLiteral("background-color: palette(mid); border: none;"));
+    line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                            .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(line->palette()))));
     return line;
 }
 
@@ -127,9 +134,8 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     info_col->setSpacing(2);
 
     name_label = new QLabel(QStringLiteral("Google Account"));
-    QFont name_font = name_label->font();
+    QFont name_font = SettingsUI::adjustedFont(name_label->font(), 2);
     name_font.setBold(true);
-    name_font.setPointSize(name_font.pointSize() + 2);
     name_label->setFont(name_font);
     info_col->addWidget(name_label);
 

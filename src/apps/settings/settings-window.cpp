@@ -51,6 +51,7 @@
 #include "energy-pane.hpp"
 #include "overview.hpp"
 #include "pane-resets.hpp"
+#include "settings-controls.hpp"
 #include "settings-sidebar.hpp"
 #include "extensions-pane.hpp"
 #include "theme-pane.hpp"
@@ -82,6 +83,35 @@ static QIcon magnifyingGlass(const QColor& colour)
         painter.drawLine(QPointF(9.5, 9.5), QPointF(12.5, 12.5));
         painter.end();
         icon.addPixmap(glass);
+    }
+    return icon;
+}
+
+// Crisp left/right chevron icon for the joined navigation capsule.
+static QIcon chevronIcon(bool left, const QColor& colour)
+{
+    const int side = 16;
+    QIcon icon;
+    for (const int scale : {1, 2})
+    {
+        QPixmap pm(side * scale, side * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter painter(&pm);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(colour, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (left)
+        {
+            painter.drawLine(QPointF(10.0, 3.5), QPointF(5.5, 8.0));
+            painter.drawLine(QPointF(5.5, 8.0), QPointF(10.0, 12.5));
+        }
+        else
+        {
+            painter.drawLine(QPointF(6.0, 3.5), QPointF(10.5, 8.0));
+            painter.drawLine(QPointF(10.5, 8.0), QPointF(6.0, 12.5));
+        }
+        painter.end();
+        icon.addPixmap(pm);
     }
     return icon;
 }
@@ -274,9 +304,17 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             const QString title = words.value(name + QStringLiteral("_title"), QLatin1String(known->title)).toString();
 
             auto* page = new QWidget;
+            page->setObjectName(QStringLiteral("settingsPage"));
             auto* page_rows = new QVBoxLayout(page);
-            const int page_margin = 20;
-            page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+            if (sidebar_mode)
+            {
+                page_rows->setContentsMargins(24, 14, 24, 20);
+            }
+            else
+            {
+                const int page_margin = 20;
+                page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+            }
             page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
             page_rows->addStretch();
             pane_widgets.insert(name, pane);
@@ -326,36 +364,80 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         auto* divider = new QFrame;
         divider->setFrameShape(QFrame::VLine);
         divider->setFixedWidth(1);
-        divider->setStyleSheet(QStringLiteral("QFrame { color: rgba(128, 128, 128, 60); }"));
+        divider->setStyleSheet(QStringLiteral("QFrame { background-color: %1; border: none; }")
+                                   .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
         split->addWidget(divider);
 
         auto* right_col = new QWidget;
-        right_col->setFixedWidth(668);
+        right_col->setObjectName(QStringLiteral("settingsRightCanvas"));
+        right_col->setFixedWidth(688);
+        QPalette right_pal = right_col->palette();
+        right_pal.setColor(QPalette::Window, SettingsUI::canvasColor(palette()));
+        right_col->setPalette(right_pal);
+        right_col->setAutoFillBackground(true);
+        right_col->setStyleSheet(SettingsUI::modernControlStyleSheet(palette()));
         auto* right_layout = new QVBoxLayout(right_col);
         right_layout->setContentsMargins(0, 0, 0, 0);
         right_layout->setSpacing(0);
 
         auto* header = new QWidget;
-        header->setFixedHeight(44);
+        header->setFixedHeight(50);
         auto* header_layout = new QHBoxLayout(header);
-        header_layout->setContentsMargins(14, 0, 14, 0);
-        header_layout->setSpacing(6);
+        header_layout->setContentsMargins(18, 0, 18, 0);
+        header_layout->setSpacing(10);
+
+        const bool dark = SettingsUI::isDarkPalette(palette());
+        const QColor cap_bg = dark ? QColor(0x2c, 0x2c, 0x2e) : QColor(0xff, 0xff, 0xff);
+        const QColor cap_border = dark ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 26);
+        const QColor cap_div = dark ? QColor(255, 255, 255, 28) : QColor(0, 0, 0, 24);
+        const QColor cap_hover = dark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 14);
+        const QColor chevron_col = palette().color(QPalette::Text);
+
+        auto* nav_capsule = new QFrame;
+        nav_capsule->setFixedSize(71, 30);
+        nav_capsule->setStyleSheet(
+            QStringLiteral("QFrame { background-color: %1; border: 1px solid %2; border-radius: 15px; }")
+                .arg(SettingsUI::cssRgba(cap_bg), SettingsUI::cssRgba(cap_border)));
+        auto* cap_layout = new QHBoxLayout(nav_capsule);
+        cap_layout->setContentsMargins(1, 0, 1, 0);
+        cap_layout->setSpacing(0);
+
+        const QString nav_btn_css =
+            QStringLiteral("QToolButton { background: transparent; border: none; border-radius: 13px; }"
+                           "QToolButton:hover:enabled { background-color: %1; }"
+                           "QToolButton:disabled { opacity: 0.35; }")
+                .arg(SettingsUI::cssRgba(cap_hover));
 
         back_button = new QToolButton;
-        back_button->setArrowType(Qt::LeftArrow);
+        back_button->setFixedSize(34, 28);
+        back_button->setIcon(chevronIcon(true, chevron_col));
+        back_button->setIconSize(QSize(14, 14));
         back_button->setAutoRaise(true);
+        back_button->setCursor(Qt::PointingHandCursor);
+        back_button->setStyleSheet(nav_btn_css);
+
+        auto* cap_divider = new QFrame;
+        cap_divider->setFixedSize(1, 16);
+        cap_divider->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                       .arg(SettingsUI::cssRgba(cap_div)));
+
         forward_button = new QToolButton;
-        forward_button->setArrowType(Qt::RightArrow);
+        forward_button->setFixedSize(34, 28);
+        forward_button->setIcon(chevronIcon(false, chevron_col));
+        forward_button->setIconSize(QSize(14, 14));
         forward_button->setAutoRaise(true);
+        forward_button->setCursor(Qt::PointingHandCursor);
+        forward_button->setStyleSheet(nav_btn_css);
+
         connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
         connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
-        header_layout->addWidget(back_button);
-        header_layout->addWidget(forward_button);
-        header_layout->addSpacing(10);
+        cap_layout->addWidget(back_button);
+        cap_layout->addWidget(cap_divider, 0, Qt::AlignVCenter);
+        cap_layout->addWidget(forward_button);
+        header_layout->addWidget(nav_capsule);
 
         sidebar_header_title = new QLabel;
-        QFont title_font = sidebar_header_title->font();
-        title_font.setPointSize(title_font.pointSize() + 2);
+        QFont title_font = SettingsUI::adjustedFont(sidebar_header_title->font(), 2);
         title_font.setBold(true);
         sidebar_header_title->setFont(title_font);
         header_layout->addWidget(sidebar_header_title);
@@ -365,13 +447,16 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         auto* header_line = new QFrame;
         header_line->setFrameShape(QFrame::HLine);
         header_line->setFixedHeight(1);
-        header_line->setStyleSheet(QStringLiteral("QFrame { color: rgba(128, 128, 128, 48); }"));
+        header_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                       .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
         right_layout->addWidget(header_line);
 
+        pages->setAutoFillBackground(false);
         scroll_area = new QScrollArea;
         scroll_area->setFrameShape(QFrame::NoFrame);
         scroll_area->setWidgetResizable(true);
         scroll_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll_area->viewport()->setAutoFillBackground(false);
         scroll_area->setWidget(pages);
         right_layout->addWidget(scroll_area, 1);
 
@@ -380,7 +465,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 
         makeMenus(words);
 
-        setFixedWidth(236 + 1 + 668);
+        setFixedWidth(236 + 1 + 688);
         setMinimumHeight(480);
         int initial_height = 600;
         if (const QScreen* shown_on = screen())
@@ -735,9 +820,17 @@ void SettingsWindow::showPane(const QString& name)
         {
             QWidget* pane = makePane(name);
             auto* page = new QWidget;
+            page->setObjectName(QStringLiteral("settingsPage"));
             auto* page_rows = new QVBoxLayout(page);
-            const int page_margin = 20;
-            page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+            if (sidebar_mode)
+            {
+                page_rows->setContentsMargins(24, 14, 24, 20);
+            }
+            else
+            {
+                const int page_margin = 20;
+                page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+            }
             page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
             page_rows->addStretch();
             pane_widgets.insert(name, pane);
@@ -806,6 +899,14 @@ void SettingsWindow::showPlace()
     {
         const int index = pane_pages.value(name, 0);
         pages->setCurrentIndex(index);
+        for (int i = 0; i < pages->count(); ++i)
+        {
+            const bool shown = (i == index);
+            pages->widget(i)->setSizePolicy(
+                QSizePolicy::Preferred, shown ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
+        pages->updateGeometry();
+        pages->adjustSize();
         const QString title = pane_titles.value(name, program_name);
         setWindowTitle(title);
         if (sidebar_header_title != nullptr)

@@ -28,6 +28,7 @@
 #include <QWheelEvent>
 
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 namespace
 {
@@ -422,8 +423,7 @@ AvatarPickerDialog::AvatarPickerDialog(const QString& initialName, const QString
     monogram_edit->setMaxLength(2);
     monogram_edit->setFixedWidth(72);
     monogram_edit->setAlignment(Qt::AlignCenter);
-    QFont mono_font = monogram_edit->font();
-    mono_font.setPointSize(mono_font.pointSize() + 4);
+    QFont mono_font = SettingsUI::adjustedFont(monogram_edit->font(), 4);
     mono_font.setBold(true);
     monogram_edit->setFont(mono_font);
     connect(monogram_edit, &QLineEdit::textChanged, this, [this](const QString& text) {

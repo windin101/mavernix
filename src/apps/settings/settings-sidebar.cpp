@@ -1,4 +1,5 @@
 #include "settings-sidebar.hpp"
+#include "settings-controls.hpp"
 
 #include <grp.h>
 #include <pwd.h>
@@ -36,15 +37,6 @@ enum SidebarRoles
 
 constexpr int kKindPane = 1;
 constexpr int kKindSeparator = 2;
-
-QColor shiftLuminance(const QColor& base, bool isDark)
-{
-    if (isDark)
-    {
-        return base.lighter(114);
-    }
-    return QColor(qMax(0, base.red() - 10), qMax(0, base.green() - 10), qMax(0, base.blue() - 10));
-}
 
 QIcon smallSearchIcon(const QColor& color)
 {
@@ -124,21 +116,70 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
         p.drawRoundedRect(badge, 5.5, 5.5);
 
         const int glyphSize = 14;
-        QPixmap glyph = source.pixmap(glyphSize * dpr, glyphSize * dpr);
-        if (!glyph.isNull())
+        const double off = (size - glyphSize) / 2.0;
+        const QRectF glyphRect(off, off, glyphSize, glyphSize);
+        if (paneName == QLatin1String("theme"))
         {
-            // Render monochrome white badge symbol.
-            QPixmap tinted(glyph.size());
-            tinted.setDevicePixelRatio(glyph.devicePixelRatio());
-            tinted.fill(Qt::transparent);
-            QPainter tp(&tinted);
-            tp.drawPixmap(0, 0, glyph);
-            tp.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            tp.fillRect(tinted.rect(), Qt::white);
-            tp.end();
+            // Half-filled contrast circle (Light / Dark appearance).
+            p.setPen(QPen(Qt::white, 1.35));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(glyphRect.adjusted(1.0, 1.0, -1.0, -1.0));
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::white);
+            p.drawPie(glyphRect.adjusted(1.0, 1.0, -1.0, -1.0), 90 * 16, 180 * 16);
+        }
+        else if (paneName == QLatin1String("dock"))
+        {
+            // Screen outline with a horizontal Dock pill along the bottom.
+            p.setPen(QPen(Qt::white, 1.25));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(glyphRect.adjusted(0.5, 1.5, -0.5, -1.5), 2.2, 2.2);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::white);
+            p.drawRoundedRect(QRectF(glyphRect.left() + 2.5, glyphRect.bottom() - 4.4, glyphRect.width() - 5.0, 2.0),
+                1.0, 1.0);
+        }
+        else if (paneName == QLatin1String("desktops"))
+        {
+            // 2x2 rounded workspace tiles (Mission Control).
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::white);
+            const double tile = 5.2;
+            const double gap = 2.0;
+            const double ox = glyphRect.left() + (glyphSize - (2 * tile + gap)) / 2.0;
+            const double oy = glyphRect.top() + (glyphSize - (2 * tile + gap)) / 2.0;
+            p.drawRoundedRect(QRectF(ox, oy, tile, tile), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(ox + tile + gap, oy, tile, tile), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(ox, oy + tile + gap, tile, tile), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(ox + tile + gap, oy + tile + gap, tile, tile), 1.3, 1.3);
+        }
+        else if (paneName == QLatin1String("accounts"))
+        {
+            // Clean white @ glyph for Internet Accounts.
+            QFont atFont = p.font();
+            atFont.setPixelSize(13);
+            atFont.setBold(true);
+            p.setFont(atFont);
+            p.setPen(Qt::white);
+            p.drawText(glyphRect.adjusted(0.0, -1.0, 0.0, 0.0), Qt::AlignCenter, QStringLiteral("@"));
+        }
+        else
+        {
+            QPixmap glyph = source.pixmap(glyphSize * dpr, glyphSize * dpr);
+            if (!glyph.isNull())
+            {
+                // Render monochrome white badge symbol.
+                QPixmap tinted(glyph.size());
+                tinted.setDevicePixelRatio(glyph.devicePixelRatio());
+                tinted.fill(Qt::transparent);
+                QPainter tp(&tinted);
+                tp.drawPixmap(0, 0, glyph);
+                tp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                tp.fillRect(tinted.rect(), Qt::white);
+                tp.end();
 
-            const double off = (size - glyphSize) / 2.0;
-            p.drawPixmap(QRectF(off, off, glyphSize, glyphSize), tinted, tinted.rect());
+                p.drawPixmap(glyphRect, tinted, tinted.rect());
+            }
         }
         p.end();
         out.addPixmap(pm);
@@ -204,7 +245,7 @@ class SidebarItemDelegate : public QStyledItemDelegate
         {
             painter->setPen(Qt::NoPen);
             painter->setBrush(option.palette.color(QPalette::Highlight));
-            painter->drawRoundedRect(pill, 6.0, 6.0);
+            painter->drawRoundedRect(pill, 7.5, 7.5);
         }
         else if (hovered)
         {
@@ -212,7 +253,7 @@ class SidebarItemDelegate : public QStyledItemDelegate
             tint.setAlpha(18);
             painter->setPen(Qt::NoPen);
             painter->setBrush(tint);
-            painter->drawRoundedRect(pill, 6.0, 6.0);
+            painter->drawRoundedRect(pill, 7.5, 7.5);
         }
 
         const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
@@ -241,7 +282,7 @@ class SidebarItemDelegate : public QStyledItemDelegate
         {
             return QSize(option.rect.width(), 11);
         }
-        return QSize(option.rect.width(), 30);
+        return QSize(option.rect.width(), 31);
     }
 };
 
@@ -253,10 +294,9 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     setFixedWidth(236);
     setAutoFillBackground(true);
 
-    const QColor windowColor = palette().color(QPalette::Window);
-    const bool isDark = windowColor.lightness() < 128;
+    const bool isDark = SettingsUI::isDarkPalette(palette());
     QPalette sidePal = palette();
-    sidePal.setColor(QPalette::Window, shiftLuminance(windowColor, isDark));
+    sidePal.setColor(QPalette::Window, SettingsUI::sidebarColor(palette()));
     setPalette(sidePal);
 
     auto* layout = new QVBoxLayout(this);
@@ -271,12 +311,15 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
         search_edit->setPlaceholderText(QStringLiteral("Search"));
     }
     search_edit->setClearButtonEnabled(true);
-    search_edit->setFixedHeight(26);
+    search_edit->setFixedHeight(28);
     search_edit->addAction(smallSearchIcon(palette().color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
+    const QColor search_bg = isDark ? QColor(255, 255, 255, 20) : QColor(128, 128, 128, 30);
+    const QColor search_border = isDark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 16);
     search_edit->setStyleSheet(QStringLiteral(
-        "QLineEdit { background: palette(base); color: palette(text);"
-        " border: 1px solid rgba(128, 128, 128, 70); border-radius: 7px; padding: 0 4px; }"
-        "QLineEdit:focus { border-color: palette(highlight); }"));
+        "QLineEdit { background: %1; color: palette(text);"
+        " border: 1px solid %2; border-radius: 14px; padding: 0 8px; }"
+        "QLineEdit:focus { border-color: palette(highlight); background: palette(base); }")
+            .arg(SettingsUI::cssRgba(search_bg), SettingsUI::cssRgba(search_border)));
     layout->addWidget(search_edit);
 
     // Clickable user profile card.
@@ -285,9 +328,6 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     profile_button->setFlat(true);
     profile_button->setCursor(Qt::PointingHandCursor);
     profile_button->setFixedHeight(54);
-    profile_button->setStyleSheet(QStringLiteral(
-        "QPushButton { border: none; border-radius: 7px; text-align: left; padding: 0; background: transparent; }"
-        "QPushButton:hover { background: rgba(128, 128, 128, 28); }"));
     auto* profile_layout = new QHBoxLayout(profile_button);
     profile_layout->setContentsMargins(6, 6, 6, 6);
     profile_layout->setSpacing(10);
@@ -310,9 +350,7 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     profile_text->addWidget(profile_name);
 
     profile_role = new QLabel;
-    QFont roleFont = profile_role->font();
-    roleFont.setPointSize(qMax(9, roleFont.pointSize() - 2));
-    profile_role->setFont(roleFont);
+    profile_role->setFont(SettingsUI::adjustedFont(profile_role->font(), -2));
     profile_role->setEnabled(false);
     profile_role->setAttribute(Qt::WA_TransparentForMouseEvents);
     profile_text->addWidget(profile_role);
@@ -324,6 +362,7 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     connect(profile_button, &QPushButton::clicked, this, [this]() { emit paneSelected(QStringLiteral("users")); });
 
     refreshProfileCard();
+    updateProfileCardStyle();
 
     face_watcher = new QFileSystemWatcher(this);
     if (!home_dir.isEmpty() && QFileInfo::exists(home_dir))
@@ -341,6 +380,7 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
             face_watcher->addPath(facePath);
         }
         refreshProfileCard();
+    updateProfileCardStyle();
     };
     connect(face_watcher, &QFileSystemWatcher::fileChanged, this, watchFace);
     connect(face_watcher, &QFileSystemWatcher::directoryChanged, this, watchFace);
@@ -352,7 +392,8 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     list->setSpacing(1);
     list->setMouseTracking(true);
-    list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; outline: none; }"));
+    list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; outline: none; }") +
+                        SettingsUI::modernScrollBarStyleSheet(palette()));
     list->setItemDelegate(new SidebarItemDelegate(list));
 
     bool addedGroup = false;
@@ -416,9 +457,7 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
         new QPushButton(words.value(QStringLiteral("reset_all"), QStringLiteral("Reset All Settings…")).toString());
     reset_btn->setFlat(true);
     reset_btn->setCursor(Qt::PointingHandCursor);
-    QFont footerFont = reset_btn->font();
-    footerFont.setPointSize(qMax(9, footerFont.pointSize() - 1));
-    reset_btn->setFont(footerFont);
+    reset_btn->setFont(SettingsUI::adjustedFont(reset_btn->font(), -1));
     reset_btn->setStyleSheet(QStringLiteral(
         "QPushButton { color: palette(text); border: none; padding: 4px 6px; text-align: left; border-radius: 5px; }"
         "QPushButton:hover { background: rgba(128, 128, 128, 28); }"));
@@ -493,6 +532,38 @@ void SettingsSidebar::refreshProfileCard()
     profile_role->setText(account_type);
 }
 
+void SettingsSidebar::updateProfileCardStyle()
+{
+    if (profile_button == nullptr)
+    {
+        return;
+    }
+    if (profile_selected)
+    {
+        const QColor hi = palette().color(QPalette::Highlight);
+        const QColor hi_text = palette().color(QPalette::HighlightedText);
+        profile_button->setStyleSheet(QStringLiteral(
+            "QPushButton { border: none; border-radius: 8px; text-align: left; padding: 0; background: %1; }")
+                .arg(SettingsUI::cssRgba(hi)));
+        profile_name->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+                .arg(SettingsUI::cssRgba(hi_text)));
+        QColor role_col = hi_text;
+        role_col.setAlpha(210);
+        profile_role->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+                .arg(SettingsUI::cssRgba(role_col)));
+        profile_role->setEnabled(true);
+    }
+    else
+    {
+        profile_button->setStyleSheet(QStringLiteral(
+            "QPushButton { border: none; border-radius: 8px; text-align: left; padding: 0; background: transparent; }"
+            "QPushButton:hover { background: rgba(128, 128, 128, 28); }"));
+        profile_name->setStyleSheet(QStringLiteral("background: transparent;"));
+        profile_role->setStyleSheet(QStringLiteral("background: transparent;"));
+        profile_role->setEnabled(false);
+    }
+}
+
 void SettingsSidebar::filterItems(const QString& text)
 {
     const QString query = text.trimmed();
@@ -545,6 +616,15 @@ void SettingsSidebar::filterItems(const QString& text)
 void SettingsSidebar::selectPane(const QString& name)
 {
     const QSignalBlocker blocker(list);
+    if (name == QLatin1String("users"))
+    {
+        profile_selected = true;
+        updateProfileCardStyle();
+        list->clearSelection();
+        return;
+    }
+    profile_selected = false;
+    updateProfileCardStyle();
     for (int i = 0; i < list->count(); i++)
     {
         QListWidgetItem* item = list->item(i);

@@ -2,7 +2,7 @@
 # the session makes Qt programs follow the desktop's theme.
 
 moc_sources = qt.compile_moc(
-    headers: ['settings-window.hpp', 'settings-sidebar.hpp', 'overview.hpp', 'about-pane.hpp', '../about/machine.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
+    headers: ['settings-window.hpp', 'settings-sidebar.hpp', 'settings-controls.hpp', 'overview.hpp', 'about-pane.hpp', '../about/machine.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
         'trackpad-pane.hpp', 'mouse-pane.hpp', 'network-pane.hpp', 'network-details-dialog.hpp', 'picture-chooser.hpp', 'energy-pane.hpp', 'display-pane.hpp',
         'desktops-pane.hpp', 'windows-pane.hpp', 'toolkits-pane.hpp', 'extensions-pane.hpp', 'source-list-delegate.hpp', 'bluetooth-pane.hpp',
         'icons-pane.hpp', 'keyboard-pane.hpp', 'defaults-pane.hpp', 'shortcut-editor.hpp', 'program-shortcut-dialog.hpp',
@@ -12,6 +12,8 @@ moc_sources = qt.compile_moc(
     dependencies: qt_widgets,
 )
 
+res_sources = qt.compile_resources(name: 'settings_icons', sources: 'icons.qrc')
+
 executable(
     'mavernix-settings',
     [
@@ -19,6 +21,7 @@ executable(
         'choices.cpp',
         'settings-window.cpp',
         'settings-sidebar.cpp',
+        'settings-controls.cpp',
         'overview.cpp',
         'about-pane.cpp',
         '../about/machine.cpp',
@@ -76,6 +79,7 @@ executable(
         'google-account.cpp',
         'accounts-pane.cpp',
         moc_sources,
+        res_sources,
     ],
     include_directories: include_directories('../common', '../about'),
     cpp_args: ['-DMAVERNIX_VERSION="' + meson.project_version() + '"'],

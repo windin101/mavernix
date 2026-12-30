@@ -6,11 +6,15 @@
 #include <QWidget>
 
 class Choices;
-class QCheckBox;
 class QFileSystemWatcher;
 class QListWidget;
 class QPushButton;
 class QSlider;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class DockPane : public QWidget
 {
@@ -33,12 +37,12 @@ class DockPane : public QWidget
 
     Choices& choices;
     QSlider* size = nullptr;
-    QCheckBox* magnification = nullptr;
+    SettingsUI::ToggleSwitch* magnification = nullptr;
     QSlider* magnified_size = nullptr;
-    QCheckBox* hides = nullptr;
-    QCheckBox* click_minimizes = nullptr;
-    QCheckBox* minimize_into_icon = nullptr;
-    QCheckBox* show_badges = nullptr;
+    SettingsUI::ToggleSwitch* hides = nullptr;
+    SettingsUI::ToggleSwitch* click_minimizes = nullptr;
+    SettingsUI::ToggleSwitch* minimize_into_icon = nullptr;
+    SettingsUI::ToggleSwitch* show_badges = nullptr;
     QListWidget* menu_bar_list = nullptr;
     QPushButton* menu_bar_up = nullptr;
     QPushButton* menu_bar_down = nullptr;

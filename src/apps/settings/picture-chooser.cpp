@@ -23,6 +23,7 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 namespace
 {
@@ -275,8 +276,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
     meta_col->addStretch();
 
     current_title = new QLabel(QStringLiteral("Theme Default"));
-    QFont titleFont = current_title->font();
-    titleFont.setPointSize(titleFont.pointSize() + 3);
+    QFont titleFont = SettingsUI::adjustedFont(current_title->font(), 3);
     titleFont.setBold(true);
     current_title->setFont(titleFont);
     meta_col->addWidget(current_title);

@@ -17,6 +17,7 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
@@ -25,97 +26,165 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
+    setFixedWidth(intro_width_px);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
+
     const QVariantMap dock_looks = choices.themeTable(QStringLiteral("dock"));
     const int smallest = dock_looks.value(QStringLiteral("smallest_icon_size"), 16).toInt();
     const int largest = dock_looks.value(QStringLiteral("largest_icon_size"), 128).toInt();
-    // Wide enough to be set finely.
-    const int slider_width = 200;
 
+    // --- Section: Dock (side-by-side Size & Magnification card) -------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("dock_section", "Dock")));
+    auto* sliders_card = new SettingsUI::SettingsCard(this);
+    auto* sliders_host = new QWidget;
+    auto* sliders_row = new QHBoxLayout(sliders_host);
+    sliders_row->setContentsMargins(0, 0, 0, 0);
+    sliders_row->setSpacing(24);
+
+    // Left: Size.
+    auto* size_col = new QVBoxLayout;
+    size_col->setSpacing(6);
+    auto* size_title = new QLabel(word("dock_size", "Size"));
+    QFont stf = size_title->font();
+    stf.setBold(true);
+    size_title->setFont(stf);
+    size_col->addWidget(size_title);
     size = new QSlider(Qt::Horizontal);
     size->setRange(smallest, largest);
     size->setValue(currentIconSize());
-    size->setMinimumWidth(slider_width);
+    size->setMinimumWidth(200);
     connect(size, &QSlider::valueChanged, this,
         [this](int value) { this->choices.set(QStringLiteral("dock"), QStringLiteral("icon_size"), value); });
+    size_col->addWidget(with_end_words(size, word("dock_size_small", "Small"), word("dock_size_large", "Large")));
+    size_col->addStretch();
+    sliders_row->addLayout(size_col, 1);
 
-    magnification = new QCheckBox(word("dock_magnification", "Enlarge under the pointer:"));
-    magnification->setChecked(choices.value(QStringLiteral("dock"), QStringLiteral("magnification")).toBool());
+    // Right: Magnification.
+    auto* mag_col = new QVBoxLayout;
+    mag_col->setSpacing(6);
+    auto* mag_header = new QHBoxLayout;
+    auto* mag_title = new QLabel(word("dock_magnification", "Magnification"));
+    QFont mtf = mag_title->font();
+    mtf.setBold(true);
+    mag_title->setFont(mtf);
+    mag_header->addWidget(mag_title);
+    mag_header->addStretch();
+    magnification = new SettingsUI::ToggleSwitch(
+        choices.value(QStringLiteral("dock"), QStringLiteral("magnification")).toBool());
+    mag_header->addWidget(magnification);
+    mag_col->addLayout(mag_header);
 
     magnified_size = new QSlider(Qt::Horizontal);
     magnified_size->setRange(smallest, largest);
     const QVariant chosen_largest = choices.value(QStringLiteral("dock"), QStringLiteral("largest_icon_size"));
     magnified_size->setValue(chosen_largest.isValid() ? chosen_largest.toInt() : largest);
-    magnified_size->setMinimumWidth(slider_width);
+    magnified_size->setMinimumWidth(200);
     magnified_size->setEnabled(magnification->isChecked());
     connect(magnified_size, &QSlider::valueChanged, this,
         [this](int value) { this->choices.set(QStringLiteral("dock"), QStringLiteral("largest_icon_size"), value); });
-    connect(magnification, &QCheckBox::toggled, this, [this](bool on) {
+    connect(magnification, &QAbstractButton::toggled, this, [this](bool on) {
         magnified_size->setEnabled(on);
         this->choices.set(QStringLiteral("dock"), QStringLiteral("magnification"), on);
     });
+    mag_col->addWidget(
+        with_end_words(magnified_size, word("dock_magnification_min", "Min"), word("dock_magnification_max", "Max")));
+    mag_col->addStretch();
+    sliders_row->addLayout(mag_col, 1);
 
-    hides = new QCheckBox(word("dock_autohide", "Hide the dock until the pointer is at the screen's edge"));
-    hides->setChecked(choices.value(QStringLiteral("dock"), QStringLiteral("autohide")).toBool());
-    connect(hides, &QCheckBox::toggled, this,
+    sliders_card->addCustomWidget(sliders_host, 16, 14);
+    root->addWidget(sliders_card);
+
+    // --- Card 2: Dock Behavior ----------------------------------------------
+    auto* behavior_card = new SettingsUI::SettingsCard(this);
+    hides = behavior_card->addToggleRow(
+        word("dock_autohide", "Automatically hide and show the Dock"),
+        choices.value(QStringLiteral("dock"), QStringLiteral("autohide")).toBool());
+    connect(hides, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("autohide"), on); });
 
-    // Labels in one column, ending where the controls begin.
-    auto* form = new QFormLayout(this);
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    form->addRow(word("dock_size", "Size:"),
-        with_end_words(size, word("dock_size_small", "Small"), word("dock_size_large", "Large")));
-    form->addRow(magnification,
-        with_end_words(magnified_size, word("dock_magnification_min", "Min"), word("dock_magnification_max", "Max")));
-    form->addRow(QString(), hides);
-
-    click_minimizes =
-        new QCheckBox(word("dock_click_minimizes", "Click the front program's icon to minimize its window"));
-    connect(click_minimizes, &QCheckBox::toggled, this,
-        [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("click_minimizes"), on); });
-    form->addRow(QString(), click_minimizes);
-
-    minimize_into_icon = new QCheckBox(word("dock_minimize_into_app_icon", "Minimize windows into application icon"));
-    connect(minimize_into_icon, &QCheckBox::toggled, this,
+    minimize_into_icon = behavior_card->addToggleRow(
+        word("dock_minimize_into_app_icon", "Minimize windows into application icon"), false);
+    connect(minimize_into_icon, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("minimize_into_app_icon"), on); });
-    form->addRow(QString(), minimize_into_icon);
 
-    show_badges = new QCheckBox(word("dock_show_badges", "Show notification badges on Dock icons"));
-    connect(show_badges, &QCheckBox::toggled, this,
+    click_minimizes = behavior_card->addToggleRow(
+        word("dock_click_minimizes", "Click the front program's icon to minimize its window"), false);
+    connect(click_minimizes, &QAbstractButton::toggled, this,
+        [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("click_minimizes"), on); });
+
+    show_badges = behavior_card->addToggleRow(
+        word("dock_show_badges", "Show notification badges on Dock icons"), true);
+    connect(show_badges, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("show_badges"), on); });
-    form->addRow(QString(), show_badges);
+    root->addWidget(behavior_card);
 
-    // Effects the original didn't have, or had otherwise; all off at first.
-    // The compositor follows at once (the shell restarts for them).
-    auto* reflections = new QCheckBox(word("dock_window_reflections", "Reflect windows in the Dock's glass"));
-    reflections->setChecked(choices.value(QStringLiteral("dock"), QStringLiteral("window_reflections")).toBool());
-    connect(reflections, &QCheckBox::toggled, this,
+    // --- Card 3: Glass & Blur -----------------------------------------------
+    auto* glass_card = new SettingsUI::SettingsCard(this);
+    auto* reflections = glass_card->addToggleRow(
+        word("dock_window_reflections", "Reflect windows in the Dock's glass"),
+        choices.value(QStringLiteral("dock"), QStringLiteral("window_reflections")).toBool());
+    connect(reflections, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("window_reflections"), on); });
-    form->addRow(QString(), reflections);
 
-    // How strongly windows show in the glass ([dock] window_reflection_opacity); the shell follows.
     const QVariant chosen_reflection =
         choices.value(QStringLiteral("dock"), QStringLiteral("window_reflection_opacity"));
     auto* reflection_strength = stops_slider({0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75},
         chosen_reflection.isValid() ? chosen_reflection.toDouble() : 0.35, [this](double value) {
         this->choices.set(QStringLiteral("dock"), QStringLiteral("window_reflection_opacity"), value);
     });
-    auto* reflection_row = with_end_words(
+    auto* reflection_ctrl = with_end_words(
         reflection_strength, word("dock_reflection_faint", "Faint"), word("dock_reflection_strong", "Strong"));
+    auto* reflection_row = glass_card->addRow(word("dock_reflection_strength", "Reflection strength"), reflection_ctrl);
     reflection_row->setEnabled(reflections->isChecked());
-    connect(reflections, &QCheckBox::toggled, reflection_row, &QWidget::setEnabled);
-    form->addRow(word("dock_reflection_strength", "Reflections:"), reflection_row);
+    connect(reflections, &QAbstractButton::toggled, reflection_row, &QWidget::setEnabled);
 
-    auto* dock_blur = new QCheckBox(word("dock_blur", "Blur behind the Dock"));
-    dock_blur->setChecked(choices.value(QStringLiteral("blur"), QStringLiteral("dock_shelf")).toBool());
-    connect(dock_blur, &QCheckBox::toggled, this,
+    const bool panel_can_blur = choices.value(QStringLiteral("blur"), QStringLiteral("panel")).toBool();
+    const bool dock_can_blur = choices.value(QStringLiteral("blur"), QStringLiteral("dock")).toBool();
+
+    auto* dock_blur = glass_card->addToggleRow(
+        word("dock_blur", "Blur behind the Dock"),
+        choices.value(QStringLiteral("blur"), QStringLiteral("dock_shelf")).toBool());
+    connect(dock_blur, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("blur"), QStringLiteral("dock_shelf"), on); });
-    form->addRow(QString(), dock_blur);
+    glass_card->setRowVisible(static_cast<QWidget*>(dock_blur->parentWidget()), dock_can_blur);
 
-    // The menu bar: which items show at its right end and in what order.
-    // The shell follows at once.
+    auto* menu_bar_blur = glass_card->addToggleRow(
+        word("menu_bar_blur", "Blur menu bar"),
+        choices.value(QStringLiteral("blur"), QStringLiteral("menu_bar")).toBool());
+    connect(menu_bar_blur, &QAbstractButton::toggled, this,
+        [this](bool on) { this->choices.set(QStringLiteral("blur"), QStringLiteral("menu_bar"), on); });
+    glass_card->setRowVisible(static_cast<QWidget*>(menu_bar_blur->parentWidget()), panel_can_blur);
+
+    const QVariant chosen_blur = choices.value(QStringLiteral("blur"), QStringLiteral("offset"));
+    const double blur_reach =
+        chosen_blur.isValid()
+            ? chosen_blur.toDouble()
+            : choices.themeTable(QStringLiteral("blur")).value(QStringLiteral("offset"), 1.7).toDouble();
+    auto* blur_amount = stops_slider({0.5, 1.0, 1.7, 2.5, 3.5, 5.0, 7.0}, blur_reach,
+        [this](double value) { this->choices.set(QStringLiteral("blur"), QStringLiteral("offset"), value); });
+    auto* blur_ctrl = with_end_words(blur_amount, word("blur_light", "Light"), word("blur_strong", "Strong"));
+    auto* blur_row = glass_card->addRow(word("blur_amount", "Blur intensity"), blur_ctrl);
+    const auto show_blur_row = [blur_row, dock_blur, menu_bar_blur]() {
+        blur_row->setEnabled(dock_blur->isChecked() || menu_bar_blur->isChecked());
+    };
+    show_blur_row();
+    connect(dock_blur, &QAbstractButton::toggled, blur_row, show_blur_row);
+    connect(menu_bar_blur, &QAbstractButton::toggled, blur_row, show_blur_row);
+    glass_card->setRowVisible(blur_row, panel_can_blur || dock_can_blur);
+    root->addWidget(glass_card);
+
+    // --- Section: Menu Bar --------------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("menu_bar_section", "Menu Bar")));
+    auto* menu_card = new SettingsUI::SettingsCard(this);
+    auto* menu_host = new QWidget;
+    auto* menu_bar_row = new QHBoxLayout(menu_host);
+    menu_bar_row->setContentsMargins(0, 0, 0, 0);
+    menu_bar_row->setSpacing(12);
+
     menu_bar_list = new QListWidget;
-    menu_bar_list->setFixedSize(240, 150);
+    menu_bar_list->setFixedHeight(176);
     menu_bar_list->setUniformItemSizes(true);
 
     menu_bar_up = new QPushButton(word("menu_bar_move_up", "Move Up"));
@@ -132,47 +201,11 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
     move_buttons->addWidget(menu_bar_down);
     move_buttons->addStretch();
 
-    auto* menu_bar_row = new QHBoxLayout;
-    menu_bar_row->setContentsMargins(0, 0, 0, 0);
-    menu_bar_row->setSpacing(8);
-    menu_bar_row->addWidget(menu_bar_list);
+    menu_bar_row->addWidget(menu_bar_list, 1);
     menu_bar_row->addLayout(move_buttons);
-
-    auto* menu_bar_box = new QWidget;
-    menu_bar_box->setLayout(menu_bar_row);
     populateMenuBarList();
-    form->addRow(word("menu_bar_show", "Show in the menu bar:"), menu_bar_box);
-
-    // Only a translucent menu bar (the Desktop pane's checkbox) shows it.
-    auto* menu_bar_blur = new QCheckBox(word("menu_bar_blur", "Blur menu bar"));
-    menu_bar_blur->setChecked(choices.value(QStringLiteral("blur"), QStringLiteral("menu_bar")).toBool());
-    connect(menu_bar_blur, &QCheckBox::toggled, this,
-        [this](bool on) { this->choices.set(QStringLiteral("blur"), QStringLiteral("menu_bar"), on); });
-    form->addRow(QString(), menu_bar_blur);
-
-    // How far both blurs reach ([blur] offset); the theme's until chosen.
-    const QVariant chosen_blur = choices.value(QStringLiteral("blur"), QStringLiteral("offset"));
-    const double blur_reach =
-        chosen_blur.isValid()
-            ? chosen_blur.toDouble()
-            : choices.themeTable(QStringLiteral("blur")).value(QStringLiteral("offset"), 1.7).toDouble();
-    auto* blur_amount = stops_slider({0.5, 1.0, 1.7, 2.5, 3.5, 5.0, 7.0}, blur_reach,
-        [this](double value) { this->choices.set(QStringLiteral("blur"), QStringLiteral("offset"), value); });
-    auto* blur_row = with_end_words(blur_amount, word("blur_light", "Light"), word("blur_strong", "Strong"));
-    const auto show_blur_row = [blur_row, dock_blur, menu_bar_blur]() {
-        blur_row->setEnabled(dock_blur->isChecked() || menu_bar_blur->isChecked());
-    };
-    show_blur_row();
-    connect(dock_blur, &QCheckBox::toggled, blur_row, show_blur_row);
-    connect(menu_bar_blur, &QCheckBox::toggled, blur_row, show_blur_row);
-    form->addRow(word("blur_amount", "Blur:"), blur_row);
-    // Only where the desktop lets that surface blur ([blur] panel and dock,
-    // Sea Lion's); elsewhere the boxes would change nothing.
-    const bool panel_can_blur = choices.value(QStringLiteral("blur"), QStringLiteral("panel")).toBool();
-    const bool dock_can_blur = choices.value(QStringLiteral("blur"), QStringLiteral("dock")).toBool();
-    form->setRowVisible(menu_bar_blur, panel_can_blur);
-    form->setRowVisible(dock_blur, dock_can_blur);
-    form->setRowVisible(blur_row, panel_can_blur || dock_can_blur);
+    menu_card->addCustomWidget(menu_host, 14, 12);
+    root->addWidget(menu_card);
 
     // The folder is watched too, for a choices file replaced whole or not
     // there yet (as in the Extensions pane).

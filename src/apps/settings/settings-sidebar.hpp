@@ -42,6 +42,7 @@ class SettingsSidebar : public QWidget
   private:
     void loadUserInfo();
     void refreshProfileCard();
+    void updateProfileCardStyle();
     void filterItems(const QString& text);
 
     QString first_pane_name;
@@ -49,6 +50,7 @@ class SettingsSidebar : public QWidget
     QString full_name;
     QString home_dir;
     QString account_type;
+    bool profile_selected = false;
 
     QLineEdit* search_edit = nullptr;
     QPushButton* profile_button = nullptr;
