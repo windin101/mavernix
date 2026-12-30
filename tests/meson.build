@@ -218,6 +218,13 @@ tests = {
         'include': test_sources / 'apps/about',
         'dependencies': [qt_widgets],
     },
+    'dynamic-wallpaper': {
+        'sources': [
+            test_sources / 'apps/common/dynamic-wallpaper.cpp',
+        ],
+        'include': test_sources / 'apps/common',
+        'dependencies': [qt_widgets],
+    },
     'settings-controls': {
         'sources': [
             test_sources / 'apps/settings/pane-parts.cpp',

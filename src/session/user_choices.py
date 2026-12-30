@@ -205,7 +205,7 @@ def with_user_choices(config, config_path):
 # (Option 1). Machine/workflow keys (dock.groups, display.screens, idle,
 # hot_corners, app_icons, desktop_widgets, commands, shortcuts, etc.) survive.
 VISUAL_OVERRIDE_KEYS = {
-    "desktop": ("picture",),
+    "desktop": ("picture", "dynamic_source", "dynamic_mode"),
     "appearance": ("accent", "font", "glass_opacity", "icon_style", "icon_style_tone"),
     "blur": ("panel", "dock", "panel_opacity", "dock_opacity", "offset",
              "menu_bar", "dock_shelf", "overlays", "saturation",

@@ -77,6 +77,7 @@ executable(
         'printers-pane.cpp',
         'accessibility-pane.cpp',
         '../common/secret-store.cpp',
+        '../common/dynamic-wallpaper.cpp',
         'google-account.cpp',
         'accounts-pane.cpp',
         moc_sources,

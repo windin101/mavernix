@@ -24,6 +24,7 @@ install_data(
 install_data(
     'at_login.py',
     'check_theme.py',
+    'import_dynamic_heic.py',
     'log_guard.py',
     'make_app_theme.py',
     'make_default_programs.py',
@@ -44,7 +45,7 @@ install_data(
 )
 install_data('bin/mavernix-dock-geometry', 'bin/mavernix-switch', 'bin/mavernix-reconfigure', 'bin/mavernix-file-action',
     'bin/mavernix-check-theme', 'bin/mavernix-extensions-changed', 'bin/mavernix-start-program',
-    'bin/mavernix-sync-greeter',
+    'bin/mavernix-sync-greeter', 'bin/mavernix-import-heic',
     install_dir: session_dir / 'bin', install_mode: 'rwxr-xr-x')
 install_data('notice/shell.qml', install_dir: session_dir / 'notice')
 install_data('portals/wayfire-portals.conf', install_dir: session_dir / 'portals')

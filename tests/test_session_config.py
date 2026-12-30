@@ -2263,6 +2263,53 @@ class TestRetroOsxThemes(SessionTestCase):
             layout = load_merged(name).get("settings", {}).get("layout")
             self.assertNotIn(layout, ("hybrid", "sidebar"), name)
 
+    def test_dynamic_wallpaper_xmp_and_reset_keys(self):
+        import base64
+        import plistlib
+        import import_dynamic_heic
+
+        solar_b64 = base64.b64encode(plistlib.dumps({
+            "ap": {"l": 0, "d": 2},
+            "si": [
+                {"i": 0, "a": 50.0, "z": 180.0},
+                {"i": 1, "a": 10.0, "z": 260.0},
+                {"i": 2, "a": -25.0, "z": 350.0},
+            ],
+        }, fmt=plistlib.FMT_BINARY)).decode("ascii")
+        xmp_attr = f'<rdf:Description apple_desktop:solar="{solar_b64}" />'
+        parsed_solar = import_dynamic_heic.parse_apple_desktop_xmp(xmp_attr)
+        self.assertIsNotNone(parsed_solar)
+        self.assertEqual(parsed_solar["kind"], "solar")
+        self.assertEqual(parsed_solar["light_index"], 0)
+        self.assertEqual(parsed_solar["dark_index"], 2)
+        self.assertEqual(len(parsed_solar["entries"]), 3)
+
+        h24_b64 = base64.b64encode(plistlib.dumps({
+            "ap": {"l": 1, "d": 0},
+            "ti": [{"i": 0, "t": 0.0}, {"i": 1, "t": 0.5}],
+        }, fmt=plistlib.FMT_BINARY)).decode("ascii")
+        xmp_elem = (
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            '<rdf:Description xmlns:apple_desktop="http://ns.apple.com/namespace/1.0/">'
+            f'<apple_desktop:h24>{h24_b64}</apple_desktop:h24>'
+            '</rdf:Description></rdf:RDF></x:xmpmeta>'
+        )
+        parsed_h24 = import_dynamic_heic.parse_apple_desktop_xmp(xmp_elem)
+        self.assertEqual(parsed_h24["kind"], "h24")
+        self.assertEqual(parsed_h24["light_index"], 1)
+        self.assertEqual(parsed_h24["entries"][1]["t"], 0.5)
+
+        apr_b64 = base64.b64encode(plistlib.dumps({"l": 0, "d": 1}, fmt=plistlib.FMT_BINARY)).decode("ascii")
+        parsed_apr = import_dynamic_heic.parse_apple_desktop_xmp(f'<rdf:Description apple_desktop:apr="{apr_b64}" />')
+        self.assertEqual(parsed_apr["kind"], "pair")
+        self.assertEqual(parsed_apr["light_index"], 0)
+        self.assertEqual(parsed_apr["dark_index"], 1)
+
+        import user_choices
+        self.assertIn("dynamic_source", user_choices.VISUAL_OVERRIDE_KEYS["desktop"])
+        self.assertIn("dynamic_mode", user_choices.VISUAL_OVERRIDE_KEYS["desktop"])
+
 
 if __name__ == "__main__":
     unittest.main()

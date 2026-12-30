@@ -41,17 +41,94 @@ PanelWindow {
     // Shown while a picture is still loading, or if a theme gives no fill.
     color: "black"
 
-    Fill {
-        id: wallpaperFill
+    Item {
+        id: wallpaperHost
         anchors.fill: parent
-        fill: background.fill
-        themeDirectory: background.settings.theme_directory
-        onFailedChanged: {
-            if (failed) {
-                background.pictureFailed()
+
+        property var activeFill: background.fill
+        property var incomingFill: null
+        readonly property bool reduceMotion: background.choices?.value("window", "reduce_motion") === true
+
+        function sameFill(a, b) {
+            return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+        }
+
+        function transitionTo(newFill) {
+            if (sameFill(newFill, activeFill) && incomingFill === null) {
+                return
+            }
+            if (sameFill(newFill, incomingFill)) {
+                return
+            }
+            fadeAnim.stop()
+            if (reduceMotion) {
+                incomingFill = null
+                nextWallpaper.opacity = 0
+                activeFill = newFill
+                return
+            }
+            nextWallpaper.opacity = 0
+            incomingFill = newFill
+            Qt.callLater(() => {
+                if (wallpaperHost.sameFill(wallpaperHost.incomingFill, newFill) &&
+                    nextWallpaper.ready && !nextWallpaper.failed && !fadeAnim.running) {
+                    fadeAnim.start()
+                }
+            })
+        }
+
+        Fill {
+            id: currentWallpaper
+            anchors.fill: parent
+            fill: wallpaperHost.activeFill
+            themeDirectory: background.settings.theme_directory
+            onFailedChanged: {
+                if (failed) {
+                    background.pictureFailed()
+                }
+            }
+        }
+
+        Fill {
+            id: nextWallpaper
+            anchors.fill: parent
+            visible: wallpaperHost.incomingFill !== null
+            opacity: 0
+            fill: wallpaperHost.incomingFill ?? ({})
+            themeDirectory: background.settings.theme_directory
+            onReadyChanged: {
+                if (ready && wallpaperHost.incomingFill !== null && !failed && !fadeAnim.running) {
+                    fadeAnim.start()
+                }
+            }
+            onFailedChanged: {
+                if (failed && wallpaperHost.incomingFill !== null) {
+                    wallpaperHost.incomingFill = null
+                    nextWallpaper.opacity = 0
+                    background.pictureFailed()
+                }
+            }
+        }
+
+        NumberAnimation {
+            id: fadeAnim
+            target: nextWallpaper
+            property: "opacity"
+            from: 0.0
+            to: 1.0
+            duration: 900
+            easing.type: Easing.InOutQuad
+            onFinished: {
+                if (wallpaperHost.incomingFill !== null) {
+                    wallpaperHost.activeFill = wallpaperHost.incomingFill
+                    wallpaperHost.incomingFill = null
+                    nextWallpaper.opacity = 0
+                }
             }
         }
     }
+
+    onFillChanged: wallpaperHost.transitionTo(fill)
 
     // Fallback bare-desktop right-click menu when desktop icons are hidden or on secondary screens.
     property bool fallbackMenuOpen: false
@@ -87,7 +164,7 @@ PanelWindow {
             settings: background.settings
             userChoices: background.choices
             screen: background.screen
-            wallpaperItem: wallpaperFill
+            wallpaperItem: wallpaperHost
             extensions: background.extensionHost
             screenTime: background.screenTimeTracker
             shell: background.shellRoot

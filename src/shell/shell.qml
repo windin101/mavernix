@@ -44,7 +44,7 @@ ShellRoot {
             screen: modelData
             settings: shell.settings
             fill: shell.desktopFill
-            onPictureFailed: shell.unreadablePicture = shell.chosenPicture
+            onPictureFailed: shell.unreadablePicture = shell.activePicture
             showsFiles: modelData === shell.mainScreen
             // (Not named `userChoices` there, which would shadow this id.)
             choices: userChoices
@@ -97,19 +97,78 @@ ShellRoot {
         workspaceService: googleWorkspace
     }
 
+    // Dynamic wallpaper coordinate resolution: explicit dynamic_latitude/longitude
+    // first, else the first configured Weather widget, else NaN (clock fallback).
+    readonly property var dynamicCoords: {
+        const manLat = Number(userChoices.value("desktop", "dynamic_latitude"))
+        const manLon = Number(userChoices.value("desktop", "dynamic_longitude"))
+        if (userChoices.value("desktop", "dynamic_latitude") !== undefined &&
+            userChoices.value("desktop", "dynamic_longitude") !== undefined &&
+            isFinite(manLat) && isFinite(manLon) &&
+            manLat >= -90 && manLat <= 90 && manLon >= -180 && manLon <= 180) {
+            return { lat: manLat, lon: manLon }
+        }
+        const widgets = userChoices.value("desktop_widgets", "items")
+        if (Array.isArray(widgets)) {
+            for (const entry of widgets) {
+                if (entry?.type !== "weather") {
+                    continue
+                }
+                const cfg = entry.config ?? ({})
+                const lat = Number(cfg.latitude)
+                const lon = Number(cfg.longitude)
+                if (cfg.latitude !== undefined && cfg.longitude !== undefined &&
+                    isFinite(lat) && isFinite(lon) &&
+                    lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+                    return { lat: lat, lon: lon }
+                }
+            }
+        }
+        return { lat: NaN, lon: NaN }
+    }
+
+    DynamicWallpaper {
+        id: dynamicWallpaper
+        source: userChoices.value("desktop", "dynamic_source") ?? ""
+        mode: userChoices.value("desktop", "dynamic_mode") ?? "dynamic"
+        latitude: shell.dynamicCoords.lat
+        longitude: shell.dynamicCoords.lon
+        onCurrentImageChanged: {
+            if (active && currentImage !== "" && currentImage !== shell.chosenPicture) {
+                dynamicSyncTimer.restart()
+            }
+        }
+    }
+
+    Timer {
+        id: dynamicSyncTimer
+        interval: 500
+        repeat: false
+        onTriggered: {
+            if (dynamicWallpaper.active && dynamicWallpaper.currentImage !== "" &&
+                dynamicWallpaper.currentImage !== shell.chosenPicture) {
+                userChoices.set("desktop", "picture", dynamicWallpaper.currentImage)
+                Quickshell.execDetached(["mavernix-sync-greeter"])
+            }
+        }
+    }
+
     // [desktop] picture: a full path, or a path inside the theme; empty for the
     // theme's background.
     readonly property string chosenPicture: userChoices.value("desktop", "picture") ?? ""
+    readonly property string activePicture: (dynamicWallpaper.active && dynamicWallpaper.currentImage !== "")
+        ? dynamicWallpaper.currentImage
+        : chosenPicture
     // The desktop's name in the panel while no window is active; Settings,
     // Desktop changes it while the session runs.
     readonly property string desktopName: userChoices.value("desktop_menus", "name") ?? ""
     // A chosen picture that failed to load; the theme's background is shown.
     property string unreadablePicture: ""
     readonly property var desktopFill: {
-        if (chosenPicture === "" || chosenPicture === unreadablePicture) {
+        if (activePicture === "" || activePicture === unreadablePicture) {
             return settings.theme.desktop.background
         }
-        return { image: chosenPicture, fit: "cover" }
+        return { image: activePicture, fit: "cover" }
     }
 
     // Global menus. The registrar's name must be owned before applications

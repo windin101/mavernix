@@ -2,6 +2,8 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
@@ -14,6 +16,7 @@
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "dynamic-wallpaper.hpp"
 #include "pane-parts.hpp"
 #include "picture-chooser.hpp"
 #include "settings-controls.hpp"
@@ -34,6 +37,132 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
     auto* chooser = new PictureChooser(choices);
     chooser_card->addCustomWidget(chooser, 14, 12);
     root->addWidget(chooser_card);
+
+    // --- Section: Dynamic Wallpaper Schedule --------------------------------
+    auto* dynamic_card = new SettingsUI::SettingsCard(this);
+    auto* schedule_label = new QLabel;
+    schedule_label->setWordWrap(true);
+
+    const auto describe_schedule = [&choices]() -> QString {
+        const QVariant manLatV = choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_latitude"));
+        const QVariant manLonV = choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_longitude"));
+        if (manLatV.isValid() && manLonV.isValid())
+        {
+            bool okLat = false;
+            bool okLon = false;
+            const double lat = manLatV.toDouble(&okLat);
+            const double lon = manLonV.toDouble(&okLon);
+            if (okLat && okLon && DynamicWallpaper::isValidLocation(lat, lon))
+            {
+                const QString name =
+                    choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_location_name")).toString().trimmed();
+                const QString coords = QStringLiteral("%1, %2").arg(lat, 0, 'f', 2).arg(lon, 0, 'f', 2);
+                return name.isEmpty() ? QStringLiteral("Solar · %1").arg(coords)
+                                      : QStringLiteral("Solar · %1 (%2)").arg(name, coords);
+            }
+        }
+
+        const QVariantList widgets =
+            choices.current(QStringLiteral("desktop_widgets"), QStringLiteral("items")).toList();
+        for (const QVariant& entryV : widgets)
+        {
+            const QVariantMap entry = entryV.toMap();
+            if (entry.value(QStringLiteral("type")).toString() != QLatin1String("weather"))
+            {
+                continue;
+            }
+            const QVariantMap cfg = entry.value(QStringLiteral("config")).toMap();
+            bool okLat = false;
+            bool okLon = false;
+            const double lat = cfg.value(QStringLiteral("latitude")).toDouble(&okLat);
+            const double lon = cfg.value(QStringLiteral("longitude")).toDouble(&okLon);
+            if (cfg.contains(QStringLiteral("latitude")) && cfg.contains(QStringLiteral("longitude")) && okLat &&
+                okLon && DynamicWallpaper::isValidLocation(lat, lon))
+            {
+                const QString wName = cfg.value(QStringLiteral("locationName")).toString().trimmed();
+                return wName.isEmpty() ? QStringLiteral("Solar · Using Weather widget")
+                                       : QStringLiteral("Solar · Using Weather widget (%1)").arg(wName);
+            }
+        }
+        return QStringLiteral("Clock · Dawn 06:00 · Day 08:00 · Dusk 18:00 · Night 20:00");
+    };
+    schedule_label->setText(describe_schedule());
+
+    auto* set_loc_btn = new QPushButton(
+        words.value(QStringLiteral("dynamic_set_location"), QStringLiteral("Set Location…")).toString());
+    auto* schedule_host = new QWidget;
+    auto* schedule_row = new QHBoxLayout(schedule_host);
+    schedule_row->setContentsMargins(0, 0, 0, 0);
+    schedule_row->setSpacing(10);
+    schedule_row->addWidget(schedule_label, 1);
+    schedule_row->addWidget(set_loc_btn);
+    dynamic_card->addRow(
+        words.value(QStringLiteral("dynamic_schedule"), QStringLiteral("Dynamic schedule")).toString(), schedule_host);
+    root->addWidget(dynamic_card);
+
+    connect(set_loc_btn, &QPushButton::clicked, this, [this, &choices, schedule_label, describe_schedule]() {
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("Dynamic Wallpaper Location"));
+        dialog.resize(360, 190);
+
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* form = new QFormLayout;
+
+        auto* name_edit = new QLineEdit(
+            choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_location_name")).toString());
+        name_edit->setPlaceholderText(QStringLiteral("Optional (e.g. Auckland)"));
+
+        auto* lat_spin = new QDoubleSpinBox;
+        lat_spin->setRange(-90.0, 90.0);
+        lat_spin->setDecimals(4);
+        lat_spin->setSingleStep(0.1);
+        const QVariant curLat = choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_latitude"));
+        lat_spin->setValue(curLat.isValid() ? curLat.toDouble() : 0.0);
+
+        auto* lon_spin = new QDoubleSpinBox;
+        lon_spin->setRange(-180.0, 180.0);
+        lon_spin->setDecimals(4);
+        lon_spin->setSingleStep(0.1);
+        const QVariant curLon = choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_longitude"));
+        lon_spin->setValue(curLon.isValid() ? curLon.toDouble() : 0.0);
+
+        form->addRow(QStringLiteral("Location name:"), name_edit);
+        form->addRow(QStringLiteral("Latitude:"), lat_spin);
+        form->addRow(QStringLiteral("Longitude:"), lon_spin);
+        layout->addLayout(form);
+
+        auto* btn_row = new QHBoxLayout;
+        auto* clear_btn = new QPushButton(QStringLiteral("Clear (Use Weather / Clock)"));
+        auto* cancel_btn = new QPushButton(QStringLiteral("Cancel"));
+        auto* save_btn = new QPushButton(QStringLiteral("Save"));
+        save_btn->setDefault(true);
+        btn_row->addWidget(clear_btn);
+        btn_row->addStretch();
+        btn_row->addWidget(cancel_btn);
+        btn_row->addWidget(save_btn);
+        layout->addLayout(btn_row);
+
+        connect(clear_btn, &QPushButton::clicked, &dialog, [&choices, &dialog]() {
+            choices.remove({
+                {QStringLiteral("desktop"), QStringLiteral("dynamic_location_name")},
+                {QStringLiteral("desktop"), QStringLiteral("dynamic_latitude")},
+                {QStringLiteral("desktop"), QStringLiteral("dynamic_longitude")},
+            });
+            dialog.accept();
+        });
+        connect(cancel_btn, &QPushButton::clicked, &dialog, &QDialog::reject);
+        connect(save_btn, &QPushButton::clicked, &dialog, [&choices, name_edit, lat_spin, lon_spin, &dialog]() {
+            choices.set(QStringLiteral("desktop"), QStringLiteral("dynamic_location_name"), name_edit->text().trimmed());
+            choices.set(QStringLiteral("desktop"), QStringLiteral("dynamic_latitude"), lat_spin->value());
+            choices.set(QStringLiteral("desktop"), QStringLiteral("dynamic_longitude"), lon_spin->value());
+            dialog.accept();
+        });
+
+        if (dialog.exec() == QDialog::Accepted)
+        {
+            schedule_label->setText(describe_schedule());
+        }
+    });
 
     // --- Section: Menu Bar --------------------------------------------------
     root->addWidget(SettingsUI::makeSectionHeading(

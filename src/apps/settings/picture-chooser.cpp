@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QButtonGroup>
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -13,6 +14,8 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QImageReader>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLinearGradient>
 #include <QListWidget>
@@ -20,6 +23,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -33,9 +37,14 @@
 #include <QtConcurrentRun>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <memory>
 #include <tuple>
 
 #include "choices.hpp"
+#include "dynamic-wallpaper.hpp"
 #include "pane-parts.hpp"
 #include "settings-controls.hpp"
 
@@ -56,6 +65,11 @@ enum ItemRoles
     RoleCategory = Qt::UserRole + 1,
     RoleLabel = Qt::UserRole + 2,
     RoleFolderPath = Qt::UserRole + 3,
+    RoleDynamicSource = Qt::UserRole + 4,
+    RoleDynamicLightPath = Qt::UserRole + 5,
+    RoleDynamicDarkPath = Qt::UserRole + 6,
+    RoleDynamicKind = Qt::UserRole + 7,
+    RoleDynamicFrameCount = Qt::UserRole + 8,
 };
 
 const QStringList& imageFilters()
@@ -159,6 +173,137 @@ DecodedImage decode_cropped_cached(const QString& file, const QSize& logicalSize
         }
     }
     return decoded;
+}
+
+DecodedImage decode_split_cropped_cached(
+    const QString& lightFile, const QString& darkFile, const QSize& logicalSize, qreal pixelRatio)
+{
+    const QFileInfo lfi(lightFile);
+    const QFileInfo dfi(darkFile);
+    if (!lfi.exists() && !dfi.exists())
+    {
+        return {};
+    }
+    if (!lfi.exists())
+    {
+        return decode_cropped_cached(darkFile, logicalSize, pixelRatio);
+    }
+    if (!dfi.exists() || lightFile == darkFile)
+    {
+        return decode_cropped_cached(lightFile, logicalSize, pixelRatio);
+    }
+
+    const QSize wanted = logicalSize * pixelRatio;
+    const QByteArray keyData = QStringLiteral("split|%1|%2|%3|%4|%5|%6|%7x%8")
+                                   .arg(lfi.canonicalFilePath())
+                                   .arg(lfi.lastModified().toMSecsSinceEpoch())
+                                   .arg(lfi.size())
+                                   .arg(dfi.canonicalFilePath())
+                                   .arg(dfi.lastModified().toMSecsSinceEpoch())
+                                   .arg(dfi.size())
+                                   .arg(wanted.width())
+                                   .arg(wanted.height())
+                                   .toUtf8();
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(keyData, QCryptographicHash::Sha256).toHex());
+    const QString cacheDir =
+        QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/mavernix/wallpaper-thumbs");
+    const QString cachePath = cacheDir + QLatin1Char('/') + hash + QStringLiteral(".jpg");
+
+    if (QFileInfo::exists(cachePath))
+    {
+        QImage cached(cachePath);
+        if (!cached.isNull() && cached.size() == wanted)
+        {
+            cached.setDevicePixelRatio(pixelRatio);
+            DecodedImage result;
+            result.image = cached;
+            return result;
+        }
+    }
+
+    const DecodedImage lightDec = decode_cropped(lightFile, logicalSize, pixelRatio);
+    const DecodedImage darkDec = decode_cropped(darkFile, logicalSize, pixelRatio);
+    if (lightDec.image.isNull())
+    {
+        return darkDec;
+    }
+    if (darkDec.image.isNull())
+    {
+        return lightDec;
+    }
+
+    QImage combined(wanted, QImage::Format_ARGB32_Premultiplied);
+    combined.fill(Qt::transparent);
+    QPainter p(&combined);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+
+    const qreal w = wanted.width();
+    const qreal h = wanted.height();
+
+    // Light frame top-left triangle, dark frame bottom-right triangle.
+    p.save();
+    QPainterPath topLeft;
+    topLeft.moveTo(0, 0);
+    topLeft.lineTo(w, 0);
+    topLeft.lineTo(0, h);
+    topLeft.closeSubpath();
+    p.setClipPath(topLeft);
+    p.drawImage(QRectF(0, 0, w, h), lightDec.image);
+    p.restore();
+
+    p.save();
+    QPainterPath bottomRight;
+    bottomRight.moveTo(w, 0);
+    bottomRight.lineTo(w, h);
+    bottomRight.lineTo(0, h);
+    bottomRight.closeSubpath();
+    p.setClipPath(bottomRight);
+    p.drawImage(QRectF(0, 0, w, h), darkDec.image);
+    p.restore();
+
+    p.setPen(QPen(QColor(255, 255, 255, 170), std::max(1.0, pixelRatio)));
+    p.drawLine(QPointF(0, h), QPointF(w, 0));
+    p.end();
+
+    QDir().mkpath(cacheDir);
+    const QString tmpPath =
+        cacheDir + QLatin1Char('/') + hash + QLatin1Char('.') + QUuid::createUuid().toString(QUuid::WithoutBraces) +
+        QStringLiteral(".tmp");
+    if (combined.save(tmpPath, "JPEG", 90))
+    {
+        if (!QFile::rename(tmpPath, cachePath))
+        {
+            QFile::remove(tmpPath);
+        }
+    }
+    else
+    {
+        QFile::remove(tmpPath);
+    }
+
+    combined.setDevicePixelRatio(pixelRatio);
+    DecodedImage result;
+    result.image = combined;
+    result.original_size = lightDec.original_size;
+    return result;
+}
+
+QString findImportHeicHelper()
+{
+    const QStringList candidates = {
+        QStringLiteral("/usr/lib/mavernix/session/bin/mavernix-import-heic"),
+        QStringLiteral("/usr/local/lib/mavernix/session/bin/mavernix-import-heic"),
+        QStandardPaths::findExecutable(QStringLiteral("mavernix-import-heic")),
+    };
+    for (const QString& path : candidates)
+    {
+        if (!path.isEmpty() && QFileInfo::exists(path))
+        {
+            return path;
+        }
+    }
+    return QString();
 }
 
 std::tuple<int, int, QString> macosSortKey(const QString& baseName)
@@ -275,6 +420,24 @@ class WallpaperThumbDelegate : public QStyledItemDelegate
         {
             painter->fillRect(thumbRect, option.palette.color(QPalette::Midlight));
         }
+
+        // Translucent dynamic sun/moon badge on bottom-right corner of Dynamic sets.
+        if (!index.data(RoleDynamicSource).toString().isEmpty())
+        {
+            const qreal d = 16.0;
+            const QRectF badge(thumbRect.right() - d - 5.0, thumbRect.bottom() - d - 5.0, d, d);
+            painter->setPen(QPen(QColor(255, 255, 255, 210), 1.1));
+            painter->setBrush(QColor(20, 20, 24, 155));
+            painter->drawEllipse(badge);
+
+            QPainterPath half;
+            half.moveTo(badge.center());
+            half.arcTo(badge.adjusted(2.5, 2.5, -2.5, -2.5), 90.0, 180.0);
+            half.closeSubpath();
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(255, 255, 255, 235));
+            painter->drawPath(half);
+        }
         painter->restore();
 
         if (!selected)
@@ -303,6 +466,7 @@ class WallpaperThumbDelegate : public QStyledItemDelegate
 
 QString categoryLabel(const QString& cat)
 {
+    if (cat == QLatin1String("dynamic")) return QStringLiteral("Dynamic");
     if (cat == QLatin1String("macos")) return QStringLiteral("macOS");
     if (cat == QLatin1String("modern")) return QStringLiteral("Modern");
     if (cat == QLatin1String("theme")) return QStringLiteral("Theme");
@@ -447,7 +611,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
 
     auto* btn_row = new QHBoxLayout;
     btn_row->setSpacing(8);
-    auto* add_btn = new QPushButton(word("desktop_picture_add", "Add…"));
+    add_btn = new QPushButton(word("desktop_picture_add", "Add…"));
     auto* add_menu = new QMenu(add_btn);
     add_menu->addAction(word("desktop_picture_import", "Import Pictures…"), this, &PictureChooser::importPictures);
     add_menu->addAction(word("desktop_picture_add_folder", "Add Folder…"), this, &PictureChooser::addFolder);
@@ -459,8 +623,23 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
     auto* use_default = new QPushButton(word("desktop_picture_default", "Use Default"));
     connect(use_default, &QPushButton::clicked, this, [this]() { choose(QString()); });
 
+    dynamic_mode_combo = new QComboBox;
+    dynamic_mode_combo->addItem(word("desktop_dynamic_mode_dynamic", "Dynamic"), QStringLiteral("dynamic"));
+    dynamic_mode_combo->addItem(word("desktop_dynamic_mode_light", "Light (Still)"), QStringLiteral("light"));
+    dynamic_mode_combo->addItem(word("desktop_dynamic_mode_dark", "Dark (Still)"), QStringLiteral("dark"));
+    dynamic_mode_combo->setVisible(false);
+    connect(dynamic_mode_combo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
+        if (active_dynamic_source.isEmpty() || idx < 0)
+        {
+            return;
+        }
+        const QString mode = dynamic_mode_combo->itemData(idx).toString();
+        chooseDynamic(active_dynamic_source, mode);
+    });
+
     btn_row->addWidget(add_btn);
     btn_row->addWidget(use_default);
+    btn_row->addWidget(dynamic_mode_combo);
     btn_row->addStretch();
     meta_col->addLayout(btn_row);
     meta_col->addStretch();
@@ -476,6 +655,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
 
     const QStringList catIds = {
         QStringLiteral("all"),
+        QStringLiteral("dynamic"),
         QStringLiteral("macos"),
         QStringLiteral("modern"),
         QStringLiteral("theme"),
@@ -528,13 +708,24 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
     connect(list, &QWidget::customContextMenuRequested, this, &PictureChooser::showItemContextMenu);
     rows->addWidget(list);
 
+    // Populate imported .heic dynamic packs (~/.local/share/mavernix/wallpapers/dynamic).
+    loadDynamicPacks();
+
     // Populate "macOS" category from local 6K/5K archive (~/.local/share/mavernix/wallpapers),
-    // sorted newest-first with clean display names and no cap.
+    // auto-grouping sibling Day/Night, Light/Dark, Base/Dark, and Dawn/Day/Dusk/Night sets
+    // into Dynamic cards without modifying files.
     const QString macosDirPath =
         QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mavernix/wallpapers");
     const QDir macosDir(macosDirPath);
     if (macosDir.exists())
     {
+        QSet<QString> macosConsumed;
+        const auto macosSets = DynamicWallpaper::scanDirectoryForDynamicSets(macosDirPath, &macosConsumed);
+        for (const auto& set : macosSets)
+        {
+            addDynamicSet(set);
+        }
+
         QFileInfoList macosFiles = macosDir.entryInfoList(imageFilters(), QDir::Files);
         std::sort(macosFiles.begin(), macosFiles.end(), [](const QFileInfo& a, const QFileInfo& b) {
             const auto ka = macosSortKey(a.completeBaseName());
@@ -545,7 +736,13 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         });
         for (const QFileInfo& fi : macosFiles)
         {
-            addPicture(fi.absoluteFilePath(), QStringLiteral("macos"), formatMacosWallpaperLabel(fi.completeBaseName()));
+            const QString fp = fi.absoluteFilePath();
+            const QString canon = fi.canonicalFilePath();
+            if (macosConsumed.contains(fp) || (!canon.isEmpty() && macosConsumed.contains(canon)))
+            {
+                continue;
+            }
+            addPicture(fp, QStringLiteral("macos"), formatMacosWallpaperLabel(fi.completeBaseName()));
         }
     }
 
@@ -697,18 +894,46 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         }
     }
 
-    // Ensure the currently chosen wallpaper is always listed.
+    // Ensure the currently chosen wallpaper is always listed (unless part of a Dynamic card).
     const QString chosen = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
-    if (!chosen.isEmpty() && findItemByValue(chosen) == nullptr)
+    const QString chosenDynamic = choices.value(QStringLiteral("desktop"), QStringLiteral("dynamic_source")).toString();
+    if (chosenDynamic.isEmpty() && !chosen.isEmpty() && findItemByValue(chosen) == nullptr)
     {
-        addPicture(chosen, QStringLiteral("pictures"));
+        bool inDynamic = false;
+        const QStringList searchDirs = {
+            dynamicDirPath(),
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mavernix/wallpapers"),
+            importedDirPath(),
+        };
+        const auto foundSet = DynamicWallpaper::findDynamicSetContainingFile(chosen, searchDirs + userFolders());
+        if (foundSet.isValid() && findItemByDynamicSource(foundSet.source) != nullptr)
+        {
+            inDynamic = true;
+        }
+        if (!inDynamic)
+        {
+            addPicture(chosen, QStringLiteral("pictures"));
+        }
     }
 
     updateCategoryButtons();
     markChosen();
 
-    connect(list, &QListWidget::itemClicked, this,
-        [this](QListWidgetItem* item) { choose(item->data(RoleValue).toString()); });
+    connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const QString dynSource = item->data(RoleDynamicSource).toString();
+        if (!dynSource.isEmpty())
+        {
+            const QString mode =
+                (dynSource == active_dynamic_source && dynamic_mode_combo != nullptr && dynamic_mode_combo->isVisible())
+                    ? dynamic_mode_combo->currentData().toString()
+                    : QStringLiteral("dynamic");
+            chooseDynamic(dynSource, mode.isEmpty() ? QStringLiteral("dynamic") : mode);
+        }
+        else
+        {
+            choose(item->data(RoleValue).toString());
+        }
+    });
 }
 
 void PictureChooser::setMenuBarPreview(bool translucent, double opacity)
@@ -733,8 +958,59 @@ void PictureChooser::showEvent(QShowEvent* event)
         const int row = chosen_row + (step % 2 == 0 ? -(step / 2) : step / 2 + 1);
         if (row >= 0 && row < list->count())
         {
-            loadThumbnail(list->item(row)->data(RoleValue).toString());
+            loadThumbnailForItem(list->item(row));
         }
+    }
+}
+
+void PictureChooser::loadThumbnailForItem(QListWidgetItem* item)
+{
+    if (item == nullptr)
+    {
+        return;
+    }
+    const QString dynSource = item->data(RoleDynamicSource).toString();
+    if (!dynSource.isEmpty())
+    {
+        loadDynamicThumbnail(
+            dynSource, item->data(RoleDynamicLightPath).toString(), item->data(RoleDynamicDarkPath).toString());
+    }
+    else
+    {
+        loadThumbnail(item->data(RoleValue).toString());
+    }
+}
+
+void PictureChooser::addDynamicSet(const DynamicWallpaper::DynamicWallpaperSet& set, const QString& folderPath)
+{
+    if (!set.isValid() || findItemByDynamicSource(set.source) != nullptr)
+    {
+        return;
+    }
+
+    auto* item = new QListWidgetItem(set.name);
+    item->setData(RoleValue, set.lightImagePath());
+    item->setData(RoleCategory, QStringLiteral("dynamic"));
+    item->setData(RoleLabel, set.name);
+    item->setData(RoleFolderPath, folderPath);
+    item->setData(RoleDynamicSource, set.source);
+    item->setData(RoleDynamicLightPath, set.lightImagePath());
+    item->setData(RoleDynamicDarkPath, set.darkImagePath());
+    item->setData(RoleDynamicKind, set.kind);
+    item->setData(RoleDynamicFrameCount, static_cast<int>(set.frames.size()));
+    item->setToolTip(QStringLiteral("%1 (%2 frames)").arg(set.name).arg(set.frames.size()));
+    QPixmap blank(THUMBNAIL_SIZE);
+    blank.fill(Qt::transparent);
+    item->setIcon(blank);
+    list->addItem(item);
+
+    if (active_category != QLatin1String("all") && active_category != QLatin1String("dynamic"))
+    {
+        item->setHidden(true);
+    }
+    if (thumbnails_wanted)
+    {
+        loadDynamicThumbnail(set.source, set.lightImagePath(), set.darkImagePath());
     }
 }
 
@@ -806,27 +1082,177 @@ void PictureChooser::applyCategoryFilter(const QString& category)
 
 void PictureChooser::markChosen()
 {
+    const QString dynSource = choices.value(QStringLiteral("desktop"), QStringLiteral("dynamic_source")).toString();
+    const QString dynMode = choices.value(QStringLiteral("desktop"), QStringLiteral("dynamic_mode")).toString();
     QString chosen = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
-    const bool isDefault = chosen.isEmpty();
-    if (isDefault)
-    {
-        chosen = themeBackground();
-    }
 
     list->clearSelection();
+
+    if (!dynSource.isEmpty())
+    {
+        if (QListWidgetItem* dynItem = findItemByDynamicSource(dynSource))
+        {
+            const QString mode = dynMode.isEmpty() ? QStringLiteral("dynamic") : dynMode;
+            active_dynamic_source = dynSource;
+            list->setCurrentItem(dynItem);
+            list->scrollToItem(dynItem);
+            if (dynamic_mode_combo != nullptr)
+            {
+                const int idx = dynamic_mode_combo->findData(mode);
+                dynamic_mode_combo->setCurrentIndex(idx >= 0 ? idx : 0);
+                dynamic_mode_combo->setVisible(true);
+            }
+            updateDynamicPreview(dynSource, mode);
+            return;
+        }
+    }
+
+    if (chosen.isEmpty())
+    {
+        chosen = themeBackground();
+        active_dynamic_source.clear();
+        if (dynamic_mode_combo != nullptr)
+        {
+            dynamic_mode_combo->setVisible(false);
+        }
+        if (QListWidgetItem* item = findItemByValue(chosen))
+        {
+            list->setCurrentItem(item);
+            list->scrollToItem(item);
+        }
+        updatePreview(chosen);
+        return;
+    }
+
     if (QListWidgetItem* item = findItemByValue(chosen))
     {
+        active_dynamic_source.clear();
+        if (dynamic_mode_combo != nullptr)
+        {
+            dynamic_mode_combo->setVisible(false);
+        }
         list->setCurrentItem(item);
         list->scrollToItem(item);
+        updatePreview(chosen);
+        return;
+    }
+
+    // Check if the active picture (e.g. a theme's preferred_picture) belongs to a Dynamic card.
+    const QStringList searchDirs = {
+        dynamicDirPath(),
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mavernix/wallpapers"),
+        importedDirPath(),
+    };
+    const auto memberSet = DynamicWallpaper::findDynamicSetContainingFile(chosen, searchDirs + userFolders());
+    if (memberSet.isValid())
+    {
+        if (QListWidgetItem* dynItem = findItemByDynamicSource(memberSet.source))
+        {
+            const QString memberMode = DynamicWallpaper::findMemberMode(memberSet, chosen);
+            const QString displayMode = memberMode.isEmpty() ? QStringLiteral("light") : memberMode;
+            active_dynamic_source = memberSet.source;
+            list->setCurrentItem(dynItem);
+            list->scrollToItem(dynItem);
+            if (dynamic_mode_combo != nullptr)
+            {
+                const int idx = dynamic_mode_combo->findData(displayMode);
+                dynamic_mode_combo->setCurrentIndex(idx >= 0 ? idx : 0);
+                dynamic_mode_combo->setVisible(true);
+            }
+            updateDynamicPreview(memberSet.source, displayMode);
+            return;
+        }
+    }
+
+    active_dynamic_source.clear();
+    if (dynamic_mode_combo != nullptr)
+    {
+        dynamic_mode_combo->setVisible(false);
     }
     updatePreview(chosen);
 }
 
 void PictureChooser::choose(const QString& value)
 {
+    choices.remove({
+        {QStringLiteral("desktop"), QStringLiteral("dynamic_source")},
+        {QStringLiteral("desktop"), QStringLiteral("dynamic_mode")},
+    });
     choices.set(QStringLiteral("desktop"), QStringLiteral("picture"), value);
     QProcess::startDetached(QStringLiteral("mavernix-sync-greeter"), {});
     markChosen();
+}
+
+void PictureChooser::chooseDynamic(const QString& source, const QString& mode)
+{
+    const QString cleanMode = mode.isEmpty() ? QStringLiteral("dynamic") : mode;
+    const QString resolved = resolveDynamicFramePath(source, cleanMode);
+    if (resolved.isEmpty())
+    {
+        return;
+    }
+    choices.set(QStringLiteral("desktop"), QStringLiteral("dynamic_source"), source);
+    choices.set(QStringLiteral("desktop"), QStringLiteral("dynamic_mode"), cleanMode);
+    choices.set(QStringLiteral("desktop"), QStringLiteral("picture"), resolved);
+    QProcess::startDetached(QStringLiteral("mavernix-sync-greeter"), {});
+    markChosen();
+}
+
+void PictureChooser::loadDynamicThumbnail(const QString& source, const QString& lightPath, const QString& darkPath)
+{
+    const qreal dpr = devicePixelRatioF();
+    QtConcurrent::run(decode_split_cropped_cached, lightPath, darkPath, THUMBNAIL_SIZE, dpr)
+        .then(this, [this, source](const DecodedImage& decoded) {
+            QListWidgetItem* item = findItemByDynamicSource(source);
+            if (item == nullptr || decoded.image.isNull())
+            {
+                return;
+            }
+            item->setIcon(QIcon(QPixmap::fromImage(decoded.image)));
+        });
+}
+
+void PictureChooser::updateDynamicPreview(const QString& source, const QString& mode)
+{
+    QListWidgetItem* item = findItemByDynamicSource(source);
+    const QString title = item != nullptr ? item->data(RoleLabel).toString() : QStringLiteral("Dynamic Wallpaper");
+    const int frameCount = item != nullptr ? item->data(RoleDynamicFrameCount).toInt() : 0;
+    const QString modeLabel = mode == QLatin1String("light")
+                                  ? QStringLiteral("Light (Still)")
+                                  : (mode == QLatin1String("dark") ? QStringLiteral("Dark (Still)")
+                                                                   : QStringLiteral("Dynamic"));
+    const QString frameInfo =
+        frameCount > 0 ? QStringLiteral("  ·  %1 frames").arg(frameCount) : QString();
+    current_title->setText(title);
+    current_subtitle->setText(QStringLiteral("%1%2").arg(modeLabel, frameInfo));
+
+    const QString path = resolveDynamicFramePath(source, mode);
+    if (path.isEmpty() || !QFileInfo::exists(path))
+    {
+        preview->setWallpaper(QPixmap());
+        return;
+    }
+
+    const int gen = ++preview_generation;
+    const qreal dpr = devicePixelRatioF();
+    QtConcurrent::run(decode_cropped, path, PREVIEW_SIZE, dpr)
+        .then(this, [this, gen, modeLabel, frameInfo](const DecodedImage& decoded) {
+            if (gen != preview_generation)
+            {
+                return;
+            }
+            if (!decoded.image.isNull())
+            {
+                preview->setWallpaper(QPixmap::fromImage(decoded.image));
+                if (decoded.original_size.isValid())
+                {
+                    current_subtitle->setText(QStringLiteral("%1 × %2  ·  %3%4")
+                            .arg(decoded.original_size.width())
+                            .arg(decoded.original_size.height())
+                            .arg(modeLabel, frameInfo));
+                }
+            }
+        });
 }
 
 void PictureChooser::loadThumbnail(const QString& value)
@@ -917,6 +1343,82 @@ QString PictureChooser::importedDirPath() const
            QStringLiteral("/mavernix/wallpapers/imported");
 }
 
+QString PictureChooser::dynamicDirPath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+           QStringLiteral("/mavernix/wallpapers/dynamic");
+}
+
+bool PictureChooser::resolvedLocation(double& latOut, double& lonOut) const
+{
+    const QVariant manLatV = choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_latitude"));
+    const QVariant manLonV = choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_longitude"));
+    if (manLatV.isValid() && manLonV.isValid())
+    {
+        bool okLat = false;
+        bool okLon = false;
+        const double lat = manLatV.toDouble(&okLat);
+        const double lon = manLonV.toDouble(&okLon);
+        if (okLat && okLon && DynamicWallpaper::isValidLocation(lat, lon))
+        {
+            latOut = lat;
+            lonOut = lon;
+            return true;
+        }
+    }
+
+    const QVariantList widgets = choices.current(QStringLiteral("desktop_widgets"), QStringLiteral("items")).toList();
+    for (const QVariant& entryV : widgets)
+    {
+        const QVariantMap entry = entryV.toMap();
+        if (entry.value(QStringLiteral("type")).toString() != QLatin1String("weather"))
+        {
+            continue;
+        }
+        const QVariantMap cfg = entry.value(QStringLiteral("config")).toMap();
+        if (!cfg.contains(QStringLiteral("latitude")) || !cfg.contains(QStringLiteral("longitude")))
+        {
+            continue;
+        }
+        bool okLat = false;
+        bool okLon = false;
+        const double lat = cfg.value(QStringLiteral("latitude")).toDouble(&okLat);
+        const double lon = cfg.value(QStringLiteral("longitude")).toDouble(&okLon);
+        if (okLat && okLon && DynamicWallpaper::isValidLocation(lat, lon))
+        {
+            latOut = lat;
+            lonOut = lon;
+            return true;
+        }
+    }
+    latOut = std::numeric_limits<double>::quiet_NaN();
+    lonOut = std::numeric_limits<double>::quiet_NaN();
+    return false;
+}
+
+QString PictureChooser::resolveDynamicFramePath(const QString& source, const QString& mode) const
+{
+    const auto set = DynamicWallpaper::resolveDynamicSource(source);
+    if (!set.isValid())
+    {
+        return QString();
+    }
+    double lat = std::numeric_limits<double>::quiet_NaN();
+    double lon = std::numeric_limits<double>::quiet_NaN();
+    const bool hasLoc = resolvedLocation(lat, lon);
+    const int idx = DynamicWallpaper::selectFrameIndex(set, mode, QDateTime::currentDateTime(), hasLoc, lat, lon);
+    return set.framePath(idx);
+}
+
+void PictureChooser::loadDynamicPacks()
+{
+    const auto packs = DynamicWallpaper::scanDynamicPacksDir(dynamicDirPath());
+    for (const auto& pack : packs)
+    {
+        addDynamicSet(pack);
+    }
+}
+
 QStringList PictureChooser::userFolders() const
 {
     return choices.value(QStringLiteral("desktop"), QStringLiteral("wallpaper_folders")).toStringList();
@@ -924,11 +1426,19 @@ QStringList PictureChooser::userFolders() const
 
 void PictureChooser::loadImportedPictures()
 {
-    const QDir dir(importedDirPath());
+    const QString importedPath = importedDirPath();
+    const QDir dir(importedPath);
     if (!dir.exists())
     {
         return;
     }
+    QSet<QString> consumed;
+    const auto sets = DynamicWallpaper::scanDirectoryForDynamicSets(importedPath, &consumed);
+    for (const auto& set : sets)
+    {
+        addDynamicSet(set);
+    }
+
     QFileInfoList files = dir.entryInfoList(imageFilters(), QDir::Files);
     std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
         if (a.lastModified() != b.lastModified())
@@ -939,7 +1449,13 @@ void PictureChooser::loadImportedPictures()
     });
     for (const QFileInfo& fi : files)
     {
-        addPicture(fi.absoluteFilePath(), QStringLiteral("imported"));
+        const QString fp = fi.absoluteFilePath();
+        const QString canon = fi.canonicalFilePath();
+        if (consumed.contains(fp) || (!canon.isEmpty() && consumed.contains(canon)))
+        {
+            continue;
+        }
+        addPicture(fp, QStringLiteral("imported"));
     }
 }
 
@@ -957,6 +1473,13 @@ void PictureChooser::loadUserFolders()
         {
             continue;
         }
+        QSet<QString> consumed;
+        const auto sets = DynamicWallpaper::scanDirectoryForDynamicSets(folder, &consumed);
+        for (const auto& set : sets)
+        {
+            addDynamicSet(set, folder);
+        }
+
         QFileInfoList files = dir.entryInfoList(imageFilters(), QDir::Files);
         std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
             const auto ka = macosSortKey(a.completeBaseName());
@@ -976,6 +1499,11 @@ void PictureChooser::loadUserFolders()
                 break;
             }
             const QString path = fi.absoluteFilePath();
+            const QString canon = fi.canonicalFilePath();
+            if (consumed.contains(path) || (!canon.isEmpty() && consumed.contains(canon)))
+            {
+                continue;
+            }
             const QString label = std::get<0>(macosSortKey(fi.completeBaseName())) > 0
                                       ? formatMacosWallpaperLabel(fi.completeBaseName())
                                       : fi.completeBaseName();
@@ -996,7 +1524,10 @@ void PictureChooser::reloadUserFolders()
 {
     for (int i = list->count() - 1; i >= 0; --i)
     {
-        if (list->item(i)->data(RoleCategory).toString() == QLatin1String("folders"))
+        QListWidgetItem* item = list->item(i);
+        const QString cat = item->data(RoleCategory).toString();
+        const QString folderPath = item->data(RoleFolderPath).toString();
+        if (cat == QLatin1String("folders") || (cat == QLatin1String("dynamic") && !folderPath.isEmpty()))
         {
             delete list->takeItem(i);
         }
@@ -1031,7 +1562,7 @@ void PictureChooser::importPictures()
 {
     const QString pictures_folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     const QStringList files = QFileDialog::getOpenFileNames(this, QStringLiteral("Import Wallpapers"), pictures_folder,
-        QStringLiteral("Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.svg)"));
+        QStringLiteral("Pictures & Dynamic Wallpapers (*.jpg *.jpeg *.png *.webp *.bmp *.svg *.heic *.heif)"));
     if (files.isEmpty())
     {
         return;
@@ -1046,6 +1577,7 @@ void PictureChooser::importPictures()
     }
     const QString destCanon = QFileInfo(destDir).canonicalFilePath();
 
+    QStringList heicQueue;
     QString firstImported;
     int skipped = 0;
     for (const QString& src : files)
@@ -1056,7 +1588,13 @@ void PictureChooser::importPictures()
             skipped++;
             continue;
         }
-        const bool isSvg = srcInfo.suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
+        const QString suffix = srcInfo.suffix().toLower();
+        if (suffix == QLatin1String("heic") || suffix == QLatin1String("heif"))
+        {
+            heicQueue.append(src);
+            continue;
+        }
+        const bool isSvg = suffix == QLatin1String("svg");
         if (isSvg ? srcInfo.size() <= 0 : !QImageReader(src).canRead())
         {
             skipped++;
@@ -1109,6 +1647,109 @@ void PictureChooser::importPictures()
                          : QStringLiteral("%1 selected files could not be read as supported images and were skipped.")
                                .arg(skipped));
     }
+    if (!heicQueue.isEmpty())
+    {
+        importHeicQueue(heicQueue);
+    }
+}
+
+void PictureChooser::importHeicQueue(const QStringList& heicFiles)
+{
+    const QString helper = findImportHeicHelper();
+    if (helper.isEmpty())
+    {
+        QMessageBox::warning(this, QStringLiteral("Import Dynamic Wallpaper"),
+            QStringLiteral("The mavernix-import-heic helper is not installed."));
+        return;
+    }
+
+    if (add_btn != nullptr)
+    {
+        add_btn->setEnabled(false);
+    }
+    current_subtitle->setText(QStringLiteral("Importing HEIC wallpaper…"));
+
+    const auto errors = std::make_shared<QStringList>();
+    const auto remaining = std::make_shared<QStringList>(heicFiles);
+    const auto firstDynamic = std::make_shared<QString>();
+    const auto firstStatic = std::make_shared<QString>();
+
+    const auto stepFn = std::make_shared<std::function<void()>>();
+    *stepFn = [this, helper, errors, remaining, firstDynamic, firstStatic, stepFn]() {
+        if (remaining->isEmpty())
+        {
+            if (add_btn != nullptr)
+            {
+                add_btn->setEnabled(true);
+            }
+            updateCategoryButtons();
+            if (!firstDynamic->isEmpty())
+            {
+                chooseDynamic(*firstDynamic, QStringLiteral("dynamic"));
+            }
+            else if (!firstStatic->isEmpty())
+            {
+                choose(*firstStatic);
+            }
+            else
+            {
+                markChosen();
+            }
+            if (!errors->isEmpty())
+            {
+                QMessageBox::warning(this, QStringLiteral("Import Dynamic Wallpaper"), errors->join(QLatin1Char('\n')));
+            }
+            return;
+        }
+
+        const QString src = remaining->takeFirst();
+        auto* proc = new QProcess(this);
+        proc->start(helper, {src, QStringLiteral("--output-dir"), dynamicDirPath(), QStringLiteral("--static-dir"),
+                                 importedDirPath()});
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, proc, src, errors, firstDynamic, firstStatic, stepFn](int exitCode, QProcess::ExitStatus status) {
+                const QByteArray out = proc->readAllStandardOutput();
+                const QByteArray errOut = proc->readAllStandardError();
+                proc->deleteLater();
+
+                const QJsonObject obj = QJsonDocument::fromJson(out).object();
+                if (status != QProcess::NormalExit || exitCode != 0 || !obj.value(QStringLiteral("ok")).toBool())
+                {
+                    const QString msg = obj.value(QStringLiteral("error")).toString(
+                        QString::fromUtf8(errOut).trimmed().isEmpty() ? QStringLiteral("Import failed.")
+                                                                      : QString::fromUtf8(errOut).trimmed());
+                    errors->append(QStringLiteral("%1: %2").arg(QFileInfo(src).fileName(), msg));
+                }
+                else if (obj.value(QStringLiteral("kind")).toString() == QLatin1String("dynamic"))
+                {
+                    const QString manifest = obj.value(QStringLiteral("path")).toString();
+                    const auto pack = DynamicWallpaper::loadDynamicPack(manifest);
+                    if (pack.isValid())
+                    {
+                        addDynamicSet(pack);
+                        if (firstDynamic->isEmpty())
+                        {
+                            *firstDynamic = pack.source;
+                        }
+                    }
+                }
+                else
+                {
+                    const QString staticPath = obj.value(QStringLiteral("path")).toString();
+                    if (!staticPath.isEmpty())
+                    {
+                        addPicture(staticPath, QStringLiteral("imported"));
+                        if (firstStatic->isEmpty())
+                        {
+                            *firstStatic = staticPath;
+                        }
+                    }
+                }
+                (*stepFn)();
+            });
+    };
+
+    (*stepFn)();
 }
 
 void PictureChooser::addFolder()
@@ -1227,12 +1868,71 @@ void PictureChooser::showItemContextMenu(const QPoint& pos)
     {
         return;
     }
+    const QString dynSource = item->data(RoleDynamicSource).toString();
     const QString value = item->data(RoleValue).toString();
     const QString category = item->data(RoleCategory).toString();
     const QString folderPath = item->data(RoleFolderPath).toString();
     const QString fullPath = fileOf(value);
 
     QMenu menu(this);
+    if (!dynSource.isEmpty())
+    {
+        menu.addAction(QStringLiteral("Set as Dynamic Wallpaper"), this,
+            [this, dynSource]() { chooseDynamic(dynSource, QStringLiteral("dynamic")); });
+        menu.addAction(QStringLiteral("Set Light (Still)"), this,
+            [this, dynSource]() { chooseDynamic(dynSource, QStringLiteral("light")); });
+        menu.addAction(QStringLiteral("Set Dark (Still)"), this,
+            [this, dynSource]() { chooseDynamic(dynSource, QStringLiteral("dark")); });
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Open Containing Folder"), this, [fullPath]() {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(fullPath).absolutePath()));
+        });
+
+        // Imported .heic dynamic packs live inside wallpapers/dynamic/<pack>/dynamic.json.
+        const QString dynRootCanon = QFileInfo(dynamicDirPath()).canonicalFilePath();
+        if (!dynSource.startsWith(QLatin1String("auto:")) && !dynRootCanon.isEmpty())
+        {
+            const QFileInfo manifestInfo(dynSource);
+            const QDir packDir = manifestInfo.absoluteDir();
+            if (QFileInfo(packDir.absolutePath()).canonicalPath() == dynRootCanon)
+            {
+                menu.addSeparator();
+                menu.addAction(QStringLiteral("Move Dynamic Pack to Trash"), this, [this, dynSource, packDir]() {
+                    if (!QFile::moveToTrash(packDir.absolutePath()))
+                    {
+                        QMessageBox::warning(this, QStringLiteral("Dynamic Wallpaper"),
+                            QStringLiteral("Could not move this dynamic pack to the Trash."));
+                        return;
+                    }
+                    if (QListWidgetItem* victim = findItemByDynamicSource(dynSource))
+                    {
+                        delete list->takeItem(list->row(victim));
+                    }
+                    updateCategoryButtons();
+                    if (choices.value(QStringLiteral("desktop"), QStringLiteral("dynamic_source")).toString() ==
+                        dynSource)
+                    {
+                        choose(QString());
+                    }
+                });
+            }
+        }
+        else if (!folderPath.isEmpty())
+        {
+            menu.addSeparator();
+            const QString dirName = QFileInfo(folderPath).fileName();
+            menu.addAction(QStringLiteral("Remove Folder “%1” from Picker").arg(dirName), this, [this, folderPath]() {
+                QStringList folders = userFolders();
+                folders.removeAll(folderPath);
+                choices.set(QStringLiteral("desktop"), QStringLiteral("wallpaper_folders"), folders);
+                reloadUserFolders();
+            });
+        }
+
+        menu.exec(list->viewport()->mapToGlobal(pos));
+        return;
+    }
+
     menu.addAction(QStringLiteral("Set as Wallpaper"), this, [this, value]() { choose(value); });
     menu.addAction(QStringLiteral("Open Containing Folder"), this, [fullPath]() {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(fullPath).absolutePath()));
@@ -1279,7 +1979,24 @@ QListWidgetItem* PictureChooser::findItemByValue(const QString& value) const
     for (int i = 0; i < list->count(); i++)
     {
         QListWidgetItem* item = list->item(i);
-        if (item->data(RoleValue).toString() == value)
+        if (item->data(RoleDynamicSource).toString().isEmpty() && item->data(RoleValue).toString() == value)
+        {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+QListWidgetItem* PictureChooser::findItemByDynamicSource(const QString& source) const
+{
+    if (source.isEmpty())
+    {
+        return nullptr;
+    }
+    for (int i = 0; i < list->count(); i++)
+    {
+        QListWidgetItem* item = list->item(i);
+        if (item->data(RoleDynamicSource).toString() == source)
         {
             return item;
         }
