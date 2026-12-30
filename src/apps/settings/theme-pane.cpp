@@ -165,6 +165,7 @@ QStringList sortDesktopsByRelease(QStringList list)
         {"lion", 10, 7},
         {"snow-leopard", 10, 6},
         {"leopard", 10, 5},
+        {"tiger-metal", 10, 4},
         {"tiger", 10, 4},
         {"panther", 10, 3},
         {"jaguar", 10, 2},
@@ -239,6 +240,7 @@ class ThemePreviewCard : public QPushButton
         const bool selected = isChecked();
         const bool isDark = desktop_name.endsWith(QLatin1String("-dark"));
         const bool isCheetah = desktop_name.startsWith(QLatin1String("cheetah"));
+        const bool isTigerMetal = (desktop_name == QLatin1String("tiger-metal"));
         const bool isTiger = desktop_name.startsWith(QLatin1String("tiger"));
         const bool isSnowLeopard = desktop_name.startsWith(QLatin1String("snow-leopard"));
         const bool isMountainLion = desktop_name.startsWith(QLatin1String("mountain-lion"));
@@ -470,10 +472,43 @@ class ThemePreviewCard : public QPushButton
 
         // Mini app window.
         const QRectF win(preview.left() + 24.0, preview.top() + 16.0, 84.0, 34.0);
-        const double winRadius = isTahoe ? 6.0 : (isGoldenGate ? 5.0 : (isFloatingDock ? 4.5 : 2.5));
-        p.setPen(QPen(isDark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 0.75));
-        p.setBrush(isDark ? QColor(42, 42, 46, 238) : QColor(246, 246, 248, 240));
-        p.drawRoundedRect(win, winRadius, winRadius);
+        const double winRadius = isTahoe ? 6.0 : (isGoldenGate ? 5.0 : (isFloatingDock ? 4.5 : (isTigerMetal ? 3.5 : 2.5)));
+        if (isTigerMetal)
+        {
+            QLinearGradient metalBody(win.topLeft(), win.topRight());
+            metalBody.setColorAt(0.0, QColor(0xa0, 0xa0, 0xa0));
+            metalBody.setColorAt(0.5, QColor(0xdc, 0xdc, 0xdc));
+            metalBody.setColorAt(1.0, QColor(0xa0, 0xa0, 0xa0));
+            p.setPen(QPen(QColor(0x54, 0x54, 0x54), 0.75));
+            p.setBrush(metalBody);
+            p.drawRoundedRect(win, winRadius, winRadius);
+
+            QPainterPath metalClip;
+            metalClip.addRoundedRect(win, winRadius, winRadius);
+            p.save();
+            p.setClipPath(metalClip);
+            p.setPen(QPen(QColor(255, 255, 255, 42), 0.5));
+            for (double y = win.top() + 2.0; y < win.bottom(); y += 2.0)
+            {
+                p.drawLine(QPointF(win.left(), y), QPointF(win.right(), y));
+            }
+            // Crisp white inner content pane inset inside brushed aluminum frame.
+            const QRectF pane(win.left() + 5.0, win.top() + 10.5, win.width() - 10.0, win.height() - 14.5);
+            p.setPen(QPen(QColor(0x6e, 0x6e, 0x6e), 0.6));
+            p.setBrush(QColor(0xff, 0xff, 0xff));
+            p.drawRect(pane);
+            // Tiny Aqua selection pill inside the pane.
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0x26, 0x72, 0xe0));
+            p.drawRoundedRect(QRectF(pane.left() + 3.0, pane.top() + 3.0, 26.0, 4.0), 1.5, 1.5);
+            p.restore();
+        }
+        else
+        {
+            p.setPen(QPen(isDark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 0.75));
+            p.setBrush(isDark ? QColor(42, 42, 46, 238) : QColor(246, 246, 248, 240));
+            p.drawRoundedRect(win, winRadius, winRadius);
+        }
 
         // Classic OS X mini titlebar band.
         if (isCheetah || isTiger)
@@ -492,6 +527,14 @@ class ThemePreviewCard : public QPushButton
                     p.drawLine(QPointF(tbar.left(), y), QPointF(tbar.right(), y));
                 }
             }
+            else if (isTigerMetal)
+            {
+                QLinearGradient metal(tbar.topLeft(), tbar.topRight());
+                metal.setColorAt(0.0, QColor(0xa6, 0xa6, 0xa6));
+                metal.setColorAt(0.5, QColor(0xe0, 0xe0, 0xe0));
+                metal.setColorAt(1.0, QColor(0xa6, 0xa6, 0xa6));
+                p.fillRect(tbar, metal);
+            }
             else
             {
                 QLinearGradient metal(tbar.topLeft(), tbar.bottomLeft());
@@ -499,7 +542,7 @@ class ThemePreviewCard : public QPushButton
                 metal.setColorAt(1.0, QColor(0xb2, 0xb2, 0xb2));
                 p.fillRect(tbar, metal);
             }
-            p.setPen(QPen(QColor(0, 0, 0, 68), 0.6));
+            p.setPen(QPen(QColor(0, 0, 0, isTigerMetal ? 92 : 68), 0.6));
             p.drawLine(QPointF(tbar.left(), tbar.bottom()), QPointF(tbar.right(), tbar.bottom()));
             p.restore();
         }

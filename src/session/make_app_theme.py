@@ -70,6 +70,7 @@ KVANTUM_DOCK_ELEMENT = "desktopdock"
 KVANTUM_HEADER_ELEMENT = "desktopheader"
 KVANTUM_SCROLL_ELEMENT = "desktopscroll"
 KVANTUM_NO_GRIP_ELEMENT = "desktopnogrip"
+KVANTUM_WINDOW_ELEMENT = "desktopwindow"
 
 # Kvantum's button states -> the theme's [controls.button] picture. Kvantum
 # has no state for the default button.
@@ -378,6 +379,21 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
         colors["window.color"] = window_color
         colors["inactive.window.color"] = window_color
         colors["button.color"] = window_color
+    if "window_texture" in controls:
+        tex_path = theme_directory / controls["window_texture"]
+        if tex_path.is_file():
+            tex_w, tex_h = Image.open(tex_path).size
+            picture.remove(rf"{KVANTUM_WINDOW_ELEMENT}-normal(-.*)?")
+            picture.add_whole(f"{KVANTUM_WINDOW_ELEMENT}-normal", tex_path)
+            general["no_window_pattern"] = "false"
+            for sec_name in ("Window", "Dialog"):
+                if sec_name not in settings:
+                    settings.add_section(sec_name)
+                sec = settings[sec_name]
+                sec["interior"] = "true"
+                sec["interior.element"] = KVANTUM_WINDOW_ELEMENT
+                sec["interior.x.patternsize"] = str(tex_w)
+                sec["interior.y.patternsize"] = str(tex_h)
     if "text_color" in controls:
         # Inactive colours too: left out, Kvantum defaults them to dark.
         text_color = kvantum_color(controls["text_color"])
@@ -609,19 +625,69 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
     tool_bar = controls.get("tool_bar")
     if tool_bar is not None:
         # Own name: the stock menu bar shares the tool bar's picture.
-        bar = filled_picture(BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT, tool_bar["fill"],
-                             tool_bar.get("top_line"), tool_bar.get("bottom_line"))
         top = 1 if "top_line" in tool_bar else 0
         bottom = 1 if "bottom_line" in tool_bar else 0
-        picture.add_nine_parts_of(f"{KVANTUM_TOOL_BAR_ELEMENT}-normal", bar,
-                                  (BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT), [top, 0, bottom, 0])
-        # Kvantum uses "NAME-inactive" in inactive windows.
-        if "fill_inactive" in tool_bar:
-            inactive_bar = filled_picture(BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT, tool_bar["fill_inactive"],
-                                          tool_bar.get("top_line_inactive", tool_bar.get("top_line")),
-                                          tool_bar.get("bottom_line_inactive", tool_bar.get("bottom_line")))
-            picture.add_nine_parts_of(f"{KVANTUM_TOOL_BAR_ELEMENT}-normal-inactive", inactive_bar,
+        tex_rel = controls.get("window_texture")
+        tex_path = (theme_directory / tex_rel) if tex_rel else None
+        bar_pattern_w = None
+        if tex_path is not None and tex_path.is_file():
+            src_img = Image.open(double_density(tex_path)).convert("RGBA")
+            logical_w, _logical_h = Image.open(tex_path).size
+            density = max(1, src_img.width // max(1, logical_w))
+            crop_h = min(src_img.height, BAR_PICTURE_HEIGHT * density)
+            bar_w = logical_w
+            bar_pattern_w = bar_w
+            bar = src_img.crop((0, 0, src_img.width, crop_h)).resize(
+                (bar_w * density, BAR_PICTURE_HEIGHT * density), Image.Resampling.LANCZOS)
+            # Subtle vertical bevel (top +4, bottom -6) and hairlines matching the window frame.
+            px = bar.load()
+            bh = bar.height
+            for y in range(bh):
+                t = y / max(1, bh - 1)
+                shift = int(round((1.0 - t) * 4.0 - t * 6.0))
+                if shift == 0:
+                    continue
+                for x in range(bar.width):
+                    r, g, b, a = px[x, y]
+                    px[x, y] = (
+                        max(0, min(255, r + shift)),
+                        max(0, min(255, g + shift)),
+                        max(0, min(255, b + shift)),
+                        a,
+                    )
+            bar_draw = ImageDraw.Draw(bar)
+            if "top_line" in tool_bar:
+                bar_draw.rectangle([0, 0, bar.width - 1, density - 1], fill=color_tuple(tool_bar["top_line"]))
+            if "bottom_line" in tool_bar:
+                bar_draw.rectangle(
+                    [0, bar.height - density, bar.width - 1, bar.height - 1], fill=color_tuple(tool_bar["bottom_line"]))
+            picture.add_nine_parts_of(f"{KVANTUM_TOOL_BAR_ELEMENT}-normal", bar,
+                                      (bar_w, BAR_PICTURE_HEIGHT), [top, 0, bottom, 0])
+            if "fill_inactive" in tool_bar:
+                inactive_bar = Image.alpha_composite(bar, Image.new("RGBA", bar.size, (255, 255, 255, 72)))
+                in_draw = ImageDraw.Draw(inactive_bar)
+                if "top_line" in tool_bar:
+                    in_draw.rectangle(
+                        [0, 0, inactive_bar.width - 1, density - 1],
+                        fill=color_tuple(tool_bar.get("top_line_inactive", tool_bar["top_line"])))
+                if "bottom_line" in tool_bar:
+                    in_draw.rectangle(
+                        [0, inactive_bar.height - density, inactive_bar.width - 1, inactive_bar.height - 1],
+                        fill=color_tuple(tool_bar.get("bottom_line_inactive", tool_bar["bottom_line"])))
+                picture.add_nine_parts_of(f"{KVANTUM_TOOL_BAR_ELEMENT}-normal-inactive", inactive_bar,
+                                          (bar_w, BAR_PICTURE_HEIGHT), [top, 0, bottom, 0])
+        else:
+            bar = filled_picture(BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT, tool_bar["fill"],
+                                 tool_bar.get("top_line"), tool_bar.get("bottom_line"))
+            picture.add_nine_parts_of(f"{KVANTUM_TOOL_BAR_ELEMENT}-normal", bar,
                                       (BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT), [top, 0, bottom, 0])
+            # Kvantum uses "NAME-inactive" in inactive windows.
+            if "fill_inactive" in tool_bar:
+                inactive_bar = filled_picture(BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT, tool_bar["fill_inactive"],
+                                              tool_bar.get("top_line_inactive", tool_bar.get("top_line")),
+                                              tool_bar.get("bottom_line_inactive", tool_bar.get("bottom_line")))
+                picture.add_nine_parts_of(f"{KVANTUM_TOOL_BAR_ELEMENT}-normal-inactive", inactive_bar,
+                                          (BAR_PICTURE_WIDTH, BAR_PICTURE_HEIGHT), [top, 0, bottom, 0])
         section = settings["Toolbar"]
         section["interior.element"] = KVANTUM_TOOL_BAR_ELEMENT
         section["frame.element"] = KVANTUM_TOOL_BAR_ELEMENT
@@ -630,6 +696,9 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
         section["frame.bottom"] = str(bottom)
         section["frame.left"] = "0"
         section["frame.right"] = "0"
+        if bar_pattern_w is not None:
+            section["interior.x.patternsize"] = str(bar_pattern_w)
+            section["interior.y.patternsize"] = "0"
         # A stock theme with a dark bar has light text and icons on it.
         if "text_color" in controls:
             text_color = kvantum_color(controls["text_color"])
@@ -847,12 +916,40 @@ def gtk_css(theme, theme_directory, version):
         "",
     ]
 
+    window_tex_rel = controls.get("window_texture")
+    window_tex_path = (theme_directory / window_tex_rel) if window_tex_rel else None
+    has_window_texture = window_tex_path is not None and window_tex_path.is_file()
+
     if "window_color" in controls:
         text_rule = f" color: {controls['text_color']};" if "text_color" in controls else ""
-        lines += [
-            f"window, dialog, .background {{ background-color: {controls['window_color']};{text_rule} }}",
-            "",
-        ]
+        if has_window_texture:
+            tex_name = window_tex_path.name
+            tex_w, tex_h = Image.open(window_tex_path).size
+            lines += [
+                "window, dialog, .background {",
+                f"  background-color: {controls['window_color']};",
+                f"  background-image: {gtk_picture(version, tex_name)};",
+                f"  background-size: {tex_w}px {tex_h}px;",
+                "  background-repeat: repeat;",
+                *([f"  color: {controls['text_color']};"] if "text_color" in controls else []),
+                "}",
+                "headerbar, toolbar {",
+                f"  background-image: {gtk_picture(version, tex_name)};",
+                f"  background-size: {tex_w}px {tex_h}px;",
+                "  background-repeat: repeat;",
+                "}",
+                *(
+                    [f"treeview.view, textview, textview text, entry {{ background-color: {controls['base_color']}; background-image: none; }}"]
+                    if "base_color" in controls
+                    else []
+                ),
+                "",
+            ]
+        else:
+            lines += [
+                f"window, dialog, .background {{ background-color: {controls['window_color']};{text_rule} }}",
+                "",
+            ]
 
     if "highlight_color" in controls:
         selected_text = controls.get("highlight_text_color", "#ffffff")
@@ -1001,7 +1098,8 @@ def gtk_css(theme, theme_directory, version):
     if tool_bar is not None:
         fill = tool_bar["fill"]
         lines += ["toolbar, .toolbar {"]
-        lines += [f"  background-image: linear-gradient(to bottom, {fill[0]}, {fill[-1]});"]
+        if not has_window_texture:
+            lines += [f"  background-image: linear-gradient(to bottom, {fill[0]}, {fill[-1]});"]
         if "top_line" in tool_bar:
             lines += [f"  border-top: 1px solid {tool_bar['top_line']};"]
         if "bottom_line" in tool_bar:
@@ -1011,7 +1109,8 @@ def gtk_css(theme, theme_directory, version):
         if "fill_inactive" in tool_bar:
             inactive_fill = tool_bar["fill_inactive"]
             lines += ["toolbar:backdrop, .toolbar:backdrop {"]
-            lines += [f"  background-image: linear-gradient(to bottom, {inactive_fill[0]}, {inactive_fill[-1]});"]
+            if not has_window_texture:
+                lines += [f"  background-image: linear-gradient(to bottom, {inactive_fill[0]}, {inactive_fill[-1]});"]
             if "bottom_line_inactive" in tool_bar:
                 lines += [f"  border-bottom: 1px solid {tool_bar['bottom_line_inactive']};"]
             lines += ["}", ""]
@@ -1352,6 +1451,15 @@ def write_gtk_themes(theme, theme_directory, output_directory):
         if controls_pictures.is_dir():
             for picture in controls_pictures.glob("*.png"):
                 shutil.copyfile(picture, assets_directory / picture.name)
+
+        # Copy optional [controls] window_texture (1x and @2x) for GTK window backgrounds.
+        window_texture = theme.get("controls", {}).get("window_texture")
+        if window_texture:
+            rel = Path(window_texture)
+            for suffix in ("", "@2x"):
+                src = theme_directory / rel.parent / f"{rel.stem}{suffix}{rel.suffix}"
+                if src.is_file():
+                    shutil.copyfile(src, assets_directory / src.name)
 
         # Copy [window.buttons] traffic-light images (1x and @2x) for CSD apps.
         window_buttons = theme.get("window", {}).get("buttons", {})

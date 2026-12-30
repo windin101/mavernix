@@ -116,7 +116,14 @@ PanelWindow {
 
     // The config's groups of desktop entry IDs, or the user's own once a program
     // has been kept or removed by hand. Running programs in no group join the first.
-    readonly property var keptGroups: choices.value("dock", "groups") ?? []
+    readonly property var keptGroups: {
+        const raw = choices.value("dock", "groups") ?? []
+        const cleaned = raw.map(group => (group ?? []).filter(entry => entry !== "__pending_drop__"))
+        while (cleaned.length > 1 && cleaned[cleaned.length - 1].length === 0) {
+            cleaned.pop()
+        }
+        return cleaned
+    }
 
     // --- Dragging a tile ---------------------------------------------------------
     // Tiles can be dragged along the dock or out of it.
@@ -150,7 +157,7 @@ PanelWindow {
         }
         // A file goes among the files and folders, as on the original: into
         // the last group, which a dock of one group gets as a new one.
-        if (dragged.dropped ?? false) {
+        if ((dragged.dropped ?? false) && typeof dragged.listedAs !== "string") {
             if (groups.length < 2) {
                 groups.push([])
             }
@@ -273,6 +280,8 @@ PanelWindow {
             return
         }
         const result = shownGroups
+            .map(group => group.filter(entry => entry !== "__pending_drop__"))
+            .filter((group, index, arr) => index === 0 || group.length > 0 || index < arr.length - 1)
         const wasKept = keptGroups.some(group => group.some(
             entry => entryText(entry) === entryText(dragged.listedAs)))
         const out = draggedOut
@@ -575,6 +584,14 @@ PanelWindow {
         const home = Quickshell.env("HOME")
         const written = trimmed.startsWith(home + "/") ? "~" + trimmed.substring(home.length) : trimmed
 
+        // A .desktop launcher for a known installed application pins as that app ID.
+        if (trimmed.endsWith(".desktop")) {
+            const stem = name.slice(0, -8)
+            const app = DesktopEntries.applications.values.find(candidate => candidate.id === stem)
+            if (app !== undefined) {
+                return app.id
+            }
+        }
         // A directory of desktop entries becomes the folder of all programs,
         // as the original's Applications folder does when dragged in.
         if (folders.isProgramDirectory(trimmed)) {
@@ -609,14 +626,24 @@ PanelWindow {
     // Other programs ask for this through shell.qml ("dock").
     function keepPaths(paths) {
         const groups = keptGroups.map(group => group.slice())
-        if (groups.length < 2) {
+        if (groups.length === 0) {
             groups.push([])
         }
-        const lastGroup = groups[groups.length - 1]
 
         let added = false
         for (const path of paths) {
             const entry = droppedEntry(path)
+            if (typeof entry === "string") {
+                if (!groups.some(group => group.some(kept => entryText(kept) === entryText(entry)))) {
+                    groups[0].push(entry)
+                    added = true
+                }
+                continue
+            }
+            if (groups.length < 2) {
+                groups.push([])
+            }
+            const lastGroup = groups[groups.length - 1]
             if (!lastGroup.some(kept => entryText(kept) === entryText(entry))) {
                 lastGroup.push(entry)
                 added = true
@@ -683,7 +710,11 @@ PanelWindow {
                 dock.trashDropped(paths)
                 drop.accept(Qt.MoveAction)
             } else if ((dock.dragged?.dropped ?? false) && !dock.draggedOut && paths.length === 1) {
-                dock.dragged.listedAs = dock.droppedEntry(paths[0])
+                const entry = dock.droppedEntry(paths[0])
+                dock.dragged = Object.assign({}, dock.dragged, {
+                    listedAs: entry,
+                    dropped: typeof entry !== "string"
+                })
                 dock.endDrag()
                 drop.accept(Qt.LinkAction)
             } else {

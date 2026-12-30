@@ -2029,7 +2029,7 @@ class TestGreeterSync(SessionTestCase):
 
 
 class TestRetroOsxThemes(SessionTestCase):
-    RETRO_THEMES = ("cheetah", "tiger", "snow-leopard", "mountain-lion")
+    RETRO_THEMES = ("cheetah", "tiger", "tiger-metal", "snow-leopard", "mountain-lion")
 
     def _link_retro_themes(self):
         themes_root = self.home / ".local" / "share" / "mavernix" / "themes"
@@ -2259,9 +2259,78 @@ class TestRetroOsxThemes(SessionTestCase):
         for name in ("sonoma", "sonoma-dark", "sequoia", "sequoia-dark", "tahoe", "tahoe-dark", "golden-gate", "golden-gate-dark"):
             self.assertEqual(load_merged(name).get("settings", {}).get("layout"), "sidebar", name)
 
-        for name in ("cheetah", "tiger", "snow-leopard", "mountain-lion", "yosemite", "yosemite-dark"):
+        for name in ("cheetah", "tiger", "tiger-metal", "snow-leopard", "mountain-lion", "yosemite", "yosemite-dark"):
             layout = load_merged(name).get("settings", {}).get("layout")
             self.assertNotIn(layout, ("hybrid", "sidebar"), name)
+
+    def test_tiger_metal_window_texture(self):
+        import configparser
+
+        self._link_retro_themes()
+        out_dir = self.home / "app-theme-out"
+        theme_dir = THEMES_DIR / "tiger-metal"
+        self.run_script("make_app_theme.py", theme_dir, out_dir)
+        kv_dir = out_dir / "share" / "themes" / "DesktopTheme" / "Kvantum"
+        kvconfig_text = (kv_dir / "DesktopTheme.kvconfig").read_text(encoding="utf-8")
+        kvsvg = (kv_dir / "DesktopTheme.svg").read_text(encoding="utf-8")
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(kvconfig_text)
+        self.assertEqual(parser.get("%General", "no_window_pattern"), "false")
+        for sec in ("Window", "Dialog"):
+            self.assertEqual(parser.get(sec, "interior"), "true")
+            self.assertEqual(parser.get(sec, "interior.element"), "desktopwindow")
+            self.assertEqual(parser.get(sec, "interior.x.patternsize"), "256")
+            self.assertEqual(parser.get(sec, "interior.y.patternsize"), "256")
+        self.assertEqual(parser.get("Toolbar", "interior.x.patternsize"), "256")
+        self.assertEqual(parser.get("Toolbar", "interior.y.patternsize"), "0")
+        self.assertIn('id="desktopwindow-normal"', kvsvg)
+        for ver in ("gtk-3.0", "gtk-4.0"):
+            gtk_dir = out_dir / "share" / "themes" / "DesktopTheme" / ver
+            css = (gtk_dir / "gtk.css").read_text(encoding="utf-8")
+            self.assertIn("brushed-metal.png", css)
+            self.assertIn("background-repeat: repeat;", css)
+            self.assertIn("background-size: 256px 256px;", css)
+            self.assertNotIn("toolbar, .toolbar {\n  background-image: linear-gradient", css)
+            self.assertTrue((gtk_dir / "assets" / "brushed-metal.png").is_file())
+
+    def test_find_theme_invalidates_digest_cache_on_change(self):
+        user_themes = self.home / ".local" / "share" / "mavernix" / "themes"
+        base_dir = user_themes / "cache-test-base"
+        child_dir = user_themes / "cache-test-child"
+        (base_dir / "images").mkdir(parents=True, exist_ok=True)
+        child_dir.mkdir(parents=True, exist_ok=True)
+        (base_dir / "theme.toml").write_text('[theme]\nname = "Base"\nformat = 0\n', encoding="utf-8")
+        asset = base_dir / "images" / "sample.png"
+        asset.write_bytes(b"v1")
+        (child_dir / "theme.toml").write_text(
+            'based_on = "cache-test-base"\n[theme]\nname = "Child"\nformat = 0\n',
+            encoding="utf-8",
+        )
+
+        env = {
+            **self.environment,
+            "XDG_CACHE_HOME": str(self.home / ".cache"),
+            "PYTHONPATH": f"{self.environment['PYTHONPATH']}:{SESSION_SOURCE_DIR}",
+        }
+
+        def resolve_child():
+            proc = subprocess.run(
+                [sys.executable, "-c", "import themes; print(themes.find_theme('cache-test-child'))"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            return Path(proc.stdout.strip())
+
+        first = resolve_child()
+        self.assertEqual(first.name, "cache-test-child")
+        self.assertTrue((first / "theme.toml").is_file())
+
+        # Modify asset in the base theme with new content & size.
+        asset.write_bytes(b"version-two-longer")
+        second = resolve_child()
+        self.assertEqual(second.name, "cache-test-child")
+        self.assertNotEqual(first, second)
+        self.assertFalse(first.exists())
+        self.assertTrue((second / "theme.toml").is_file())
 
     def test_dynamic_wallpaper_xmp_and_reset_keys(self):
         import base64

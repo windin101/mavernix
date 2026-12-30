@@ -1,6 +1,7 @@
 #include "fill-painter.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <map>
 #include <string>
 
@@ -45,24 +46,61 @@ cairo_surface_t *load_png(const std::string& path)
  */
 const picture_t& picture_for(const std::string& path, double scale)
 {
-    static std::map<std::string, picture_t> loaded;
+    struct cached_picture_t
+    {
+        picture_t picture;
+        std::string resolved_path;
+        std::filesystem::file_time_type mtime{};
+        bool has_mtime = false;
+    };
+
+    static std::map<std::string, cached_picture_t> loaded;
 
     // From 1.5 upwards the double-density picture looks better scaled down
     // than the ordinary one does scaled up.
     const bool want_double_density = (scale >= 1.5);
     const std::string cache_key    = path + (want_double_density ? "|2x" : "|1x");
 
+    auto file_mtime = [] (const std::string& p, bool& ok) -> std::filesystem::file_time_type
+    {
+        try
+        {
+            auto t = std::filesystem::last_write_time(p);
+            ok = true;
+            return t;
+        } catch (const std::filesystem::filesystem_error&)
+        {
+            ok = false;
+            return {};
+        }
+    };
+
     auto found = loaded.find(cache_key);
     if (found != loaded.end())
     {
-        return found->second;
+        bool ok = false;
+        const auto current_mtime = file_mtime(found->second.resolved_path, ok);
+        if (found->second.has_mtime == ok && (!ok || found->second.mtime == current_mtime))
+        {
+            return found->second.picture;
+        }
+        if (found->second.picture.surface != nullptr)
+        {
+            cairo_surface_destroy(found->second.picture.surface);
+        }
     }
 
     picture_t picture;
+    std::string resolved_path = path;
     if (want_double_density)
     {
-        picture.surface = load_png(double_density_name(path));
-        picture.pixels_per_logical_pixel = 2;
+        const std::string hi_path = double_density_name(path);
+        picture.surface = load_png(hi_path);
+        if (picture.surface != nullptr)
+        {
+            picture.pixels_per_logical_pixel = 2;
+            resolved_path = hi_path;
+        }
     }
 
     // No @2x file, or scale 1: the ordinary picture, enlarged if need be.
@@ -70,9 +108,14 @@ const picture_t& picture_for(const std::string& path, double scale)
     {
         picture.surface = load_png(path);
         picture.pixels_per_logical_pixel = 1;
+        resolved_path = path;
     }
 
-    return loaded[cache_key] = picture;
+    bool ok = false;
+    const auto mtime = file_mtime(resolved_path, ok);
+    auto& entry = loaded[cache_key];
+    entry = cached_picture_t{picture, resolved_path, mtime, ok};
+    return entry.picture;
 }
 
 /** Copies one part of a picture into a destination rectangle, stretched. */

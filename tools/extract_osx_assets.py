@@ -404,6 +404,33 @@ def extract_tiger(osx_dir: Path, data_home: Path) -> None:
                 print(f"  WARN: {pax.parent.parent.name}: {exc}")
 
         install_outputs(work, out, "MacOS-Tiger", ["MacOS-SnowLeopard", "MacOS-MountainLion", "Mojave", "Adwaita", "hicolor"], data_home)
+        separate_tiger_input_icons(data_home / "icons" / "MacOS-Tiger", data_home / "icons" / "MacOS-SnowLeopard")
+
+
+def separate_tiger_input_icons(tiger_dir: Path, donor_dir: Path) -> None:
+    """Replace Tiger's shared Keyboard/Mouse/Trackpad combo icon with three
+    distinct OS X icons from MacOS-SnowLeopard (unlinking any existing symlinks)."""
+    sl_devices = donor_dir / "128x128" / "devices"
+    mapping = [
+        (sl_devices / "input-keyboard.png", [("devices", "input-keyboard.png"), ("apps", "preferences-desktop-keyboard.png"), ("apps", "com.apple.preference.keyboard.png")]),
+        (sl_devices / "input-mouse.png", [("devices", "input-mouse.png"), ("apps", "input-mouse.png"), ("apps", "com.apple.preference.mouse.png")]),
+        (sl_devices / "input-touchpad.png", [("devices", "input-touchpad.png"), ("apps", "input-touchpad.png"), ("apps", "com.apple.preference.trackpad.png")]),
+    ]
+    if not tiger_dir.is_dir() or not all(src.is_file() for src, _ in mapping):
+        return
+    from PIL import Image
+    for size in (32, 48, 128):
+        for src, targets in mapping:
+            img = Image.open(src).convert("RGBA")
+            if img.size != (size, size):
+                img = img.resize((size, size), Image.Resampling.LANCZOS)
+            for cat, name in targets:
+                out = tiger_dir / f"{size}x{size}" / cat / name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                if out.is_symlink() or out.exists():
+                    out.unlink()
+                img.save(out, optimize=True)
+    print(f"  separated Keyboard/Mouse/Touchpad icons in {tiger_dir}")
 
 
 def extract_snow_leopard(osx_dir: Path, data_home: Path) -> None:
@@ -913,6 +940,7 @@ def fix_installed(data_home: Path) -> None:
         print(f"=== Post-processing {name} ===")
         aliases = post_process_icon_theme(icon_dir, inherits, theme_name=name)
         print(f"  added {aliases} aliases in {icon_dir}")
+    separate_tiger_input_icons(data_home / "icons" / "MacOS-Tiger", data_home / "icons" / "MacOS-SnowLeopard")
     bigsur_light = data_home / "icons" / "MacOS-BigSur"
     if bigsur_light.is_dir():
         install_dark_variant(bigsur_light, data_home / "icons" / "MacOS-BigSur-dark", ["WhiteSur-dark", "Adwaita", "hicolor"])

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 
 #include <wayfire/core.hpp>
@@ -18,12 +19,30 @@ namespace
 /** Every window has its own decoration_theme_t; the parsed theme is shared. */
 std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& directory)
 {
-    static std::map<std::string, std::shared_ptr<const themed::window_theme_t>> loaded;
+    struct cached_theme_t
+    {
+        std::shared_ptr<const themed::window_theme_t> theme;
+        std::filesystem::file_time_type mtime{};
+        bool has_mtime = false;
+    };
+
+    static std::map<std::string, cached_theme_t> loaded;
+
+    std::filesystem::file_time_type mtime{};
+    bool has_mtime = false;
+    try
+    {
+        mtime = std::filesystem::last_write_time(directory + "/theme.toml");
+        has_mtime = true;
+    } catch (const std::filesystem::filesystem_error&)
+    {
+    }
 
     auto found = loaded.find(directory);
-    if (found != loaded.end())
+    if (found != loaded.end() && found->second.has_mtime == has_mtime &&
+        (!has_mtime || found->second.mtime == mtime))
     {
-        return found->second;
+        return found->second.theme;
     }
 
     std::shared_ptr<const themed::window_theme_t> theme;
@@ -39,8 +58,9 @@ std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& di
         theme = std::make_shared<themed::window_theme_t>(themed::fallback_window_theme());
     }
 
-    // A failure is remembered too, so the error is logged only once.
-    return loaded[directory] = theme;
+    // A failure is remembered too, so the error is logged only once until the file changes.
+    loaded[directory] = cached_theme_t{theme, mtime, has_mtime};
+    return theme;
 }
 
 const themed::button_theme_t& button_theme(const themed::window_theme_t& theme,

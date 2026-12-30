@@ -1,0 +1,51 @@
+based_on = "tiger"
+
+[theme]
+name = "Tiger (Brushed Metal)"
+description = "Mac OS X 10.4 Tiger brushed aluminum window chrome, rounded bottom corners, and Aqua gel controls."
+format = 0
+
+[window.titlebar]
+height = 24
+background = { gradient = ["#d8d9db", "#c6c7ca"], overlay = { image = "images/brushed-metal-grain.png", opacity = 0.85, blend = "normal" } }
+background_inactive = { gradient = ["#e4e5e7", "#d7d8da"], overlay = { image = "images/brushed-metal-grain.png", opacity = 0.50, blend = "normal" } }
+background_joined = { gradient = ["#d8d9db", "#cccdcf"], overlay = { image = "images/brushed-metal-grain.png", opacity = 0.85, blend = "normal" } }
+background_joined_inactive = { gradient = ["#e4e5e7", "#dcdddf"], overlay = { image = "images/brushed-metal-grain.png", opacity = 0.50, blend = "normal" } }
+separator = ["#5c5c5c"]
+separator_inactive = ["#9c9c9c"]
+separator_joined = ["#00000000"]
+separator_joined_inactive = ["#00000000"]
+highlight = ["#ffffffb8"]
+highlight_inactive = ["#ffffff78"]
+title_color = "#161616"
+title_color_inactive = "#646464"
+title_align = "center"
+
+[window.frame]
+corner_radius = 5
+bottom_corner_radius = 5
+border_color = "#545454"
+border_color_inactive = "#909090"
+
+[controls]
+kvantum_base = "KvFlatLight"
+dark = false
+window_color = "#cccdcf"
+window_texture = "images/brushed-metal.png"
+text_color = "#121212"
+base_color = "#ffffff"
+highlight_color = "#2672e0"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#cccdcf", "#bcbdc0"]
+top_line = "#e4e5e7"
+bottom_line = "#78797d"
+fill_inactive = ["#dcdddf", "#cfd0d3"]
+bottom_line_inactive = "#a8a9ad"
+
+[controls.tool_button]
+slice = [4, 6, 4, 6]
+normal = "images/controls/tool-button.png"
+pressed = "images/controls/tool-button-pressed.png"
+disabled = "images/controls/tool-button-disabled.png"

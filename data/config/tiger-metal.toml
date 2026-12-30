@@ -1,0 +1,9 @@
+# The Tiger (Brushed Metal) desktop: brushed aluminum window interiors and
+# rounded metal frames after Mac OS X 10.4 Tiger Finder / Safari.
+
+based_on = "tiger"
+theme = "tiger-metal"
+
+[about]
+footer = ["Mavernix", "After Mac OS X 10.4 Tiger (Brushed Metal)"]
+more_command = ["mavernix-settings", "about"]

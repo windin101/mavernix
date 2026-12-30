@@ -15,6 +15,7 @@ format's list of tables (theme-keys.json, made from docs/themes/) says.
 """
 
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -474,16 +475,54 @@ def find_theme(name):
     for folder in reversed(chain):
         theme = joined(theme, read_theme(folder), tables)
     theme.pop("based_on", None)
+    joined_toml = toml_text(theme)
 
-    folder = joined_themes_dir() / name
+    hasher = hashlib.sha256()
+    hasher.update(joined_toml.encode("utf-8"))
+    for chain_folder in chain:
+        for entry in sorted(chain_folder.rglob("*")):
+            rel = entry.relative_to(chain_folder).as_posix()
+            if rel == THEME_FILE:
+                continue
+            try:
+                if entry.is_file():
+                    st = entry.stat()
+                    hasher.update(f"\0{rel}\0{st.st_mtime_ns}\0{st.st_size}".encode("utf-8"))
+            except OSError:
+                continue
+    digest = hasher.hexdigest()[:12]
+
+    cache_root = joined_themes_dir()
+    folder = cache_root / digest / name
+    if folder.is_dir() and (folder / THEME_FILE).is_file():
+        return folder
+
     # Made beside the old one and then put in its place, so a program that
     # reads the theme meanwhile finds the old one whole.
-    fresh = folder.with_name(name + ".new")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    fresh = folder.parent / f"{name}.new.{os.getpid()}"
     shutil.rmtree(fresh, ignore_errors=True)
     link_files(chain, fresh)
-    (fresh / THEME_FILE).write_text(toml_text(theme))
+    (fresh / THEME_FILE).write_text(joined_toml)
     shutil.rmtree(folder, ignore_errors=True)
     fresh.rename(folder)
+
+    # Clean up legacy flat cache and older digests for this theme.
+    legacy = cache_root / name
+    if legacy.exists():
+        shutil.rmtree(legacy, ignore_errors=True)
+    for sibling in cache_root.iterdir():
+        if sibling.name == digest or not sibling.is_dir():
+            continue
+        stale = sibling / name
+        if stale.exists():
+            shutil.rmtree(stale, ignore_errors=True)
+            try:
+                if not any(sibling.iterdir()):
+                    sibling.rmdir()
+            except OSError:
+                pass
+
     return folder
 
 

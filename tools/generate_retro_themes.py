@@ -1250,12 +1250,162 @@ def build_mountain_lion() -> None:
     )
 
 
+def _periodic_gaussian_blur(arr, sigma_x: float, sigma_y: float = 0.0):
+    """Circular (wrap-around) Gaussian blur along X and optionally Y using numpy FFT."""
+    import numpy as np
+
+    h, w = arr.shape
+    out = arr
+    if sigma_x > 0.0:
+        fx = np.fft.rfftfreq(w)
+        kx = np.exp(-0.5 * (2.0 * math.pi * fx * sigma_x) ** 2)
+        out = np.fft.irfft(np.fft.rfft(out, axis=1) * kx[None, :], n=w, axis=1)
+    if sigma_y > 0.0:
+        fy = np.fft.rfftfreq(h)
+        ky = np.exp(-0.5 * (2.0 * math.pi * fy * sigma_y) ** 2)
+        out = np.fft.irfft(np.fft.rfft(out, axis=0) * ky[:, None], n=h, axis=0)
+    return out
+
+
+def _brushed_metal_delta(w: int, h: int, seed: int):
+    """Zero-mean, doubly periodic horizontal brushed-aluminum luminance field."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+
+    # Fine machined micro-grain along X, exact zero mean per row.
+    fine = _periodic_gaussian_blur(rng.standard_normal((h, w)), sigma_x=16.0)
+    fine -= fine.mean(axis=1, keepdims=True)
+    fine *= 2.6 / (float(fine.std()) + 1e-8)
+
+    # Soft elongated brushed filaments, exact zero mean per row and per column.
+    soft = _periodic_gaussian_blur(rng.standard_normal((h, w)), sigma_x=56.0, sigma_y=1.2)
+    soft -= soft.mean(axis=1, keepdims=True)
+    soft -= soft.mean(axis=0, keepdims=True)
+    soft *= 1.6 / (float(soft.std()) + 1e-8)
+
+    # Crisp 1 px horizontal micro-row sheen.
+    rows = rng.standard_normal((h, 1))
+    rows -= rows.mean()
+    rows *= 1.6 / (float(rows.std()) + 1e-8)
+    rows = np.clip(rows, -3.0, 3.0)
+    rows -= rows.mean()
+
+    return fine + soft + rows
+
+
+def draw_brushed_metal_sheet(w1: int = 256, h1: int = 256, seed: int = 1040) -> tuple[Image.Image, Image.Image]:
+    """Generate a silky, doubly seamless OS X 10.4 Tiger horizontal brushed-aluminum tile."""
+    import numpy as np
+
+    w, h = w1 * 2, h1 * 2
+    delta = _brushed_metal_delta(w, h, seed)
+    val = np.clip(np.rint(204.0 + delta), 188.0, 222.0).astype(np.uint8)
+    blue = np.minimum(255, val.astype(np.int16) + 1).astype(np.uint8)
+    rgba = np.empty((h, w, 4), dtype=np.uint8)
+    rgba[..., 0] = val
+    rgba[..., 1] = val
+    rgba[..., 2] = blue
+    rgba[..., 3] = 255
+    img_2x = Image.fromarray(rgba, mode="RGBA")
+    img_1x = img_2x.resize((w1, h1), Image.Resampling.LANCZOS)
+    return img_1x, img_2x
+
+
+def draw_brushed_grain_overlay(w1: int = 256, h1: int = 64, seed: int = 1041) -> tuple[Image.Image, Image.Image]:
+    """Generate a zero-mean doubly periodic transparent RGBA brushed-aluminum grain overlay."""
+    import numpy as np
+
+    w, h = w1 * 2, h1 * 2
+    delta = _brushed_metal_delta(w, h, seed)
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    pos = delta >= 0.0
+    neg = ~pos
+
+    rgba[pos, 0] = 255
+    rgba[pos, 1] = 255
+    rgba[pos, 2] = 255
+    rgba[pos, 3] = np.minimum(32, np.rint(delta[pos] * 3.0)).astype(np.uint8)
+
+    rgba[neg, 0] = 28
+    rgba[neg, 1] = 30
+    rgba[neg, 2] = 34
+    rgba[neg, 3] = np.minimum(30, np.rint((-delta[neg]) * 2.6)).astype(np.uint8)
+
+    img_2x = Image.fromarray(rgba, mode="RGBA")
+    img_1x = img_2x.resize((w1, h1), Image.Resampling.LANCZOS)
+    return img_1x, img_2x
+
+
+def build_tiger_metal() -> None:
+    d = THEMES_DIR / "tiger-metal"
+    img_dir = d / "images"
+    ctrl_dir = img_dir / "controls"
+    ctrl_dir.mkdir(parents=True, exist_ok=True)
+
+    m1, m2 = draw_brushed_metal_sheet(256, 256, seed=1040)
+    m1.save(img_dir / "brushed-metal.png", optimize=True)
+    m2.save(img_dir / "brushed-metal@2x.png", optimize=True)
+
+    g1, g2 = draw_brushed_grain_overlay(256, 64, seed=1041)
+    g1.save(img_dir / "brushed-metal-grain.png", optimize=True)
+    g2.save(img_dir / "brushed-metal-grain@2x.png", optimize=True)
+
+    # Metallic recessed toolbar buttons tuned for brushed aluminum.
+    save_pair(
+        ctrl_dir / "tool-button.png",
+        draw_aqua_pill(
+            26, 22, 4.5,
+            [(0.0, (226, 228, 232)), (0.48, (198, 200, 205)), (0.52, (182, 185, 190)), (1.0, (206, 208, 212))],
+            border_rgba=(84, 88, 94, 210),
+            gloss_alpha=95,
+            inner_border_rgba=(255, 255, 255, 120),
+        ),
+        26, 22,
+    )
+    save_pair(
+        ctrl_dir / "tool-button-pressed.png",
+        draw_aqua_pill(
+            26, 22, 4.5,
+            [(0.0, (148, 152, 158)), (0.45, (164, 168, 174)), (1.0, (186, 190, 196))],
+            border_rgba=(68, 72, 78, 235),
+            gloss_alpha=32,
+            inner_border_rgba=(40, 44, 50, 95),
+        ),
+        26, 22,
+    )
+    save_pair(
+        ctrl_dir / "tool-button-disabled.png",
+        draw_aqua_pill(
+            26, 22, 4.5,
+            [(0.0, (214, 216, 218)), (1.0, (198, 200, 204))],
+            border_rgba=(128, 130, 134, 145),
+            gloss_alpha=45,
+        ),
+        26, 22,
+    )
+
+
 def main() -> None:
-    build_cheetah()
-    build_tiger()
-    build_snow_leopard()
-    build_mountain_lion()
-    print("Generated retro OS X theme assets for: cheetah, tiger, snow-leopard, mountain-lion")
+    import sys
+
+    only = None
+    if len(sys.argv) >= 3 and sys.argv[1] == "--only":
+        only = set(sys.argv[2].split(","))
+
+    builders = {
+        "cheetah": build_cheetah,
+        "tiger": build_tiger,
+        "tiger-metal": build_tiger_metal,
+        "snow-leopard": build_snow_leopard,
+        "mountain-lion": build_mountain_lion,
+    }
+    ran = []
+    for name, fn in builders.items():
+        if only is None or name in only:
+            fn()
+            ran.append(name)
+    print("Generated retro OS X theme assets for:", ", ".join(ran))
 
 
 if __name__ == "__main__":
