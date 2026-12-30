@@ -35,7 +35,7 @@ from themes import apply_accent_color, apply_font_family, usable_icon_theme
 from write_interface_settings import POINTS_PER_PIXEL, wanted_interface_values
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageDraw
 except ImportError:
     sys.exit("make_app_theme: Python's Pillow is needed to cut and embed the theme's pictures. "
              "On Arch: sudo pacman -S --needed python-pillow")
@@ -66,6 +66,10 @@ KVANTUM_TEXT_FIELD_ELEMENT = "desktopfield"
 KVANTUM_POPUP_ELEMENT = "desktoppopup"
 KVANTUM_TAB_ELEMENT = "desktoptab"
 KVANTUM_TOOL_BUTTON_ELEMENT = "desktoptoolbutton"
+KVANTUM_DOCK_ELEMENT = "desktopdock"
+KVANTUM_HEADER_ELEMENT = "desktopheader"
+KVANTUM_SCROLL_ELEMENT = "desktopscroll"
+KVANTUM_NO_GRIP_ELEMENT = "desktopnogrip"
 
 # Kvantum's button states -> the theme's [controls.button] picture. Kvantum
 # has no state for the default button.
@@ -194,6 +198,72 @@ def kvantum_color(text):
     return f"#{alpha:02x}{red:02x}{green:02x}{blue:02x}"
 
 
+def blend_rgba(first, second, t):
+    """Linearly blends two (r, g, b, a) tuples by t in [0, 1]."""
+    return tuple(round(first[i] + (second[i] - first[i]) * t) for i in range(4))
+
+
+def rgba_hex(rgba):
+    """Formats an (r, g, b, a) tuple as "#rrggbb" or "#rrggbbaa"."""
+    r, g, b, a = (max(0, min(255, int(round(c)))) for c in rgba)
+    if a == 255:
+        return f"#{r:02x}{g:02x}{b:02x}"
+    return f"#{r:02x}{g:02x}{b:02x}{a:02x}"
+
+
+def is_dark_controls(controls):
+    """True if the theme's [controls] palette is dark."""
+    if "dark" in controls:
+        return bool(controls["dark"])
+    win = controls.get("window_color", "#ececec")
+    r, g, b, _ = color_tuple(win)
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 128
+
+
+def rounded_pill_picture(width, height, radius, fill_rgba, border_rgba=None, inset_x=0, inset_y=0, scale=2):
+    """Draws an anti-aliased rounded rectangle on a transparent RGBA canvas."""
+    image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    x0 = inset_x * scale
+    y0 = inset_y * scale
+    x1 = (width - inset_x) * scale - 1
+    y1 = (height - inset_y) * scale - 1
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=radius * scale,
+        fill=fill_rgba,
+        outline=border_rgba,
+        width=scale if border_rgba is not None else 0,
+    )
+    return image
+
+
+def dock_surface_picture(width, height, fill_rgba, border_rgba, scale=2):
+    """Draws a solid sidebar surface with a 1px hairline border."""
+    image = Image.new("RGBA", (width * scale, height * scale), fill_rgba)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, width * scale - 1, height * scale - 1], outline=border_rgba, width=scale)
+    return image
+
+
+def header_section_picture(width, height, fill_rgba, border_rgba, scale=2):
+    """Draws a flat Finder column header with bottom and right 1px hairlines."""
+    image = Image.new("RGBA", (width * scale, height * scale), fill_rgba)
+    draw = ImageDraw.Draw(image)
+    w, h = width * scale, height * scale
+    # Bottom hairline
+    draw.rectangle([0, h - scale, w - 1, h - 1], fill=border_rgba)
+    # Right hairline
+    draw.rectangle([w - scale, 0, w - 1, h - 1], fill=border_rgba)
+    return image
+
+
+def ensure_section(settings, name):
+    if not settings.has_section(name):
+        settings.add_section(name)
+    return settings[name]
+
+
 BAR_PICTURE_WIDTH = 4
 BAR_PICTURE_HEIGHT = 32
 
@@ -273,8 +343,35 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
     general["translucent_windows"] = "false"
     general["blurring"] = "false"
     general["popup_blurring"] = "false"
+    general["tree_branch_line"] = "false"
+    general["remove_extra_frames"] = "true"
+    general["group_toolbar_buttons"] = "true"
+    general["toolbar_interior_spacing"] = "4"
+    general["toolbar_icon_size"] = "16"
+    general["scroll_width"] = "10"
+    general["scroll_arrows"] = "false"
+    general["transient_scrollbar"] = "true"
+    general["transient_groove"] = "false"
+    general["scroll_min_extent"] = "36"
+
+    dark = is_dark_controls(controls)
+    win_rgba = color_tuple(controls.get("window_color", "#2b2b2b" if dark else "#ececec"))
+    base_rgba = color_tuple(controls.get("base_color", "#1e1e1e" if dark else "#ffffff"))
+    text_rgba = color_tuple(controls.get("text_color", "#f2f2f7" if dark else "#242424"))
+    hi_rgba = color_tuple(controls.get("highlight_color", "#0a84ff" if dark else "#007aff"))
+    hi_text_rgba = color_tuple(controls.get("highlight_text_color", "#ffffff"))
+    sidebar_rgba = (
+        blend_rgba(win_rgba, (255, 255, 255, 255), 0.03)
+        if dark
+        else blend_rgba(win_rgba, base_rgba, 0.25)
+    )
+    divider_rgba = (255, 255, 255, 26) if dark else (0, 0, 0, 26)
+    muted_text_rgba = blend_rgba(text_rgba, base_rgba, 0.38)
+    alt_base_rgba = blend_rgba(base_rgba, text_rgba, 0.025)
 
     colors = settings["GeneralColors"]
+    colors["alt.base.color"] = kvantum_color(rgba_hex(alt_base_rgba))
+    colors["inactive.alt.base.color"] = kvantum_color(rgba_hex(alt_base_rgba))
     if "window_color" in controls:
         settings["Window"]["interior"] = "false"
         window_color = kvantum_color(controls["window_color"])
@@ -354,6 +451,31 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
                 section[f"text.margin.{side}"] = "0"
             for state in ("normal", "focus", "press", "toggle"):
                 section[f"text.{state}.color"] = kvantum_color(controls.get("text_color", "#000000"))
+    else:
+        tb_edges = [6, 6, 6, 6]
+        tb_hover = (255, 255, 255, 22) if dark else (0, 0, 0, 14)
+        tb_press = (255, 255, 255, 38) if dark else (0, 0, 0, 26)
+        tb_fills = {
+            "normal": (0, 0, 0, 0),
+            "focused": tb_hover,
+            "pressed": tb_press,
+            "toggled": tb_press,
+            "disabled": (0, 0, 0, 0),
+        }
+        for kvantum_state, fill in tb_fills.items():
+            img = rounded_pill_picture(24, 24, 6, fill, inset_x=1, inset_y=1, scale=2)
+            picture.add_nine_parts_of(f"{KVANTUM_TOOL_BUTTON_ELEMENT}-{kvantum_state}", img, (24, 24), tb_edges)
+        for section_name in ("PanelButtonTool", "ToolbarButton"):
+            section = ensure_section(settings, section_name)
+            use_stretching_picture(section, KVANTUM_TOOL_BUTTON_ELEMENT, tb_edges)
+            section.pop("frame.expandedElement", None)
+            section.pop("interior.expandedElement", None)
+            section["interior"] = "true"
+            for side in ("top", "bottom", "left", "right"):
+                section[f"text.margin.{side}"] = "0"
+            text_kv = kvantum_color(rgba_hex(text_rgba))
+            for state in ("normal", "focus", "press", "toggle"):
+                section[f"text.{state}.color"] = text_kv
 
     for kind, kvantum_name in (("checkbox", "checkbox"), ("radio", "radio")):
         indicator = controls.get(kind)
@@ -517,31 +639,141 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
         settings["%General"]["merge_menubar_with_toolbar"] = "false"
 
     selected_item = controls.get("selected_item")
-    if selected_item is not None:
+    if selected_item is not None or "highlight_color" in controls:
         # "toggled" is selected, "pressed" clicked, "focused" hovered.
         picture.remove(r"itemview-(pressed|toggled|focused)(-.*)?")
-        selected = item_picture(selected_item["fill"], selected_item.get("top_line"),
-                                selected_item.get("bottom_line"))
-        logical = (ITEM_PICTURE_WIDTH, ITEM_PICTURE_HEIGHT)
+        picture.remove(r"itemview-toggled-inactive(-.*)?")
+        sel_fill_hex = (
+            selected_item["fill"][0]
+            if selected_item is not None and selected_item.get("fill")
+            else rgba_hex(hi_rgba)
+        )
+        sel_fill_rgba = color_tuple(sel_fill_hex)
+        hover_fill_rgba = (
+            color_tuple(selected_item["hover_fill"][0])
+            if selected_item is not None and selected_item.get("hover_fill")
+            else ((255, 255, 255, 20) if dark else (0, 0, 0, 12))
+        )
+        inactive_sel_rgba = blend_rgba(sel_fill_rgba, win_rgba, 0.32)
+        pill_logical = (24, 24)
+        pill_edges = [7, 7, 7, 7]
+        selected_pill = rounded_pill_picture(24, 24, 6, sel_fill_rgba, inset_x=2, inset_y=1, scale=2)
+        inactive_pill = rounded_pill_picture(24, 24, 6, inactive_sel_rgba, inset_x=2, inset_y=1, scale=2)
+        hover_pill = rounded_pill_picture(24, 24, 6, hover_fill_rgba, inset_x=2, inset_y=1, scale=2)
         for state in ("toggled", "pressed"):
-            picture.add_nine_parts_of(f"itemview-{state}", selected, logical, ITEM_PICTURE_EDGES)
-        if "hover_fill" in selected_item:
-            # Without this key an item under the pointer is not marked.
-            hovered = item_picture(selected_item["hover_fill"])
-            picture.add_nine_parts_of("itemview-focused", hovered, logical, ITEM_PICTURE_EDGES)
+            picture.add_nine_parts_of(f"itemview-{state}", selected_pill, pill_logical, pill_edges)
+        picture.add_nine_parts_of("itemview-toggled-inactive", inactive_pill, pill_logical, pill_edges)
+        picture.add_nine_parts_of("itemview-focused", hover_pill, pill_logical, pill_edges)
 
-        section = settings["ItemView"]
-        top, right, bottom, left = ITEM_PICTURE_EDGES
+        section = ensure_section(settings, "ItemView")
+        top, right, bottom, left = pill_edges
         section["frame"] = "true"
+        section["frame.element"] = "itemview"
+        section["interior.element"] = "itemview"
         section["frame.top"] = str(top)
         section["frame.right"] = str(right)
         section["frame.bottom"] = str(bottom)
         section["frame.left"] = str(left)
         section["frame.expansion"] = "0"
-        if "text_color" in selected_item:
-            selected_text_color = kvantum_color(selected_item["text_color"])
-            for state in ("toggle", "press", "toggle.inactive"):
-                section[f"text.{state}.color"] = selected_text_color
+        section["text.margin"] = "true"
+        section["text.margin.top"] = "2"
+        section["text.margin.bottom"] = "2"
+        section["text.margin.left"] = "6"
+        section["text.margin.right"] = "6"
+        normal_text_kv = kvantum_color(rgba_hex(text_rgba))
+        muted_text_kv = kvantum_color(rgba_hex(muted_text_rgba))
+        sel_text_kv = kvantum_color(
+            selected_item["text_color"]
+            if selected_item is not None and "text_color" in selected_item
+            else rgba_hex(hi_text_rgba)
+        )
+        section["text.normal.color"] = normal_text_kv
+        section["text.focus.color"] = normal_text_kv
+        section["text.normal.inactive.color"] = muted_text_kv
+        section["text.toggle.color"] = sel_text_kv
+        section["text.press.color"] = sel_text_kv
+        section["text.toggle.inactive.color"] = sel_text_kv
+
+    # Finder-style sidebar surface (Dock & DockTitle).
+    dock_img = dock_surface_picture(16, 16, sidebar_rgba, divider_rgba, scale=2)
+    picture.add_nine_parts_of(f"{KVANTUM_DOCK_ELEMENT}-normal", dock_img, (16, 16), [1, 1, 1, 1])
+    dock_sec = ensure_section(settings, "Dock")
+    dock_sec["frame"] = "true"
+    dock_sec["interior"] = "true"
+    dock_sec["frame.element"] = KVANTUM_DOCK_ELEMENT
+    dock_sec["interior.element"] = KVANTUM_DOCK_ELEMENT
+    for side in ("top", "right", "bottom", "left"):
+        dock_sec[f"frame.{side}"] = "1"
+    dock_sec["frame.expansion"] = "0"
+
+    dock_title_sec = ensure_section(settings, "DockTitle")
+    dock_title_sec["frame"] = "false"
+    dock_title_sec["interior"] = "false"
+    dock_title_sec["text.bold"] = "true"
+    muted_kv = kvantum_color(rgba_hex(muted_text_rgba))
+    text_kv = kvantum_color(rgba_hex(text_rgba))
+    dock_title_sec["text.normal.color"] = muted_kv
+    dock_title_sec["text.focus.color"] = text_kv
+    dock_title_sec["text.normal.inactive.color"] = muted_kv
+
+    # Flat Finder-style column headers (HeaderSection).
+    hdr_edges = [2, 2, 2, 2]
+    hdr_states = {
+        "normal": base_rgba,
+        "focused": blend_rgba(base_rgba, text_rgba, 0.04),
+        "pressed": blend_rgba(base_rgba, text_rgba, 0.08),
+    }
+    for state, fill in hdr_states.items():
+        hdr_img = header_section_picture(16, 24, fill, divider_rgba, scale=2)
+        picture.add_nine_parts_of(f"{KVANTUM_HEADER_ELEMENT}-{state}", hdr_img, (16, 24), hdr_edges)
+    hdr_sec = ensure_section(settings, "HeaderSection")
+    hdr_sec["frame"] = "true"
+    hdr_sec["interior"] = "true"
+    hdr_sec["frame.element"] = KVANTUM_HEADER_ELEMENT
+    hdr_sec["interior.element"] = KVANTUM_HEADER_ELEMENT
+    for side in ("top", "right", "bottom", "left"):
+        hdr_sec[f"frame.{side}"] = "2"
+    hdr_sec["frame.expansion"] = "0"
+    hdr_sec["text.margin.top"] = "4"
+    hdr_sec["text.margin.bottom"] = "4"
+    hdr_sec["text.margin.left"] = "8"
+    hdr_sec["text.margin.right"] = "8"
+    hdr_sec["text.normal.color"] = muted_kv
+    hdr_sec["text.focus.color"] = text_kv
+    hdr_sec["text.press.color"] = text_kv
+    hdr_sec["text.bold"] = "false"
+
+    # Hairline Splitter without dotted KDE grip.
+    splitter_sec = ensure_section(settings, "Splitter")
+    splitter_sec["indicator.size"] = "0"
+    splitter_sec["frame"] = "false"
+    splitter_sec["interior"] = "false"
+
+    # Clean overlay ScrollbarSlider without middle grip dots.
+    nothing = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+    for state in ("normal", "focused", "pressed"):
+        picture.add(f"{KVANTUM_NO_GRIP_ELEMENT}-{state}", nothing, 1, 1)
+    scroll_edges = [5, 3, 5, 3]
+    scroll_fills = {
+        "normal": (255, 255, 255, 72) if dark else (0, 0, 0, 56),
+        "focused": (255, 255, 255, 118) if dark else (0, 0, 0, 96),
+        "pressed": (255, 255, 255, 150) if dark else (0, 0, 0, 128),
+    }
+    for state, fill in scroll_fills.items():
+        s_img = rounded_pill_picture(12, 24, 4, fill, inset_x=2, inset_y=1, scale=2)
+        picture.add_nine_parts_of(f"{KVANTUM_SCROLL_ELEMENT}-{state}", s_img, (12, 24), scroll_edges)
+    scroll_sec = ensure_section(settings, "ScrollbarSlider")
+    scroll_sec["frame"] = "true"
+    scroll_sec["interior"] = "true"
+    scroll_sec["frame.element"] = KVANTUM_SCROLL_ELEMENT
+    scroll_sec["interior.element"] = KVANTUM_SCROLL_ELEMENT
+    scroll_sec["frame.top"] = "5"
+    scroll_sec["frame.bottom"] = "5"
+    scroll_sec["frame.left"] = "3"
+    scroll_sec["frame.right"] = "3"
+    scroll_sec["indicator.element"] = KVANTUM_NO_GRIP_ELEMENT
+    scroll_sec["indicator.size"] = "0"
+    scroll_sec["frame.expansion"] = "0"
 
     if "checkbox" in controls:
         # Checkboxes and radio buttons are drawn at this size.
@@ -1011,10 +1243,15 @@ def write_kde_settings(theme, output_directory):
     for name, background, foreground in sets:
         if background is None or foreground is None:
             continue
+        alt_bg = (
+            rgba_hex(blend_rgba(color_tuple(background), color_tuple(foreground), 0.025))
+            if name == "View"
+            else background
+        )
         lines += [
             f"[Colors:{name}]",
             f"BackgroundNormal={kde_color(background)}",
-            f"BackgroundAlternate={kde_color(background)}",
+            f"BackgroundAlternate={kde_color(alt_bg)}",
             f"ForegroundNormal={kde_color(foreground)}",
             # Secondary text: halfway between text and background.
             f"ForegroundInactive={kde_color(mixed(foreground, background))}",
@@ -1136,6 +1373,202 @@ def write_gtk_themes(theme, theme_directory, output_directory):
         cut_middles(assets_directory, middles)
 
 
+DOLPHIN_UI_RC = """<?xml version="1.0"?>
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<gui name="dolphin" version="51">
+    <MenuBar>
+        <Menu name="file">
+            <Action name="new_menu" />
+            <Action name="file_new" />
+            <Action name="new_tab" />
+            <Action name="file_close" />
+            <Action name="undo_close_tab" />
+            <Separator/>
+            <Action name="add_to_places" />
+            <Separator/>
+            <Action name="renamefile" />
+            <Action name="duplicate" />
+            <Action name="movetotrash" />
+            <Action name="deletefile" />
+            <Separator/>
+            <Action name="show_target" />
+            <Separator/>
+            <Action name="properties" />
+        </Menu>
+        <Menu name="edit">
+            <Action name="edit_cut" />
+            <Action name="edit_copy" />
+            <Action name="copy_location" />
+            <Action name="edit_paste" />
+            <Separator />
+            <Action name="show_filter_bar" />
+            <Action name="edit_find" />
+            <Separator />
+            <Action name="toggle_selection_mode" />
+            <Action name="copy_to_inactive_split_view" />
+            <Action name="move_to_inactive_split_view" />
+            <Action name="edit_select_all" />
+            <Action name="invert_selection" />
+        </Menu>
+        <Menu name="view">
+            <Action name="view_zoom_in"/>
+            <Action name="view_zoom_reset"/>
+            <Action name="view_zoom_out"/>
+            <Separator/>
+            <Action name="sort" />
+            <Action name="group_by" />
+            <Action name="view_mode" />
+            <Action name="additional_info" />
+            <Action name="show_preview" />
+            <Action name="show_hidden_files" />
+            <Action name="act_as_admin" />
+            <Separator/>
+            <Action name="restore_view_settings_default" />
+            <Action name="view_properties" />
+            <Separator/>
+            <Action name="split_view_menu" />
+            <Action name="popout_split_view" />
+            <Action name="focus_inactive_split_view" />
+            <Action name="split_stash" />
+            <Action name="redisplay" />
+            <Action name="stop" />
+            <Separator/>
+            <Action name="panels" />
+            <Menu name="location_bar" icon="edit-select-text">
+                <text context="@title:menu">Location Bar</text>
+                <Action name="editable_location" />
+                <Action name="replace_location" />
+            </Menu>
+        </Menu>
+        <Menu name="go">
+            <Action name="bookmarks" />
+            <Action name="closed_tabs" />
+        </Menu>
+        <Menu name="tools">
+            <Action name="open_preferred_search_tool" />
+            <Action name="open_terminal" />
+            <Action name="open_terminal_here" />
+            <Action name="manage_disk_space" />
+            <Action name="compare_files" />
+            <Action name="change_remote_encoding" />
+        </Menu>
+        <Menu name="settings">
+            <Action name="window_color_sheme"/>
+        </Menu>
+    </MenuBar>
+    <State name="new_file" >
+        <disable>
+            <Action name="edit_undo" />
+            <Action name="edit_redo" />
+            <Action name="edit_cut" />
+            <Action name="renamefile" />
+            <Action name="movetotrash" />
+            <Action name="deletefile" />
+            <Action name="invert_selection" />
+            <Separator/>
+            <Action name="go_back" />
+            <Action name="go_forward" />
+        </disable>
+    </State>
+    <State name="has_selection" >
+        <enable>
+            <Action name="invert_selection" />
+        </enable>
+    </State>
+    <State name="has_no_selection" >
+        <disable>
+            <Action name="delete_shortcut" />
+            <Action name="invert_selection" />
+        </disable>
+    </State>
+    <ToolBar noMerge="1" name="mainToolBar" iconText="icononly">
+        <text context="@title:menu">Main Toolbar</text>
+        <Action name="go_back" />
+        <Action name="go_forward" />
+        <Separator name="sep_nav" />
+        <Action name="icons" />
+        <Action name="compact" />
+        <Action name="details" />
+        <Separator name="sep_view" />
+        <Action name="url_navigators" />
+        <Action name="sort" />
+        <Action name="split_view" />
+        <Action name="toggle_search" />
+        <Action name="hamburger_menu" />
+    </ToolBar>
+    <ActionProperties scheme="Default">
+        <Action priority="0" name="go_back"/>
+        <Action priority="0" name="go_forward"/>
+        <Action priority="0" name="go_up"/>
+        <Action priority="0" name="go_home"/>
+        <Action priority="0" name="stop"/>
+        <Action priority="0" name="icons"/>
+        <Action priority="0" name="compact"/>
+        <Action priority="0" name="details"/>
+        <Action priority="0" name="view_mode" />
+        <Action priority="0" name="view_settings" />
+        <Action priority="0" name="view_zoom_in"/>
+        <Action priority="0" name="view_zoom_reset"/>
+        <Action priority="0" name="view_zoom_out"/>
+        <Action priority="0" name="edit_cut"/>
+        <Action priority="0" name="edit_copy"/>
+        <Action priority="0" name="edit_paste"/>
+        <Action priority="0" name="toggle_search"/>
+        <Action priority="0" name="toggle_filter"/>
+        <Action priority="0" name="sort"/>
+        <Action priority="0" name="split_view"/>
+    </ActionProperties>
+</gui>
+"""
+
+DOLPHIN_RC = """[General]
+BrowseThroughArchives=false
+EditableUrl=false
+GlobalViewProps=false
+LockPanels=true
+ShowFullPath=false
+ShowFullPathInTitlebar=false
+ShowSelectionToggle=false
+ShowSpaceInfo=true
+ShowStatusBar=FullWidth
+ShowToolTips=false
+ShowZoomSlider=false
+SortFoldersFirst=true
+
+[MainWindow]
+MenuBar=Disabled
+ToolBarsMovable=Disabled
+
+[PlacesPanel]
+IconSize=22
+
+[IconsMode]
+IconSize=64
+MaximumTextLines=2
+PreviewSize=64
+
+[DetailsMode]
+ExpandableFolders=true
+IconSize=22
+PreviewSize=22
+"""
+
+
+def write_dolphin_defaults(output_directory):
+    """Writes non-destructive Finder-style defaults for Dolphin via XDG dirs.
+
+    User overrides in ~/.local/share/kxmlgui5/dolphin/dolphinui.rc and
+    ~/.config/dolphinrc always take precedence.
+    """
+    kxml_dir = output_directory / "share" / "kxmlgui5" / "dolphin"
+    kxml_dir.mkdir(parents=True, exist_ok=True)
+    (kxml_dir / "dolphinui.rc").write_text(DOLPHIN_UI_RC)
+
+    xdg_dir = output_directory / "xdg"
+    xdg_dir.mkdir(parents=True, exist_ok=True)
+    (xdg_dir / "dolphinrc").write_text(DOLPHIN_RC)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("theme", type=Path, help="desktop theme directory, holding theme.toml")
@@ -1165,6 +1598,7 @@ def main():
     write_gtk_themes(theme, arguments.theme, arguments.output)
     write_gtk_settings(theme, arguments.output)
     write_kde_settings(theme, arguments.output)
+    write_dolphin_defaults(arguments.output)
     toolkits = "Qt and GTK" if wrote_qt else "GTK only"
     print(f"wrote toolkit themes named {APP_THEME_NAME} into {arguments.output} ({toolkits})")
 

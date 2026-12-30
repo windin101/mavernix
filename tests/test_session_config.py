@@ -1201,6 +1201,89 @@ class TestKdeColours(SessionTestCase):
         self.assertIn("gtk-icon-theme-name=Papirus",
                       (output / "xdg" / "gtk-3.0" / "settings.ini").read_text().splitlines())
 
+    def test_finder_kvantum_polish_light_and_dark_themes(self):
+        import xml.etree.ElementTree as ET
+
+        # Light theme (plain) with --accent purple
+        light_out = self.home / "app-theme-light"
+        self.run_script("make_app_theme.py", THEMES_DIR / "plain", light_out, "--accent", "purple")
+        kv_dir = light_out / "share" / "themes" / "DesktopTheme" / "Kvantum"
+        light_cfg = configparser.RawConfigParser(strict=False)
+        light_cfg.optionxform = str
+        light_cfg.read(kv_dir / "DesktopTheme.kvconfig")
+        self.assertEqual(light_cfg["ItemView"]["frame.top"], "7")
+        self.assertEqual(light_cfg["ItemView"]["text.toggle.inactive.color"],
+                         light_cfg["ItemView"]["text.toggle.color"])
+        self.assertEqual(light_cfg["Dock"]["interior.element"], "desktopdock")
+        self.assertEqual(light_cfg["HeaderSection"]["interior.element"], "desktopheader")
+        self.assertEqual(light_cfg["Splitter"]["indicator.size"], "0")
+        self.assertEqual(light_cfg["ScrollbarSlider"]["interior.element"], "desktopscroll")
+        self.assertEqual(light_cfg["ScrollbarSlider"]["indicator.size"], "0")
+        self.assertEqual(light_cfg["GeneralColors"]["highlight.color"].lower(), "#953d96")
+        ET.parse(kv_dir / "DesktopTheme.svg")
+
+        # Synthetic dark theme
+        dark_theme = self.home / "dark-theme"
+        dark_theme.mkdir()
+        (dark_theme / "theme.toml").write_text(
+            '[theme]\nname = "TestDark"\nformat = 0\n\n'
+            '[controls]\n'
+            'kvantum_base = "KvMojave"\n'
+            'dark = true\n'
+            'window_color = "#232325"\n'
+            'base_color = "#1c1c1e"\n'
+            'text_color = "#f2f2f7"\n'
+            'highlight_color = "#0a84ff"\n'
+            'highlight_text_color = "#ffffff"\n'
+        )
+        dark_out = self.home / "app-theme-dark"
+        self.run_script("make_app_theme.py", dark_theme, dark_out)
+        dark_kv_dir = dark_out / "share" / "themes" / "DesktopTheme" / "Kvantum"
+        dark_cfg = configparser.RawConfigParser(strict=False)
+        dark_cfg.optionxform = str
+        dark_cfg.read(dark_kv_dir / "DesktopTheme.kvconfig")
+        self.assertEqual(dark_cfg["ItemView"]["frame.top"], "7")
+        self.assertEqual(dark_cfg["ItemView"]["text.toggle.inactive.color"],
+                         dark_cfg["ItemView"]["text.toggle.color"])
+        self.assertEqual(dark_cfg["Dock"]["interior.element"], "desktopdock")
+        self.assertEqual(dark_cfg["HeaderSection"]["interior.element"], "desktopheader")
+        self.assertEqual(dark_cfg["Splitter"]["indicator.size"], "0")
+        self.assertEqual(dark_cfg["ScrollbarSlider"]["interior.element"], "desktopscroll")
+        self.assertEqual(dark_cfg["ScrollbarSlider"]["indicator.size"], "0")
+        self.assertEqual(dark_cfg["ToolbarButton"]["interior.element"], "desktoptoolbutton")
+        ET.parse(dark_kv_dir / "DesktopTheme.svg")
+
+    def test_dolphin_finder_defaults_written(self):
+        import xml.etree.ElementTree as ET
+
+        output = self.home / "app-theme-dolphin"
+        self.run_script("make_app_theme.py", THEMES_DIR / "plain", output)
+
+        rc_xml = output / "share" / "kxmlgui5" / "dolphin" / "dolphinui.rc"
+        root = ET.parse(rc_xml).getroot()
+        self.assertEqual(root.attrib.get("version"), "51")
+        self.assertIsNotNone(root.find("MenuBar"))
+        toolbar = root.find("ToolBar")
+        self.assertIsNotNone(toolbar)
+        self.assertEqual(toolbar.attrib.get("iconText"), "icononly")
+        actions = [a.attrib.get("name") for a in toolbar.findall("Action")]
+        for required in ("go_back", "go_forward", "icons", "details", "url_navigators"):
+            self.assertIn(required, actions)
+        action_props = {
+            a.attrib.get("name"): a.attrib.get("priority")
+            for a in root.findall("./ActionProperties/Action")
+        }
+        self.assertEqual(action_props.get("sort"), "0")
+        self.assertEqual(action_props.get("split_view"), "0")
+
+        dolphinrc = configparser.RawConfigParser(strict=False)
+        dolphinrc.optionxform = str
+        dolphinrc.read(output / "xdg" / "dolphinrc")
+        self.assertEqual(dolphinrc["General"]["LockPanels"], "true")
+        self.assertEqual(dolphinrc["General"]["ShowSelectionToggle"], "false")
+        self.assertEqual(dolphinrc["MainWindow"]["ToolBarsMovable"], "Disabled")
+        self.assertEqual(dolphinrc["DetailsMode"]["ExpandableFolders"], "true")
+
 
 class TestLogGuard(unittest.TestCase):
     """The shell's log keeps repeated lines short, and a shell stuck saying
