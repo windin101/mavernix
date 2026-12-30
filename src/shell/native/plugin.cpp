@@ -32,6 +32,7 @@
 #include "recent-items.hpp"
 #include "running-apps.hpp"
 #include "screen-time.hpp"
+#include "secret-vault.hpp"
 #include "session-watch.hpp"
 #include "shortcut-pause.hpp"
 #include "sound-pack.hpp"
@@ -89,6 +90,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<RecentItems>(uri, major_version, minor_version, "RecentItems");
     qmlRegisterType<RunningApps>(uri, major_version, minor_version, "RunningApps");
     qmlRegisterType<ScreenTime>(uri, major_version, minor_version, "ScreenTime");
+    qmlRegisterType<SecretVault>(uri, major_version, minor_version, "SecretVault");
     qmlRegisterType<SessionWatch>(uri, major_version, minor_version, "SessionWatch");
     qmlRegisterType<ShortcutPause>(uri, major_version, minor_version, "ShortcutPause");
     qmlRegisterType<SoundPack>(uri, major_version, minor_version, "SoundPack");

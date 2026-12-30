@@ -53,18 +53,19 @@ Item {
         return rawTokenPath
     }
 
-    readonly property bool hasValidBaseUrl: WidgetLayout.isSafeHttpUrl(baseUrl)
+    readonly property bool allowInsecureHttp: config?.allowInsecureHttp === true
+    readonly property bool hasValidBaseUrl: allowInsecureHttp
+        ? WidgetLayout.isSafeHttpUrl(baseUrl)
+        : WidgetLayout.isSafeHttpsUrl(baseUrl)
 
-    FileView {
-        id: tokenFile
-        path: fmRoot.resolvedTokenPath
-        blockLoading: true
-        printErrors: false
-        watchChanges: true
-        onFileChanged: reload()
+    property int tokenRevision: 0
+
+    SecretVault {
+        id: secretVault
+        onHomeAssistantTokenChanged: fmRoot.tokenRevision += 1
     }
 
-    readonly property string bearerToken: previewMode ? "" : tokenFile.text().trim()
+    readonly property string bearerToken: previewMode ? "" : ((void fmRoot.tokenRevision), secretVault.readHomeAssistantToken(rawTokenPath))
 
     readonly property var entityIds: {
         if (previewMode) {
@@ -552,9 +553,11 @@ Item {
             wrapMode: Text.WordWrap
             text: fmRoot.baseUrl === ""
                 ? "Connect Home Assistant to track people and devices"
-                : (fmRoot.bearerToken === ""
-                    ? ("Missing token in " + fmRoot.rawTokenPath)
-                    : "Pick people or device trackers")
+                : (!fmRoot.hasValidBaseUrl
+                    ? "Use an https:// URL (or enable LAN HTTP in settings)"
+                    : (fmRoot.bearerToken === ""
+                        ? "Add your Home Assistant token in widget settings (stored in Keyring)"
+                        : "Pick people or device trackers"))
             color: fmRoot.fgSecondary
             font.family: fmRoot.family
             font.pixelSize: 10

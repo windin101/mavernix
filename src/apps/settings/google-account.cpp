@@ -1,4 +1,5 @@
 #include "google-account.hpp"
+#include "secret-store.hpp"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -16,6 +17,7 @@
 #include <QProcess>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrlQuery>
@@ -398,9 +400,21 @@ QString removeRcloneSection(const QString& existingConfig, const QString& remote
     return out.isEmpty() ? QString() : (out + QLatin1Char('\n'));
 }
 
-QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir)
+QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir,
+                              const QString& rcloneConfigPath, bool encryptedWithSecretService)
 {
     const QString escapedDir = escapeSystemdArg(normalizedLocalDir(mountDir));
+    QString configFlag;
+    if (!rcloneConfigPath.trimmed().isEmpty())
+    {
+        configFlag = QStringLiteral(" --config \"%1\"").arg(escapeSystemdArg(QDir::cleanPath(rcloneConfigPath.trimmed())));
+    }
+    QString envLine;
+    if (encryptedWithSecretService)
+    {
+        envLine = QStringLiteral(
+            "Environment=\"RCLONE_PASSWORD_COMMAND=/usr/bin/secret-tool lookup service mavernix-rclone account default\"\n");
+    }
     return QStringLiteral(
                "[Unit]\n"
                "Description=Google Drive mount via rclone (%1)\n"
@@ -409,8 +423,9 @@ QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir
                "\n"
                "[Service]\n"
                "Type=notify\n"
+               "%4"
                "ExecStartPre=/usr/bin/mkdir -p \"%2\"\n"
-               "ExecStart=/usr/bin/rclone mount %1: \"%2\" --vfs-cache-mode full --vfs-cache-max-age 24h "
+               "ExecStart=/usr/bin/rclone%3 mount %1: \"%2\" --vfs-cache-mode full --vfs-cache-max-age 24h "
                "--vfs-cache-max-size 2G --dir-cache-time 5m --poll-interval 1m\n"
                "ExecStop=/usr/bin/fusermount3 -uz \"%2\"\n"
                "Restart=on-failure\n"
@@ -418,7 +433,7 @@ QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir
                "\n"
                "[Install]\n"
                "WantedBy=default.target\n")
-        .arg(remoteName, escapedDir);
+        .arg(remoteName, escapedDir, configFlag, envLine);
 }
 
 QString upsertDolphinPlace(const QString& existingXml, const QString& folderPath, const QString& title,
@@ -526,6 +541,64 @@ QString formatBytes(qint64 bytes)
     return QStringLiteral("%1 B").arg(bytes);
 }
 
+bool isMountPointInProcMounts(const QString& mountDir, const QByteArray& procMountsRaw)
+{
+    const QString target = normalizedLocalDir(mountDir);
+    if (target.isEmpty() || procMountsRaw.isEmpty())
+    {
+        return false;
+    }
+    const QList<QByteArray> lines = procMountsRaw.split('\n');
+    for (const QByteArray& rawLine : lines)
+    {
+        const QList<QByteArray> fields = rawLine.trimmed().split(' ');
+        if (fields.size() < 2)
+        {
+            continue;
+        }
+        QByteArray decoded;
+        const QByteArray& rawPath = fields.at(1);
+        decoded.reserve(rawPath.size());
+        for (int i = 0; i < rawPath.size(); ++i)
+        {
+            if (rawPath[i] == '\\' && i + 3 < rawPath.size())
+            {
+                const QByteArray seq = rawPath.mid(i + 1, 3);
+                if (seq == "040")
+                {
+                    decoded.append(' ');
+                    i += 3;
+                    continue;
+                }
+                if (seq == "011")
+                {
+                    decoded.append('\t');
+                    i += 3;
+                    continue;
+                }
+                if (seq == "012")
+                {
+                    decoded.append('\n');
+                    i += 3;
+                    continue;
+                }
+                if (seq == "134")
+                {
+                    decoded.append('\\');
+                    i += 3;
+                    continue;
+                }
+            }
+            decoded.append(rawPath[i]);
+        }
+        if (normalizedLocalDir(QString::fromUtf8(decoded)) == target)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool writePrivateFile(const QString& path, const QByteArray& data, QString& error)
 {
     return writeAtomicWithMode(path, data, 0600, &error);
@@ -568,7 +641,7 @@ QString GoogleAccountManager::stateFilePath() const
 
 QString GoogleAccountManager::rcloneConfigPath() const
 {
-    return QDir::homePath() + QStringLiteral("/.config/rclone/rclone.conf");
+    return QDir::homePath() + QStringLiteral("/.config/mavernix/rclone.conf");
 }
 
 QString GoogleAccountManager::unitFilePath() const
@@ -593,7 +666,32 @@ bool GoogleAccountManager::loadState()
     {
         return false;
     }
-    const QJsonObject obj = doc.object();
+    const QJsonObject diskObj = doc.object();
+    QJsonObject obj = diskObj;
+    QString secretRaw;
+    if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
+    {
+        const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
+        if (secretDoc.isObject())
+        {
+            obj = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
+        }
+    }
+
+    if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
+    {
+        const QString secretPayload =
+            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(obj)).toJson(QJsonDocument::Compact));
+        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
+                                     QStringLiteral("Mavernix Google Account"), secretPayload))
+        {
+            QString ignoreErr;
+            GoogleAccountUtil::writePrivateFile(
+                stateFilePath(),
+                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(obj)).toJson(QJsonDocument::Indented), ignoreErr);
+        }
+    }
+
     m_state.creds.clientId = obj.value(QStringLiteral("client_id")).toString();
     m_state.creds.clientSecret = obj.value(QStringLiteral("client_secret")).toString();
     m_state.creds.authUri = obj.value(QStringLiteral("auth_uri")).toString(QLatin1String(kDefaultAuthUri));
@@ -635,6 +733,19 @@ bool GoogleAccountManager::saveState(QString& error)
     obj.insert(QStringLiteral("tasks_enabled"), m_state.tasksEnabled);
     obj.insert(QStringLiteral("contacts_enabled"), m_state.contactsEnabled);
     obj.insert(QStringLiteral("mount_dir"), mountDir());
+
+    if (SecretStore::isAvailable())
+    {
+        const QString secretPayload =
+            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(obj)).toJson(QJsonDocument::Compact));
+        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
+                                     QStringLiteral("Mavernix Google Account"), secretPayload))
+        {
+            const QByteArray metaPayload =
+                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(obj)).toJson(QJsonDocument::Indented);
+            return GoogleAccountUtil::writePrivateFile(stateFilePath(), metaPayload, error);
+        }
+    }
 
     const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
     return GoogleAccountUtil::writePrivateFile(stateFilePath(), payload, error);
@@ -1118,30 +1229,128 @@ void GoogleAccountManager::fetchAvatar(const QString& urlStr)
 
 void GoogleAccountManager::syncRcloneConfig(bool removeRemote)
 {
-    QString existing;
-    QFile file(rcloneConfigPath());
-    if (file.open(QIODevice::ReadOnly))
-    {
-        existing = QString::fromUtf8(file.readAll());
-        file.close();
-    }
+    auto cleanLegacyRclone = []() {
+        const QString legacyPath = QDir::homePath() + QStringLiteral("/.config/rclone/rclone.conf");
+        QFile legacy(legacyPath);
+        if (!legacy.exists() || !legacy.open(QIODevice::ReadOnly))
+        {
+            return;
+        }
+        const QString existing = QString::fromUtf8(legacy.readAll());
+        legacy.close();
+        const QString cleaned = GoogleAccountUtil::removeRcloneSection(existing, QLatin1String(kRemoteName));
+        if (cleaned != existing)
+        {
+            QString err;
+            if (cleaned.trimmed().isEmpty())
+            {
+                QFile::remove(legacyPath);
+            }
+            else
+            {
+                GoogleAccountUtil::writePrivateFile(legacyPath, cleaned.toUtf8(), err);
+            }
+        }
+    };
 
-    QString updated;
+    auto syncUnitIfNeeded = [this]() {
+        if (!m_state.driveEnabled)
+        {
+            return;
+        }
+        const QString desired = GoogleAccountUtil::generateDriveUnitFile(
+            QLatin1String(kRemoteName), mountDir(), rcloneConfigPath(), m_rcloneEncrypted);
+        QString current;
+        QFile existingUnit(unitFilePath());
+        if (existingUnit.open(QIODevice::ReadOnly))
+        {
+            current = QString::fromUtf8(existingUnit.readAll());
+            existingUnit.close();
+        }
+        if (current != desired)
+        {
+            QString unitErr;
+            if (GoogleAccountUtil::writePrivateFile(unitFilePath(), desired.toUtf8(), unitErr))
+            {
+                runSystemctl({QStringLiteral("--user"), QStringLiteral("daemon-reload")}, nullptr);
+            }
+        }
+    };
+
     if (removeRemote)
     {
-        updated = GoogleAccountUtil::removeRcloneSection(existing, QLatin1String(kRemoteName));
+        QFile::remove(rcloneConfigPath());
+        SecretStore::clearSecret(QStringLiteral("mavernix-rclone"), QStringLiteral("default"));
+        cleanLegacyRclone();
+        m_rcloneEncrypted = false;
+        return;
     }
-    else
+
+    const QString section = GoogleAccountUtil::formatRcloneSection(QLatin1String(kRemoteName), m_state);
+    const QString rcloneBin = QStandardPaths::findExecutable(QStringLiteral("rclone"));
+    const QString secretToolBin = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
+
+    if (SecretStore::isAvailable() && !rcloneBin.isEmpty() && !secretToolBin.isEmpty())
     {
-        const QString section = GoogleAccountUtil::formatRcloneSection(QLatin1String(kRemoteName), m_state);
-        updated = GoogleAccountUtil::upsertRcloneSection(existing, QLatin1String(kRemoteName), section);
+        QString pass;
+        if (!SecretStore::lookupSecret(QStringLiteral("mavernix-rclone"), QStringLiteral("default"), pass))
+        {
+            pass = GoogleAccountUtil::generateCodeVerifier();
+            if (!SecretStore::storeSecret(QStringLiteral("mavernix-rclone"), QStringLiteral("default"),
+                                          QStringLiteral("Mavernix Google Drive rclone config"), pass))
+            {
+                pass.clear();
+            }
+        }
+
+        if (!pass.isEmpty())
+        {
+            const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+            const QString tmpBase =
+                runtimeDir.isEmpty() ? QFileInfo(rcloneConfigPath()).absolutePath() : (runtimeDir + QStringLiteral("/mavernix"));
+            const quint64 randVal = QRandomGenerator::system()->generate64();
+            const QString tmpPlain =
+                QStringLiteral("%1/rclone-stage-%2.conf").arg(tmpBase).arg(randVal, 16, 16, QLatin1Char('0'));
+            QString stageErr;
+            if (writeAtomicWithMode(tmpPlain, section.toUtf8(), 0600, &stageErr))
+            {
+                const QString pwCmd = QStringLiteral("%1 lookup service mavernix-rclone account default").arg(secretToolBin);
+                QProcess enc;
+                enc.start(rcloneBin, {QStringLiteral("--config"), tmpPlain, QStringLiteral("--password-command"),
+                                      pwCmd, QStringLiteral("config"), QStringLiteral("encryption"),
+                                      QStringLiteral("set")});
+                if (enc.waitForFinished(15000) && enc.exitStatus() == QProcess::NormalExit && enc.exitCode() == 0)
+                {
+                    QFile staged(tmpPlain);
+                    if (staged.open(QIODevice::ReadOnly))
+                    {
+                        const QByteArray encrypted = staged.readAll();
+                        staged.close();
+                        ::unlink(QFile::encodeName(tmpPlain).constData());
+                        QString saveErr;
+                        if (!encrypted.isEmpty() &&
+                            GoogleAccountUtil::writePrivateFile(rcloneConfigPath(), encrypted, saveErr))
+                        {
+                            m_rcloneEncrypted = true;
+                            cleanLegacyRclone();
+                            syncUnitIfNeeded();
+                            return;
+                        }
+                    }
+                }
+                ::unlink(QFile::encodeName(tmpPlain).constData());
+            }
+        }
     }
 
     QString err;
-    if (!GoogleAccountUtil::writePrivateFile(rcloneConfigPath(), updated.toUtf8(), err))
+    m_rcloneEncrypted = false;
+    if (!GoogleAccountUtil::writePrivateFile(rcloneConfigPath(), section.toUtf8(), err))
     {
         emit errorOccurred(err);
     }
+    cleanLegacyRclone();
+    syncUnitIfNeeded();
 }
 
 void GoogleAccountManager::syncDolphinPlace(bool addPlace)
@@ -1213,8 +1422,8 @@ void GoogleAccountManager::setDriveEnabled(bool enabled)
             }
             syncRcloneConfig(false);
 
-            const QString unitText =
-                GoogleAccountUtil::generateDriveUnitFile(QLatin1String(kRemoteName), mountDir());
+            const QString unitText = GoogleAccountUtil::generateDriveUnitFile(
+                QLatin1String(kRemoteName), mountDir(), rcloneConfigPath(), m_rcloneEncrypted);
             QString unitErr;
             if (!GoogleAccountUtil::writePrivateFile(unitFilePath(), unitText.toUtf8(), unitErr))
             {
@@ -1270,13 +1479,32 @@ void GoogleAccountManager::remountDrive()
         {
             syncRcloneConfig(false);
         }
-        runSystemctl({QStringLiteral("--user"), QStringLiteral("restart"), QLatin1String(kUnitName)},
-                     [this](int code, const QString& err) {
-                         if (code != 0)
+        const QString unitText = GoogleAccountUtil::generateDriveUnitFile(
+            QLatin1String(kRemoteName), mountDir(), rcloneConfigPath(), m_rcloneEncrypted);
+        QString unitErr;
+        if (!GoogleAccountUtil::writePrivateFile(unitFilePath(), unitText.toUtf8(), unitErr))
+        {
+            emit errorOccurred(unitErr);
+            pollDriveStatus();
+            return;
+        }
+        QDir().mkpath(mountDir());
+        runSystemctl({QStringLiteral("--user"), QStringLiteral("daemon-reload")},
+                     [this](int reloadCode, const QString& reloadErr) {
+                         if (reloadCode != 0)
                          {
-                             emit errorOccurred(QStringLiteral("Remount failed: %1").arg(err));
+                             emit errorOccurred(QStringLiteral("systemd reload failed: %1").arg(reloadErr));
+                             pollDriveStatus();
+                             return;
                          }
-                         pollDriveStatus();
+                         runSystemctl({QStringLiteral("--user"), QStringLiteral("restart"), QLatin1String(kUnitName)},
+                                      [this](int code, const QString& err) {
+                                          if (code != 0)
+                                          {
+                                              emit errorOccurred(QStringLiteral("Remount failed: %1").arg(err));
+                                          }
+                                          pollDriveStatus();
+                                      });
                      });
     });
 }
@@ -1307,18 +1535,7 @@ bool GoogleAccountManager::isMountPointActive() const
     {
         return false;
     }
-    const QString target = normalizedLocalDir(mountDir());
-    const QString escapedTarget = QString(target).replace(QLatin1Char(' '), QStringLiteral("\\040"));
-    while (!mounts.atEnd())
-    {
-        const QString line = QString::fromUtf8(mounts.readLine());
-        const QStringList fields = line.split(QLatin1Char(' '));
-        if (fields.size() >= 2 && (fields[1] == target || fields[1] == escapedTarget))
-        {
-            return true;
-        }
-    }
-    return false;
+    return GoogleAccountUtil::isMountPointInProcMounts(mountDir(), mounts.readAll());
 }
 
 void GoogleAccountManager::pollDriveStatus()
@@ -1360,6 +1577,8 @@ void GoogleAccountManager::signOut()
     const bool hadUnit = QFileInfo::exists(unitFilePath());
     syncDolphinPlace(false);
     syncRcloneConfig(true);
+    SecretStore::clearSecret(QStringLiteral("google-oauth"), QStringLiteral("default"));
+    SecretStore::clearSecret(QStringLiteral("mavernix-rclone"), QStringLiteral("default"));
     QFile::remove(stateFilePath());
 
     const QString keptMountDir = mountDir();

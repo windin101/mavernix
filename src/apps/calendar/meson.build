@@ -10,12 +10,13 @@ executable(
     [
         'main.cpp',
         '../common/google-token.cpp',
+        '../common/secret-store.cpp',
         'calendar-api.cpp',
         'calendar-window.cpp',
         moc_sources,
     ],
     include_directories: include_directories('../common'),
-    dependencies: [qt_widgets],
+    dependencies: [qt_widgets, libsecret],
     install: true,
     install_dir: mavernix_bindir,
 )

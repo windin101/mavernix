@@ -97,27 +97,30 @@ tests = {
     },
     'google-account': {
         'sources': [
+            test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/settings/google-account.cpp',
             qt.compile_moc(headers: test_sources / 'apps/settings/google-account.hpp', dependencies: qt_widgets),
         ],
-        'include': test_sources / 'apps/settings',
-        'dependencies': [qt_widgets],
+        'include': [test_sources / 'apps/settings', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets, libsecret],
     },
     'google-calendar': {
         'sources': [
+            test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'shell/native/google-calendar.cpp',
             qt.compile_moc(headers: test_sources / 'shell/native/google-calendar.hpp', dependencies: qt_widgets),
         ],
-        'include': test_sources / 'shell/native',
-        'dependencies': [qt_widgets],
+        'include': [test_sources / 'shell/native', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets, libsecret],
     },
     'google-workspace': {
         'sources': [
+            test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'shell/native/google-workspace.cpp',
             qt.compile_moc(headers: test_sources / 'shell/native/google-workspace.hpp', dependencies: qt_widgets),
         ],
-        'include': test_sources / 'shell/native',
-        'dependencies': [qt_widgets],
+        'include': [test_sources / 'shell/native', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets, libsecret],
     },
     'launcher-badges': {
         'sources': [
@@ -130,6 +133,7 @@ tests = {
     'reminders-api': {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/reminders/reminders-api.cpp',
             qt.compile_moc(
                 headers: [
@@ -140,11 +144,12 @@ tests = {
             ),
         ],
         'include': [test_sources / 'apps/reminders', test_sources / 'apps/common'],
-        'dependencies': [qt_widgets],
+        'dependencies': [qt_widgets, libsecret],
     },
     'contacts-api': {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/contacts/contacts-api.cpp',
             qt.compile_moc(
                 headers: [
@@ -155,11 +160,12 @@ tests = {
             ),
         ],
         'include': [test_sources / 'apps/contacts', test_sources / 'apps/common'],
-        'dependencies': [qt_widgets],
+        'dependencies': [qt_widgets, libsecret],
     },
     'calendar-api': {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/calendar/calendar-api.cpp',
             qt.compile_moc(
                 headers: [
@@ -170,7 +176,7 @@ tests = {
             ),
         ],
         'include': [test_sources / 'apps/calendar', test_sources / 'apps/common'],
-        'dependencies': [qt_widgets],
+        'dependencies': [qt_widgets, libsecret],
     },
     'live-calendar-icon': {
         'sources': [
@@ -197,6 +203,13 @@ tests = {
         'include': test_sources / 'apps/setup',
         'dependencies': [qt_widgets],
     },
+    'secret-store': {
+        'sources': [
+            test_sources / 'apps/common/secret-store.cpp',
+        ],
+        'include': test_sources / 'apps/common',
+        'dependencies': [qt_widgets, libsecret],
+    },
 }
 
 foreach name, test_parts : tests
@@ -209,7 +222,7 @@ foreach name, test_parts : tests
         # The shipped themes, for the theme file's test.
         cpp_args: ['-DTHEMES_DIR="' + (meson.project_source_root() / 'data' / 'themes') + '"'],
     )
-    test(name, executable_file)
+    test(name, executable_file, env: {'MAVERNIX_DISABLE_SECRET_SERVICE': '1'})
 endforeach
 
 python = find_program('python3')

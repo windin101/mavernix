@@ -3,6 +3,7 @@
 #include "choices.hpp"
 #include "google-account.hpp"
 #include "pane-parts.hpp"
+#include "secret-store.hpp"
 
 #include <QCheckBox>
 #include <QDesktopServices>
@@ -409,7 +410,9 @@ void AccountsPane::refreshUi()
     {
         name_label->setText(st.name.isEmpty() ? QStringLiteral("Google Account") : st.name);
         email_label->setText(st.email.isEmpty() ? QStringLiteral("Connected") : st.email);
-        cred_badge->setText(QStringLiteral("Credentials stored privately (chmod 600)"));
+        cred_badge->setText(SecretStore::isAvailable()
+                                ? QStringLiteral("Credentials stored in System Keyring")
+                                : QStringLiteral("Credentials stored privately (chmod 600)"));
         auth_btn->setText(busy ? QStringLiteral("Cancel") : QStringLiteral("Sign Out…"));
         auth_btn->setEnabled(true);
     }

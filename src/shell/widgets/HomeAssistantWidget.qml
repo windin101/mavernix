@@ -5,6 +5,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Shell.Native
 import "WidgetLayout.js" as WidgetLayout
 
 Item {
@@ -50,18 +51,19 @@ Item {
         return rawTokenPath
     }
 
-    readonly property bool hasValidBaseUrl: WidgetLayout.isSafeHttpUrl(baseUrl)
+    readonly property bool allowInsecureHttp: config?.allowInsecureHttp === true
+    readonly property bool hasValidBaseUrl: allowInsecureHttp
+        ? WidgetLayout.isSafeHttpUrl(baseUrl)
+        : WidgetLayout.isSafeHttpsUrl(baseUrl)
 
-    FileView {
-        id: tokenFile
-        path: haRoot.resolvedTokenPath
-        blockLoading: true
-        printErrors: false
-        watchChanges: true
-        onFileChanged: reload()
+    property int tokenRevision: 0
+
+    SecretVault {
+        id: secretVault
+        onHomeAssistantTokenChanged: haRoot.tokenRevision += 1
     }
 
-    readonly property string bearerToken: previewMode ? "" : tokenFile.text().trim()
+    readonly property string bearerToken: previewMode ? "" : ((void haRoot.tokenRevision), secretVault.readHomeAssistantToken(rawTokenPath))
 
     readonly property var entityList: {
         if (previewMode) {
@@ -296,10 +298,12 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             text: haRoot.baseUrl === ""
-                ? "Set URL, entities, and token file (~/.config/mavernix/ha-token)"
-                : (haRoot.bearerToken === ""
-                    ? ("Missing token in " + haRoot.rawTokenPath)
-                    : "Add one or more entity IDs")
+                ? "Set URL, entities, and Home Assistant token in settings"
+                : (!haRoot.hasValidBaseUrl
+                    ? "Use an https:// URL (or enable LAN HTTP in settings)"
+                    : (haRoot.bearerToken === ""
+                        ? "Add your Home Assistant token in widget settings (stored in Keyring)"
+                        : "Add one or more entity IDs"))
             color: haRoot.fgSecondary
             font.family: haRoot.family
             font.pixelSize: 10

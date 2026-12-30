@@ -299,6 +299,17 @@ function isSafeHttpUrl(raw) {
     return /^https?:\/\/[^\/\s]+/i.test(trimmed)
 }
 
+function isSafeHttpsUrl(raw) {
+    if (typeof raw !== "string") {
+        return false
+    }
+    var trimmed = raw.trim()
+    if (trimmed === "" || /[\x00-\x1f\x7f]/.test(trimmed)) {
+        return false
+    }
+    return /^https:\/\/[^\/\s]+/i.test(trimmed)
+}
+
 function safeMailtoUrl(email) {
     if (typeof email !== "string") {
         return ""

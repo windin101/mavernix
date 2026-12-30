@@ -1,4 +1,5 @@
 #include "google-workspace.hpp"
+#include "secret-store.hpp"
 
 #include <QClipboard>
 #include <QDateTime>
@@ -467,7 +468,31 @@ bool GoogleWorkspace::loadOAuthState()
         }
         else
         {
-            m_oauthJson = doc.object();
+            const QJsonObject diskObj = doc.object();
+            QJsonObject merged = diskObj;
+            QString secretRaw;
+            if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
+            {
+                const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
+                if (secretDoc.isObject())
+                {
+                    merged = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
+                }
+            }
+            if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
+            {
+                const QString secretPayload = QString::fromUtf8(
+                    QJsonDocument(SecretStoreUtil::extractOAuthSecrets(merged)).toJson(QJsonDocument::Compact));
+                if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
+                                             QStringLiteral("Mavernix Google Account"), secretPayload))
+                {
+                    writePrivateAtomic(
+                        oauthFilePath(),
+                        QJsonDocument(SecretStoreUtil::stripOAuthSecrets(merged)).toJson(QJsonDocument::Indented));
+                }
+            }
+
+            m_oauthJson = merged;
             m_clientId = m_oauthJson.value(QStringLiteral("client_id")).toString();
             m_clientSecret = m_oauthJson.value(QStringLiteral("client_secret")).toString();
             m_tokenUri = m_oauthJson.value(QStringLiteral("token_uri")).toString(QLatin1String(kDefaultTokenUri));
@@ -522,6 +547,18 @@ bool GoogleWorkspace::saveUpdatedToken(const QString& accessToken, const QString
     m_oauthJson.insert(QStringLiteral("access_token"), m_accessToken);
     m_oauthJson.insert(QStringLiteral("refresh_token"), m_refreshToken);
     m_oauthJson.insert(QStringLiteral("expiry_epoch"), m_expiryEpoch);
+    if (SecretStore::isAvailable())
+    {
+        const QString secretPayload = QString::fromUtf8(
+            QJsonDocument(SecretStoreUtil::extractOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Compact));
+        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
+                                     QStringLiteral("Mavernix Google Account"), secretPayload))
+        {
+            return writePrivateAtomic(
+                oauthFilePath(),
+                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Indented));
+        }
+    }
     return writePrivateAtomic(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
 }
 

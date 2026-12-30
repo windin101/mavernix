@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Shell.Native
 import "../ThemeValues.js" as ThemeValues
 import "WidgetLayout.js" as WidgetLayout
 
@@ -39,9 +40,13 @@ PanelWindow {
     property int photoIntervalSec: 300
     property string photoFit: "cover"
 
-    // Home Assistant draft fields (token is read from file only, never saved in config).
+    // Home Assistant draft fields (token is stored in System Keyring, never in config).
     property string haUrl: ""
     property string haTokenFile: "~/.config/mavernix/ha-token"
+    property string haTokenInput: ""
+    property bool haTokenSaved: false
+    property string haTokenStatus: ""
+    property bool haAllowInsecureHttp: false
     property string haEntitiesText: ""
     property bool haFetching: false
     property string haFetchError: ""
@@ -120,22 +125,8 @@ PanelWindow {
         workspaceService.createTask(remListId, remTitle.trim(), remDue.trim())
     }
 
-    readonly property string homeDir: Quickshell.env("HOME") ?? ""
-    readonly property string resolvedHaTokenPath: {
-        if (!open || (widgetType !== "home_assistant" && widgetType !== "find_my")) {
-            return ""
-        }
-        const p = haTokenFile.trim() !== "" ? haTokenFile.trim() : "~/.config/mavernix/ha-token"
-        return p.startsWith("~/") ? (homeDir + p.slice(1)) : p
-    }
-
-    FileView {
-        id: haTokenView
-        path: cfgDialog.resolvedHaTokenPath
-        blockLoading: true
-        printErrors: false
-        watchChanges: true
-        onFileChanged: reload()
+    SecretVault {
+        id: haSecretVault
     }
 
     readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
@@ -188,6 +179,10 @@ PanelWindow {
             widgetTitle = "Home Assistant Settings"
             haUrl = String(cfg.url ?? "")
             haTokenFile = String(cfg.tokenFile ?? "~/.config/mavernix/ha-token")
+            haTokenInput = ""
+            haTokenStatus = ""
+            haAllowInsecureHttp = (cfg.allowInsecureHttp === true)
+            haTokenSaved = haSecretVault.readHomeAssistantToken(haTokenFile) !== ""
             const ents = WidgetLayout.toArray(cfg.entities)
             haEntitiesText = ents.map(e => typeof e === "string" ? e : (e?.entityId ?? "")).filter(Boolean).join(", ")
             haFetching = false
@@ -196,14 +191,20 @@ PanelWindow {
         } else if (widgetType === "find_my") {
             widgetTitle = "Find My (Home Assistant)"
             let defaultUrl = String(cfg.url ?? "")
+            let defaultInsecure = (cfg.allowInsecureHttp === true)
             if (defaultUrl === "") {
                 const otherHa = items.find(w => w && (w.type === "home_assistant" || w.type === "find_my") && w.config && w.config.url)
                 if (otherHa) {
                     defaultUrl = String(otherHa.config.url ?? "")
+                    defaultInsecure = (otherHa.config.allowInsecureHttp === true)
                 }
             }
             haUrl = defaultUrl
             haTokenFile = String(cfg.tokenFile ?? "~/.config/mavernix/ha-token")
+            haTokenInput = ""
+            haTokenStatus = ""
+            haAllowInsecureHttp = defaultInsecure
+            haTokenSaved = haSecretVault.readHomeAssistantToken(haTokenFile) !== ""
             const ents = WidgetLayout.toArray(cfg.entities)
             haEntitiesText = ents.map(e => typeof e === "string" ? e : (e?.entityId ?? "")).filter(Boolean).join(", ")
             findMyShowMap = (cfg.showMap !== false)
@@ -298,13 +299,29 @@ PanelWindow {
         while (base.endsWith("/")) {
             base = base.slice(0, -1)
         }
-        const tok = haTokenView.text().trim()
         if (base === "") {
             haFetchError = "Enter your Home Assistant URL first."
             return
         }
+        const urlOk = haAllowInsecureHttp
+            ? WidgetLayout.isSafeHttpUrl(base)
+            : WidgetLayout.isSafeHttpsUrl(base)
+        if (!urlOk) {
+            haFetchError = "Use an https:// URL (e.g. https://has.osbornes.nz) or enable LAN HTTP below."
+            return
+        }
+        let tok = haTokenInput.trim()
+        if (tok !== "") {
+            if (haSecretVault.saveHomeAssistantToken(tok)) {
+                haTokenSaved = true
+                haTokenInput = ""
+                haTokenStatus = "Saved to System Keyring."
+            }
+        } else {
+            tok = haSecretVault.readHomeAssistantToken(haTokenFile)
+        }
         if (tok === "") {
-            haFetchError = "Token file is missing or empty."
+            haFetchError = "Save a Home Assistant token to your System Keyring first."
             return
         }
         haFetching = true
@@ -426,9 +443,14 @@ PanelWindow {
             while (base.endsWith("/")) {
                 base = base.slice(0, -1)
             }
+            if (haTokenInput.trim() !== "") {
+                haSecretVault.saveHomeAssistantToken(haTokenInput.trim())
+                haTokenInput = ""
+            }
             newCfg = {
                 url: base,
                 tokenFile: haTokenFile.trim() || "~/.config/mavernix/ha-token",
+                allowInsecureHttp: haAllowInsecureHttp,
                 entities: parsedHaEntities()
             }
         } else if (widgetType === "find_my") {
@@ -436,9 +458,14 @@ PanelWindow {
             while (base.endsWith("/")) {
                 base = base.slice(0, -1)
             }
+            if (haTokenInput.trim() !== "") {
+                haSecretVault.saveHomeAssistantToken(haTokenInput.trim())
+                haTokenInput = ""
+            }
             newCfg = {
                 url: base,
                 tokenFile: haTokenFile.trim() || "~/.config/mavernix/ha-token",
+                allowInsecureHttp: haAllowInsecureHttp,
                 entities: parsedHaEntities(),
                 showMap: findMyShowMap
             }
@@ -962,7 +989,7 @@ PanelWindow {
                 spacing: 8
 
                 Text {
-                    text: "Home Assistant URL"
+                    text: "Home Assistant URL (HTTPS required by default)"
                     color: cfgDialog.fgSecondary
                     font.family: cfgDialog.family
                     font.pixelSize: 11
@@ -993,9 +1020,50 @@ PanelWindow {
                     }
                 }
 
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Rectangle {
+                        width: 18
+                        height: 18
+                        radius: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: cfgDialog.haAllowInsecureHttp ? "#ff9f0a" : cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.haAllowInsecureHttp ? "#ff9f0a" : cfgDialog.fieldBorder
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: cfgDialog.haAllowInsecureHttp
+                            text: "✓"
+                            color: "#ffffff"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cfgDialog.haAllowInsecureHttp = !cfgDialog.haAllowInsecureHttp
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 26
+                        wrapMode: Text.WordWrap
+                        text: "Allow insecure HTTP (LAN only — sends bearer token unencrypted)"
+                        color: cfgDialog.haAllowInsecureHttp ? "#ff9f0a" : cfgDialog.fgSecondary
+                        font.family: cfgDialog.family
+                        font.pixelSize: 10
+                    }
+                }
+
                 Text {
-                    text: "Token file (chmod 600 — read directly, never stored in settings)"
-                    color: cfgDialog.fgSecondary
+                    text: cfgDialog.haTokenSaved
+                        ? "Access token (stored in System Keyring ✓ — paste to replace)"
+                        : "Access token (stored in System Keyring, never in settings)"
+                    color: cfgDialog.haTokenSaved ? "#30d158" : cfgDialog.fgSecondary
                     font.family: cfgDialog.family
                     font.pixelSize: 11
                     font.bold: true
@@ -1006,7 +1074,7 @@ PanelWindow {
                     spacing: 8
 
                     Rectangle {
-                        width: parent.width - fetchEntBtn.width - 8
+                        width: parent.width - saveTokBtn.width - fetchEntBtn.width - 16
                         height: 32
                         radius: 8
                         color: cfgDialog.fieldBg
@@ -1018,8 +1086,9 @@ PanelWindow {
                             anchors.leftMargin: 10
                             anchors.rightMargin: 10
                             verticalAlignment: TextInput.AlignVCenter
-                            text: cfgDialog.haTokenFile
-                            onTextChanged: cfgDialog.haTokenFile = text
+                            echoMode: TextInput.Password
+                            text: cfgDialog.haTokenInput
+                            onTextChanged: cfgDialog.haTokenInput = text
                             color: cfgDialog.fgPrimary
                             selectionColor: cfgDialog.accentColor
                             font.family: cfgDialog.family
@@ -1029,8 +1098,43 @@ PanelWindow {
                     }
 
                     Rectangle {
+                        id: saveTokBtn
+                        width: 68
+                        height: 32
+                        radius: 8
+                        color: cfgDialog.fieldBg
+                        border.width: 1
+                        border.color: cfgDialog.fieldBorder
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Save Key"
+                            color: cfgDialog.fgPrimary
+                            font.family: cfgDialog.family
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                const t = cfgDialog.haTokenInput.trim()
+                                if (t === "") {
+                                    cfgDialog.haTokenStatus = "Paste a token first."
+                                } else if (haSecretVault.saveHomeAssistantToken(t)) {
+                                    cfgDialog.haTokenSaved = true
+                                    cfgDialog.haTokenInput = ""
+                                    cfgDialog.haTokenStatus = "Saved to System Keyring."
+                                } else {
+                                    cfgDialog.haTokenStatus = "Keyring unavailable."
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
                         id: fetchEntBtn
-                        width: 102
+                        width: 96
                         height: 32
                         radius: 8
                         color: cfgDialog.accentColor
@@ -1051,6 +1155,14 @@ PanelWindow {
                             onClicked: cfgDialog.fetchHaEntities()
                         }
                     }
+                }
+
+                Text {
+                    visible: cfgDialog.haTokenStatus !== ""
+                    text: cfgDialog.haTokenStatus
+                    color: cfgDialog.haTokenSaved ? "#30d158" : "#ff9f0a"
+                    font.family: cfgDialog.family
+                    font.pixelSize: 10
                 }
 
                 Text {

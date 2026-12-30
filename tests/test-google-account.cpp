@@ -8,6 +8,11 @@ class TestGoogleAccount : public QObject
     Q_OBJECT
 
   private slots:
+    void initTestCase()
+    {
+        qputenv("MAVERNIX_DISABLE_SECRET_SERVICE", "1");
+    }
+
     void testParseClientSecretInstalled()
     {
         const QByteArray raw =
@@ -128,6 +133,13 @@ class TestGoogleAccount : public QObject
         QVERIFY(unit.contains(QStringLiteral("rclone mount mavernix-gdrive:")));
         QVERIFY(unit.contains(QStringLiteral("--vfs-cache-mode full")));
         QVERIFY(unit.contains(QStringLiteral("fusermount3 -uz")));
+        QVERIFY(!unit.contains(QStringLiteral("RCLONE_PASSWORD_COMMAND")));
+
+        const QString encUnit = GoogleAccountUtil::generateDriveUnitFile(
+            QStringLiteral("mavernix-gdrive"), QStringLiteral("/home/user/Google Drive"),
+            QStringLiteral("/home/user/.config/mavernix/rclone.conf"), true);
+        QVERIFY(encUnit.contains(QStringLiteral("--config \"/home/user/.config/mavernix/rclone.conf\"")));
+        QVERIFY(encUnit.contains(QStringLiteral("RCLONE_PASSWORD_COMMAND=/usr/bin/secret-tool lookup service mavernix-rclone account default")));
     }
 
     void testDolphinPlaces()
@@ -159,6 +171,16 @@ class TestGoogleAccount : public QObject
         QCOMPARE(GoogleAccountUtil::formatBytes(512LL * 1024LL), QStringLiteral("512 KB"));
         QCOMPARE(GoogleAccountUtil::formatBytes(1536LL * 1024LL * 1024LL), QStringLiteral("1.5 GB"));
         QCOMPARE(GoogleAccountUtil::formatBytes(2LL * 1024LL * 1024LL * 1024LL * 1024LL), QStringLiteral("2.0 TB"));
+    }
+
+    void testProcMountsDetection()
+    {
+        const QByteArray raw =
+            "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\n"
+            "mavernix-gdrive: /home/leeo/Google\\040Drive fuse.rclone rw,nosuid,nodev,relatime 0 0\n";
+        QVERIFY(GoogleAccountUtil::isMountPointInProcMounts(QStringLiteral("/home/leeo/Google Drive"), raw));
+        QVERIFY(GoogleAccountUtil::isMountPointInProcMounts(QStringLiteral("/home/leeo/Google Drive/"), raw));
+        QVERIFY(!GoogleAccountUtil::isMountPointInProcMounts(QStringLiteral("/home/leeo/Other Drive"), raw));
     }
 };
 

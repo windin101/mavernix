@@ -60,11 +60,14 @@ bool parseLoopbackCallback(const QByteArray& httpRequest, QString& codeOut, QStr
 QString formatRcloneSection(const QString& remoteName, const AccountState& state);
 QString upsertRcloneSection(const QString& existingConfig, const QString& remoteName, const QString& newSection);
 QString removeRcloneSection(const QString& existingConfig, const QString& remoteName);
-QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir);
+QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir,
+                              const QString& rcloneConfigPath = QString(),
+                              bool encryptedWithSecretService = false);
 QString upsertDolphinPlace(const QString& existingXml, const QString& folderPath, const QString& title,
                            const QString& iconName);
 QString removeDolphinPlace(const QString& existingXml, const QString& folderPath);
 QString formatBytes(qint64 bytes);
+bool isMountPointInProcMounts(const QString& mountDir, const QByteArray& procMountsRaw);
 bool writePrivateFile(const QString& path, const QByteArray& data, QString& error);
 
 } // namespace GoogleAccountUtil
@@ -130,4 +133,5 @@ class GoogleAccountManager : public QObject
     bool m_signInInProgress = false;
     QTimer m_drivePollTimer;
     QTimer m_signInTimeoutTimer;
+    bool m_rcloneEncrypted = false;
 };

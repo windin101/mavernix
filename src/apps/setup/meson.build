@@ -15,6 +15,7 @@ executable(
     [
         'main.cpp',
         '../common/google-token.cpp',
+        '../common/secret-store.cpp',
         '../settings/google-account.cpp',
         'setup-state.cpp',
         'mailcraft-installer.cpp',
@@ -22,7 +23,7 @@ executable(
         moc_sources,
     ],
     include_directories: include_directories('../common', '../settings'),
-    dependencies: [qt_widgets],
+    dependencies: [qt_widgets, libsecret],
     install: true,
     install_dir: mavernix_bindir,
 )
