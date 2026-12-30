@@ -179,6 +179,17 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_quick],
     },
+    'notes-store': {
+        'sources': [
+            test_sources / 'apps/notes/notes-store.cpp',
+            qt.compile_moc(
+                headers: [test_sources / 'apps/notes/notes-store.hpp'],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': test_sources / 'apps/notes',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

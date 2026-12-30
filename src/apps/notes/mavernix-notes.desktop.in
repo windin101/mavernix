@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+GenericName=Notes
+Comment=Write and sync Markdown notes with Google Drive
+Exec=@BINDIR@/mavernix-notes
+TryExec=@BINDIR@/mavernix-notes
+Icon=accessories-notes
+Terminal=false
+StartupWMClass=mavernix-notes
+Categories=Office;Utility;TextEditor;
+Keywords=notes;markdown;memo;writing;google;drive;
