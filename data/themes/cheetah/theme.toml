@@ -1,0 +1,334 @@
+based_on = "plain"
+
+[theme]
+name = "Cheetah"
+description = "Classic Aqua pinstripes, glossy gel controls, and 2D glass Dock after Mac OS X 10.0 Cheetah."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 24
+background = { gradient = ["#f8f8f8", "#e6e6e6"], overlay = { image = "images/pinstripe.png", opacity = 0.72, blend = "normal" } }
+background_inactive = { gradient = ["#fafafa", "#efefef"], overlay = { image = "images/pinstripe.png", opacity = 0.34, blend = "normal" } }
+background_joined = { gradient = ["#f8f8f8", "#e6e6e6"], overlay = { image = "images/pinstripe.png", opacity = 0.72, blend = "normal" } }
+background_joined_inactive = { gradient = ["#fafafa", "#efefef"], overlay = { image = "images/pinstripe.png", opacity = 0.34, blend = "normal" } }
+separator = ["#8f8f8f"]
+separator_inactive = ["#bdbdbd"]
+separator_joined = ["#00000000"]
+separator_joined_inactive = ["#00000000"]
+highlight = ["#ffffffcc"]
+highlight_inactive = ["#ffffff88"]
+title_color = "#101010"
+title_color_inactive = "#6e6e6e"
+title_align = "center"
+title_padding = 12
+
+[window.buttons]
+size = [14, 14]
+spacing = 7
+edge_inset = 7
+hover_together = true
+
+[window.buttons.close]
+normal = { image = "images/buttons/close-normal.png" }
+hover = { image = "images/buttons/close-hover.png" }
+pressed = { image = "images/buttons/close-pressed.png" }
+inactive = { image = "images/buttons/close-inactive.png" }
+
+[window.buttons.minimize]
+normal = { image = "images/buttons/minimize-normal.png" }
+hover = { image = "images/buttons/minimize-hover.png" }
+pressed = { image = "images/buttons/minimize-pressed.png" }
+inactive = { image = "images/buttons/minimize-inactive.png" }
+
+[window.buttons.maximize]
+normal = { image = "images/buttons/maximize-normal.png" }
+hover = { image = "images/buttons/maximize-hover.png" }
+pressed = { image = "images/buttons/maximize-pressed.png" }
+inactive = { image = "images/buttons/maximize-inactive.png" }
+disabled = { image = "images/buttons/maximize-disabled.png" }
+
+[window.frame]
+border_width = 1
+border_color = "#7c7c7c"
+border_color_inactive = "#b4b4b4"
+corner_radius = 6
+bottom_corner_radius = 0
+resize_corner = 16
+
+[window.snap_preview]
+color = "#2b79e838"
+border_color = "#2b79e8cc"
+border_width = 2
+
+[window.shadow]
+color = "#00000068"
+blur_radius = 28
+offset = [0, 12]
+color_inactive = "#00000038"
+blur_radius_inactive = 16
+offset_inactive = [0, 6]
+
+[panel]
+height = 22
+background = { gradient = ["#fefefe", "#e8e8e8"], overlay = { image = "images/panel-pinstripe.png", opacity = 0.65, blend = "normal" } }
+separator = ["#8a8a8a"]
+highlight = ["#ffffffcc"]
+text_color = "#000000"
+app_name_bold = true
+item_spacing = 12
+edge_padding = 10
+logo = "images/panel-logo.png"
+logo_highlighted = "images/panel-logo-highlighted.png"
+logo_spacing = 10
+title_highlight = { image = "images/menu-highlight.png" }
+title_highlight_text_color = "#ffffff"
+title_highlight_inset = [0, 0]
+
+[menu]
+background = "#fffffff2"
+corner_radius = 4
+padding = 4
+item_height = 20
+text_baseline_row = 14
+text_inset = 20
+text_color = "#000000"
+disabled_text_color = "#00000066"
+separator_height = 7
+separator_line_row = 4
+separator_color = "#00000024"
+highlight = { image = "images/menu-highlight.png" }
+highlight_text_color = "#ffffff"
+shortcut_end_inset = 12
+shortcut_gap = 20
+shadow = { color = "#00000048", offset = [0, 8], blur = 14 }
+rim = "#00000030"
+submenu_arrow = "▶"
+check_mark = "✓"
+
+[menu.key_symbols]
+Control = "⌃"
+Shift = "⇧"
+Alt = "⌥"
+Super = "⌘"
+Left = "←"
+Up = "↑"
+Right = "→"
+Down = "↓"
+Backspace = "⌫"
+Escape = "⎋"
+
+[dock]
+icon_size = 52
+tile_margin = 2
+headroom = 6
+base = [0.0, 9]
+end_padding = [0.0, 8]
+row_shift = 0
+end_trim = 0
+largest_icon_size = 96
+magnification_reach = 3
+magnification_ramp_ms = [40, 20]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = true
+bottom_gap = 0
+height_above_base = [1.0, 3]
+background = { gradient = ["#ffffffb0", "#e0e8f4b2"], radius = 0, border = { color = "#ffffffd0", width = 1 } }
+
+[dock.indicator]
+fill = { image = "images/dock-indicator.png" }
+width = 10
+height = 6
+center_height = 4
+
+[dock.separator]
+width = 0.45
+bottom = 8
+top_gap = 6
+color = "#40404088"
+line_width = 1
+
+[dock.trash]
+empty_image = ""
+full_image = ""
+empty_icon = "user-trash"
+full_icon = "user-trash-full"
+
+[dock.label]
+background = "#ffffffe6"
+text_color = "#101010"
+height = 20
+corner_radius = 10
+padding = 10
+pointer_width = 0
+pointer_height = 0
+gap = 6
+fade_out_ms = 120
+
+[controls]
+kvantum_base = "KvFlatLight"
+dark = false
+window_color = "#ededed"
+text_color = "#141414"
+base_color = "#ffffff"
+highlight_color = "#2b79e8"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#f4f4f4", "#e4e4e4"]
+top_line = "#ffffff"
+bottom_line = "#989898"
+fill_inactive = ["#f8f8f8", "#efefef"]
+bottom_line_inactive = "#c4c4c4"
+
+[controls.selected_item]
+fill = ["#5aa2ff", "#2470df"]
+top_line = "#78b8ff"
+bottom_line = "#1c5ec0"
+text_color = "#ffffff"
+hover_fill = ["#2b79e81c"]
+
+[controls.button]
+slice = [5, 11, 5, 11]
+normal = "images/controls/button.png"
+pressed = "images/controls/button-pressed.png"
+disabled = "images/controls/button-disabled.png"
+default = "images/controls/button-default.png"
+default_pressed = "images/controls/button-default-pressed.png"
+
+[controls.text_field]
+slice = [4, 4, 4, 4]
+normal = "images/controls/text-field.png"
+disabled = "images/controls/text-field-disabled.png"
+
+[controls.tabs]
+slice = [5, 6, 5, 6]
+normal = "images/controls/tab.png"
+pressed = "images/controls/tab-pressed.png"
+selected = "images/controls/tab-selected.png"
+selected_pressed = "images/controls/tab-selected-pressed.png"
+disabled = "images/controls/tab-disabled.png"
+selected_text_color = "#ffffff"
+joined = false
+centered = true
+on_pane_edge = true
+pane = "images/controls/tab-pane.png"
+pane_slice = [4, 4, 4, 4]
+
+[controls.popup_button]
+slice = [5, 18, 5, 8]
+normal = "images/controls/popup.png"
+pressed = "images/controls/popup-pressed.png"
+disabled = "images/controls/popup-disabled.png"
+includes_arrows = true
+text_inset = 10
+
+[controls.progress_bar]
+track = "images/controls/progress-track.png"
+track_slice = [2, 3, 2, 3]
+fill = "images/controls/progress-fill.png"
+shows_percentage = false
+
+[controls.tool_button]
+slice = [4, 6, 4, 6]
+normal = "images/controls/tool-button.png"
+pressed = "images/controls/tool-button-pressed.png"
+disabled = "images/controls/tool-button-disabled.png"
+
+[controls.slider]
+track = "images/controls/slider-track.png"
+track_slice = [2, 3, 2, 3]
+thumb = "images/controls/slider-thumb.png"
+thumb_pressed = "images/controls/slider-thumb-pressed.png"
+thumb_disabled = "images/controls/slider-thumb-disabled.png"
+
+[controls.checkbox]
+size = [16, 16]
+off = { normal = "images/controls/checkbox-off.png", pressed = "images/controls/checkbox-off-pressed.png", disabled = "images/controls/checkbox-off-disabled.png" }
+on = { normal = "images/controls/checkbox-on.png", pressed = "images/controls/checkbox-on-pressed.png", disabled = "images/controls/checkbox-on-disabled.png" }
+mixed = { normal = "images/controls/checkbox-mixed.png" }
+
+[controls.radio]
+size = [16, 16]
+off = { normal = "images/controls/radio-off.png", pressed = "images/controls/radio-off-pressed.png", disabled = "images/controls/radio-off-disabled.png" }
+on = { normal = "images/controls/radio-on.png", pressed = "images/controls/radio-on-pressed.png", disabled = "images/controls/radio-on-disabled.png" }
+
+[dialog]
+background = "#f2f2f2"
+button = { gradient = ["#fefefe", "#e4e4e4"], radius = 10, border = { color = "#888888", width = 1 } }
+button_pressed = { gradient = ["#ccd8ea", "#e4ebf6"], radius = 10, border = { color = "#5e7496", width = 1 } }
+button_default = { gradient = ["#70b4ff", "#226ee0"], radius = 10, border = { color = "#2058b4", width = 1 } }
+button_default_pressed = { gradient = ["#4d96ee", "#1a5cc4"], radius = 10, border = { color = "#184694", width = 1 } }
+
+[fonts]
+about_version = { family = "DejaVu Sans", size = 12 }
+about_label = { family = "DejaVu Sans", size = 11, bold = true }
+about_value = { family = "DejaVu Sans", size = 11 }
+about_button = { family = "DejaVu Sans", size = 11 }
+about_footer = { family = "DejaVu Sans", size = 10 }
+
+[about]
+width = 307
+background = "#ededed"
+text_color = "#141414"
+version_color = "#6a6a6a"
+footer_color = "#5f5f5f"
+picture = "images/about.png"
+picture_size = [214, 118]
+picture_top = 18
+version_top = 140
+update_button_top = 164
+rows_top = 204
+row_pitch = 26
+row_height = 14
+row_gap = 9
+side_margin = 20
+more_button_gap = 12
+footer_gap = 14
+footer_pitch = 14
+bottom_gap = 14
+button_height = 22
+button_width = 138
+button_padding = 16
+button = { gradient = ["#ffffff", "#f0f0f0", "#e0e0e0", "#f6f6f6"], positions = [0.0, 0.48, 0.52, 1.0], radius = 11, border = { color = "#8a8a8a", width = 1 } }
+button_pressed = { gradient = ["#c6d8f0", "#d8e4f6", "#ebf2fc"], radius = 11, border = { color = "#56749e", width = 1 } }
+button_disabled = { color = "#ededed", radius = 11, border = { color = "#c4c4c4", width = 1 } }
+button_disabled_text_color = "#00000058"
+
+[settings.overview]
+stripe = "#f5f5f5"
+stripe_alternate = "#ebebeb"
+line_colors = ["#c8c8c8", "#c8c8c8"]
+light_line_colors = ["#ffffff", "#ffffff"]
+
+[program_switcher]
+background = { color = "#e8e8e8d8", radius = 12, border = { color = "#ffffffaa", width = 1 } }
+mark = { color = "#2b79e866", radius = 10 }
+
+[search]
+header_background = { gradient = ["#64a8ff", "#2472e2"] }
+header_text_color = "#ffffff"
+field = { color = "#ffffff", radius = 12, border = { width = 1, color = "#648cc4" } }
+
+[notifications.list]
+background = { color = "#ededed" }
+section_background = { color = "#dcdcdc" }
+
+[notifications.banner]
+backgrounds = [
+    { color = "#f4f4f4f2", radius = 8, border = { color = "#9a9a9a", width = 1 } },
+    { color = "#f4f4f4f2", radius = 8, border = { color = "#9a9a9a", width = 1 } },
+    { color = "#f4f4f4f2", radius = 8, border = { color = "#9a9a9a", width = 1 } },
+]
+
+[volume_display]
+background = { color = "#00000040", radius = 16 }
+
+[lock]
+backdrop_veil = { gradient = ["#082c6ccc", "#041638e0"] }
+box = { width = 260, height = 220, center_y = 0.42, fill = { gradient = ["#f8f8f8", "#e6e6e6"], radius = 8, border = { color = "#888888", width = 1 } } }
+field = { top = 166, width = 186, height = 24, fill = { color = "#ffffff", radius = 3, border = { width = 1, color = "#7c8ca4" } }, focus_rings = ["#4a93f5", "#8cc0ff"], text_inset = 7, placeholder_color = "#8c8c8c" }

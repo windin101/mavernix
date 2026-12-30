@@ -2,3 +2,9 @@
 
 based_on = "sonoma"
 theme = "sonoma-dark"
+
+[desktop]
+preferred_picture = "14-Sonoma-Dark.jpg"
+
+[icons]
+default_themes = ["MacOS-BigSur-dark", "WhiteSur-dark", "MojaveDark", "Adwaita"]

@@ -2,3 +2,9 @@
 
 based_on = "big-sur"
 theme = "big-sur-dark"
+
+[desktop]
+preferred_picture = "11-Big-Sur-Color-Night-6k.jpg"
+
+[icons]
+default_themes = ["MacOS-BigSur-dark", "WhiteSur-dark", "MojaveDark", "Adwaita"]

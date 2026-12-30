@@ -2,3 +2,9 @@
 
 based_on = "sequoia"
 theme = "sequoia-dark"
+
+[desktop]
+preferred_picture = "15-Sequoia-Dark-6K.jpg"
+
+[icons]
+default_themes = ["MacOS-BigSur-dark", "WhiteSur-dark", "MojaveDark", "Adwaita"]

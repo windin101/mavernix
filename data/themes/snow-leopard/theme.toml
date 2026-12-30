@@ -1,0 +1,214 @@
+based_on = "tiger"
+
+[theme]
+name = "Snow Leopard"
+description = "3D reflective glass Dock, glowing orb indicators, and smooth matte silver chrome after Mac OS X 10.6 Snow Leopard."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 24
+background = { gradient = ["#e6e6e6", "#cbcbcb"] }
+background_inactive = { gradient = ["#f2f2f2", "#e2e2e2"] }
+background_joined = { gradient = ["#e6e6e6", "#cbcbcb"] }
+background_joined_inactive = { gradient = ["#f2f2f2", "#e2e2e2"] }
+separator = ["#8b8b8b"]
+separator_inactive = ["#b8b8b8"]
+separator_joined = ["#00000000"]
+separator_joined_inactive = ["#00000000"]
+highlight = ["#ffffff88"]
+highlight_inactive = ["#ffffff55"]
+title_color = "#222222"
+title_color_inactive = "#787878"
+title_align = "center"
+
+[window.frame]
+corner_radius = 5
+bottom_corner_radius = 4
+border_color = "#7a7a7a"
+border_color_inactive = "#b0b0b0"
+
+[panel]
+height = 22
+background = { gradient = ["#fcfcfce8", "#eaeaeae0"] }
+separator = ["#00000038"]
+highlight = ["#ffffffaa"]
+text_color = "#000000"
+logo = "images/panel-logo.png"
+logo_highlighted = "images/panel-logo-highlighted.png"
+title_highlight = { image = "images/menu-highlight.png" }
+
+[dock]
+icon_size = 56
+tile_margin = 2
+headroom = 6
+base = [0.2, 3]
+end_padding = [0.45, 0]
+row_shift = 0
+end_trim = 0
+largest_icon_size = 112
+magnification_reach = 3
+magnification_ramp_ms = [1, 42]
+
+[dock.shelf]
+shape = "slab"
+height_above_base = [0.5, 3]
+slant = 0.6
+face_height = 3
+line_height = 1
+back_corner_radius = 3
+front_corner_heights = [32, 128]
+front_corner_sizes = [4, 12]
+clear_above = 1
+clear_beside = 1
+surface = ["#ffffffd5", "#d4d4d4c7", "#a6a6a6b6"]
+face = ["#949494cc", "#c9c9c9db"]
+line = "#ffffffa6"
+outline = "#00000024"
+outline_width = 1
+
+[dock.indicator]
+fill = { image = "images/dock-indicator.png" }
+width = 54
+height = 12
+small_fill = { image = "images/dock-indicator-small.png" }
+small_width = 28
+small_below_tile_size = 28
+center_height = 6
+
+[dock.separator]
+image = "images/dock-separator.png"
+width = 0.5
+bottom = 8
+top_gap = 5
+
+[dock.reflection]
+opacity = 0.32
+overlap = 4
+clip_bottom = 3
+blur = 0.04
+contrast = 1.1
+brightness = 0.05
+
+[dock.floor_shadow]
+color = "#00000038"
+height = 0.5
+blur = 0.045
+
+[dock.icon_shadow]
+color = "#00000055"
+blur = 6
+raise = 2
+
+[dock.label]
+background = "#1e1e1ea8"
+text_color = "#ffffff"
+height = 20
+corner_radius = 10
+padding = 11
+pointer_width = 12
+pointer_height = 6
+gap = 5
+fade_out_ms = 140
+
+[controls]
+kvantum_base = "KvFlatLight"
+dark = false
+window_color = "#e8e8e8"
+text_color = "#141414"
+base_color = "#ffffff"
+highlight_color = "#3276dc"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#dcdcdc", "#c4c4c4"]
+top_line = "#ececec"
+bottom_line = "#8c8c8c"
+fill_inactive = ["#ececec", "#dedede"]
+bottom_line_inactive = "#b6b6b6"
+
+[controls.selected_item]
+fill = ["#5a98ee", "#2a6cd0"]
+top_line = "#7ab0f8"
+bottom_line = "#2258b0"
+text_color = "#ffffff"
+hover_fill = ["#3276dc1c"]
+
+[controls.button]
+slice = [5, 11, 5, 11]
+normal = "images/controls/button.png"
+pressed = "images/controls/button-pressed.png"
+disabled = "images/controls/button-disabled.png"
+default = "images/controls/button-default.png"
+default_pressed = "images/controls/button-default-pressed.png"
+
+[controls.text_field]
+slice = [4, 4, 4, 4]
+normal = "images/controls/text-field.png"
+disabled = "images/controls/text-field-disabled.png"
+
+[controls.tabs]
+slice = [5, 6, 5, 6]
+normal = "images/controls/tab.png"
+pressed = "images/controls/tab-pressed.png"
+selected = "images/controls/tab-selected.png"
+selected_pressed = "images/controls/tab-selected-pressed.png"
+disabled = "images/controls/tab-disabled.png"
+selected_text_color = "#ffffff"
+joined = false
+centered = true
+on_pane_edge = true
+pane = "images/controls/tab-pane.png"
+pane_slice = [4, 4, 4, 4]
+
+[controls.popup_button]
+slice = [5, 18, 5, 8]
+normal = "images/controls/popup.png"
+pressed = "images/controls/popup-pressed.png"
+disabled = "images/controls/popup-disabled.png"
+includes_arrows = true
+text_inset = 10
+
+[controls.progress_bar]
+track = "images/controls/progress-track.png"
+track_slice = [2, 3, 2, 3]
+fill = "images/controls/progress-fill.png"
+shows_percentage = false
+
+[controls.tool_button]
+slice = [4, 6, 4, 6]
+normal = "images/controls/tool-button.png"
+pressed = "images/controls/tool-button-pressed.png"
+disabled = "images/controls/tool-button-disabled.png"
+
+[controls.slider]
+track = "images/controls/slider-track.png"
+track_slice = [2, 3, 2, 3]
+thumb = "images/controls/slider-thumb.png"
+thumb_pressed = "images/controls/slider-thumb-pressed.png"
+thumb_disabled = "images/controls/slider-thumb-disabled.png"
+
+[controls.checkbox]
+size = [16, 16]
+off = { normal = "images/controls/checkbox-off.png", pressed = "images/controls/checkbox-off-pressed.png", disabled = "images/controls/checkbox-off-disabled.png" }
+on = { normal = "images/controls/checkbox-on.png", pressed = "images/controls/checkbox-on-pressed.png", disabled = "images/controls/checkbox-on-disabled.png" }
+mixed = { normal = "images/controls/checkbox-mixed.png" }
+
+[controls.radio]
+size = [16, 16]
+off = { normal = "images/controls/radio-off.png", pressed = "images/controls/radio-off-pressed.png", disabled = "images/controls/radio-off-disabled.png" }
+on = { normal = "images/controls/radio-on.png", pressed = "images/controls/radio-on-pressed.png", disabled = "images/controls/radio-on-disabled.png" }
+
+[dialog]
+button = { gradient = ["#fcfcfc", "#e6e6e6"], radius = 5, border = { color = "#8e8e8e", width = 1 } }
+button_pressed = { gradient = ["#ced8e6", "#e4eaf2"], radius = 5, border = { color = "#627692", width = 1 } }
+button_default = { gradient = ["#70b0f6", "#266ed4"], radius = 5, border = { color = "#2458a8", width = 1 } }
+button_default_pressed = { gradient = ["#4d90e2", "#1e5aba"], radius = 5, border = { color = "#1a468c", width = 1 } }
+
+[about]
+background = "#ececec"
+
+[lock]
+backdrop_veil = { gradient = ["#141038cc", "#080820e4"] }

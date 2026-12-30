@@ -4,8 +4,21 @@
 based_on = "mojave"
 theme = "sequoia"
 
+[desktop]
+preferred_picture = "15-Sequoia-Light-6K.jpg"
+
+[icons]
+default_themes = ["MacOS-BigSur", "WhiteSur-light", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-Modern", "MacOS Sounds", "Mojave", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
 [panel]
 right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+translucent_menu_bar = true
 
 [settings]
 name = "System Settings"
@@ -26,6 +39,10 @@ dock_title = "Desktop & Dock"
 [blur]
 panel_opacity = 0.65
 dock_opacity = 0.70
+menu_bar = true
+dock_shelf = true
+overlays = true
+saturation = 1.0
 
 [window]
 tile_margins = true

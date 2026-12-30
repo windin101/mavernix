@@ -50,9 +50,23 @@ from pathlib import Path
 
 from make_wayfire_config import load_toml, system_keyboard
 from paths import EXTENSIONS_DIR
-from themes import apply_accent_color, apply_font_family, find_theme, usable_icon_theme
+from themes import apply_accent_color, apply_font_family, find_theme, usable_icon_theme, usable_sound_pack
 from user_choices import (choices_path, default_desktop_path, desktop_available, desktop_names,
                           desktops_sharing_choices, load_desktop_config, with_user_choices)
+
+
+def resolve_preferred_wallpaper(config):
+    """If desktop.picture is unset and desktop.preferred_picture names an image
+    in $XDG_DATA_HOME/mavernix/wallpapers/, return its absolute path."""
+    desktop = config.get("desktop", {})
+    if desktop.get("picture"):
+        return ""
+    preferred = str(desktop.get("preferred_picture") or "").strip()
+    if not preferred:
+        return ""
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    candidate = data_home / "mavernix" / "wallpapers" / preferred
+    return str(candidate) if candidate.is_file() else ""
 
 
 def user_details():
@@ -131,6 +145,14 @@ def main():
 
     default_config = load_desktop_config(arguments.config)
     config = with_user_choices(default_config, arguments.config)
+
+    # Resolve era default 6K local wallpaper when present on disk and not overridden.
+    preferred_wp = resolve_preferred_wallpaper(default_config)
+    if preferred_wp:
+        default_config = dict(default_config, desktop=dict(default_config.get("desktop", {}), picture=preferred_wp))
+        if not config.get("desktop", {}).get("picture"):
+            config = dict(config, desktop=dict(config.get("desktop", {}), picture=preferred_wp))
+
     if "theme" not in config:
         sys.exit(f"make_shell_config: {arguments.config} does not name a theme")
     theme_dir = find_theme(config["theme"])
@@ -138,9 +160,16 @@ def main():
     appearance = config.get("appearance", {})
     theme = apply_accent_color(raw_theme, appearance.get("accent", ""))
     theme = apply_font_family(theme, appearance.get("font", ""))
-    # The icon themes picked in Settings, App Style, each in the theme's place.
+    # The icon themes & sound packs: explicit user pick wins, else ordered era fallbacks.
     picked_icons = config.get("icons", {})
-    shell_theme = usable_icon_theme(theme, theme_dir, picked_icons.get("dock_and_menu_bar"))
+    icon_fallbacks = default_config.get("icons", {}).get("default_themes")
+    sound_fallbacks = default_config.get("sounds", {}).get("default_packs")
+    picked_sound_pack = config.get("sounds", {}).get("pack")
+
+    default_icon_theme = usable_icon_theme(theme, theme_dir, None, fallbacks=icon_fallbacks)
+    resolved_theme = usable_icon_theme(theme, theme_dir, picked_icons.get("programs"), fallbacks=icon_fallbacks)
+    resolved_theme = usable_sound_pack(resolved_theme, theme_dir, picked_sound_pack, fallbacks=sound_fallbacks)
+    shell_theme = usable_icon_theme(theme, theme_dir, picked_icons.get("dock_and_menu_bar"), fallbacks=icon_fallbacks)
 
     settings = {
         "config": config,
@@ -150,9 +179,9 @@ def main():
             "commands": default_config.get("commands", {}),
         },
         "system_keyboard": system_keyboard(),
-        "theme": usable_icon_theme(theme, theme_dir, picked_icons.get("programs")),
+        "theme": resolved_theme,
         "theme_directory": str(theme_dir),
-        "theme_icon_theme": theme.get("icons", {}).get("theme", ""),
+        "theme_icon_theme": default_icon_theme.get("icons", {}).get("theme", ""),
         "theme_font_family": raw_theme.get("fonts", {}).get("interface", {}).get("family", ""),
         "shell_icon_theme": shell_theme.get("icons", {}).get("theme", ""),
         "user_choices_file": str(choices_path(arguments.config)),

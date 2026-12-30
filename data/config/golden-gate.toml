@@ -4,6 +4,19 @@
 based_on = "sequoia"
 theme = "golden-gate"
 
+[desktop]
+preferred_picture = "27-Golden-Gate.png"
+
+[icons]
+default_themes = ["GoldenGate", "WhiteSur-light", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-Modern", "MacOS Sounds", "Mojave", "freedesktop"]
+
+[appearance]
+glass_opacity = 0.55
+icon_style = "default"
+
 [panel]
 translucent_menu_bar = true
 

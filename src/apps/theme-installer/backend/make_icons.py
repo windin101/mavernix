@@ -171,6 +171,12 @@ ICONS = {
     "office-calendar": ("apps", "Applications/Calendar.app"),
     "multimedia-audio-player": ("apps", "Applications/iTunes.app"),
     "office-address-book": ("apps", "Applications/Contacts.app"),
+    "addressbook": ("apps", "Applications/Contacts.app"),
+    "accessories-notes": ("apps", "Applications/Notes.app"),
+    "system-search": ("apps", "System/Library/PreferencePanes/Spotlight.prefPane"),
+    "preferences-system-notifications": ("apps", "Notifications.icns"),
+    "help-about": ("devices", "com.apple.macbookpro-15-unibody.icns"),
+    "preferences-online-accounts": ("apps", "Applications/Mail.app"),
     "utilities-system-monitor": ("apps", "Applications/Utilities/Activity Monitor.app"),
     "system-software-install": ("apps", "Applications/App Store.app"),
     "help-browser": ("apps", "HelpIcon.icns"),
@@ -498,6 +504,27 @@ SOURCE_FALLBACKS = {
     "System/Library/PreferencePanes/Bluetooth.prefPane/Contents/Resources/NewBluetoothLogo.icns": [
         "System/Library/PreferencePanes/Bluetooth.prefPane",
     ],
+    "System/Library/PreferencePanes/Dock.prefPane/Contents/Resources/Dock.icns": [
+        "System/Library/PreferencePanes/Dock.prefPane",
+    ],
+    "System/Library/PreferencePanes/DesktopScreenEffectsPref.prefPane/Contents/Resources/DesktopScreenEffectsPref.icns": [
+        "System/Library/PreferencePanes/DesktopScreenEffectsPref.prefPane",
+    ],
+    "System/Library/PreferencePanes/Sound.prefPane/Contents/Resources/SoundPref.icns": [
+        "System/Library/PreferencePanes/Sound.prefPane",
+    ],
+    "System/Library/PreferencePanes/Displays.prefPane/Contents/Resources/Displays.icns": [
+        "System/Library/PreferencePanes/Displays.prefPane",
+    ],
+    "System/Library/PreferencePanes/Expose.prefPane/Contents/Resources/MissionControlPrefPane.icns": [
+        "System/Library/PreferencePanes/Expose.prefPane",
+    ],
+    "System/Library/CoreServices/Software Update.app": [
+        "System/Library/PreferencePanes/SoftwareUpdate.prefPane",
+    ],
+    "Applications/Safari.app": [
+        "System/Library/Templates/Data/Applications/Safari.app",
+    ],
     "Applications/DVD Player.app": ["System/Library/CoreServices/Applications/DVD Player.app"],
     "Applications/Utilities/DigitalColor Meter.app": ["Applications/Utilities/Digital Color Meter.app"],
     "System/Library/CoreServices/Archive Utility.app": ["System/Library/CoreServices/Applications/Archive Utility.app"],
@@ -521,6 +548,7 @@ SOURCE_FALLBACKS = {
 
 # Icons present in later macOS versions (written only when the source exists).
 OPTIONAL_ICONS = {
+    "gnome-todo": ("apps", "Applications/Reminders.app"),
     "preferences-plugin": ("apps", "System/Library/PreferencePanes/Extensions.prefPane"),
     "preferences-system-windows": ("apps", "GenericWindowIcon.icns"),
     "drive-harddisk": ("devices", "System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/Internal.icns"),
@@ -590,8 +618,10 @@ def extract_car_sizes(car_file, work_directory):
         return {}
     entries = json.loads(index_path.read_text()).get("renditions", [])
     by_size = {}
+    scores = {}
     for pattern in (r"(?:^icon_|^AppIcon|^Spotlight_)\d", r"icon"):
         rx = re.compile(pattern, re.IGNORECASE)
+        candidates = []
         for entry in entries:
             rel = entry.get("file")
             name = entry.get("source_name") or entry.get("name") or ""
@@ -599,17 +629,43 @@ def extract_car_sizes(car_file, work_directory):
             if not rel or w <= 0 or w != h or not rx.search(name):
                 continue
             src = decoded / rel
-            if not src.is_file():
+            if not src.is_file() or w not in SIZES:
                 continue
-            if w in SIZES and w not in by_size:
+            # Prefer full-color opaque app/pane icons over monochrome/template masks
+            # (e.g. Big Sur System Preferences.app stores all-black glyphs alongside
+            # the metallic grey 256x256 squircle icon).
+            try:
+                with Image.open(src) as im:
+                    rgba = im.convert("RGBA")
+                    data = rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata()
+                    opaque = 0
+                    nonblack = 0
+                    for r, g, b, a in data:
+                        if a > 20:
+                            opaque += 1
+                            if r > 8 or g > 8 or b > 8:
+                                nonblack += 1
+                is_color = nonblack > opaque * 0.1
+                score = (1 if is_color else 0, opaque)
+            except Exception:
+                is_color = False
+                score = (0, 0)
+            candidates.append((w, src, is_color, score))
+        if any(c[2] for c in candidates):
+            candidates = [c for c in candidates if c[2]]
+        for w, src, _is_color, score in candidates:
+            if w not in by_size or score > scores[w]:
                 by_size[w] = src
+                scores[w] = score
         if by_size:
             break
-    if by_size and 48 not in by_size:
+    if by_size:
         largest = max((s for s in by_size if s >= 64), default=max(by_size))
-        resized = work_directory / "icon-48.png"
-        Image.open(by_size[largest]).convert("RGBA").resize((48, 48), Image.LANCZOS).save(resized)
-        by_size[48] = resized
+        for needed in (48, 128):
+            if needed not in by_size and largest >= needed:
+                resized = work_directory / f"icon-{needed}.png"
+                Image.open(by_size[largest]).convert("RGBA").resize((needed, needed), Image.LANCZOS).save(resized)
+                by_size[needed] = resized
     return by_size
 
 

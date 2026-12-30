@@ -343,19 +343,69 @@ def link_theme_share(theme_dir, state_share):
             shutil.rmtree(sibling, ignore_errors=True)
 
 
-def usable_icon_theme(theme, theme_dir, chosen=None):
+def sound_pack_folders(theme_dir):
+    """Where sound packs are looked for: user sounds, system sounds, the
+    theme's own share/sounds/, and every installed theme's share/sounds/."""
+    data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    data_dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    folders = [Path(data_home) / "sounds"]
+    folders += [Path(folder) / "sounds" for folder in data_dirs if folder]
+    if theme_dir:
+        folders.append(Path(theme_dir) / "share" / "sounds")
+    seen = set()
+    for folder in folders:
+        try:
+            seen.add(folder.resolve())
+        except OSError:
+            seen.add(folder)
+    for parent in theme_folders():
+        if not parent.is_dir():
+            continue
+        for candidate in sorted(parent.iterdir()):
+            sounds_dir = candidate / "share" / "sounds"
+            if not sounds_dir.is_dir():
+                continue
+            try:
+                resolved = sounds_dir.resolve()
+            except OSError:
+                resolved = sounds_dir
+            if resolved not in seen:
+                seen.add(resolved)
+                folders.append(sounds_dir)
+    return folders
+
+
+def resolve_icon_theme_candidates(theme_dir, candidates):
+    """Return the first installed icon theme name from `candidates`, or None."""
+    if not candidates:
+        return None
+    folders = icon_theme_folders(theme_dir)
+    for name in candidates:
+        if name and any((folder / name / "index.theme").is_file() for folder in folders):
+            return name
+    return None
+
+
+def usable_icon_theme(theme, theme_dir, chosen=None, fallbacks=None):
     """`theme` with its [icons] theme replaced by `chosen`, the one the user
-    picked (the config's [icons] theme), if any, and by an installed one if
-    the one wanted is missing, so that programs do not show empty squares."""
-    if chosen:
-        theme = dict(theme, icons=dict(theme.get("icons", {}), theme=chosen))
-    wanted = theme.get("icons", {}).get("theme")
-    if wanted is None:
-        return theme
+    picked (the config's [icons] theme), if any, or the first installed entry
+    in `fallbacks`, and by an installed one if the one wanted is missing, so
+    that programs do not show empty squares."""
     folders = icon_theme_folders(theme_dir)
 
     def installed(name):
-        return any((folder / name / "index.theme").is_file() for folder in folders)
+        return bool(name) and any((folder / name / "index.theme").is_file() for folder in folders)
+
+    if chosen:
+        theme = dict(theme, icons=dict(theme.get("icons", {}), theme=chosen))
+    elif fallbacks:
+        preferred = next((name for name in fallbacks if installed(name)), None)
+        if preferred is not None:
+            return dict(theme, icons=dict(theme.get("icons", {}), theme=preferred))
+
+    wanted = theme.get("icons", {}).get("theme")
+    if wanted is None:
+        return theme
 
     if installed(wanted):
         return theme
@@ -363,6 +413,34 @@ def usable_icon_theme(theme, theme_dir, chosen=None):
     print(f"themes: the icon theme \"{wanted}\" is not installed; using \"{usable}\" instead",
           file=sys.stderr)
     return dict(theme, icons=dict(theme["icons"], theme=usable))
+
+
+def usable_sound_pack(theme, theme_dir, chosen=None, fallbacks=None):
+    """`theme` with its [sounds] pack resolved from explicit `chosen`, then
+    ordered `fallbacks`, then the theme's own pack, then freedesktop."""
+    folders = sound_pack_folders(theme_dir)
+
+    def installed(name):
+        return bool(name) and any(
+            (folder / name / "stereo").is_dir() or (folder / name / "index.theme").is_file()
+            for folder in folders
+        )
+
+    if chosen and installed(chosen):
+        return dict(theme, sounds=dict(theme.get("sounds", {}), pack=chosen))
+    if not chosen and fallbacks:
+        preferred = next((name for name in fallbacks if installed(name)), None)
+        if preferred is not None:
+            return dict(theme, sounds=dict(theme.get("sounds", {}), pack=preferred))
+
+    wanted = theme.get("sounds", {}).get("pack")
+    if wanted and installed(wanted):
+        return theme
+    if installed("freedesktop"):
+        if wanted:
+            return dict(theme, sounds=dict(theme.get("sounds", {}), pack="freedesktop"))
+        return theme
+    return theme
 
 
 def link_files(layers, target):

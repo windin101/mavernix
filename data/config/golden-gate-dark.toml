@@ -2,3 +2,9 @@
 
 based_on = "golden-gate"
 theme = "golden-gate-dark"
+
+[desktop]
+preferred_picture = "27-Golden-Gate-Dark.png"
+
+[icons]
+default_themes = ["GoldenGate-dark", "WhiteSur-dark", "MojaveDark", "Adwaita"]

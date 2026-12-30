@@ -1,0 +1,35 @@
+# The Mountain Lion desktop: refined matte Aqua chrome, 3D glass Dock,
+# and dark linen Notification Center after OS X 10.8 Mountain Lion.
+
+based_on = "snow-leopard"
+theme = "mountain-lion"
+
+[desktop]
+preferred_picture = "10-8-6k.jpg"
+
+[icons]
+default_themes = ["MacOS-MountainLion", "OSX10Icons", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-MountainLion", "Mojave", "MacOS Sounds", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
+[panel]
+right = ["tray", "bluetooth", "volume", "network", "battery", "clock", "search", "notifications"]
+translucent_menu_bar = true
+
+[blur]
+panel = true
+dock = true
+menu_bar = true
+dock_shelf = true
+overlays = false
+panel_opacity = 0.76
+dock_opacity = 0.94
+saturation = 1.0
+
+[about]
+footer = ["Mavernix", "After OS X 10.8 Mountain Lion"]
+more_command = ["mavernix-settings", "about"]

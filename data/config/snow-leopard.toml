@@ -1,0 +1,38 @@
+# The Snow Leopard desktop: 3D reflective glass Dock, glowing orb indicators,
+# and smooth matte silver chrome after Mac OS X 10.6 Snow Leopard.
+
+based_on = "tiger"
+theme = "snow-leopard"
+
+[desktop]
+preferred_picture = "10-6-6k.jpg"
+
+[icons]
+default_themes = ["MacOS-SnowLeopard", "OSX10Icons", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-SnowLeopard", "Mojave", "MacOS Sounds", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
+[panel]
+right = ["tray", "bluetooth", "volume", "network", "battery", "clock", "search"]
+translucent_menu_bar = true
+
+[dock]
+window_reflections = true
+
+[blur]
+panel = true
+dock = true
+menu_bar = true
+dock_shelf = true
+overlays = false
+panel_opacity = 0.78
+dock_opacity = 0.92
+saturation = 1.0
+
+[about]
+footer = ["Mavernix", "After Mac OS X 10.6 Snow Leopard"]
+more_command = ["mavernix-settings", "about"]

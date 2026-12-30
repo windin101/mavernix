@@ -97,14 +97,18 @@ write_compositor_settings() {
 # Toolkit themes from the desktop theme (none without [controls]). Failing
 # here must not stop the desktop; applications then keep their own look.
 write_application_themes() {
-    local theme_directory icon_theme accent font_family
+    local theme_directory icon_theme sound_pack accent font_family
     theme_directory=$(setting theme_directory "")
-    # The icon theme picked for programs in Settings, App Style; empty for the theme's.
+    # The icon theme picked for programs in Settings, App Style; else the resolved era theme.
     icon_theme=$(setting config icons programs "")
+    if [[ -z "$icon_theme" ]]; then
+        icon_theme=$(setting theme icons theme "")
+    fi
+    sound_pack=$(setting theme sounds pack "")
     accent=$(setting config appearance accent "")
     font_family=$(setting config appearance font "")
     rm -rf "$app_theme"
-    if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme" --accent "$accent" --font "$font_family"; then
+    if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme" --sound-pack "$sound_pack" --accent "$accent" --font "$font_family"; then
         echo "configure-desktop: could not write the themes for applications (message above)." >&2
         echo "configure-desktop: the desktop starts anyway; applications keep their own look." >&2
         rm -rf "$app_theme"
@@ -393,7 +397,9 @@ switch)
         exit 1
     fi
     read_current
+    old_config=$config
     config=$found
+    python3 "$session_dir/user_choices.py" --reset-visual-on-switch "$old_config" "$config"
     write_current
     remember_choice "$name"
     configure_everything

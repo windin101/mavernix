@@ -4,9 +4,28 @@
 based_on = "mojave"
 theme = "yosemite"
 
+[desktop]
+preferred_picture = "10-10-6k.jpg"
+
+[icons]
+default_themes = ["Mojave", "WhiteSur-light", "Adwaita"]
+
+[sounds]
+default_packs = ["Mojave", "MacOS Sounds", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
+[panel]
+translucent_menu_bar = true
+
 [blur]
 panel_opacity = 0.76
 dock_opacity = 0.80
+menu_bar = true
+dock_shelf = true
+overlays = true
+saturation = 1.0
 
 [about]
 footer = ["Mavernix", "A desktop for Linux, after OS X 10.10 Yosemite"]

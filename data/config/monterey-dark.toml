@@ -2,3 +2,9 @@
 
 based_on = "monterey"
 theme = "monterey-dark"
+
+[desktop]
+preferred_picture = "12-Monterey-Dark.jpg"
+
+[icons]
+default_themes = ["MacOS-BigSur-dark", "WhiteSur-dark", "MojaveDark", "Adwaita"]

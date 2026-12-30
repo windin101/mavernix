@@ -2028,5 +2028,200 @@ class TestGreeterSync(SessionTestCase):
         self.assertFalse(missing.exists())
 
 
+class TestRetroOsxThemes(SessionTestCase):
+    RETRO_THEMES = ("cheetah", "tiger", "snow-leopard", "mountain-lion")
+
+    def _link_retro_themes(self):
+        themes_root = self.home / ".local" / "share" / "mavernix" / "themes"
+        themes_root.mkdir(parents=True, exist_ok=True)
+        for name in self.RETRO_THEMES:
+            target = themes_root / name
+            if not target.exists():
+                target.symlink_to(THEMES_DIR / name)
+        return themes_root
+
+    def test_retro_osx_themes_validate_and_translate(self):
+        from PIL import Image
+
+        self._link_retro_themes()
+        for name in self.RETRO_THEMES:
+            with self.subTest(theme=name):
+                theme_dir = THEMES_DIR / name
+                check = self.run_script("check_theme.py", theme_dir, may_fail=True)
+                self.assertEqual((check.returncode, check.stdout, check.stderr), (0, "", ""))
+
+                # Every 1x PNG must have an exact 2x @2x counterpart.
+                for png in theme_dir.rglob("*.png"):
+                    if png.stem.endswith("@2x"):
+                        continue
+                    png_2x = png.with_name(f"{png.stem}@2x{png.suffix}")
+                    self.assertTrue(png_2x.is_file(), f"Missing {png_2x}")
+                    with Image.open(png) as im1, Image.open(png_2x) as im2:
+                        self.assertEqual(im2.size, (im1.width * 2, im1.height * 2), png.name)
+
+                # Standalone translation: XDG_DATA_HOME has no imported Mojave.
+                cfg_path = CONFIG_DIR / f"{name}.toml"
+                app_out = self.home / f"app-{name}"
+                shell_out = self.home / f"shell-{name}.json"
+                wf_out = self.home / f"wf-{name}.ini"
+                self.run_script("make_app_theme.py", theme_dir, app_out)
+                self.run_script("make_shell_config.py", cfg_path, shell_out)
+                self.run_script("make_wayfire_config.py", cfg_path, wf_out)
+
+                shell_cfg = json.loads(shell_out.read_text())
+                expected_shape = "slab" if name in ("snow-leopard", "mountain-lion") else "box"
+                self.assertEqual(shell_cfg["theme"]["dock"]["shelf"]["shape"], expected_shape)
+
+    def test_reset_visual_overrides_on_family_switch(self):
+        choices_file = self.home / ".config" / "mavernix" / "plain.json"
+        choices_file.parent.mkdir(parents=True, exist_ok=True)
+        initial = {
+            "desktop": {"picture": "/custom/wall.png", "wallpaper_folders": ["/my/walls"]},
+            "appearance": {"accent": "purple", "glass_opacity": 0.42, "icon_style": "tinted", "icon_style_tone": "dark"},
+            "blur": {"panel_opacity": 0.25, "offset": 3.0},
+            "panel": {"translucent_menu_bar": True, "right": ["clock"], "clock_format": "HH:mm"},
+            "icons": {"programs": "CustomIcons", "dock_and_menu_bar": "CustomIcons"},
+            "sounds": {"pack": "CustomSounds"},
+            "settings": {"layout": "sidebar"},
+            "dock": {"groups": [["foot"]], "icon_size": 48, "window_reflections": True},
+            "display": {"screens": {"DP-1": {"scale": 2}}},
+            "hot_corners": {"top_left": "window_overview"},
+            "desktop_widgets": {"items": [{"kind": "clock"}]},
+        }
+        choices_file.write_text(json.dumps(initial))
+
+        # Same family Light -> Dark preserves everything.
+        same = self.run_script("user_choices.py", "--reset-visual-on-switch",
+                               CONFIG_DIR / "golden-gate.toml", CONFIG_DIR / "golden-gate-dark.toml")
+        self.assertEqual(same, "")
+        self.assertEqual(json.loads(choices_file.read_text()), initial)
+
+        # Cross-family switch clears visual overrides, preserves workflow/machine state.
+        self.run_script("user_choices.py", "--reset-visual-on-switch",
+                        CONFIG_DIR / "golden-gate.toml", CONFIG_DIR / "cheetah.toml")
+        after = json.loads(choices_file.read_text())
+        self.assertEqual(after["desktop"], {"wallpaper_folders": ["/my/walls"]})
+        self.assertNotIn("appearance", after)
+        self.assertNotIn("blur", after)
+        self.assertNotIn("icons", after)
+        self.assertNotIn("sounds", after)
+        self.assertNotIn("settings", after)
+        self.assertEqual(after["panel"], {"clock_format": "HH:mm"})
+        self.assertEqual(after["dock"], {"groups": [["foot"]], "icon_size": 48})
+        self.assertEqual(after["display"], {"screens": {"DP-1": {"scale": 2}}})
+        self.assertEqual(after["hot_corners"], {"top_left": "window_overview"})
+        self.assertEqual(after["desktop_widgets"], {"items": [{"kind": "clock"}]})
+
+    def test_preferred_wallpaper_and_icon_sound_fallbacks(self):
+        self._link_retro_themes()
+        shell_out = self.home / "shell-cheetah.json"
+        # Isolate XDG_DATA_DIRS so the live desktop's theme-share doesn't leak in.
+        orig_data_dirs = self.environment.get("XDG_DATA_DIRS")
+        self.environment["XDG_DATA_DIRS"] = "/usr/local/share:/usr/share"
+        try:
+            # Without local wallpaper / icon / sound packs, cheetah keeps empty picture (SVG fallback).
+            self.run_script("make_shell_config.py", CONFIG_DIR / "cheetah.toml", shell_out)
+            data = json.loads(shell_out.read_text())
+            self.assertEqual(data["config"]["desktop"].get("picture", ""), "")
+
+            # With preferred wallpaper, OSX10Icons, and MacOS Sounds installed in XDG_DATA_HOME.
+            wp = self.home / ".local" / "share" / "mavernix" / "wallpapers" / "10-0_10-1-6k.jpg"
+            wp.parent.mkdir(parents=True, exist_ok=True)
+            wp.write_bytes(b"fake-jpg")
+            osx_icons = self.home / ".local" / "share" / "icons" / "OSX10Icons"
+            osx_icons.mkdir(parents=True, exist_ok=True)
+            (osx_icons / "index.theme").write_text("[Icon Theme]\nName=OSX10Icons\n")
+            mac_sounds = self.home / ".local" / "share" / "sounds" / "MacOS Sounds" / "stereo"
+            mac_sounds.mkdir(parents=True, exist_ok=True)
+            gg_icons = self.home / ".local" / "share" / "icons" / "GoldenGate"
+            gg_icons.mkdir(parents=True, exist_ok=True)
+            (gg_icons / "index.theme").write_text("[Icon Theme]\nName=GoldenGate\n")
+
+            self.run_script("make_shell_config.py", CONFIG_DIR / "cheetah.toml", shell_out)
+            data = json.loads(shell_out.read_text())
+            self.assertEqual(data["config"]["desktop"]["picture"], str(wp))
+            self.assertEqual(data["theme_icon_theme"], "OSX10Icons")
+            self.assertEqual(data["shell_icon_theme"], "OSX10Icons")
+            self.assertEqual(data["theme"]["sounds"]["pack"], "MacOS Sounds")
+
+            # Once Mojave sounds exist, Mojave wins ahead of MacOS Sounds for cheetah.
+            (self.home / ".local" / "share" / "sounds" / "Mojave" / "stereo").mkdir(parents=True, exist_ok=True)
+            self.run_script("make_shell_config.py", CONFIG_DIR / "cheetah.toml", shell_out)
+            data = json.loads(shell_out.read_text())
+            self.assertEqual(data["theme"]["sounds"]["pack"], "Mojave")
+
+            # Verify usable_icon_theme picks GoldenGate when present.
+            check_py = (
+                "import sys; sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[2]); "
+                "from themes import usable_icon_theme; "
+                "t = usable_icon_theme({'icons': {'theme': 'Adwaita'}}, sys.argv[3], None, "
+                "['GoldenGate', 'WhiteSur-light', 'Adwaita']); "
+                "print(t['icons']['theme'])"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", check_py, str(self.environment["PYTHONPATH"]), str(SESSION_SOURCE_DIR), str(THEMES_DIR / "cheetah")],
+                env=self.environment, capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(res.stdout.strip(), "GoldenGate")
+        finally:
+            if orig_data_dirs is None:
+                self.environment.pop("XDG_DATA_DIRS", None)
+            else:
+                self.environment["XDG_DATA_DIRS"] = orig_data_dirs
+
+    def test_configure_desktop_switch_script_end_to_end(self):
+        import shutil
+
+        self._link_retro_themes()
+        sess = self.home / "sess"
+        sess.mkdir()
+        script_copy = sess / "configure-desktop"
+        shutil.copy2(SESSION_SOURCE_DIR / "configure-desktop", script_copy)
+        # Copy session Python scripts and generated paths.py into sess so paths.sh finds them.
+        for py in SESSION_SOURCE_DIR.glob("*.py"):
+            shutil.copy2(py, sess / py.name)
+        shutil.copy2(Path(self.environment["PYTHONPATH"]) / "paths.py", sess / "paths.py")
+        (sess / "paths.sh").write_text(
+            f"session_dir={sess}\n"
+            f"program_dir={sess}\n"
+            f"config_dir={CONFIG_DIR}\n"
+            f"user_config_dir={self.home / '.local/share/mavernix/config'}\n"
+            "find_desktop_config() {\n"
+            "  for folder in \"$user_config_dir\" \"$config_dir\"; do\n"
+            "    if [[ -f \"$folder/$1.toml\" ]]; then echo \"$folder/$1.toml\"; return 0; fi\n"
+            "  done\n"
+            "  return 1\n"
+            "}\n"
+        )
+
+        choices_file = self.home / ".config" / "mavernix" / "plain.json"
+        choices_file.parent.mkdir(parents=True, exist_ok=True)
+        choices_file.write_text(json.dumps({
+            "appearance": {"glass_opacity": 0.42, "accent": "purple"},
+            "dock": {"groups": [["foot"]]},
+        }))
+
+        state_dir = self.home / "state"
+        state_dir.mkdir()
+        (state_dir / "current").write_text(
+            f"config={CONFIG_DIR / 'tiger.toml'}\nextra_ini=\nextra_plugins=\n"
+        )
+
+        env = dict(self.environment, DESKTOP_NESTED="1")
+        result = subprocess.run(
+            ["bash", str(script_copy), "switch", str(state_dir), "cheetah"],
+            env=env, capture_output=True, text=True,
+        )
+        # Fails only at restart_shell because no shell.pid exists in the temp state_dir.
+        self.assertNotIn("local: can only be used in a function", result.stderr)
+        self.assertEqual((self.home / ".config" / "mavernix" / "desktop").read_text().strip(), "cheetah")
+        self.assertIn("cheetah.toml", (state_dir / "current").read_text())
+        self.assertTrue((state_dir / "shell.json").is_file())
+        self.assertTrue((state_dir / "session.ini").is_file())
+        updated = json.loads(choices_file.read_text())
+        self.assertNotIn("appearance", updated)
+        self.assertEqual(updated["dock"], {"groups": [["foot"]]})
+
+
 if __name__ == "__main__":
     unittest.main()

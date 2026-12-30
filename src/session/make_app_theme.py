@@ -1574,6 +1574,7 @@ def main():
     parser.add_argument("theme", type=Path, help="desktop theme directory, holding theme.toml")
     parser.add_argument("output", type=Path, help="directory to write the toolkit themes into")
     parser.add_argument("--icon-theme", default="", help="the icon theme the user picked, if any")
+    parser.add_argument("--sound-pack", default="", help="the resolved sound pack name, if any")
     parser.add_argument("--accent", default="", help="the accent colour name the user picked, if any")
     parser.add_argument("--font", default="", help="the system font family the user picked, if any")
     arguments = parser.parse_args()
@@ -1583,6 +1584,8 @@ def main():
         fail(f"{theme_file} does not exist")
     with open(theme_file, "rb") as file:
         theme = usable_icon_theme(tomllib.load(file), arguments.theme, arguments.icon_theme)
+    if arguments.sound_pack:
+        theme = dict(theme, sounds=dict(theme.get("sounds", {}), pack=arguments.sound_pack))
     theme = apply_accent_color(theme, arguments.accent)
     theme = apply_font_family(theme, arguments.font)
 

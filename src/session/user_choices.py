@@ -199,3 +199,73 @@ def with_user_choices(config, config_path):
         )
         return config
     return laid_over(config, changes)
+
+
+# Visual override keys cleared when switching between distinct theme families
+# (Option 1). Machine/workflow keys (dock.groups, display.screens, idle,
+# hot_corners, app_icons, desktop_widgets, commands, shortcuts, etc.) survive.
+VISUAL_OVERRIDE_KEYS = {
+    "desktop": ("picture",),
+    "appearance": ("accent", "font", "glass_opacity", "icon_style", "icon_style_tone"),
+    "blur": ("panel", "dock", "panel_opacity", "dock_opacity", "offset",
+             "menu_bar", "dock_shelf", "overlays", "saturation",
+             "method", "iterations", "degrade"),
+    "panel": ("translucent_menu_bar", "right"),
+    "icons": ("programs", "dock_and_menu_bar"),
+    "sounds": ("pack",),
+    "settings": ("layout",),
+    "dock": ("window_reflections", "window_reflection_opacity"),
+}
+
+
+def desktop_family(name):
+    """The family name of a desktop (strips trailing '-dark')."""
+    return name[:-5] if name.endswith("-dark") else name
+
+
+def reset_visual_overrides_for_switch(old_config_path, new_config_path):
+    """Remove visual-override keys from the shared choices JSON when switching
+    between different theme families. Preserves overrides when switching within
+    the same family (e.g. Light <-> Dark). Returns True if the file changed."""
+    old_name = Path(old_config_path).stem
+    new_name = Path(new_config_path).stem
+    if desktop_family(old_name) == desktop_family(new_name):
+        return False
+
+    path = choices_path(new_config_path)
+    if not path.is_file():
+        return False
+    try:
+        with open(path) as file:
+            data = json.load(file)
+        if not isinstance(data, dict):
+            return False
+    except (OSError, ValueError):
+        return False
+
+    changed = False
+    for table, keys in VISUAL_OVERRIDE_KEYS.items():
+        section = data.get(table)
+        if not isinstance(section, dict):
+            continue
+        for key in keys:
+            if key in section:
+                del section[key]
+                changed = True
+        if not section:
+            del data[table]
+            changed = True
+
+    if not changed:
+        return False
+
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    with open(tmp, "w") as file:
+        json.dump(data, file, indent=2)
+        file.write("\n")
+    os.replace(tmp, path)
+    return True
+
+
+if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "--reset-visual-on-switch":
+    reset_visual_overrides_for_switch(Path(sys.argv[2]), Path(sys.argv[3]))

@@ -1,0 +1,165 @@
+based_on = "snow-leopard"
+
+[theme]
+name = "Mountain Lion"
+description = "Refined matte Aqua chrome, 3D glass Dock, and dark linen Notification Center after OS X 10.8 Mountain Lion."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 23
+background = { gradient = ["#ebebeb", "#d2d2d2"] }
+background_inactive = { gradient = ["#f4f4f4", "#e6e6e6"] }
+background_joined = { gradient = ["#ebebeb", "#d2d2d2"] }
+background_joined_inactive = { gradient = ["#f4f4f4", "#e6e6e6"] }
+separator = ["#969696"]
+separator_inactive = ["#c2c2c2"]
+separator_joined = ["#00000000"]
+separator_joined_inactive = ["#00000000"]
+highlight = ["#ffffff7a"]
+highlight_inactive = ["#ffffff4a"]
+title_color = "#282828"
+title_color_inactive = "#828282"
+title_align = "center"
+
+[window.buttons]
+size = [13, 13]
+spacing = 7
+edge_inset = 7
+hover_together = true
+
+[window.frame]
+corner_radius = 4
+bottom_corner_radius = 4
+border_color = "#808080"
+border_color_inactive = "#b6b6b6"
+
+[panel]
+height = 22
+background = { gradient = ["#fdfdfde4", "#eaeaeadd"] }
+separator = ["#00000032"]
+
+[dock.shelf]
+shape = "slab"
+surface = ["#f4f6f9d2", "#d8dce2c4", "#b4bac4b4"]
+face = ["#8c929acc", "#c8ced6dc"]
+line = "#ffffffa8"
+outline = "#00000022"
+
+[dock.indicator]
+fill = { image = "images/dock-indicator.png" }
+width = 54
+height = 12
+small_fill = { image = "images/dock-indicator-small.png" }
+small_width = 28
+small_below_tile_size = 28
+center_height = 6
+
+[controls]
+kvantum_base = "KvFlatLight"
+dark = false
+window_color = "#ededed"
+text_color = "#181818"
+base_color = "#ffffff"
+highlight_color = "#2f72d4"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#e4e4e4", "#cdcdcd"]
+top_line = "#f2f2f2"
+bottom_line = "#929292"
+fill_inactive = ["#f0f0f0", "#e2e2e2"]
+bottom_line_inactive = "#bcbcbc"
+
+[controls.selected_item]
+fill = ["#5a94e8", "#2a68c8"]
+top_line = "#78acf2"
+bottom_line = "#2254a8"
+text_color = "#ffffff"
+hover_fill = ["#2f72d41c"]
+
+[controls.button]
+slice = [5, 11, 5, 11]
+normal = "images/controls/button.png"
+pressed = "images/controls/button-pressed.png"
+disabled = "images/controls/button-disabled.png"
+default = "images/controls/button-default.png"
+default_pressed = "images/controls/button-default-pressed.png"
+
+[controls.text_field]
+slice = [4, 4, 4, 4]
+normal = "images/controls/text-field.png"
+disabled = "images/controls/text-field-disabled.png"
+
+[controls.tabs]
+slice = [5, 6, 5, 6]
+normal = "images/controls/tab.png"
+pressed = "images/controls/tab-pressed.png"
+selected = "images/controls/tab-selected.png"
+selected_pressed = "images/controls/tab-selected-pressed.png"
+disabled = "images/controls/tab-disabled.png"
+selected_text_color = "#ffffff"
+joined = false
+centered = true
+on_pane_edge = true
+pane = "images/controls/tab-pane.png"
+pane_slice = [4, 4, 4, 4]
+
+[controls.popup_button]
+slice = [5, 18, 5, 8]
+normal = "images/controls/popup.png"
+pressed = "images/controls/popup-pressed.png"
+disabled = "images/controls/popup-disabled.png"
+includes_arrows = true
+text_inset = 10
+
+[controls.progress_bar]
+track = "images/controls/progress-track.png"
+track_slice = [2, 3, 2, 3]
+fill = "images/controls/progress-fill.png"
+shows_percentage = false
+
+[controls.tool_button]
+slice = [4, 6, 4, 6]
+normal = "images/controls/tool-button.png"
+pressed = "images/controls/tool-button-pressed.png"
+disabled = "images/controls/tool-button-disabled.png"
+
+[controls.slider]
+track = "images/controls/slider-track.png"
+track_slice = [2, 3, 2, 3]
+thumb = "images/controls/slider-thumb.png"
+thumb_pressed = "images/controls/slider-thumb-pressed.png"
+thumb_disabled = "images/controls/slider-thumb-disabled.png"
+
+[controls.checkbox]
+size = [16, 16]
+off = { normal = "images/controls/checkbox-off.png", pressed = "images/controls/checkbox-off-pressed.png", disabled = "images/controls/checkbox-off-disabled.png" }
+on = { normal = "images/controls/checkbox-on.png", pressed = "images/controls/checkbox-on-pressed.png", disabled = "images/controls/checkbox-on-disabled.png" }
+mixed = { normal = "images/controls/checkbox-mixed.png" }
+
+[controls.radio]
+size = [16, 16]
+off = { normal = "images/controls/radio-off.png", pressed = "images/controls/radio-off-pressed.png", disabled = "images/controls/radio-off-disabled.png" }
+on = { normal = "images/controls/radio-on.png", pressed = "images/controls/radio-on-pressed.png", disabled = "images/controls/radio-on-disabled.png" }
+
+[notifications.list]
+background = { color = "#2e3136", overlay = { image = "images/linen.png", opacity = 0.55, blend = "normal" } }
+text_color = "#f0f0f0"
+heading_color = "#ffffff90"
+section_background = { color = "#00000038" }
+divider_color = "#ffffff1c"
+
+[dialog]
+button = { gradient = ["#fefefe", "#e8e8e8"], radius = 4, border = { color = "#969696", width = 1 } }
+button_pressed = { gradient = ["#d2dbe8", "#e6ecf4"], radius = 4, border = { color = "#6c7f9c", width = 1 } }
+button_default = { gradient = ["#6aa8f0", "#2868cc"], radius = 4, border = { color = "#2454a0", width = 1 } }
+button_default_pressed = { gradient = ["#488ae0", "#1e56b4"], radius = 4, border = { color = "#1a4288", width = 1 } }
+
+[about]
+background = "#ededed"
+
+[lock]
+backdrop_veil = { gradient = ["#0b1026cc", "#040614e4"] }

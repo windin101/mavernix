@@ -1,0 +1,142 @@
+based_on = "cheetah"
+
+[theme]
+name = "Tiger"
+description = "Brushed polished metal chrome, glossy white menu bar, and Aqua gel controls after Mac OS X 10.4 Tiger."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 24
+background = { gradient = ["#d8d8d8", "#b6b6b6"], overlay = { image = "images/brushed.png", opacity = 0.45, blend = "normal" } }
+background_inactive = { gradient = ["#e8e8e8", "#d4d4d4"], overlay = { image = "images/brushed.png", opacity = 0.25, blend = "normal" } }
+background_joined = { gradient = ["#d8d8d8", "#b6b6b6"], overlay = { image = "images/brushed.png", opacity = 0.45, blend = "normal" } }
+background_joined_inactive = { gradient = ["#e8e8e8", "#d4d4d4"], overlay = { image = "images/brushed.png", opacity = 0.25, blend = "normal" } }
+separator = ["#7a7a7a"]
+separator_inactive = ["#adadad"]
+separator_joined = ["#00000000"]
+separator_joined_inactive = ["#00000000"]
+highlight = ["#ffffff90"]
+highlight_inactive = ["#ffffff60"]
+title_color = "#1c1c1c"
+title_color_inactive = "#6a6a6a"
+title_align = "center"
+
+[window.frame]
+corner_radius = 5
+bottom_corner_radius = 0
+border_color = "#707070"
+border_color_inactive = "#a8a8a8"
+
+[panel]
+height = 22
+background = { gradient = ["#ffffff", "#f1f1f1", "#e4e4e4", "#f2f2f2"], positions = [0.0, 0.48, 0.52, 1.0] }
+separator = ["#8f8f8f"]
+highlight = ["#ffffffdd"]
+text_color = "#000000"
+logo = "images/panel-logo.png"
+logo_highlighted = "images/panel-logo-highlighted.png"
+title_highlight = { image = "images/menu-highlight.png" }
+
+[dock.shelf]
+shape = "box"
+flat_bottom = true
+bottom_gap = 0
+height_above_base = [1.0, 3]
+background = { color = "#f0f2f5a8", radius = 2, border = { color = "#ffffffcc", width = 1 } }
+
+[controls]
+kvantum_base = "KvFlatLight"
+dark = false
+window_color = "#e6e6e6"
+text_color = "#141414"
+base_color = "#ffffff"
+highlight_color = "#2672e0"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#cbcbcb", "#aeaeae"]
+top_line = "#e2e2e2"
+bottom_line = "#787878"
+fill_inactive = ["#e2e2e2", "#d2d2d2"]
+bottom_line_inactive = "#a8a8a8"
+
+[controls.selected_item]
+fill = ["#529aff", "#1f68d6"]
+top_line = "#72b0ff"
+bottom_line = "#1854b4"
+text_color = "#ffffff"
+hover_fill = ["#2672e01c"]
+
+[controls.button]
+slice = [5, 11, 5, 11]
+normal = "images/controls/button.png"
+pressed = "images/controls/button-pressed.png"
+disabled = "images/controls/button-disabled.png"
+default = "images/controls/button-default.png"
+default_pressed = "images/controls/button-default-pressed.png"
+
+[controls.text_field]
+slice = [4, 4, 4, 4]
+normal = "images/controls/text-field.png"
+disabled = "images/controls/text-field-disabled.png"
+
+[controls.tabs]
+slice = [5, 6, 5, 6]
+normal = "images/controls/tab.png"
+pressed = "images/controls/tab-pressed.png"
+selected = "images/controls/tab-selected.png"
+selected_pressed = "images/controls/tab-selected-pressed.png"
+disabled = "images/controls/tab-disabled.png"
+selected_text_color = "#ffffff"
+joined = false
+centered = true
+on_pane_edge = true
+pane = "images/controls/tab-pane.png"
+pane_slice = [4, 4, 4, 4]
+
+[controls.popup_button]
+slice = [5, 18, 5, 8]
+normal = "images/controls/popup.png"
+pressed = "images/controls/popup-pressed.png"
+disabled = "images/controls/popup-disabled.png"
+includes_arrows = true
+text_inset = 10
+
+[controls.progress_bar]
+track = "images/controls/progress-track.png"
+track_slice = [2, 3, 2, 3]
+fill = "images/controls/progress-fill.png"
+shows_percentage = false
+
+[controls.tool_button]
+slice = [4, 6, 4, 6]
+normal = "images/controls/tool-button.png"
+pressed = "images/controls/tool-button-pressed.png"
+disabled = "images/controls/tool-button-disabled.png"
+
+[controls.slider]
+track = "images/controls/slider-track.png"
+track_slice = [2, 3, 2, 3]
+thumb = "images/controls/slider-thumb.png"
+thumb_pressed = "images/controls/slider-thumb-pressed.png"
+thumb_disabled = "images/controls/slider-thumb-disabled.png"
+
+[controls.checkbox]
+size = [16, 16]
+off = { normal = "images/controls/checkbox-off.png", pressed = "images/controls/checkbox-off-pressed.png", disabled = "images/controls/checkbox-off-disabled.png" }
+on = { normal = "images/controls/checkbox-on.png", pressed = "images/controls/checkbox-on-pressed.png", disabled = "images/controls/checkbox-on-disabled.png" }
+mixed = { normal = "images/controls/checkbox-mixed.png" }
+
+[controls.radio]
+size = [16, 16]
+off = { normal = "images/controls/radio-off.png", pressed = "images/controls/radio-off-pressed.png", disabled = "images/controls/radio-off-disabled.png" }
+on = { normal = "images/controls/radio-on.png", pressed = "images/controls/radio-on-pressed.png", disabled = "images/controls/radio-on-disabled.png" }
+
+[search]
+header_background = { gradient = ["#4d96f2", "#1e68d6"] }
+
+[lock]
+backdrop_veil = { gradient = ["#08204ecc", "#04102ae0"] }

@@ -740,7 +740,7 @@ PanelWindow {
     readonly property string trashPicture: {
         const looks = dock.looks.trash ?? {}
         const image = trashIsEmpty ? looks.empty_image : looks.full_image
-        if (image !== undefined) {
+        if (image !== undefined && image !== "") {
             return "file://" + themeDirectory + "/" + image
         }
         return themeIcons.path(trashIsEmpty ? (looks.empty_icon ?? "user-trash")

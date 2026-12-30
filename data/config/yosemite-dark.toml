@@ -2,3 +2,9 @@
 
 based_on = "yosemite"
 theme = "yosemite-dark"
+
+[desktop]
+preferred_picture = "10-10-6k.jpg"
+
+[icons]
+default_themes = ["MojaveDark", "WhiteSur-dark", "Adwaita"]

@@ -2,3 +2,9 @@
 
 based_on = "tahoe"
 theme = "tahoe-dark"
+
+[desktop]
+preferred_picture = "26-Tahoe-Dark-6K.png"
+
+[icons]
+default_themes = ["MacOS-BigSur-dark", "WhiteSur-dark", "MojaveDark", "Adwaita"]

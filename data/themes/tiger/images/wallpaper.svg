@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#04194a"/>
+      <stop offset="50%" stop-color="#0b469c"/>
+      <stop offset="100%" stop-color="#052159"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0.62" cy="0.46" r="0.68">
+      <stop offset="0%" stop-color="#8ee6ff" stop-opacity="0.72"/>
+      <stop offset="28%" stop-color="#1f8cf0" stop-opacity="0.52"/>
+      <stop offset="68%" stop-color="#0a3b8c" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#04194a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="swirlA" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0a3880" stop-opacity="0.0"/>
+      <stop offset="48%" stop-color="#48c4ff" stop-opacity="0.44"/>
+      <stop offset="76%" stop-color="#dff8ff" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#105bc0" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="swirlB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#083072" stop-opacity="0.1"/>
+      <stop offset="52%" stop-color="#2296f5" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#06225a" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <rect width="1920" height="1080" fill="url(#core)"/>
+  <path d="M-160,960 C240,340 820,60 1560,240 C1780,295 1960,410 2080,540 C1720,450 1320,390 880,520 C420,655 120,960 -160,1180 Z" fill="url(#swirlA)"/>
+  <path d="M-120,360 C420,-40 1120,40 1740,460 C1900,570 2020,720 2080,920 C1680,680 1240,560 760,640 C360,706 100,900 -120,1040 Z" fill="url(#swirlB)"/>
+  <ellipse cx="1180" cy="500" rx="680" ry="300" transform="rotate(-14 1180 500)" fill="none" stroke="#9beaff" stroke-opacity="0.22" stroke-width="26"/>
+  <ellipse cx="1180" cy="500" rx="520" ry="220" transform="rotate(-14 1180 500)" fill="none" stroke="#d4f6ff" stroke-opacity="0.26" stroke-width="10"/>
+  <ellipse cx="1180" cy="500" rx="340" ry="145" transform="rotate(-14 1180 500)" fill="none" stroke="#ffffff" stroke-opacity="0.20" stroke-width="5"/>
+</svg>

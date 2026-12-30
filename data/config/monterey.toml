@@ -4,12 +4,29 @@
 based_on = "mojave"
 theme = "monterey"
 
+[desktop]
+preferred_picture = "12-Monterey-Light.jpg"
+
+[icons]
+default_themes = ["MacOS-BigSur", "WhiteSur-light", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-Modern", "MacOS Sounds", "Mojave", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
 [panel]
 right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+translucent_menu_bar = true
 
 [blur]
 panel_opacity = 0.68
 dock_opacity = 0.72
+menu_bar = true
+dock_shelf = true
+overlays = true
+saturation = 1.0
 
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 12 Monterey"]

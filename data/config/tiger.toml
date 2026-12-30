@@ -1,0 +1,33 @@
+# The Tiger desktop: brushed polished metal chrome, glossy white menu bar,
+# Spotlight search, and Aqua gel controls after Mac OS X 10.4 Tiger.
+
+based_on = "cheetah"
+theme = "tiger"
+
+[desktop]
+preferred_picture = "10-4-6k.jpg"
+
+[icons]
+default_themes = ["MacOS-Tiger", "OSX10Icons", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-Tiger", "Mojave", "MacOS Sounds", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
+[panel]
+right = ["tray", "volume", "network", "battery", "clock", "search"]
+translucent_menu_bar = false
+
+[blur]
+panel = false
+dock = false
+menu_bar = false
+dock_shelf = false
+overlays = false
+saturation = 1.0
+
+[about]
+footer = ["Mavernix", "After Mac OS X 10.4 Tiger"]
+more_command = ["mavernix-settings", "about"]

@@ -1,0 +1,146 @@
+# The Cheetah desktop: standalone classic OS X 10.0 layout, Aqua pinstripes,
+# glossy gel controls, and 2D translucent glass Dock with triangle indicators.
+
+based_on = "plain"
+theme = "cheetah"
+
+[window]
+button_side = "left"
+button_order = ["close", "minimize", "maximize"]
+joined_tool_bar_apps = ["mavernix-settings", "mavernix-app-store", "bandstand", "org.kde.dolphin", "org.kde.konsole"]
+
+[gtk]
+button_side = "left"
+button_order = ["close", "minimize", "maximize"]
+
+[desktop]
+preferred_picture = "10-0_10-1-6k.jpg"
+
+[icons]
+default_themes = ["MacOS-Tiger", "OSX10Icons", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-Tiger", "Mojave", "MacOS Sounds", "freedesktop"]
+
+[appearance]
+icon_style = "default"
+
+[panel]
+left = ["logo", "app_name", "menus"]
+right = ["tray", "volume", "network", "battery", "clock"]
+translucent_menu_bar = false
+quit_label = "Quit %1"
+logo_menu = [
+    { label = "About This PC", command = ["mavernix-about"] },
+    { separator = true },
+    { label = "System Preferences…", command = ["mavernix-settings"] },
+    { label = "App Store…", command = ["mavernix-app-store"] },
+    { separator = true },
+    { label = "Dock", special = "dock" },
+    { separator = true },
+    { label = "Recent Items", special = "recent_items" },
+    { separator = true },
+    { label = "Force Quit…", action = "force_quit", shortcut = ["Alt", "Super", "⎋"] },
+    { separator = true },
+    { label = "Sleep", command = ["systemctl", "suspend"] },
+    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60 } },
+    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60 } },
+    { separator = true },
+    { label = "Log Out {user}…", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60 } },
+]
+clock_format = "ddd h:mm AP"
+clock_menu_date_format = "dddd, MMMM d, yyyy"
+
+[[desktop_menus.menus]]
+entries = [
+    { label = "About This PC", command = ["mavernix-about"] },
+    { separator = true },
+    { label = "System Preferences…", command = ["mavernix-settings", "desktop"] },
+    { separator = true },
+    { label = "Empty Trash…", action = "empty_trash" },
+]
+
+[[desktop_menus.menus]]
+title = "File"
+entries = [
+    { label = "New Window", command = ["gio", "open", "~"] },
+    { label = "New Folder", command = ["mavernix-file-action", "new-folder", "~/Desktop", "untitled folder"] },
+    { separator = true },
+    { label = "Find", action = "search" },
+]
+
+[[desktop_menus.menus]]
+title = "Go"
+entries = [
+    { label = "Home", command = ["gio", "open", "~"] },
+    { label = "Desktop", command = ["gio", "open", "~/Desktop"] },
+    { label = "Documents", command = ["gio", "open", "~/Documents"] },
+    { label = "Downloads", command = ["gio", "open", "~/Downloads"] },
+    { label = "Pictures", command = ["gio", "open", "~/Pictures"] },
+    { separator = true },
+    { label = "Applications", action = "app_grid" },
+    { label = "Trash", command = ["gio", "open", "trash:///"] },
+]
+
+[[desktop_menus.menus]]
+title = "Window"
+entries = [
+    { label = "All Windows", action = "window_overview" },
+]
+
+[shortcuts]
+app_grid = "KEY_F4 | KEY_ALL_APPLICATIONS"
+window_overview = "KEY_F3 | KEY_SCALE | <ctrl> KEY_UP"
+show_desktop = "KEY_F11 | <super> KEY_SCALE"
+close_window = "<super> KEY_Q"
+switch_window = "<super> KEY_GRAVE"
+minimize_window = "<super> KEY_M"
+fullscreen_window = "<ctrl> <super> KEY_F"
+force_quit = "<alt> <super> KEY_ESC"
+lock = "<ctrl> <super> KEY_L"
+tile_top_left = "<ctrl> <alt> KEY_U"
+tile_top_right = "<ctrl> <alt> KEY_I"
+tile_bottom_left = "<ctrl> <alt> KEY_J"
+tile_bottom_right = "<ctrl> <alt> KEY_K"
+previous_desktop = "<ctrl> <alt> KEY_LEFT"
+next_desktop = "<ctrl> <alt> KEY_RIGHT"
+
+[desktops]
+count = 1
+still = ["dock"]
+slides_as_two = ["panel"]
+
+[dock]
+window_reflections = false
+trash_label = "Trash"
+
+[blur]
+panel = false
+dock = false
+menu_bar = false
+dock_shelf = false
+overlays = false
+saturation = 1.0
+
+[settings]
+name = "System Preferences"
+layout = "grid"
+
+[about]
+name = "About This PC"
+version_lines = ["Version {os_version}", "{os_name}", "Kernel {kernel}", "{host_name}"]
+rows = ["processor", "memory", "startup_disk"]
+more_rows = ["graphics", "computer"]
+keep_idle_buttons = true
+update_command = ["mavernix-app-store"]
+more_command = ["mavernix-settings", "about"]
+footer = ["Mavernix", "After Mac OS X 10.0 Cheetah"]
+
+[about.words]
+processor = "Processor"
+memory = "Memory"
+startup_disk = "Startup Disk"
+graphics = "Graphics"
+computer = "Computer"
+update = "Software Update…"
+more = "More Info…"

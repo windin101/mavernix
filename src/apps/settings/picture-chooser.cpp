@@ -574,6 +574,10 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         {"tahoe-dark", "Tahoe Dark"},
         {"golden-gate", "Golden Gate"},
         {"golden-gate-dark", "Golden Gate Dark"},
+        {"mountain-lion", "Mountain Lion"},
+        {"snow-leopard", "Snow Leopard"},
+        {"tiger", "Tiger"},
+        {"cheetah", "Cheetah"},
     };
     const QStringList themeRoots = {
         QStringLiteral("/usr/share/mavernix/themes"),

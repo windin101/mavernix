@@ -238,6 +238,10 @@ class ThemePreviewCard : public QPushButton
         const QRectF preview(5.0, 5.0, width() - 10.0, 62.0);
         const bool selected = isChecked();
         const bool isDark = desktop_name.endsWith(QLatin1String("-dark"));
+        const bool isCheetah = desktop_name.startsWith(QLatin1String("cheetah"));
+        const bool isTiger = desktop_name.startsWith(QLatin1String("tiger"));
+        const bool isSnowLeopard = desktop_name.startsWith(QLatin1String("snow-leopard"));
+        const bool isMountainLion = desktop_name.startsWith(QLatin1String("mountain-lion"));
         const bool isYosemite = desktop_name.startsWith(QLatin1String("yosemite"));
         const bool isElCapitan = desktop_name.startsWith(QLatin1String("el-capitan"));
         const bool isSierra = desktop_name.startsWith(QLatin1String("sierra"));
@@ -253,6 +257,8 @@ class ThemePreviewCard : public QPushButton
         const bool isSeaLion = desktop_name.startsWith(QLatin1String("sea-lion"));
         const bool isFloatingDock = isBigSur || isMonterey || isSonoma || isSequoia || isTahoe || isGoldenGate;
         const bool isFlushFlatDock = isYosemite || isElCapitan || isSierra || isHighSierra || isMojave || isCatalina;
+        const bool isSlabDock = isSeaLion || isSnowLeopard || isMountainLion;
+        const bool isClassic2DDock = isCheetah || isTiger;
 
         if (selected)
         {
@@ -412,6 +418,30 @@ class ThemePreviewCard : public QPushButton
             wall.setColorAt(0.6, QColor(0x3a, 0x2c, 0x4f));
             wall.setColorAt(1.0, QColor(0x1f, 0x19, 0x26));
         }
+        else if (isCheetah)
+        {
+            wall.setColorAt(0.0, QColor(0x0c, 0x4d, 0xa2));
+            wall.setColorAt(0.5, QColor(0x2b, 0x8c, 0xf0));
+            wall.setColorAt(1.0, QColor(0x0d, 0x5f, 0xc4));
+        }
+        else if (isTiger)
+        {
+            wall.setColorAt(0.0, QColor(0x0a, 0x2b, 0x6e));
+            wall.setColorAt(0.5, QColor(0x1b, 0x6b, 0xc2));
+            wall.setColorAt(1.0, QColor(0x0a, 0x3a, 0x82));
+        }
+        else if (isSnowLeopard)
+        {
+            wall.setColorAt(0.0, QColor(0x13, 0x11, 0x38));
+            wall.setColorAt(0.5, QColor(0x8a, 0x2b, 0xe2));
+            wall.setColorAt(1.0, QColor(0x22, 0x55, 0xa4));
+        }
+        else if (isMountainLion)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x0d, 0x24));
+            wall.setColorAt(0.5, QColor(0x3a, 0x2d, 0x6b));
+            wall.setColorAt(1.0, QColor(0x1c, 0x4a, 0x7a));
+        }
         else if (isSeaLion)
         {
             wall.setColorAt(0.0, isDark ? QColor(0x10, 0x28, 0x38) : QColor(0x1e, 0x6d, 0x8c));
@@ -426,9 +456,17 @@ class ThemePreviewCard : public QPushButton
         p.fillRect(preview, wall);
 
         // Mini menu bar strip.
-        const int barAlpha = isTahoe ? 45 : (isGoldenGate ? 145 : (isDark ? 200 : 205));
-        p.fillRect(QRectF(preview.left(), preview.top(), preview.width(), 8.0),
-            isDark ? QColor(28, 28, 32, barAlpha) : QColor(255, 255, 255, barAlpha));
+        const int barAlpha = isTahoe ? 45 : (isGoldenGate ? 145 : (isCheetah || isTiger ? 242 : (isDark ? 200 : 205)));
+        const QRectF barRect(preview.left(), preview.top(), preview.width(), 8.0);
+        p.fillRect(barRect, isDark ? QColor(28, 28, 32, barAlpha) : QColor(255, 255, 255, barAlpha));
+        if (isCheetah)
+        {
+            p.setPen(QPen(QColor(178, 192, 214, 120), 0.75));
+            for (double y = barRect.top() + 1.5; y < barRect.bottom(); y += 2.0)
+            {
+                p.drawLine(QPointF(barRect.left(), y), QPointF(barRect.right(), y));
+            }
+        }
 
         // Mini app window.
         const QRectF win(preview.left() + 24.0, preview.top() + 16.0, 84.0, 34.0);
@@ -436,6 +474,35 @@ class ThemePreviewCard : public QPushButton
         p.setPen(QPen(isDark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 0.75));
         p.setBrush(isDark ? QColor(42, 42, 46, 238) : QColor(246, 246, 248, 240));
         p.drawRoundedRect(win, winRadius, winRadius);
+
+        // Classic OS X mini titlebar band.
+        if (isCheetah || isTiger)
+        {
+            QPainterPath winClip;
+            winClip.addRoundedRect(win, winRadius, winRadius);
+            p.save();
+            p.setClipPath(winClip);
+            const QRectF tbar(win.left(), win.top(), win.width(), 9.0);
+            if (isCheetah)
+            {
+                p.fillRect(tbar, QColor(242, 244, 248, 245));
+                p.setPen(QPen(QColor(186, 198, 218, 130), 0.75));
+                for (double y = tbar.top() + 1.5; y < tbar.bottom(); y += 2.0)
+                {
+                    p.drawLine(QPointF(tbar.left(), y), QPointF(tbar.right(), y));
+                }
+            }
+            else
+            {
+                QLinearGradient metal(tbar.topLeft(), tbar.bottomLeft());
+                metal.setColorAt(0.0, QColor(0xd8, 0xd8, 0xd8));
+                metal.setColorAt(1.0, QColor(0xb2, 0xb2, 0xb2));
+                p.fillRect(tbar, metal);
+            }
+            p.setPen(QPen(QColor(0, 0, 0, 68), 0.6));
+            p.drawLine(QPointF(tbar.left(), tbar.bottom()), QPointF(tbar.right(), tbar.bottom()));
+            p.restore();
+        }
 
         // Traffic light dots.
         const QColor dots[3] = {QColor(0xff, 0x5f, 0x57), QColor(0xff, 0xbd, 0x2e), QColor(0x28, 0xc9, 0x40)};
@@ -461,16 +528,44 @@ class ThemePreviewCard : public QPushButton
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(dock, (isYosemite || isElCapitan) ? 1.0 : 2.0, (isYosemite || isElCapitan) ? 1.0 : 2.0);
         }
-        else if (isSeaLion)
+        else if (isClassic2DDock)
+        {
+            const QRectF dock(preview.center().x() - 36.0, preview.bottom() - 6.5, 72.0, 6.5);
+            p.setBrush(isCheetah ? QColor(240, 246, 255, 190) : QColor(240, 242, 246, 185));
+            p.setPen(QPen(QColor(255, 255, 255, 210), 0.6));
+            p.drawRect(dock);
+            // Tiny classic black triangle indicators.
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(20, 22, 26, 230));
+            for (int i = -1; i <= 1; i++)
+            {
+                const double cx = dock.center().x() + i * 16.0;
+                QPolygonF tri;
+                tri << QPointF(cx, dock.bottom() - 2.6)
+                    << QPointF(cx - 1.6, dock.bottom() - 0.5)
+                    << QPointF(cx + 1.6, dock.bottom() - 0.5);
+                p.drawPolygon(tri);
+            }
+        }
+        else if (isSlabDock)
         {
             QPolygonF slab;
             slab << QPointF(preview.center().x() - 34.0, preview.bottom() - 5.5)
                  << QPointF(preview.center().x() + 34.0, preview.bottom() - 5.5)
                  << QPointF(preview.center().x() + 40.0, preview.bottom())
                  << QPointF(preview.center().x() - 40.0, preview.bottom());
-            p.setBrush(QColor(215, 220, 225, 165));
-            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(220, 226, 234, 175));
+            p.setPen(QPen(QColor(255, 255, 255, 145), 0.5));
             p.drawPolygon(slab);
+            if (isSnowLeopard || isMountainLion)
+            {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(186, 232, 255, 235));
+                for (int i = -1; i <= 1; i++)
+                {
+                    p.drawEllipse(QPointF(preview.center().x() + i * 16.0, preview.bottom() - 1.6), 1.3, 0.9);
+                }
+            }
         }
 
         p.restore();

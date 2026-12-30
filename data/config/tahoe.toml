@@ -4,6 +4,19 @@
 based_on = "sequoia"
 theme = "tahoe"
 
+[desktop]
+preferred_picture = "26-Tahoe-Light-6K.png"
+
+[icons]
+default_themes = ["MacOS-BigSur", "WhiteSur-light", "Mojave", "Adwaita"]
+
+[sounds]
+default_packs = ["MacOS-Modern", "MacOS Sounds", "Mojave", "freedesktop"]
+
+[appearance]
+glass_opacity = 0.30
+icon_style = "default"
+
 [panel]
 translucent_menu_bar = true
 
