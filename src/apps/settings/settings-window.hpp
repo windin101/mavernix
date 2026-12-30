@@ -16,10 +16,13 @@ class Choices;
 class Overview;
 class SettingsSidebar;
 class QAction;
+class QCloseEvent;
 class QLabel;
 class QLineEdit;
 class QPixmap;
+class QResizeEvent;
 class QScrollArea;
+class QTimer;
 class QVariantAnimation;
 class QStackedWidget;
 class QToolButton;
@@ -38,8 +41,11 @@ class SettingsWindow : public QMainWindow
   protected:
     // A pane that grows or shrinks while shown (a row appearing later) refits the window.
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
 
   private:
+    void saveSidebarHeight();
     // The window takes the shown page's height.
     void fitHeight();
     // With [animation.settings_page] "resize", a change of page grows or
@@ -86,7 +92,14 @@ class SettingsWindow : public QMainWindow
     SettingsSidebar* sidebar = nullptr;
     QScrollArea* scroll_area = nullptr;
     QLabel* sidebar_header_title = nullptr;
+    QLabel* hybrid_header_title = nullptr;
+    QToolButton* show_all_button = nullptr;
+    QLabel* hybrid_profile_avatar = nullptr;
+    QLabel* hybrid_profile_name = nullptr;
     bool sidebar_mode = false;
+    bool hybrid_mode = false;
+    QTimer* sidebar_save_timer = nullptr;
+    QMap<QString, QPointer<QScrollArea>> pane_scrolls;
     QToolButton* back_button = nullptr;
     QToolButton* forward_button = nullptr;
     QAction* back_action = nullptr;

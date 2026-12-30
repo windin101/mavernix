@@ -1,17 +1,23 @@
 #include "settings-window.hpp"
 
 #include <QHBoxLayout>
+#include <QCloseEvent>
 #include <QIcon>
 #include <QLineEdit>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFrame>
 #include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -19,7 +25,9 @@
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScreen>
+#include <QSettings>
 #include <QTimer>
 #include <QTabWidget>
 #include <QToolBar>
@@ -29,6 +37,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <pwd.h>
+#include <unistd.h>
 
 #include "about-pane.hpp"
 #include "accessibility-pane.hpp"
@@ -40,6 +50,7 @@
 #include "desktops-pane.hpp"
 #include "defaults-pane.hpp"
 #include "dock-pane.hpp"
+#include "hybrid-dock-pane.hpp"
 #include "input-sources-pane.hpp"
 #include "keyboard-pane.hpp"
 #include "notifications-pane.hpp"
@@ -117,6 +128,135 @@ static QIcon chevronIcon(bool left, const QColor& colour)
     return icon;
 }
 
+// Crisp 3x4 (12-dot) "Show All" grid icon for Big Sur / Monterey header bar.
+static QIcon gridIcon(const QColor& colour)
+{
+    const int side = 16;
+    QIcon icon;
+    for (const int scale : {1, 2})
+    {
+        QPixmap pm(side * scale, side * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter painter(&pm);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(colour);
+        const qreal dot = 2.4;
+        const qreal gap = 1.6;
+        const qreal totalW = 4 * dot + 3 * gap;
+        const qreal totalH = 3 * dot + 2 * gap;
+        const qreal ox = (side - totalW) / 2.0;
+        const qreal oy = (side - totalH) / 2.0;
+        for (int r = 0; r < 3; ++r)
+        {
+            for (int c = 0; c < 4; ++c)
+            {
+                painter.drawRoundedRect(QRectF(ox + c * (dot + gap), oy + r * (dot + gap), dot, dot), 0.7, 0.7);
+            }
+        }
+        painter.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+static QPixmap circularAvatar(const QPixmap& source, int size, const QString& initials, const QColor& bgColor)
+{
+    QPixmap out(size * 2, size * 2);
+    out.setDevicePixelRatio(2.0);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addEllipse(QRectF(0, 0, size, size));
+    p.setClipPath(clip);
+    if (!source.isNull())
+    {
+        const QPixmap scaled =
+            source.scaled(size * 2, size * 2, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const int sx = (scaled.width() - size * 2) / 2;
+        const int sy = (scaled.height() - size * 2) / 2;
+        p.drawPixmap(QRectF(0, 0, size, size), scaled, QRectF(sx, sy, size * 2, size * 2));
+    }
+    else
+    {
+        p.fillRect(QRectF(0, 0, size, size), bgColor);
+        QFont f = p.font();
+        f.setPixelSize(size * 42 / 100);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, initials);
+    }
+    p.setClipping(false);
+    p.setPen(QPen(QColor(0, 0, 0, 28), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
+    p.end();
+    return out;
+}
+
+// Clickable user profile row for the Big Sur / Monterey hybrid banner.
+class HybridProfileButton : public QFrame
+{
+  public:
+    HybridProfileButton(std::function<void()> onClick, QWidget* parent = nullptr)
+        : QFrame(parent), on_click(std::move(onClick))
+    {
+        setAttribute(Qt::WA_Hover, true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedHeight(74);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setStyleSheet(QStringLiteral(
+            "HybridProfileButton { background: transparent; border: none; border-radius: 10px; }"
+            "HybridProfileButton:hover { background: rgba(128, 128, 128, 24); }"));
+    }
+
+  protected:
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && on_click)
+        {
+            on_click();
+        }
+        QFrame::mouseReleaseEvent(event);
+    }
+
+  private:
+    std::function<void()> on_click;
+};
+
+static QWidget* makeFeaturedCell(const QString& iconName, const QString& label, const std::function<void()>& onClick)
+{
+    auto* btn = new QPushButton;
+    btn->setFlat(true);
+    btn->setCursor(Qt::PointingHandCursor);
+    btn->setFixedSize(72, 74);
+    btn->setStyleSheet(QStringLiteral(
+        "QPushButton { border: none; border-radius: 8px; background: transparent; padding: 0; }"
+        "QPushButton:hover { background: rgba(128, 128, 128, 28); }"));
+    auto* col = new QVBoxLayout(btn);
+    col->setContentsMargins(2, 6, 2, 4);
+    col->setSpacing(3);
+    auto* icLbl = new QLabel(btn);
+    icLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    icLbl->setAlignment(Qt::AlignCenter);
+    const QIcon ic = QIcon::fromTheme(iconName, QIcon::fromTheme(QStringLiteral("preferences-system")));
+    icLbl->setPixmap(ic.pixmap(QSize(40, 40)));
+    col->addWidget(icLbl);
+    auto* txLbl = new QLabel(label, btn);
+    txLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    txLbl->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    QFont f = txLbl->font();
+    f.setPixelSize(10);
+    txLbl->setFont(f);
+    col->addWidget(txLbl);
+    QObject::connect(btn, &QPushButton::clicked, btn, onClick);
+    return btn;
+}
+
 // Each known pane's theme icon, and the title used when the config gives none.
 struct KnownPane
 {
@@ -175,7 +315,9 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     const QVariantMap wishes = choices.configTable(QStringLiteral("settings"));
     words = wishes.value(QStringLiteral("words")).toMap();
     program_name = wishes.value(QStringLiteral("name"), QStringLiteral("Settings")).toString();
-    sidebar_mode = wishes.value(QStringLiteral("layout")).toString() == QLatin1String("sidebar");
+    const QString layout_kind = wishes.value(QStringLiteral("layout")).toString();
+    sidebar_mode = (layout_kind == QLatin1String("sidebar"));
+    hybrid_mode = (layout_kind == QLatin1String("hybrid"));
 
     page_motion = choices.themeTable(QStringLiteral("animation")).value(QStringLiteral("settings_page")).toMap();
     resizing = new QVariantAnimation(this);
@@ -183,7 +325,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     connect(resizing, &QVariantAnimation::valueChanged, this,
         [this](const QVariant& height) { setFixedHeight(height.toInt()); });
 
-    if (!sidebar_mode)
+    if (!sidebar_mode && !hybrid_mode)
     {
         auto* tool_bar = addToolBar(QStringLiteral("navigation"));
         tool_bar->setMovable(false);
@@ -247,7 +389,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     }
 
     pages = new QStackedWidget;
-    if (!sidebar_mode)
+    if (!sidebar_mode && !hybrid_mode)
     {
         setCentralWidget(pages);
     }
@@ -307,26 +449,60 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             auto* page = new QWidget;
             page->setObjectName(QStringLiteral("settingsPage"));
             auto* page_rows = new QVBoxLayout(page);
-            if (sidebar_mode)
+            if (hybrid_mode && name == QLatin1String("dock"))
             {
-                page_rows->setContentsMargins(24, 14, 24, 20);
+                page_rows->setContentsMargins(0, 0, 0, 0);
+                page_rows->setSpacing(0);
+                page_rows->addWidget(pane, 1);
+            }
+            else if (hybrid_mode)
+            {
+                page_rows->setContentsMargins(0, 0, 0, 0);
+                page_rows->setSpacing(0);
+                auto* pane_scroll = new QScrollArea(page);
+                pane_scroll->setFrameShape(QFrame::NoFrame);
+                pane_scroll->setWidgetResizable(true);
+                pane_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+                pane_scroll->viewport()->setAutoFillBackground(false);
+                auto* inner = new QWidget;
+                inner->setAutoFillBackground(false);
+                auto* inner_rows = new QVBoxLayout(inner);
+                inner_rows->setContentsMargins(24, 16, 24, 18);
+                inner_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
+                inner_rows->addStretch();
+                if (!pane_choices(name).isEmpty())
+                {
+                    auto* restore = new QPushButton(word("restore_defaults", "Restore Defaults…"));
+                    connect(restore, &QPushButton::clicked, this, [this, name]() { restoreDefaults(name); });
+                    inner_rows->addWidget(restore, 0, Qt::AlignRight);
+                }
+                pane_scroll->setWidget(inner);
+                pane_scrolls.insert(name, pane_scroll);
+                page_rows->addWidget(pane_scroll, 1);
             }
             else
             {
-                const int page_margin = 20;
-                page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+                if (sidebar_mode)
+                {
+                    page_rows->setContentsMargins(24, 14, 24, 20);
+                }
+                else
+                {
+                    const int page_margin = 20;
+                    page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+                }
+                page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
+                page_rows->addStretch();
+                if (!pane_choices(name).isEmpty())
+                {
+                    auto* restore = new QPushButton(word("restore_defaults", "Restore Defaults…"));
+                    connect(restore, &QPushButton::clicked, this, [this, name]() { restoreDefaults(name); });
+                    page_rows->addWidget(restore, 0, Qt::AlignRight);
+                }
             }
-            page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
-            page_rows->addStretch();
             pane_widgets.insert(name, pane);
-            if (!pane_choices(name).isEmpty())
-            {
-                auto* restore = new QPushButton(word("restore_defaults", "Restore Defaults…"));
-                connect(restore, &QPushButton::clicked, this, [this, name]() { restoreDefaults(name); });
-                page_rows->addWidget(restore, 0, Qt::AlignRight);
-            }
             pane_pages.insert(name, pages->addWidget(page));
-            if (!sidebar_mode)
+            if (!sidebar_mode && !hybrid_mode)
             {
                 page->installEventFilter(this);
             }
@@ -493,6 +669,23 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         {
             initial_height = std::max(480, std::min(620, shown_on->availableGeometry().height() - 140));
         }
+        {
+            QSettings ui_prefs(QStringLiteral("mavernix"), QStringLiteral("mavernix-settings"));
+            const int saved_height = ui_prefs.value(QStringLiteral("sidebar/window_height")).toInt();
+            if (saved_height >= 480)
+            {
+                initial_height = saved_height;
+                if (const QScreen* shown_on = screen())
+                {
+                    initial_height =
+                        std::min(initial_height, std::max(480, shown_on->availableGeometry().height() - 40));
+                }
+            }
+        }
+        sidebar_save_timer = new QTimer(this);
+        sidebar_save_timer->setSingleShot(true);
+        sidebar_save_timer->setInterval(250);
+        connect(sidebar_save_timer, &QTimer::timeout, this, &SettingsWindow::saveSidebarHeight);
         resize(width(), initial_height);
 
         const QString first_pane = sidebar->firstPaneName();
@@ -500,6 +693,266 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         {
             showPane(first_pane);
         }
+        return;
+    }
+
+    if (hybrid_mode)
+    {
+        auto* hybrid_host = new QWidget;
+        hybrid_host->setObjectName(QStringLiteral("settingsRightCanvas"));
+        QPalette host_pal = hybrid_host->palette();
+        host_pal.setColor(QPalette::Window, SettingsUI::canvasColor(palette()));
+        hybrid_host->setPalette(host_pal);
+        hybrid_host->setAutoFillBackground(true);
+        hybrid_host->setStyleSheet(SettingsUI::modernControlStyleSheet(palette()));
+        auto* host_layout = new QVBoxLayout(hybrid_host);
+        host_layout->setContentsMargins(0, 0, 0, 0);
+        host_layout->setSpacing(0);
+
+        // Unified 50 px Big Sur / Monterey header bar: < > ::: Title [Search]
+        auto* header = new QWidget;
+        header->setFixedHeight(50);
+        const bool dark = SettingsUI::isDarkPalette(palette());
+        QPalette hdr_pal = header->palette();
+        hdr_pal.setColor(QPalette::Window, dark ? QColor(0x32, 0x32, 0x36) : QColor(0xf6, 0xf6, 0xf8));
+        header->setPalette(hdr_pal);
+        header->setAutoFillBackground(true);
+        auto* hdr_layout = new QHBoxLayout(header);
+        hdr_layout->setContentsMargins(14, 0, 14, 0);
+        hdr_layout->setSpacing(4);
+
+        const QColor glyph_col = palette().color(QPalette::Text);
+        const QString hbtn_css = QStringLiteral(
+            "QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }"
+            "QToolButton:hover:enabled { background: rgba(128, 128, 128, 30); }"
+            "QToolButton:disabled { opacity: 0.35; }");
+
+        back_button = new QToolButton;
+        back_button->setFixedSize(28, 28);
+        back_button->setIcon(chevronIcon(true, glyph_col));
+        back_button->setIconSize(QSize(14, 14));
+        back_button->setAutoRaise(true);
+        back_button->setCursor(Qt::PointingHandCursor);
+        back_button->setStyleSheet(hbtn_css);
+        connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
+        hdr_layout->addWidget(back_button);
+
+        forward_button = new QToolButton;
+        forward_button->setFixedSize(28, 28);
+        forward_button->setIcon(chevronIcon(false, glyph_col));
+        forward_button->setIconSize(QSize(14, 14));
+        forward_button->setAutoRaise(true);
+        forward_button->setCursor(Qt::PointingHandCursor);
+        forward_button->setStyleSheet(hbtn_css);
+        connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
+        hdr_layout->addWidget(forward_button);
+
+        hdr_layout->addSpacing(8);
+
+        show_all_button = new QToolButton;
+        show_all_button->setFixedSize(28, 28);
+        show_all_button->setIcon(gridIcon(glyph_col));
+        show_all_button->setIconSize(QSize(16, 16));
+        show_all_button->setToolTip(word("show_all", "Show All"));
+        show_all_button->setAutoRaise(true);
+        show_all_button->setCursor(Qt::PointingHandCursor);
+        show_all_button->setStyleSheet(hbtn_css);
+        connect(show_all_button, &QToolButton::clicked, this, &SettingsWindow::showOverview);
+        hdr_layout->addWidget(show_all_button);
+
+        hdr_layout->addSpacing(8);
+
+        hybrid_header_title = new QLabel(program_name);
+        QFont htf = hybrid_header_title->font();
+        htf.setPixelSize(14);
+        htf.setWeight(QFont::DemiBold);
+        hybrid_header_title->setFont(htf);
+        hdr_layout->addWidget(hybrid_header_title);
+
+        hdr_layout->addStretch();
+
+        search = new QLineEdit;
+        search->setPlaceholderText(word("search", "Search"));
+        search->setClearButtonEnabled(true);
+        QPalette sp = search->palette();
+        sp.setColor(QPalette::PlaceholderText, dark ? QColor(255, 255, 255, 130) : QColor(0, 0, 0, 120));
+        search->setPalette(sp);
+        search->addAction(
+            magnifyingGlass(sp.color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
+        search->setFixedSize(188, 28);
+        search->setStyleSheet(
+            QStringLiteral("QLineEdit { background: %1; color: palette(text); border: 1px solid %2;"
+                           " border-radius: 7px; padding: 2px 6px; }"
+                           "QLineEdit:focus { border-color: palette(highlight); }")
+                .arg(dark ? QStringLiteral("rgba(255,255,255,20)") : QStringLiteral("rgba(0,0,0,12)"),
+                    SettingsUI::cssRgba(SettingsUI::cardBorderColor(palette()))));
+        hdr_layout->addWidget(search);
+        host_layout->addWidget(header);
+
+        auto* header_line = new QFrame;
+        header_line->setFrameShape(QFrame::HLine);
+        header_line->setFixedHeight(1);
+        header_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                       .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        host_layout->addWidget(header_line);
+
+        // Overview page (index 0): User profile banner + flat 8-column grid + Reset footer
+        QVariantMap hybrid_looks;
+        hybrid_looks.insert(QStringLiteral("columns"), 8);
+        hybrid_looks.insert(QStringLiteral("cell_pitch"), 82);
+        hybrid_looks.insert(QStringLiteral("first_cell_middle"), 63);
+        hybrid_looks.insert(QStringLiteral("icon_size"), 42);
+        hybrid_looks.insert(QStringLiteral("icon_top"), 10);
+        hybrid_looks.insert(QStringLiteral("label_baseline"), 67);
+        hybrid_looks.insert(QStringLiteral("label_line_pitch"), 14);
+        hybrid_looks.insert(QStringLiteral("line_pitch"), 88);
+        hybrid_looks.insert(QStringLiteral("group_bottom"), 12);
+        hybrid_looks.insert(QStringLiteral("label_font_size"), 11);
+        hybrid_looks.insert(QStringLiteral("flat"), true);
+
+        overview = new Overview(groups, hybrid_looks);
+        overview->setFixedSize(overview->sizeHint());
+        connect(overview, &Overview::chosen, this, &SettingsWindow::showPane);
+        connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
+            if (!text.isEmpty() && pages->currentIndex() != 0)
+            {
+                showOverview();
+            }
+            overview->mark(text);
+        });
+        connect(search, &QLineEdit::returnPressed, this, [this]() {
+            const QString found = search->text().isEmpty() ? QString() : overview->firstWith(search->text());
+            if (!found.isEmpty())
+            {
+                search->clear();
+                showPane(found);
+            }
+        });
+        overview->setFocusPolicy(Qt::ClickFocus);
+
+        QWidget* placeholder = pages->widget(0);
+        pages->removeWidget(placeholder);
+        delete placeholder;
+
+        auto* front = new QWidget;
+        auto* front_rows = new QVBoxLayout(front);
+        front_rows->setContentsMargins(0, 0, 0, 0);
+        front_rows->setSpacing(0);
+
+        // Top User Profile banner (96 px tall)
+        auto* banner = new QWidget;
+        banner->setFixedHeight(96);
+        auto* banner_row = new QHBoxLayout(banner);
+        banner_row->setContentsMargins(20, 12, 20, 12);
+        banner_row->setSpacing(12);
+
+        struct passwd* pw = getpwuid(getuid());
+        const QString uname = pw ? QString::fromLocal8Bit(pw->pw_name) : qEnvironmentVariable("USER");
+        const QString gecos = pw ? QString::fromLocal8Bit(pw->pw_gecos).section(QLatin1Char(','), 0, 0) : QString();
+        const QString display_name = gecos.isEmpty() ? uname : gecos;
+        const QString home = pw ? QString::fromLocal8Bit(pw->pw_dir) : QDir::homePath();
+        QString initials;
+        for (const QString& part : display_name.split(QLatin1Char(' '), Qt::SkipEmptyParts))
+        {
+            initials.append(part.left(1).toUpper());
+            if (initials.size() >= 2)
+            {
+                break;
+            }
+        }
+        if (initials.isEmpty())
+        {
+            initials = QStringLiteral("U");
+        }
+
+        auto* profile_btn = new HybridProfileButton([this]() { showPane(QStringLiteral("users")); }, banner);
+        auto* pbtn_row = new QHBoxLayout(profile_btn);
+        pbtn_row->setContentsMargins(6, 6, 12, 6);
+        pbtn_row->setSpacing(14);
+
+        hybrid_profile_avatar = new QLabel(profile_btn);
+        hybrid_profile_avatar->setFixedSize(60, 60);
+        hybrid_profile_avatar->setAttribute(Qt::WA_TransparentForMouseEvents);
+        hybrid_profile_avatar->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        auto refresh_avatar = [this, home, uname, initials]() {
+            QPixmap raw;
+            for (const QString& p : {home + QStringLiteral("/.face"), home + QStringLiteral("/.face.icon"),
+                     QStringLiteral("/var/lib/AccountsService/icons/") + uname})
+            {
+                if (QFile::exists(p) && raw.load(p))
+                {
+                    break;
+                }
+            }
+            hybrid_profile_avatar->setPixmap(circularAvatar(raw, 60, initials, palette().color(QPalette::Highlight)));
+        };
+        refresh_avatar();
+        pbtn_row->addWidget(hybrid_profile_avatar, 0, Qt::AlignVCenter);
+
+        auto* face_watcher = new QFileSystemWatcher(banner);
+        face_watcher->addPath(home);
+        connect(face_watcher, &QFileSystemWatcher::directoryChanged, banner, refresh_avatar);
+        if (QFileInfo::exists(home + QStringLiteral("/.face")))
+        {
+            face_watcher->addPath(home + QStringLiteral("/.face"));
+            connect(face_watcher, &QFileSystemWatcher::fileChanged, banner, refresh_avatar);
+        }
+
+        auto* text_col = new QVBoxLayout;
+        text_col->setSpacing(3);
+        text_col->addStretch();
+        hybrid_profile_name = new QLabel(display_name, profile_btn);
+        hybrid_profile_name->setAttribute(Qt::WA_TransparentForMouseEvents);
+        hybrid_profile_name->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        QFont nf = hybrid_profile_name->font();
+        nf.setPixelSize(17);
+        nf.setWeight(QFont::DemiBold);
+        hybrid_profile_name->setFont(nf);
+        text_col->addWidget(hybrid_profile_name);
+        auto* sub_lbl = new QLabel(
+            word("hybrid_profile_subtitle", "User Account, Internet Accounts & Settings"), profile_btn);
+        sub_lbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+        sub_lbl->setStyleSheet(QStringLiteral("background: transparent; border: none; color: %1;")
+                                   .arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+        text_col->addWidget(sub_lbl);
+        text_col->addStretch();
+        pbtn_row->addLayout(text_col, 1);
+        banner_row->addWidget(profile_btn, 1);
+
+        banner_row->addStretch();
+        banner_row->addWidget(makeFeaturedCell(
+            QStringLiteral("system-users"), word("hybrid_account_label", "Account"),
+            [this]() { showPane(QStringLiteral("users")); }));
+        banner_row->addWidget(makeFeaturedCell(
+            QStringLiteral("preferences-online-accounts"), word("hybrid_accounts_label", "Internet\nAccounts"),
+            [this]() { showPane(QStringLiteral("accounts")); }));
+        front_rows->addWidget(banner);
+
+        auto* banner_line = new QFrame;
+        banner_line->setFrameShape(QFrame::HLine);
+        banner_line->setFixedHeight(1);
+        banner_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                       .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        front_rows->addWidget(banner_line);
+
+        front_rows->addWidget(overview);
+
+        auto* reset_all = new QPushButton(word("reset_all", "Reset All Settings…"));
+        connect(reset_all, &QPushButton::clicked, this, &SettingsWindow::resetAll);
+        auto* reset_row = new QHBoxLayout;
+        reset_row->setContentsMargins(0, 6, 14, 12);
+        reset_row->addStretch();
+        reset_row->addWidget(reset_all);
+        front_rows->addLayout(reset_row);
+        pages->insertWidget(0, front);
+
+        host_layout->addWidget(pages, 1);
+        setCentralWidget(hybrid_host);
+
+        makeMenus(words);
+
+        setFixedWidth(overview->sizeHint().width());
+        showOverview();
         return;
     }
 
@@ -645,7 +1098,8 @@ void SettingsWindow::remakePane(const QString& name)
         delete new_pane;
         return;
     }
-    delete page->layout()->replaceWidget(old_pane, new_pane);
+    QLayout* host_layout = old_pane->parentWidget() ? old_pane->parentWidget()->layout() : page->layout();
+    delete host_layout->replaceWidget(old_pane, new_pane);
     old_pane->hide();
     old_pane->deleteLater();
     // A widget put into a window already shown stays hidden until told.
@@ -713,6 +1167,12 @@ QWidget* SettingsWindow::makePane(const QString& name)
     }
     if (name == QLatin1String("dock"))
     {
+        if (hybrid_mode)
+        {
+            auto* pane = new HybridDockPane(choices);
+            connect(pane, &HybridDockPane::openPaneRequested, this, &SettingsWindow::showPane);
+            return pane;
+        }
         return new DockPane(choices);
     }
     if (name == QLatin1String("icons"))
@@ -835,7 +1295,7 @@ QWidget* SettingsWindow::makeKeyboardPane()
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    if (!sidebar_mode)
+    if (!sidebar_mode && !hybrid_mode)
     {
         auto* tabs = new QTabWidget;
         tabs->addTab(new KeyboardPane(choices), word("keyboard_tab_shortcuts", "Shortcuts"));
@@ -1004,7 +1464,23 @@ void SettingsWindow::showPlace()
     const int left_height = height();
 
     pages->setCurrentIndex(index);
-    setWindowTitle(is_overview ? program_name : pane_titles.value(name));
+    const QString shown_title = is_overview ? program_name : pane_titles.value(name);
+    setWindowTitle(shown_title);
+    if (hybrid_header_title != nullptr)
+    {
+        hybrid_header_title->setText(shown_title);
+    }
+    if (show_all_button != nullptr)
+    {
+        show_all_button->setEnabled(!is_overview);
+    }
+    if (hybrid_mode && !is_overview)
+    {
+        if (QScrollArea* sa = pane_scrolls.value(name))
+        {
+            sa->verticalScrollBar()->setValue(0);
+        }
+    }
     // Not while searching: the field keeps the keyboard.
     if (is_overview && !search->hasFocus())
     {
@@ -1045,6 +1521,23 @@ void SettingsWindow::fitHeight()
     // gets its least height (a list gives way) instead of parts drawn over
     // each other. The room is for the menu bar, the title bar and the dock.
     int wanted = sizeHint().height();
+    if (hybrid_mode)
+    {
+        const QString cur = history.value(history_place);
+        if (cur.isEmpty())
+        {
+            // Header (50) + hairline (1) + profile banner (96) + hairline (1) + overview + Reset row (48)
+            wanted = 50 + 1 + 96 + 1 + overview->sizeHint().height() + 48;
+        }
+        else if (cur == QLatin1String("dock"))
+        {
+            wanted = 560;
+        }
+        else
+        {
+            wanted = std::max(wanted, 520);
+        }
+    }
     if (const QScreen* shown_on = screen())
     {
         const int room = shown_on->availableGeometry().height() - screen_room_px;
@@ -1136,4 +1629,34 @@ bool SettingsWindow::eventFilter(QObject* watched, QEvent* event)
         QTimer::singleShot(0, this, &SettingsWindow::fitHeight);
     }
     return QMainWindow::eventFilter(watched, event);
+}
+
+void SettingsWindow::saveSidebarHeight()
+{
+    if (!sidebar_mode || height() < 480)
+    {
+        return;
+    }
+    QSettings ui_prefs(QStringLiteral("mavernix"), QStringLiteral("mavernix-settings"));
+    ui_prefs.setValue(QStringLiteral("sidebar/window_height"), height());
+    ui_prefs.sync();
+}
+
+void SettingsWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    if (sidebar_mode && isVisible() && height() >= 480 && sidebar_save_timer != nullptr)
+    {
+        sidebar_save_timer->start();
+    }
+}
+
+void SettingsWindow::closeEvent(QCloseEvent* event)
+{
+    if (sidebar_save_timer != nullptr && sidebar_save_timer->isActive())
+    {
+        sidebar_save_timer->stop();
+    }
+    saveSidebarHeight();
+    QMainWindow::closeEvent(event);
 }

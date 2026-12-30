@@ -31,3 +31,27 @@ saturation = 1.0
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 11 Big Sur"]
 more_command = ["mavernix-settings", "about"]
+
+[settings]
+name = "System Preferences"
+layout = "hybrid"
+groups = [
+    ["theme", "desktop", "dock", "desktops", "search", "notifications", "accounts", "users",
+     "accessibility", "energy", "extensions", "windows", "toolkits", "icons", "defaults", "about"],
+    ["network", "bluetooth", "sound", "keyboard", "trackpad", "mouse", "display", "printers",
+     "datetime", "startup"],
+]
+
+[settings.words]
+theme_title = "General"
+desktop_title = "Desktop &\nScreen Saver"
+dock_title = "Dock &\nMenu Bar"
+desktops_title = "Mission\nControl"
+search_title = "Spotlight"
+notifications_title = "Notifications"
+accounts_title = "Internet\nAccounts"
+users_title = "Users &\nGroups"
+printers_title = "Printers &\nScanners"
+energy_title = "Battery"
+display_title = "Displays"
+datetime_title = "Date &\nTime"

@@ -28,6 +28,7 @@ class Overview : public QWidget
     Overview(const QList<QList<Entry>>& groups, const QVariantMap& looks, QWidget* parent = nullptr);
 
     QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return sizeHint(); }
 
     // Pales the panes whose title does not hold `text`.
     void mark(const QString& text);
@@ -63,6 +64,7 @@ class Overview : public QWidget
     QList<Button> buttons;
 
     QVariantMap looks;
+    bool flat_mode = false;
     int total_width = 0;
     int total_height = 0;
 };

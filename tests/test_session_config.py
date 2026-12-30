@@ -2222,6 +2222,47 @@ class TestRetroOsxThemes(SessionTestCase):
         self.assertNotIn("appearance", updated)
         self.assertEqual(updated["dock"], {"groups": [["foot"]]})
 
+    def test_settings_layout_modes_by_macos_era(self):
+        import tomllib
+
+        expected_panes = {
+            "about", "dock", "notifications", "search", "datetime", "users", "accounts",
+            "printers", "accessibility", "icons", "theme", "desktop", "sound", "trackpad",
+            "mouse", "energy", "display", "desktops", "windows", "extensions", "toolkits",
+            "network", "bluetooth", "keyboard", "defaults", "startup",
+        }
+
+        def load_merged(config_name):
+            data = tomllib.loads((CONFIG_DIR / f"{config_name}.toml").read_text())
+            base = data.get("based_on")
+            if not base or not (CONFIG_DIR / f"{base}.toml").is_file():
+                return data
+            merged = load_merged(base)
+            for k, v in data.items():
+                if k == "based_on":
+                    continue
+                if isinstance(v, dict) and isinstance(merged.get(k), dict):
+                    merged[k] = {**merged[k], **v}
+                else:
+                    merged[k] = v
+            return merged
+
+        for name in ("big-sur", "big-sur-dark", "monterey", "monterey-dark"):
+            cfg = load_merged(name)
+            settings = cfg.get("settings", {})
+            self.assertEqual(settings.get("layout"), "hybrid", name)
+            groups = settings.get("groups", [])
+            flat = [p for g in groups for p in g]
+            self.assertEqual(len(flat), len(set(flat)), f"duplicate panes in {name}")
+            self.assertEqual(set(flat), expected_panes, f"missing/extra panes in {name}")
+
+        for name in ("sonoma", "sonoma-dark", "sequoia", "sequoia-dark", "tahoe", "tahoe-dark", "golden-gate", "golden-gate-dark"):
+            self.assertEqual(load_merged(name).get("settings", {}).get("layout"), "sidebar", name)
+
+        for name in ("cheetah", "tiger", "snow-leopard", "mountain-lion", "yosemite", "yosemite-dark"):
+            layout = load_merged(name).get("settings", {}).get("layout")
+            self.assertNotIn(layout, ("hybrid", "sidebar"), name)
+
 
 if __name__ == "__main__":
     unittest.main()

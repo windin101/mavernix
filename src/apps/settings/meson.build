@@ -2,7 +2,7 @@
 # the session makes Qt programs follow the desktop's theme.
 
 moc_sources = qt.compile_moc(
-    headers: ['settings-window.hpp', 'settings-sidebar.hpp', 'settings-controls.hpp', 'overview.hpp', 'about-pane.hpp', '../about/machine.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
+    headers: ['settings-window.hpp', 'settings-sidebar.hpp', 'settings-controls.hpp', 'overview.hpp', 'about-pane.hpp', '../about/machine.hpp', 'dock-pane.hpp', 'hybrid-dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
         'trackpad-pane.hpp', 'mouse-pane.hpp', 'network-pane.hpp', 'network-details-dialog.hpp', 'picture-chooser.hpp', 'energy-pane.hpp', 'display-pane.hpp',
         'desktops-pane.hpp', 'windows-pane.hpp', 'toolkits-pane.hpp', 'extensions-pane.hpp', 'source-list-delegate.hpp', 'bluetooth-pane.hpp',
         'icons-pane.hpp', 'keyboard-pane.hpp', 'defaults-pane.hpp', 'shortcut-editor.hpp', 'program-shortcut-dialog.hpp',
@@ -26,6 +26,7 @@ executable(
         'about-pane.cpp',
         '../about/machine.cpp',
         'dock-pane.cpp',
+        'hybrid-dock-pane.cpp',
         'desktop-pane.cpp',
         'theme-pane.cpp',
         'sound-pane.cpp',

@@ -810,10 +810,20 @@ def overlay_car_prefpane_icon(root_dir: Path, icons_out: Path, pane_name: str, t
         by_size = make_icons.extract_car_sizes(car_path, Path(td))
         if not by_size:
             return False
+        # Remove any pre-existing files/symlinks for these names across ALL sizes
+        # (including 512x512) so Qt/GTK never picks a stale un-overlaid icon.
+        for size_dir in sorted(icons_out.glob("*x*")):
+            apps_dir = size_dir / "apps"
+            if not apps_dir.is_dir():
+                continue
+            for name in target_names:
+                stale = apps_dir / name
+                if stale.is_symlink() or stale.is_file():
+                    stale.unlink()
         best_size = max(by_size)
         with Image.open(by_size[best_size]) as master_img:
             master = master_img.convert("RGBA")
-            for size in (16, 32, 48, 64, 128, 256, 512):
+            for size in (16, 32, 48, 64, 128, 256):
                 if size > max(256, best_size):
                     continue
                 dst_dir = icons_out / f"{size}x{size}" / "apps"

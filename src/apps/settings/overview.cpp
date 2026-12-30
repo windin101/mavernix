@@ -1,9 +1,11 @@
 #include "overview.hpp"
+#include "settings-controls.hpp"
 
 #include <QAbstractButton>
 #include <QColor>
 #include <QIcon>
 #include <QPainter>
+#include <QRadialGradient>
 #include <QStyle>
 #include <QStyleOptionFocusRect>
 
@@ -34,6 +36,7 @@ static QColor color(const QVariantMap& looks, const char* key, const char* other
 
 // Opacity of a pane's button that does not match the search.
 static const double paled_opacity = 0.3;
+static const double flat_paled_opacity = 0.25;
 // Opacity of black over a pressed icon.
 static const double pressed_darkening = 0.35;
 
@@ -44,6 +47,8 @@ struct CellLooks
     int label_baseline;
     int label_line_pitch;
     QColor label_color;
+    bool flat_mode = false;
+    bool use_palette_label = false;
 };
 
 // One pane's button. Drawn here rather than as a tool button, whose style
@@ -56,11 +61,17 @@ class OverviewCell : public QAbstractButton
     {
         setIcon(icon);
         setFocusPolicy(Qt::TabFocus);
+        if (looks.flat_mode)
+        {
+            setAttribute(Qt::WA_Hover, true);
+            setCursor(Qt::PointingHandCursor);
+        }
     }
 
-    void setStrength(double strength)
+    void setStrength(double strength, bool spotlight = false)
     {
         this->strength = strength;
+        this->spotlight = spotlight;
         update();
     }
 
@@ -68,9 +79,34 @@ class OverviewCell : public QAbstractButton
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
         painter.setOpacity(strength);
 
         const int icon_left = (width() - looks.icon_size) / 2;
+
+        if (looks.flat_mode)
+        {
+            if (spotlight)
+            {
+                const QPointF center(width() / 2.0, looks.icon_top + looks.icon_size / 2.0);
+                const qreal radius = looks.icon_size * 0.92;
+                QRadialGradient halo(center, radius);
+                const bool dark = SettingsUI::isDarkPalette(palette());
+                halo.setColorAt(0.0, dark ? QColor(255, 255, 255, 78) : QColor(255, 255, 255, 220));
+                halo.setColorAt(0.55, dark ? QColor(255, 255, 255, 36) : QColor(0, 122, 255, 38));
+                halo.setColorAt(1.0, QColor(0, 0, 0, 0));
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(halo);
+                painter.drawEllipse(center, radius, radius);
+            }
+            else if (underMouse() && !isDown())
+            {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(128, 128, 128, 32));
+                painter.drawRoundedRect(rect().adjusted(4, 2, -4, -6), 8, 8);
+            }
+        }
+
         // Icon themes seldom have the exact size, and an enlarged smaller
         // one is blurred: take twice the size and scale down.
         const int taken_size = looks.icon_size * 2;
@@ -85,7 +121,7 @@ class OverviewCell : public QAbstractButton
         }
         painter.drawPixmap(QRect(icon_left, looks.icon_top, looks.icon_size, looks.icon_size), picture);
 
-        painter.setPen(looks.label_color);
+        painter.setPen(looks.use_palette_label ? palette().color(QPalette::WindowText) : looks.label_color);
         for (int line = 0; line < lines.size(); line++)
         {
             const int text_width = fontMetrics().horizontalAdvance(lines[line]);
@@ -105,6 +141,7 @@ class OverviewCell : public QAbstractButton
     QStringList lines;
     CellLooks looks;
     double strength = 1.0;
+    bool spotlight = false;
 };
 
 // As the config breaks it, else one line, or two broken at the space
@@ -135,21 +172,24 @@ static QStringList in_lines(const QString& title, const QFontMetrics& metrics, i
 }
 
 Overview::Overview(const QList<QList<Entry>>& groups, const QVariantMap& looks, QWidget* parent)
-    : QWidget(parent), looks(looks)
+    : QWidget(parent), looks(looks), flat_mode(looks.value(QStringLiteral("flat")).toBool())
 {
     const int columns = number(looks, "columns", 6);
     const int cell_pitch = number(looks, "cell_pitch", 110);
     const int first_cell_middle = number(looks, "first_cell_middle", 65);
     const int line_pitch = number(looks, "line_pitch", 104);
     const int group_bottom = number(looks, "group_bottom", 12);
-    // A line between two stripes, and a lighter one under it.
-    const int lines_between = 2;
+    // Single 1 px hairline in flat hybrid mode; classic double-bevel otherwise.
+    const int lines_between = flat_mode ? 1 : 2;
 
     CellLooks cell;
     cell.icon_size = number(looks, "icon_size", 48);
     cell.icon_top = number(looks, "icon_top", 14);
     cell.label_baseline = number(looks, "label_baseline", 82);
     cell.label_line_pitch = number(looks, "label_line_pitch", 15);
+    cell.flat_mode = flat_mode;
+    const QString label_hex = looks.value(QStringLiteral("label_color")).toString();
+    cell.use_palette_label = flat_mode && label_hex.isEmpty();
     cell.label_color = color(looks, "label_color", "#202020");
 
     total_width = first_cell_middle + (columns - 1) * cell_pitch + first_cell_middle;
@@ -199,8 +239,11 @@ void Overview::mark(const QString& text)
 {
     for (const Button& entry : buttons)
     {
-        const bool paled = !text.isEmpty() && !entry.matches(text);
-        entry.button->setStrength(paled ? paled_opacity : 1.0);
+        const bool searching = !text.isEmpty();
+        const bool matched = entry.matches(text);
+        const bool paled = searching && !matched;
+        const double dim = flat_mode ? flat_paled_opacity : paled_opacity;
+        entry.button->setStrength(paled ? dim : 1.0, flat_mode && searching && matched);
     }
 }
 
@@ -219,6 +262,18 @@ QString Overview::firstWith(const QString& text) const
 void Overview::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
+    if (flat_mode)
+    {
+        painter.fillRect(rect(), SettingsUI::canvasColor(palette()));
+        const QColor hairline = SettingsUI::dividerColor(palette());
+        for (int index = 0; index + 1 < stripes.size(); index++)
+        {
+            const Stripe& stripe = stripes[index];
+            painter.fillRect(0, stripe.top + stripe.height, width(), 1, hairline);
+        }
+        return;
+    }
+
     const QColor shades[] = {color(looks, "stripe", "#f4f4f4"), color(looks, "stripe_alternate", "#ebebeb")};
     // The lines under a stripe have their own colours for each shade.
     const QStringList lines = looks.value(QStringLiteral("line_colors")).toStringList();
