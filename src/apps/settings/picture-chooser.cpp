@@ -1,7 +1,10 @@
 #include "picture-chooser.hpp"
 
 #include <QButtonGroup>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -14,12 +17,17 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
+
+#include <algorithm>
+#include <tuple>
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
@@ -31,7 +39,7 @@ namespace
 const QSize THUMBNAIL_SIZE(124, 74);
 const QSize CELL_SIZE(138, 102);
 const QSize PREVIEW_SIZE(216, 130);
-const int LIST_HEIGHT_PX = 232;
+const int LIST_HEIGHT_PX = 316;
 const int LIST_LEAST_HEIGHT_PX = CELL_SIZE.height() + 14;
 const int MAX_PICTURES_FILES = 36;
 
@@ -75,6 +83,131 @@ DecodedImage decode_cropped(const QString& file, const QSize& logicalSize, qreal
     cropped.setDevicePixelRatio(pixelRatio);
     result.image = cropped;
     return result;
+}
+
+DecodedImage decode_cropped_cached(const QString& file, const QSize& logicalSize, qreal pixelRatio)
+{
+    const QFileInfo fi(file);
+    if (!fi.exists())
+    {
+        return {};
+    }
+    const QSize wanted = logicalSize * pixelRatio;
+    const QString canon = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+    const QByteArray keyData = QStringLiteral("%1|%2|%3|%4x%5")
+                                   .arg(canon)
+                                   .arg(fi.lastModified().toMSecsSinceEpoch())
+                                   .arg(fi.size())
+                                   .arg(wanted.width())
+                                   .arg(wanted.height())
+                                   .toUtf8();
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(keyData, QCryptographicHash::Sha256).toHex());
+    const QString cacheDir =
+        QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/mavernix/wallpaper-thumbs");
+    const QString cachePath = cacheDir + QLatin1Char('/') + hash + QStringLiteral(".jpg");
+
+    if (QFileInfo::exists(cachePath))
+    {
+        QImage cached(cachePath);
+        if (!cached.isNull() && cached.size() == wanted)
+        {
+            cached.setDevicePixelRatio(pixelRatio);
+            DecodedImage result;
+            result.image = cached;
+            return result;
+        }
+    }
+
+    DecodedImage decoded = decode_cropped(file, logicalSize, pixelRatio);
+    if (!decoded.image.isNull())
+    {
+        QDir().mkpath(cacheDir);
+        const QString tmpPath =
+            cacheDir + QLatin1Char('/') + hash + QLatin1Char('.') + QUuid::createUuid().toString(QUuid::WithoutBraces) +
+            QStringLiteral(".tmp");
+        if (decoded.image.save(tmpPath, "JPEG", 90))
+        {
+            if (!QFile::rename(tmpPath, cachePath))
+            {
+                QFile::remove(tmpPath);
+            }
+        }
+        else
+        {
+            QFile::remove(tmpPath);
+        }
+    }
+    return decoded;
+}
+
+std::tuple<int, int, QString> macosSortKey(const QString& baseName)
+{
+    static const QRegularExpression tenRe(QStringLiteral("^10-(\\d+)(?:[\\-_]|$)"));
+    static const QRegularExpression majorRe(QStringLiteral("^(\\d+)(?:[\\-_]|$)"));
+    const QString lower = baseName.toLower();
+    if (const auto m = tenRe.match(lower); m.hasMatch())
+    {
+        return {10, m.captured(1).toInt(), lower};
+    }
+    if (const auto m = majorRe.match(lower); m.hasMatch())
+    {
+        return {m.captured(1).toInt(), 0, lower};
+    }
+    return {0, 0, lower};
+}
+
+QString formatMacosWallpaperLabel(const QString& baseName)
+{
+    QString s = baseName;
+    static const QRegularExpression resSuffix(QStringLiteral("[\\-_](?:5|6)[kK]$"));
+    s.remove(resSuffix);
+
+    if (s.startsWith(QStringLiteral("10-0_10-1"), Qt::CaseInsensitive))
+    {
+        QString rest = s.mid(9);
+        rest.replace(QLatin1Char('-'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
+        return (QStringLiteral("Cheetah / Puma") + rest).simplified();
+    }
+
+    static const QList<std::pair<QString, QString>> classicNames = {
+        {QStringLiteral("10-15"), QStringLiteral("Catalina")},
+        {QStringLiteral("10-14"), QStringLiteral("Mojave")},
+        {QStringLiteral("10-13"), QStringLiteral("High Sierra")},
+        {QStringLiteral("10-12"), QStringLiteral("Sierra")},
+        {QStringLiteral("10-11"), QStringLiteral("El Capitan")},
+        {QStringLiteral("10-10"), QStringLiteral("Yosemite")},
+        {QStringLiteral("10-9"), QStringLiteral("Mavericks")},
+        {QStringLiteral("10-8"), QStringLiteral("Mountain Lion")},
+        {QStringLiteral("10-7"), QStringLiteral("Lion")},
+        {QStringLiteral("10-6"), QStringLiteral("Snow Leopard")},
+        {QStringLiteral("10-5"), QStringLiteral("Leopard")},
+        {QStringLiteral("10-4"), QStringLiteral("Tiger")},
+        {QStringLiteral("10-3"), QStringLiteral("Panther")},
+        {QStringLiteral("10-2"), QStringLiteral("Jaguar")},
+    };
+    for (const auto& entry : classicNames)
+    {
+        if (s == entry.first)
+        {
+            return entry.second;
+        }
+        if (s.startsWith(entry.first + QLatin1Char('-')) || s.startsWith(entry.first + QLatin1Char('_')))
+        {
+            QString rest = s.mid(entry.first.size() + 1);
+            rest.replace(QLatin1Char('-'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
+            rest = rest.simplified();
+            if (rest.startsWith(entry.second, Qt::CaseInsensitive))
+            {
+                return rest;
+            }
+            return entry.second + QLatin1Char(' ') + rest;
+        }
+    }
+
+    static const QRegularExpression leadingVersion(QStringLiteral("^\\d+[\\-_]"));
+    s.remove(leadingVersion);
+    s.replace(QLatin1Char('-'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
+    return s.simplified();
 }
 
 class WallpaperList : public QListWidget
@@ -149,6 +282,7 @@ class WallpaperThumbDelegate : public QStyledItemDelegate
 
 QString categoryLabel(const QString& cat)
 {
+    if (cat == QLatin1String("macos")) return QStringLiteral("macOS");
     if (cat == QLatin1String("modern")) return QStringLiteral("Modern");
     if (cat == QLatin1String("theme")) return QStringLiteral("Theme");
     if (cat == QLatin1String("pictures")) return QStringLiteral("Pictures");
@@ -324,6 +458,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
 
     const QStringList catIds = {
         QStringLiteral("all"),
+        QStringLiteral("macos"),
         QStringLiteral("modern"),
         QStringLiteral("theme"),
         QStringLiteral("pictures"),
@@ -370,6 +505,35 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
     list->setFrameShape(QFrame::StyledPanel);
     list->setItemDelegate(new WallpaperThumbDelegate(list));
     rows->addWidget(list);
+
+    // Populate "macOS" category from local 6K/5K archive (~/.local/share/mavernix/wallpapers),
+    // sorted newest-first with clean display names and no cap.
+    const QStringList imageFilters = {
+        QStringLiteral("*.jpg"),
+        QStringLiteral("*.jpeg"),
+        QStringLiteral("*.png"),
+        QStringLiteral("*.webp"),
+        QStringLiteral("*.bmp"),
+        QStringLiteral("*.svg"),
+    };
+    const QString macosDirPath =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mavernix/wallpapers");
+    const QDir macosDir(macosDirPath);
+    if (macosDir.exists())
+    {
+        QFileInfoList macosFiles = macosDir.entryInfoList(imageFilters, QDir::Files);
+        std::sort(macosFiles.begin(), macosFiles.end(), [](const QFileInfo& a, const QFileInfo& b) {
+            const auto ka = macosSortKey(a.completeBaseName());
+            const auto kb = macosSortKey(b.completeBaseName());
+            if (std::get<0>(ka) != std::get<0>(kb)) return std::get<0>(ka) > std::get<0>(kb);
+            if (std::get<1>(ka) != std::get<1>(kb)) return std::get<1>(ka) > std::get<1>(kb);
+            return std::get<2>(ka) < std::get<2>(kb);
+        });
+        for (const QFileInfo& fi : macosFiles)
+        {
+            addPicture(fi.absoluteFilePath(), QStringLiteral("macos"), formatMacosWallpaperLabel(fi.completeBaseName()));
+        }
+    }
 
     // Populate "Modern" category: current theme default + modern shipped SVGs.
     const QString themeBg = themeBackground();
@@ -420,14 +584,6 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
     // pick Mojave/Catalina/etc. wallpapers regardless of which desktop is active.
     const QString folder_in_theme =
         choices.themeTable(QStringLiteral("desktop")).value(QStringLiteral("pictures")).toString();
-    const QStringList imageFilters = {
-        QStringLiteral("*.jpg"),
-        QStringLiteral("*.jpeg"),
-        QStringLiteral("*.png"),
-        QStringLiteral("*.webp"),
-        QStringLiteral("*.bmp"),
-        QStringLiteral("*.svg"),
-    };
     QSet<QString> scannedDirs;
     QSet<QString> seenThemeFiles;
     if (!folder_in_theme.isEmpty())
@@ -656,7 +812,7 @@ void PictureChooser::loadThumbnail(const QString& value)
 {
     const QString path = fileOf(value);
     const qreal dpr = devicePixelRatioF();
-    QtConcurrent::run(decode_cropped, path, THUMBNAIL_SIZE, dpr).then(this, [this, value, path, dpr](const DecodedImage& decoded) {
+    QtConcurrent::run(decode_cropped_cached, path, THUMBNAIL_SIZE, dpr).then(this, [this, value, path, dpr](const DecodedImage& decoded) {
         QListWidgetItem* item = findItemByValue(value);
         if (item == nullptr)
         {
