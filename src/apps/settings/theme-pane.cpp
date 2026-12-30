@@ -137,6 +137,78 @@ bool resolveIconToneDark(const QString& style, const QString& tone, bool desktop
     return desktopIsDark;
 }
 
+QStringList sortDesktopsByRelease(QStringList list)
+{
+    struct ReleaseRank
+    {
+        const char* slug;
+        int major;
+        int minor;
+    };
+    static const ReleaseRank kRanks[] = {
+        {"golden-gate", 27, 0},
+        {"tahoe", 26, 0},
+        {"sequoia", 15, 0},
+        {"sonoma", 14, 0},
+        {"ventura", 13, 0},
+        {"monterey", 12, 0},
+        {"big-sur", 11, 0},
+        {"catalina", 10, 15},
+        {"mojave", 10, 14},
+        {"high-sierra", 10, 13},
+        {"sierra", 10, 12},
+        {"el-capitan", 10, 11},
+        {"yosemite", 10, 10},
+        {"mavericks", 10, 9},
+        {"sea-lion", 10, 9},
+        {"mountain-lion", 10, 8},
+        {"lion", 10, 7},
+        {"snow-leopard", 10, 6},
+        {"leopard", 10, 5},
+        {"tiger", 10, 4},
+        {"panther", 10, 3},
+        {"jaguar", 10, 2},
+        {"puma", 10, 1},
+        {"cheetah", 10, 0},
+        {"plain", -1, 0},
+    };
+    const auto keyOf = [](const QString& name) {
+        const QString lower = name.toLower();
+        const bool isDark = lower.endsWith(QLatin1String("-dark"));
+        const QString base = isDark ? lower.left(lower.size() - 5) : lower;
+        int major = 0;
+        int minor = 0;
+        for (const auto& entry : kRanks)
+        {
+            if (base == QLatin1String(entry.slug))
+            {
+                major = entry.major;
+                minor = entry.minor;
+                break;
+            }
+        }
+        return std::make_tuple(major, minor, isDark, lower);
+    };
+    std::sort(list.begin(), list.end(), [&keyOf](const QString& a, const QString& b) {
+        const auto ka = keyOf(a);
+        const auto kb = keyOf(b);
+        if (std::get<0>(ka) != std::get<0>(kb))
+        {
+            return std::get<0>(ka) > std::get<0>(kb);
+        }
+        if (std::get<1>(ka) != std::get<1>(kb))
+        {
+            return std::get<1>(ka) > std::get<1>(kb);
+        }
+        if (std::get<2>(ka) != std::get<2>(kb))
+        {
+            return !std::get<2>(ka);
+        }
+        return std::get<3>(ka) < std::get<3>(kb);
+    });
+    return list;
+}
+
 class ThemePreviewCard : public QPushButton
 {
   public:
@@ -938,7 +1010,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         problem->setText(choices.set(schedule, QLatin1String(key), value));
     };
 
-    const QStringList desktops = choices.desktops();
+    const QStringList desktops = sortDesktopsByRelease(choices.desktops());
     const bool is_dark_now = current.endsWith(QLatin1String("-dark"));
     const QString base_family = is_dark_now ? current.left(current.size() - 5) : current;
     const QString light_variant = base_family;
@@ -1618,7 +1690,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
                          ? current + QStringLiteral("-dark")
                          : QString();
     }
-    for (const QString& name : choices.desktopsSharingChoices())
+    for (const QString& name : sortDesktopsByRelease(choices.desktopsSharingChoices()))
     {
         night->addItem(readable_name(name), name);
         if (night_name.isEmpty() && name != current)
