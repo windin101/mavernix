@@ -1,6 +1,8 @@
 #include "reminders-window.hpp"
+#include "google-token.hpp"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QDateEdit>
 #include <QDialog>
@@ -41,7 +43,17 @@ QString formatSmartButtonStyle(const QString& accentHex, bool active)
         .arg(accentHex);
 }
 
-QString dueBadgeStyle(const RemindersApiUtil::Task& task)
+QString softTintRgba(const QString& colorHex, double alpha)
+{
+    const QColor c(colorHex);
+    return QStringLiteral("rgba(%1, %2, %3, %4)")
+        .arg(c.red())
+        .arg(c.green())
+        .arg(c.blue())
+        .arg(alpha, 0, 'f', 2);
+}
+
+QString dueBadgeStyle(const RemindersApiUtil::Task& task, const QString& accentHex)
 {
     if (task.completed)
     {
@@ -57,8 +69,9 @@ QString dueBadgeStyle(const RemindersApiUtil::Task& task)
     if (task.dueLabel == QLatin1String("Today"))
     {
         return QStringLiteral(
-            "color: #0a84ff; background-color: rgba(10, 132, 255, 0.14); border-radius: 6px; "
-            "font-size: 11px; font-weight: 600; padding: 1px 6px;");
+                   "color: %1; background-color: %2; border-radius: 6px; "
+                   "font-size: 11px; font-weight: 600; padding: 1px 6px;")
+            .arg(accentHex, softTintRgba(accentHex, 0.14));
     }
     return QStringLiteral(
         "color: palette(text); background-color: rgba(128, 128, 128, 0.14); border-radius: 6px; "
@@ -83,7 +96,8 @@ QString presetToIso(int index)
 
 } // namespace
 
-RemindersWindow::RemindersWindow(QWidget* parent) : QMainWindow(parent), m_client(this)
+RemindersWindow::RemindersWindow(QWidget* parent)
+    : QMainWindow(parent), m_client(this), m_accentHex(resolveMavernixAccentHex())
 {
     setWindowTitle(QStringLiteral("Reminders"));
     resize(900, 600);
@@ -177,11 +191,12 @@ void RemindersWindow::setupUi()
 
     m_listsWidget = new QListWidget(sidebar);
     m_listsWidget->setFrameShape(QFrame::NoFrame);
-    m_listsWidget->setStyleSheet(QStringLiteral(
-        "QListWidget { outline: 0; background: transparent; }"
-        "QListWidget::item { padding: 6px 10px; border-radius: 6px; color: palette(text); }"
-        "QListWidget::item:hover:!selected { background-color: rgba(128, 128, 128, 0.12); }"
-        "QListWidget::item:selected { background-color: #0a84ff; color: white; }"));
+    m_listsWidget->setStyleSheet(
+        QStringLiteral("QListWidget { outline: 0; background: transparent; }"
+                       "QListWidget::item { padding: 6px 10px; border-radius: 6px; color: palette(text); }"
+                       "QListWidget::item:hover:!selected { background-color: rgba(128, 128, 128, 0.12); }"
+                       "QListWidget::item:selected { background-color: %1; color: white; }")
+            .arg(m_accentHex));
     connect(m_listsWidget, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (!item)
         {
@@ -254,10 +269,11 @@ void RemindersWindow::setupUi()
     m_tasksWidget->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tasksWidget->setFrameShape(QFrame::NoFrame);
     m_tasksWidget->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_tasksWidget->setStyleSheet(QStringLiteral(
-        "QListWidget { outline: 0; background: transparent; }"
-        "QListWidget::item { border-bottom: 1px solid rgba(128, 128, 128, 0.16); padding: 2px; }"
-        "QListWidget::item:selected { background-color: rgba(10, 132, 255, 0.10); color: palette(text); }"));
+    m_tasksWidget->setStyleSheet(
+        QStringLiteral("QListWidget { outline: 0; background: transparent; }"
+                       "QListWidget::item { border-bottom: 1px solid rgba(128, 128, 128, 0.16); padding: 2px; }"
+                       "QListWidget::item:selected { background-color: %1; color: palette(text); }")
+            .arg(softTintRgba(m_accentHex, 0.12)));
     connect(m_tasksWidget, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         if (!item)
         {
@@ -386,7 +402,7 @@ void RemindersWindow::updateSmartButtons()
     m_allBtn->setText(QStringLiteral("All\n%1").arg(allCount));
     m_completedBtn->setText(QStringLiteral("Completed\n%1").arg(completedCount));
 
-    m_todayBtn->setStyleSheet(formatSmartButtonStyle(QStringLiteral("#0a84ff"), m_filter == SmartFilter::Today));
+    m_todayBtn->setStyleSheet(formatSmartButtonStyle(m_accentHex, m_filter == SmartFilter::Today));
     m_scheduledBtn->setStyleSheet(
         formatSmartButtonStyle(QStringLiteral("#ff453a"), m_filter == SmartFilter::Scheduled));
     m_allBtn->setStyleSheet(formatSmartButtonStyle(QStringLiteral("#636366"), m_filter == SmartFilter::All));
@@ -422,13 +438,13 @@ void RemindersWindow::rebuildTasks()
 {
     const QString query = m_searchEdit->text().trimmed().toLower();
     QString title = QStringLiteral("Today");
-    QString titleColor = QStringLiteral("#0a84ff");
+    QString titleColor = m_accentHex;
 
     switch (m_filter)
     {
     case SmartFilter::Today:
         title = QStringLiteral("Today");
-        titleColor = QStringLiteral("#0a84ff");
+        titleColor = m_accentHex;
         break;
     case SmartFilter::Scheduled:
         title = QStringLiteral("Scheduled");
@@ -443,7 +459,7 @@ void RemindersWindow::rebuildTasks()
         titleColor = QStringLiteral("#30d158");
         break;
     case SmartFilter::CustomList:
-        titleColor = QStringLiteral("#0a84ff");
+        titleColor = m_accentHex;
         for (const auto& list : m_client.lists())
         {
             if (list.id == m_selectedListId)
@@ -550,7 +566,7 @@ void RemindersWindow::rebuildTasks()
             if (!task.dueLabel.isEmpty())
             {
                 auto* dueBadge = new QLabel(task.dueLabel, row);
-                dueBadge->setStyleSheet(dueBadgeStyle(task));
+                dueBadge->setStyleSheet(dueBadgeStyle(task, m_accentHex));
                 metaRow->addWidget(dueBadge);
             }
             if (showListTag)

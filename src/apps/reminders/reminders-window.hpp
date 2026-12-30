@@ -41,6 +41,7 @@ class RemindersWindow : public QMainWindow
     QString activeTargetListId() const;
 
     RemindersClient m_client;
+    QString m_accentHex;
     SmartFilter m_filter = SmartFilter::Today;
     QString m_selectedListId;
     QString m_pendingSelectListId;

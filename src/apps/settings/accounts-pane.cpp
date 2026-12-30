@@ -8,6 +8,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -15,9 +16,11 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -227,13 +230,19 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     connect(open_drive_btn, &QPushButton::clicked, this, &AccountsPane::openDriveFolder);
     drive_row->addWidget(open_drive_btn);
 
+    auto* open_notes_btn = new QPushButton(QStringLiteral("Open Notes"));
+    connect(open_notes_btn, &QPushButton::clicked, this,
+            []() { QProcess::startDetached(QStringLiteral("mavernix-notes"), {}); });
+    drive_row->addWidget(open_notes_btn);
+
     remount_btn = new QPushButton(QStringLiteral("Remount"));
     connect(remount_btn, &QPushButton::clicked, this, [this]() { manager->remountDrive(); });
     drive_row->addWidget(remount_btn);
     svc_col->addLayout(drive_row);
 
-    auto* drive_note = new QLabel(
-        QStringLiteral("Mounts your Drive via rclone VFS at ~/Google Drive and adds it to Dolphin's Places sidebar."));
+    auto* drive_note = new QLabel(QStringLiteral(
+        "Mounts your Drive via rclone VFS at ~/Google Drive, adds it to Dolphin's Places sidebar, and syncs "
+        "Notes in ~/Google Drive/Notes."));
     drive_note->setWordWrap(true);
     drive_note->setFont(scaled_font(drive_note->font(), small_words_scale));
     drive_note->setContentsMargins(24, 0, 0, 2);
@@ -241,27 +250,74 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
 
     svc_col->addWidget(makeDivider());
 
+    auto makeServiceRow = [svc_col](QCheckBox* box, const QString& noteText, const QString& execName) {
+        auto* row = new QHBoxLayout;
+        row->setSpacing(10);
+        row->addWidget(with_note(box, noteText), 1);
+        auto* openBtn = new QPushButton(QStringLiteral("Open"));
+        QObject::connect(openBtn, &QPushButton::clicked, box,
+                         [execName]() { QProcess::startDetached(execName, {}); });
+        row->addWidget(openBtn, 0, Qt::AlignTop);
+        svc_col->addLayout(row);
+    };
+
     // Calendar row
-    calendar_check = new QCheckBox(QStringLiteral("Calendar — Sync events to Calendar widget & menu bar"));
+    calendar_check = new QCheckBox(QStringLiteral("Calendar — Calendar app, desktop widget & menu bar"));
     connect(calendar_check, &QCheckBox::toggled, this,
             [this](bool on) { manager->setServiceToggle(QStringLiteral("calendar"), on); });
-    svc_col->addWidget(with_note(calendar_check, QStringLiteral("Shows events and dots in the Calendar widget and menu bar clock.")));
+    makeServiceRow(calendar_check,
+                   QStringLiteral("Syncs events to the native Calendar app, desktop widget, and menu bar clock."),
+                   QStringLiteral("mavernix-calendar"));
 
     svc_col->addWidget(makeDivider());
 
-    // Tasks row
-    tasks_check = new QCheckBox(QStringLiteral("Tasks — Sync reminders & task lists"));
+    // Reminders & Tasks row
+    tasks_check = new QCheckBox(QStringLiteral("Reminders & Tasks — Reminders app & desktop widget"));
     connect(tasks_check, &QCheckBox::toggled, this,
             [this](bool on) { manager->setServiceToggle(QStringLiteral("tasks"), on); });
-    svc_col->addWidget(with_note(tasks_check, QStringLiteral("Syncs tasks and checklists to the Reminders desktop widget.")));
+    makeServiceRow(tasks_check,
+                   QStringLiteral("Syncs tasks and checklists to the native Reminders app and desktop widget."),
+                   QStringLiteral("mavernix-reminders"));
 
     svc_col->addWidget(makeDivider());
 
     // Contacts row
-    contacts_check = new QCheckBox(QStringLiteral("Contacts — Sync contacts from Google"));
+    contacts_check = new QCheckBox(QStringLiteral("Contacts — Contacts app & desktop widget"));
     connect(contacts_check, &QCheckBox::toggled, this,
             [this](bool on) { manager->setServiceToggle(QStringLiteral("contacts"), on); });
-    svc_col->addWidget(with_note(contacts_check, QStringLiteral("Syncs Google Contacts to the Contacts desktop widget.")));
+    makeServiceRow(contacts_check,
+                   QStringLiteral("Syncs Google Contacts to the native Contacts app and desktop widget."),
+                   QStringLiteral("mavernix-contacts"));
+
+    svc_col->addWidget(makeDivider());
+
+    // Mail (MailCraft) row — intentionally isolated in Secret Service keychain.
+    auto* mail_row = new QHBoxLayout;
+    mail_row->setSpacing(10);
+    auto* mail_text_col = new QVBoxLayout;
+    mail_text_col->setContentsMargins(0, 0, 0, 0);
+    mail_text_col->setSpacing(2);
+    auto* mail_title = new QLabel(QStringLiteral("Mail (MailCraft)"));
+    QFont mt_font = mail_title->font();
+    mt_font.setBold(true);
+    mail_title->setFont(mt_font);
+    mail_text_col->addWidget(mail_title);
+
+    mail_status_label = new QLabel;
+    mail_status_label->setWordWrap(true);
+    mail_status_label->setFont(scaled_font(mail_status_label->font(), small_words_scale));
+    mail_text_col->addWidget(mail_status_label);
+    mail_row->addLayout(mail_text_col, 1);
+
+    open_mail_btn = new QPushButton(QStringLiteral("Open MailCraft"));
+    connect(open_mail_btn, &QPushButton::clicked, this, [this]() {
+        if (!mailcraft_exec.isEmpty())
+        {
+            QProcess::startDetached(mailcraft_exec, {});
+        }
+    });
+    mail_row->addWidget(open_mail_btn, 0, Qt::AlignVCenter);
+    svc_col->addLayout(mail_row);
 
     svc_col->addWidget(makeDivider());
 
@@ -384,6 +440,26 @@ void AccountsPane::refreshUi()
     tasks_check->setChecked(st.tasksEnabled);
     contacts_check->setEnabled(signedIn);
     contacts_check->setChecked(st.contactsEnabled);
+
+    const QString localWrapper = QDir::homePath() + QStringLiteral("/.local/bin/mailcraft");
+    mailcraft_exec =
+        QFileInfo::exists(localWrapper) ? localWrapper : QStandardPaths::findExecutable(QStringLiteral("mailcraft"));
+    if (!mailcraft_exec.isEmpty())
+    {
+        open_mail_btn->setEnabled(true);
+        const bool hasAccountsFile =
+            QFileInfo::exists(QDir::homePath() + QStringLiteral("/.local/share/mailcraft/accounts.json"));
+        mail_status_label->setText(
+            hasAccountsFile
+                ? QStringLiteral("Installed \u00B7 Account configured (isolated keychain auth)")
+                : QStringLiteral("Installed \u00B7 Uses isolated keychain auth with your OAuth client"));
+    }
+    else
+    {
+        open_mail_btn->setEnabled(false);
+        mail_status_label->setText(QStringLiteral(
+            "Not installed \u2014 MailCraft can be added during Setup Assistant or under ~/.local/bin/mailcraft"));
+    }
 }
 
 void AccountsPane::importClientJson()

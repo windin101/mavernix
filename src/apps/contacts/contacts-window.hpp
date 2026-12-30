@@ -34,6 +34,7 @@ class ContactsWindow : public QMainWindow
                                         int size);
 
     ContactsClient m_client;
+    QString m_accentHex;
     bool m_starredOnly = false;
     QString m_activeResourceId;
 

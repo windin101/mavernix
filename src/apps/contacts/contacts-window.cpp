@@ -1,4 +1,5 @@
 #include "contacts-window.hpp"
+#include "google-token.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -22,13 +23,14 @@
 namespace
 {
 
-QString segmentStyle(bool active)
+QString segmentStyle(bool active, const QString& accentHex)
 {
     if (active)
     {
         return QStringLiteral(
-            "QPushButton { background-color: #0a84ff; color: white; border: none; border-radius: 6px; "
-            "padding: 5px 10px; font-weight: 600; }");
+                   "QPushButton { background-color: %1; color: white; border: none; border-radius: 6px; "
+                   "padding: 5px 10px; font-weight: 600; }")
+            .arg(accentHex);
     }
     return QStringLiteral(
         "QPushButton { background-color: palette(base); border: 1px solid palette(midlight); border-radius: 6px; "
@@ -47,7 +49,8 @@ QFrame* makeSectionCard(QWidget* parent)
 
 } // namespace
 
-ContactsWindow::ContactsWindow(QWidget* parent) : QMainWindow(parent), m_client(this)
+ContactsWindow::ContactsWindow(QWidget* parent)
+    : QMainWindow(parent), m_client(this), m_accentHex(resolveMavernixAccentHex())
 {
     setWindowTitle(QStringLiteral("Contacts"));
     resize(880, 580);
@@ -100,8 +103,8 @@ void ContactsWindow::setupUi()
     segRow->setSpacing(6);
     m_allBtn = new QPushButton(QStringLiteral("All Contacts"), sidebar);
     m_starredBtn = new QPushButton(QStringLiteral("Starred ★"), sidebar);
-    m_allBtn->setStyleSheet(segmentStyle(true));
-    m_starredBtn->setStyleSheet(segmentStyle(false));
+    m_allBtn->setStyleSheet(segmentStyle(true, m_accentHex));
+    m_starredBtn->setStyleSheet(segmentStyle(false, m_accentHex));
     connect(m_allBtn, &QPushButton::clicked, this, [this]() { setStarredFilter(false); });
     connect(m_starredBtn, &QPushButton::clicked, this, [this]() { setStarredFilter(true); });
     segRow->addWidget(m_allBtn, 1);
@@ -116,11 +119,12 @@ void ContactsWindow::setupUi()
 
     m_listWidget = new QListWidget(sidebar);
     m_listWidget->setFrameShape(QFrame::NoFrame);
-    m_listWidget->setStyleSheet(QStringLiteral(
-        "QListWidget { outline: 0; background-color: palette(base); border-radius: 8px; padding: 4px; }"
-        "QListWidget::item { padding: 7px 10px; border-radius: 6px; color: palette(text); }"
-        "QListWidget::item:hover:!selected { background-color: rgba(128, 128, 128, 0.12); }"
-        "QListWidget::item:selected { background-color: #0a84ff; color: white; }"));
+    m_listWidget->setStyleSheet(
+        QStringLiteral("QListWidget { outline: 0; background-color: palette(base); border-radius: 8px; padding: 4px; }"
+                       "QListWidget::item { padding: 7px 10px; border-radius: 6px; color: palette(text); }"
+                       "QListWidget::item:hover:!selected { background-color: rgba(128, 128, 128, 0.12); }"
+                       "QListWidget::item:selected { background-color: %1; color: white; }")
+            .arg(m_accentHex));
     connect(m_listWidget, &QListWidget::currentItemChanged, this,
             [this](QListWidgetItem* current, QListWidgetItem*) {
                 if (!current)
@@ -181,8 +185,8 @@ void ContactsWindow::setupUi()
 void ContactsWindow::setStarredFilter(bool starredOnly)
 {
     m_starredOnly = starredOnly;
-    m_allBtn->setStyleSheet(segmentStyle(!starredOnly));
-    m_starredBtn->setStyleSheet(segmentStyle(starredOnly));
+    m_allBtn->setStyleSheet(segmentStyle(!starredOnly, m_accentHex));
+    m_starredBtn->setStyleSheet(segmentStyle(starredOnly, m_accentHex));
     rebuildList();
 }
 

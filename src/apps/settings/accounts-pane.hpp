@@ -55,4 +55,8 @@ class AccountsPane : public QWidget
     QCheckBox* calendar_check = nullptr;
     QCheckBox* tasks_check = nullptr;
     QCheckBox* contacts_check = nullptr;
+
+    QLabel* mail_status_label = nullptr;
+    QPushButton* open_mail_btn = nullptr;
+    QString mailcraft_exec;
 };
