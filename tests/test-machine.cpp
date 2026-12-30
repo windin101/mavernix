@@ -114,6 +114,105 @@ class TestMachine : public QObject
             QStringLiteral("2 × NVIDIA RTX 4090, AMD iGPU"));
     }
 
+    void testMemorySlotsParsing()
+    {
+        // 4 × 16 GB DDR5 DIMM (all slots populated, /run/udev/data/+dmi:id format).
+        const QStringList four_full = {
+            QStringLiteral("E:MEMORY_ARRAY_MAX_CAPACITY=274877906944"),
+            QStringLiteral("E:MEMORY_DEVICE_10_SIZE=17179869184"),
+            QStringLiteral("E:MEMORY_DEVICE_10_TYPE=DDR5"),
+            QStringLiteral("E:MEMORY_DEVICE_10_SPEED_MTS=4800"),
+            QStringLiteral("E:MEMORY_DEVICE_10_CONFIGURED_SPEED_MTS=6000"),
+            QStringLiteral("E:MEMORY_DEVICE_10_FORM_FACTOR=DIMM"),
+            QStringLiteral("E:MEMORY_DEVICE_10_LOCATOR=DIMM 1"),
+            QStringLiteral("E:MEMORY_DEVICE_10_BANK_LOCATOR=P0 CHANNEL B"),
+            QStringLiteral("E:MEMORY_DEVICE_0_SIZE=17179869184"),
+            QStringLiteral("E:MEMORY_DEVICE_0_TYPE=DDR5"),
+            QStringLiteral("E:MEMORY_DEVICE_0_SPEED_MTS=4800"),
+            QStringLiteral("E:MEMORY_DEVICE_0_CONFIGURED_SPEED_MTS=6000"),
+            QStringLiteral("E:MEMORY_DEVICE_0_FORM_FACTOR=DIMM"),
+            QStringLiteral("E:MEMORY_DEVICE_0_LOCATOR=DIMM 0"),
+            QStringLiteral("E:MEMORY_DEVICE_0_BANK_LOCATOR=P0 CHANNEL A"),
+            QStringLiteral("E:MEMORY_DEVICE_0_MANUFACTURER=Corsair"),
+            QStringLiteral("E:MEMORY_DEVICE_0_PART_NUMBER=CMH32GX5M2E6000C36"),
+            QStringLiteral("E:MEMORY_DEVICE_1_SIZE=17179869184"),
+            QStringLiteral("E:MEMORY_DEVICE_1_TYPE=DDR5"),
+            QStringLiteral("E:MEMORY_DEVICE_1_SPEED_MTS=4800"),
+            QStringLiteral("E:MEMORY_DEVICE_1_CONFIGURED_SPEED_MTS=6000"),
+            QStringLiteral("E:MEMORY_DEVICE_1_FORM_FACTOR=DIMM"),
+            QStringLiteral("E:MEMORY_DEVICE_1_LOCATOR=DIMM 1"),
+            QStringLiteral("E:MEMORY_DEVICE_1_BANK_LOCATOR=P0 CHANNEL A"),
+            QStringLiteral("E:MEMORY_DEVICE_2_SIZE=17179869184"),
+            QStringLiteral("E:MEMORY_DEVICE_2_TYPE=DDR5"),
+            QStringLiteral("E:MEMORY_DEVICE_2_SPEED_MTS=4800"),
+            QStringLiteral("E:MEMORY_DEVICE_2_CONFIGURED_SPEED_MTS=6000"),
+            QStringLiteral("E:MEMORY_DEVICE_2_FORM_FACTOR=DIMM"),
+            QStringLiteral("E:MEMORY_DEVICE_2_LOCATOR=DIMM 0"),
+            QStringLiteral("E:MEMORY_DEVICE_2_BANK_LOCATOR=P0 CHANNEL B"),
+        };
+        const QVariantMap full = Machine::parseMemorySlots(four_full);
+        QCOMPARE(full.value(QStringLiteral("slot_count")).toInt(), 4);
+        QCOMPARE(full.value(QStringLiteral("used_slots")).toInt(), 4);
+        QCOMPARE(full.value(QStringLiteral("total_installed_gb")).toInt(), 64);
+        QCOMPARE(full.value(QStringLiteral("max_capacity_gb")).toInt(), 256);
+        QCOMPARE(full.value(QStringLiteral("speed_mts")).toString(), QStringLiteral("6000"));
+        QCOMPARE(full.value(QStringLiteral("type")).toString(), QStringLiteral("DDR5"));
+        QCOMPARE(full.value(QStringLiteral("form_factor")).toString(), QStringLiteral("DIMM"));
+        const QVariantList full_slots = full.value(QStringLiteral("slots")).toList();
+        QCOMPARE(full_slots.size(), 4);
+        // Numeric sort places index 10 last, not after 1.
+        QCOMPARE(full_slots.at(0).toMap().value(QStringLiteral("index")).toInt(), 0);
+        QCOMPARE(full_slots.at(1).toMap().value(QStringLiteral("index")).toInt(), 1);
+        QCOMPARE(full_slots.at(2).toMap().value(QStringLiteral("index")).toInt(), 2);
+        QCOMPARE(full_slots.at(3).toMap().value(QStringLiteral("index")).toInt(), 10);
+        QCOMPARE(full_slots.at(0).toMap().value(QStringLiteral("size_text")).toString(), QStringLiteral("16 GB"));
+        QCOMPARE(full_slots.at(0).toMap().value(QStringLiteral("manufacturer")).toString(), QStringLiteral("Corsair"));
+
+        // 2 × 16 GB + 2 empty DDR4 SO-DIMM (udevadm spaced format + PRESENT=0).
+        const QStringList partial_lines = {
+            QStringLiteral("E: MEMORY_DEVICE_0_SIZE=17179869184"),
+            QStringLiteral("E: MEMORY_DEVICE_0_PRESENT=1"),
+            QStringLiteral("E: MEMORY_DEVICE_0_TYPE=DDR4"),
+            QStringLiteral("E: MEMORY_DEVICE_0_SPEED_MTS=2400"),
+            QStringLiteral("E: MEMORY_DEVICE_0_FORM_FACTOR=SODIMM"),
+            QStringLiteral("E: MEMORY_DEVICE_0_LOCATOR=ChannelA-DIMM0"),
+            QStringLiteral("E: MEMORY_DEVICE_1_PRESENT=0"),
+            QStringLiteral("E: MEMORY_DEVICE_1_SIZE=0"),
+            QStringLiteral("E: MEMORY_DEVICE_1_TYPE=Unknown"),
+            QStringLiteral("E: MEMORY_DEVICE_1_FORM_FACTOR=SODIMM"),
+            QStringLiteral("E: MEMORY_DEVICE_1_LOCATOR=ChannelA-DIMM1"),
+            QStringLiteral("E: MEMORY_DEVICE_2_SIZE=17179869184"),
+            QStringLiteral("E: MEMORY_DEVICE_2_PRESENT=1"),
+            QStringLiteral("E: MEMORY_DEVICE_2_TYPE=DDR4"),
+            QStringLiteral("E: MEMORY_DEVICE_2_SPEED_MTS=2400"),
+            QStringLiteral("E: MEMORY_DEVICE_2_FORM_FACTOR=SODIMM"),
+            QStringLiteral("E: MEMORY_DEVICE_2_LOCATOR=ChannelB-DIMM0"),
+            QStringLiteral("E: MEMORY_DEVICE_3_PRESENT=0"),
+            QStringLiteral("E: MEMORY_DEVICE_3_SIZE=17179869184"),
+            QStringLiteral("E: MEMORY_DEVICE_3_FORM_FACTOR=SODIMM"),
+            QStringLiteral("E: MEMORY_DEVICE_3_LOCATOR=ChannelB-DIMM1"),
+        };
+        const QVariantMap partial = Machine::parseMemorySlots(partial_lines);
+        QCOMPARE(partial.value(QStringLiteral("slot_count")).toInt(), 4);
+        QCOMPARE(partial.value(QStringLiteral("used_slots")).toInt(), 2);
+        QCOMPARE(partial.value(QStringLiteral("total_installed_gb")).toInt(), 32);
+        QCOMPARE(partial.value(QStringLiteral("speed_mts")).toString(), QStringLiteral("2400"));
+        QCOMPARE(partial.value(QStringLiteral("type")).toString(), QStringLiteral("DDR4"));
+        QCOMPARE(partial.value(QStringLiteral("form_factor")).toString(), QStringLiteral("SODIMM"));
+        const QVariantList p_slots = partial.value(QStringLiteral("slots")).toList();
+        QCOMPARE(p_slots.at(0).toMap().value(QStringLiteral("populated")).toBool(), true);
+        QCOMPARE(p_slots.at(1).toMap().value(QStringLiteral("populated")).toBool(), false);
+        QCOMPARE(p_slots.at(1).toMap().value(QStringLiteral("size_text")).toString(), QStringLiteral("Empty"));
+        QCOMPARE(p_slots.at(3).toMap().value(QStringLiteral("populated")).toBool(), false);
+
+        // Empty input fallback.
+        const QVariantMap empty = Machine::parseMemorySlots({});
+        QCOMPARE(empty.value(QStringLiteral("slot_count")).toInt(), 0);
+        QCOMPARE(empty.value(QStringLiteral("used_slots")).toInt(), 0);
+        QCOMPARE(empty.value(QStringLiteral("total_installed_gb")).toInt(), 0);
+        QVERIFY(empty.value(QStringLiteral("slots")).toList().isEmpty());
+    }
+
     void testSystemReport()
     {
         Machine machine;

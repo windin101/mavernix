@@ -362,6 +362,181 @@ QString Machine::memory() const
     return line + QStringLiteral(" ") + kind;
 }
 
+static QString clean_dmi_field(const QString& raw)
+{
+    const QString value = raw.trimmed();
+    if (value.isEmpty() || value.compare(QLatin1String("Unknown"), Qt::CaseInsensitive) == 0 ||
+        value.compare(QLatin1String("Other"), Qt::CaseInsensitive) == 0 ||
+        value.compare(QLatin1String("None"), Qt::CaseInsensitive) == 0 ||
+        value.compare(QLatin1String("Not Specified"), Qt::CaseInsensitive) == 0)
+    {
+        return QString();
+    }
+    return value;
+}
+
+static QString clean_dmi_speed(const QString& configured, const QString& rated)
+{
+    for (const QString& candidate : {configured.trimmed(), rated.trimmed()})
+    {
+        bool ok = false;
+        const int mts = candidate.toInt(&ok);
+        if (ok && mts > 0)
+        {
+            return QString::number(mts);
+        }
+    }
+    return QString();
+}
+
+QVariantMap Machine::parseMemorySlots(const QStringList& udevLines)
+{
+    const QRegularExpression device_re(QStringLiteral("^MEMORY_DEVICE_([0-9]+)_([A-Z0-9_]+)$"));
+
+    qint64 max_capacity_bytes = 0;
+    QMap<int, QMap<QString, QString>> raw_slots;
+
+    for (const QString& raw_line : udevLines)
+    {
+        const QString line = raw_line.trimmed();
+        if (!line.startsWith(QLatin1String("E:")))
+        {
+            continue;
+        }
+        const QString entry = line.mid(2).trimmed();
+        const int eq = entry.indexOf(QLatin1Char('='));
+        if (eq <= 0)
+        {
+            continue;
+        }
+        const QString key = entry.left(eq).trimmed();
+        const QString value = entry.mid(eq + 1).trimmed();
+
+        if (key == QLatin1String("MEMORY_ARRAY_MAX_CAPACITY"))
+        {
+            bool ok = false;
+            const qint64 parsed = value.toLongLong(&ok);
+            if (ok && parsed > 0)
+            {
+                max_capacity_bytes = parsed;
+            }
+            continue;
+        }
+
+        const QRegularExpressionMatch match = device_re.match(key);
+        if (!match.hasMatch())
+        {
+            continue;
+        }
+        bool index_ok = false;
+        const int index = match.captured(1).toInt(&index_ok);
+        if (!index_ok)
+        {
+            continue;
+        }
+        raw_slots[index].insert(match.captured(2), value);
+    }
+
+    QVariantList slots_list;
+    slots_list.reserve(raw_slots.size());
+
+    int used_slots = 0;
+    qint64 total_bytes = 0;
+    QString summary_speed;
+    QString summary_type;
+    QString summary_form_factor;
+    QString fallback_type;
+    QString fallback_form_factor;
+
+    for (auto it = raw_slots.cbegin(); it != raw_slots.cend(); ++it)
+    {
+        const int index = it.key();
+        const QMap<QString, QString>& fields = it.value();
+
+        const QString present_str = fields.value(QStringLiteral("PRESENT")).trimmed();
+        bool size_ok = false;
+        const qint64 size_bytes = fields.value(QStringLiteral("SIZE")).trimmed().toLongLong(&size_ok);
+        const bool populated = (present_str != QLatin1String("0")) && size_ok && (size_bytes > 0);
+        const double size_gb = populated ? (static_cast<double>(size_bytes) / bytes_in_a_gigabyte) : 0.0;
+
+        const QString type = clean_dmi_field(fields.value(QStringLiteral("TYPE")));
+        const QString speed_mts =
+            clean_dmi_speed(fields.value(QStringLiteral("CONFIGURED_SPEED_MTS")), fields.value(QStringLiteral("SPEED_MTS")));
+        const QString form_factor = clean_dmi_field(fields.value(QStringLiteral("FORM_FACTOR")));
+        const QString locator = fields.value(QStringLiteral("LOCATOR")).trimmed();
+        const QString bank_locator = fields.value(QStringLiteral("BANK_LOCATOR")).trimmed();
+        const QString manufacturer = clean_dmi_field(fields.value(QStringLiteral("MANUFACTURER")));
+        const QString part_number = clean_dmi_field(fields.value(QStringLiteral("PART_NUMBER")));
+
+        if (fallback_type.isEmpty() && !type.isEmpty())
+        {
+            fallback_type = type;
+        }
+        if (fallback_form_factor.isEmpty() && !form_factor.isEmpty())
+        {
+            fallback_form_factor = form_factor;
+        }
+
+        if (populated)
+        {
+            used_slots += 1;
+            total_bytes += size_bytes;
+            if (summary_speed.isEmpty() && !speed_mts.isEmpty())
+            {
+                summary_speed = speed_mts;
+            }
+            if (summary_type.isEmpty() && !type.isEmpty())
+            {
+                summary_type = type;
+            }
+            if (summary_form_factor.isEmpty() && !form_factor.isEmpty())
+            {
+                summary_form_factor = form_factor;
+            }
+        }
+
+        QVariantMap slot;
+        slot.insert(QStringLiteral("index"), index);
+        slot.insert(QStringLiteral("locator"), locator);
+        slot.insert(QStringLiteral("bank_locator"), bank_locator);
+        slot.insert(QStringLiteral("populated"), populated);
+        slot.insert(QStringLiteral("size_bytes"), populated ? size_bytes : 0);
+        slot.insert(QStringLiteral("size_gb"), size_gb);
+        slot.insert(
+            QStringLiteral("size_text"), populated ? (short_number(size_gb) + QStringLiteral(" GB")) : QStringLiteral("Empty"));
+        slot.insert(QStringLiteral("type"), type);
+        slot.insert(QStringLiteral("speed_mts"), speed_mts);
+        slot.insert(QStringLiteral("form_factor"), form_factor);
+        slot.insert(QStringLiteral("manufacturer"), manufacturer);
+        slot.insert(QStringLiteral("part_number"), part_number);
+        slots_list.append(slot);
+    }
+
+    if (summary_type.isEmpty())
+    {
+        summary_type = fallback_type;
+    }
+    if (summary_form_factor.isEmpty())
+    {
+        summary_form_factor = fallback_form_factor;
+    }
+
+    QVariantMap result;
+    result.insert(QStringLiteral("slot_count"), static_cast<int>(slots_list.size()));
+    result.insert(QStringLiteral("used_slots"), used_slots);
+    result.insert(QStringLiteral("total_installed_gb"),
+        total_bytes > 0 ? static_cast<double>(std::llround(static_cast<double>(total_bytes) / bytes_in_a_gigabyte)) : 0.0);
+    result.insert(QStringLiteral("speed_mts"), summary_speed);
+    result.insert(QStringLiteral("type"), summary_type);
+    result.insert(QStringLiteral("form_factor"), summary_form_factor);
+    result.insert(QStringLiteral("max_capacity_gb"),
+        max_capacity_bytes > 0
+            ? static_cast<double>(std::llround(static_cast<double>(max_capacity_bytes) / bytes_in_a_gigabyte))
+            : 0.0);
+    result.insert(QStringLiteral("slots"), slots_list);
+    return result;
+}
+
 QVariantMap Machine::memoryDetails() const
 {
     const QMap<QString, QString> facts = key_value_file(QStringLiteral("/proc/meminfo"), QLatin1Char(':'));
@@ -372,7 +547,11 @@ QVariantMap Machine::memoryDetails() const
     const double used_gb = qMax(0.0, total_gb - available_gb);
     const double used_fraction = (total_gb > 0.0) ? qBound(0.0, used_gb / total_gb, 1.0) : 0.0;
 
-    QVariantMap details;
+    QVariantMap details = parseMemorySlots(file_lines(QStringLiteral("/run/udev/data/+dmi:id")));
+    if (details.value(QStringLiteral("total_installed_gb")).toDouble() <= 0.0)
+    {
+        details.insert(QStringLiteral("total_installed_gb"), static_cast<double>(std::llround(usable_memory_gigabytes())));
+    }
     details.insert(QStringLiteral("total_text"), memory());
     details.insert(QStringLiteral("total_gb"), total_gb);
     details.insert(QStringLiteral("available_gb"), available_gb);

@@ -123,9 +123,81 @@ Window {
     // (The smallest and largest sizes are tied to what is wanted, not to
     // `width` and `height`: those are also set by the compositor, and a
     // size it sets once would then stay for good.)
-    readonly property real wantedWidth: cardLayout ? (looks.width ?? 300) : (looks.width ?? (tabbed ? 586 : 320))
+    FontMetrics {
+        id: cardLabelMetrics
+        font.family: window.typeFor("about_label").family
+        font.pixelSize: window.typeFor("about_label").size
+        font.bold: true
+    }
+    FontMetrics {
+        id: cardValueMetrics
+        font.family: window.typeFor("about_value").family
+        font.pixelSize: window.typeFor("about_value").size
+    }
+    FontMetrics {
+        id: classicLabelMetrics
+        font.family: window.typeFor("about_label").family
+        font.pixelSize: window.typeFor("about_label").size
+        font.bold: window.typeFor("about_label").bold ?? true
+    }
+    FontMetrics {
+        id: classicValueMetrics
+        font.family: window.typeFor("about_value").family
+        font.pixelSize: window.typeFor("about_value").size
+    }
+
+    function measureTextWidth(metrics, text) {
+        return Math.ceil(Math.max(metrics.advanceWidth(text), metrics.boundingRect(text).width))
+    }
+
+    readonly property real cardLabelWidth: {
+        let w = 0
+        for (const row of rows) {
+            w = Math.max(w, measureTextWidth(cardLabelMetrics, row.label))
+        }
+        return w
+    }
+    readonly property real cardValueWidth: {
+        let w = 0
+        for (const row of rows) {
+            w = Math.max(w, measureTextWidth(cardValueMetrics, row.value))
+        }
+        return w
+    }
+    readonly property real classicLabelWidth: {
+        let w = 0
+        for (const row of rows) {
+            w = Math.max(w, measureTextWidth(classicLabelMetrics, row.label))
+        }
+        return w
+    }
+    readonly property real classicValueWidth: {
+        let w = 0
+        for (const row of rows) {
+            w = Math.max(w, measureTextWidth(classicValueMetrics, row.value))
+        }
+        return w
+    }
+
+    readonly property string desktopPictureUrl: {
+        const pic = (settings.config.desktop?.picture ?? "").trim()
+        if (pic === "") {
+            return ""
+        }
+        return pic.startsWith("file://") ? pic : ("file://" + pic)
+    }
+
+    readonly property real maxAdaptiveWidth: 410
+    readonly property real cardRowGap: 10
+    readonly property real cardSidePadding: 22
+    readonly property real classicRowGap: looks.row_gap ?? 6
+    readonly property real wantedWidth: cardLayout
+        ? Math.max(looks.width ?? 300, Math.min(maxAdaptiveWidth, cardLabelWidth + cardRowGap + cardValueWidth + 2 * cardSidePadding))
+        : (tabbed
+            ? (looks.width ?? 586)
+            : Math.max(looks.width ?? 320, Math.min(maxAdaptiveWidth, classicLabelWidth + classicRowGap + classicValueWidth + 2 * sideMargin)))
     readonly property real wantedHeight: cardLayout
-        ? (looks.height ?? 446)
+        ? Math.max(looks.height ?? 446, cardContentColumn.y + cardContentColumn.implicitHeight + cardFooter.implicitHeight + 34)
         : (tabbed ? (looks.height ?? 354)
                   : (footer.y + footerLines.length * footerPitch + (looks.bottom_gap ?? 16)))
     property int activeTab: 0
@@ -133,9 +205,11 @@ Window {
         words.tab_overview ?? "Overview",
         words.tab_displays ?? "Displays",
         words.tab_storage ?? "Storage",
+        words.tab_memory ?? "Memory",
         words.tab_support ?? "Support",
         words.tab_service ?? "Service"
     ]
+    readonly property bool isDark: ThemeValues.color(looks.background ?? "#f4f4f4").hslLightness < 0.5
     function formatStorageSize(gb) {
         const value = gb ?? 0
         if (value >= 1000) {
@@ -150,6 +224,7 @@ Window {
     readonly property var displayList: machine.displays()
     readonly property var storageVolumes: machine.storageVolumes()
     readonly property var storageInfo: machine.storageStats()
+    readonly property var memoryInfo: machine.memoryDetails()
     width: wantedWidth
     height: wantedHeight
     minimumWidth: wantedWidth
@@ -282,7 +357,7 @@ Window {
                             required property string modelData
                             required property int index
                             readonly property bool selected: window.activeTab === index
-                            width: Math.max(66, tabLabel.implicitWidth + 20)
+                            width: Math.max(58, tabLabel.implicitWidth + 16)
                             height: 22
                             radius: 4
                             color: selected
@@ -339,12 +414,23 @@ Window {
                     id: badgeWallpaper
                     anchors.fill: circleMask
                     visible: false
+                    layer.enabled: true
                     themeDirectory: window.themeDirectory
                     fill: window.theme.desktop?.background ?? ({ color: "#3d6b99" })
                 }
+                Image {
+                    id: badgePicture
+                    anchors.fill: circleMask
+                    visible: false
+                    layer.enabled: true
+                    source: window.desktopPictureUrl
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize: Qt.size(304, 304)
+                    asynchronous: true
+                }
                 MultiEffect {
                     anchors.fill: circleMask
-                    source: badgeWallpaper
+                    source: badgePicture.status === Image.Ready ? badgePicture : badgeWallpaper
                     maskEnabled: true
                     maskSource: circleMask
                 }
@@ -688,9 +774,297 @@ Window {
             }
         }
 
-        // Tab 3: Support & Tab 4: Service
+        // Tab 3: Memory
         Item {
-            visible: window.activeTab === 3 || window.activeTab === 4
+            id: memoryTab
+            visible: window.activeTab === 3
+            anchors.top: tabToolbar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: tabbedFooter.top
+
+            readonly property int slotCount: window.memoryInfo.slot_count ?? 0
+            readonly property int usedSlots: window.memoryInfo.used_slots ?? 0
+            readonly property int totalInstalledGb: Math.round(window.memoryInfo.total_installed_gb ?? 0)
+            readonly property string memSpeed: window.memoryInfo.speed_mts ?? ""
+            readonly property string memType: window.memoryInfo.type ?? ""
+            readonly property string memFormFactorRaw: window.memoryInfo.form_factor ?? ""
+            readonly property string memFormFactor: memFormFactorRaw === "SODIMM" ? "SO-DIMM" : memFormFactorRaw
+            readonly property var slotItems: window.memoryInfo.slots ?? []
+            readonly property string specDescriptor: {
+                const parts = []
+                if (memSpeed !== "") {
+                    parts.push(memSpeed + " MHz")
+                }
+                if (memType !== "") {
+                    parts.push(memType)
+                }
+                if (memFormFactor !== "") {
+                    parts.push(memFormFactor)
+                }
+                return parts.join(" ")
+            }
+            readonly property string slotSummaryLine: {
+                if (slotCount <= 0) {
+                    const fallback = window.memoryInfo.total_text ?? ""
+                    return fallback !== ""
+                        ? (fallback + " installed.")
+                        : "Memory slot details are not available on this system."
+                }
+                const slotWord = slotCount === 1 ? "memory slot" : "memory slots"
+                if (specDescriptor !== "") {
+                    return "Your PC contains " + slotCount + " " + slotWord
+                        + ", each of which accepts a " + specDescriptor + " memory module."
+                }
+                return "Your PC contains " + slotCount + " " + slotWord + "."
+            }
+            readonly property string slotUsageLine: {
+                if (slotCount <= 0) {
+                    return ""
+                }
+                if (usedSlots >= slotCount) {
+                    return "All memory slots are currently in use."
+                }
+                return usedSlots + " of " + slotCount + " memory slots are currently in use."
+            }
+            property string hoveredSlotDetail: ""
+
+            // Top summary row: blue installed-memory badge + slot descriptions.
+            Row {
+                id: memorySummaryRow
+                anchors.top: parent.top
+                anchors.topMargin: 22
+                anchors.left: parent.left
+                anchors.leftMargin: 36
+                anchors.right: parent.right
+                anchors.rightMargin: 36
+                spacing: 24
+
+                Rectangle {
+                    id: memoryBadge
+                    width: 102
+                    height: 68
+                    radius: 7
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#2496cf" }
+                        GradientStop { position: 1.0; color: "#136996" }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 3
+                        radius: 5
+                        color: "transparent"
+                        border.width: 1.5
+                        border.color: "#d8ffffff"
+                    }
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 1
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: memoryTab.totalInstalledGb > 0
+                                ? (memoryTab.totalInstalledGb + " GB")
+                                : (window.memoryInfo.total_text || "—")
+                            color: "#ffffff"
+                            font.family: window.typeFor("about_heading").family
+                            font.pixelSize: 22
+                            font.bold: true
+                        }
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: words.memory_installed ?? "Installed"
+                            color: "#f2ffffff"
+                            font.family: window.typeFor("about_label").family
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                    }
+                }
+
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: memorySummaryRow.width - memoryBadge.width - memorySummaryRow.spacing
+                    spacing: 10
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: memoryTab.slotSummaryLine
+                        color: ThemeValues.color(looks.text_color ?? "#000000")
+                        font.family: window.typeFor("about_value").family
+                        font.pixelSize: 13
+                    }
+                    Text {
+                        visible: memoryTab.slotUsageLine !== ""
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: memoryTab.slotUsageLine
+                        color: ThemeValues.color(looks.text_color ?? "#000000")
+                        font.family: window.typeFor("about_value").family
+                        font.pixelSize: 13
+                    }
+                }
+            }
+
+            // Middle 2-column DIMM slot grid.
+            Flickable {
+                id: memoryGridFlickable
+                anchors.top: memorySummaryRow.bottom
+                anchors.topMargin: 24
+                anchors.left: parent.left
+                anchors.leftMargin: 36
+                anchors.right: parent.right
+                anchors.rightMargin: 36
+                anchors.bottom: memoryDetailsBar.top
+                anchors.bottomMargin: 12
+                contentWidth: width
+                contentHeight: memorySlotGrid.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Grid {
+                    id: memorySlotGrid
+                    width: memoryGridFlickable.width
+                    columns: 2
+                    columnSpacing: 16
+                    rowSpacing: 14
+
+                    readonly property real cellWidth: Math.floor((width - columnSpacing) / 2)
+
+                    Repeater {
+                        model: memoryTab.slotItems
+
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool populated: modelData.populated === true
+                            readonly property string detailText: {
+                                const locParts = []
+                                if ((modelData.bank_locator ?? "") !== "") {
+                                    locParts.push(modelData.bank_locator)
+                                }
+                                if ((modelData.locator ?? "") !== "") {
+                                    locParts.push(modelData.locator)
+                                }
+                                const hwParts = []
+                                if ((modelData.manufacturer ?? "") !== "") {
+                                    hwParts.push(modelData.manufacturer)
+                                }
+                                if ((modelData.part_number ?? "") !== "") {
+                                    hwParts.push(modelData.part_number)
+                                }
+                                const head = locParts.join(" · ")
+                                const tail = hwParts.join(" ")
+                                if (head !== "" && tail !== "") {
+                                    return head + " — " + tail
+                                }
+                                return head !== "" ? head : tail
+                            }
+                            width: memorySlotGrid.cellWidth
+                            height: 44
+                            radius: 6
+                            color: populated
+                                ? (window.isDark ? "#5c5c60" : "#7d7d7d")
+                                : (window.isDark ? "#2e2e32" : "#e2e2e4")
+                            border.width: populated ? 0 : 1
+                            border.color: window.isDark ? "#444448" : "#c8c8cc"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: populated ? (modelData.size_text ?? "") : "Empty"
+                                color: populated
+                                    ? "#ffffff"
+                                    : (window.isDark ? "#98989d" : "#787880")
+                                font.family: window.typeFor("about_label").family
+                                font.pixelSize: 15
+                                font.bold: true
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: memoryTab.hoveredSlotDetail = detailText
+                                onExited: {
+                                    if (memoryTab.hoveredSlotDetail === detailText) {
+                                        memoryTab.hoveredSlotDetail = ""
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom bar: subtle hovered slot locator/part info on left, Memory Details link on right.
+            Item {
+                id: memoryDetailsBar
+                anchors.left: parent.left
+                anchors.leftMargin: 36
+                anchors.right: parent.right
+                anchors.rightMargin: 36
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 8
+                height: 22
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.right: memoryDetailsLink.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: memoryTab.hoveredSlotDetail
+                    color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#666666")
+                    font.family: window.typeFor("about_value").family
+                    font.pixelSize: 11
+                }
+
+                Row {
+                    id: memoryDetailsLink
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 7
+                    opacity: window.moreStartsProgram ? 1.0 : 0.45
+
+                    Rectangle {
+                        width: 18
+                        height: 18
+                        radius: 9
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: window.isDark ? "#8e8e93" : "#787878"
+
+                        Text {
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: -0.5
+                            text: "→"
+                            color: "#ffffff"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: words.memory_details ?? "Memory Details…"
+                        color: ThemeValues.color(looks.text_color ?? "#000000")
+                        font.family: window.typeFor("about_button").family
+                        font.pixelSize: 12
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: window.moreStartsProgram
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: launcher.run(wishes.more_command)
+                    }
+                }
+            }
+        }
+
+        // Tab 4: Support & Tab 5: Service
+        Item {
+            visible: window.activeTab === 4 || window.activeTab === 5
             anchors.top: tabToolbar.bottom
             anchors.left: parent.left
             anchors.right: parent.right
@@ -711,7 +1085,7 @@ Window {
                     spacing: 8
 
                     Text {
-                        text: window.activeTab === 3
+                        text: window.activeTab === 4
                             ? (words.support_heading ?? "System & Software Support")
                             : (words.service_heading ?? "Hardware & System Service")
                         color: ThemeValues.color(looks.text_color ?? "#000000")
@@ -721,7 +1095,7 @@ Window {
                     }
 
                     Repeater {
-                        model: window.activeTab === 3
+                        model: window.activeTab === 4
                             ? [
                                 { label: "Operating System:", value: window.factFor("os_name") + (window.factFor("os_version") !== "" ? " " + window.factFor("os_version") : "") },
                                 { label: "Kernel:", value: window.factFor("kernel") },
@@ -879,12 +1253,13 @@ Window {
         }
 
         Column {
+            id: cardContentColumn
             anchors.top: cardTitleStrip.bottom
             anchors.topMargin: 10
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 20
-            anchors.rightMargin: 20
+            anchors.leftMargin: window.cardSidePadding
+            anchors.rightMargin: window.cardSidePadding
             spacing: 0
 
             // Centered 112x112 circular wallpaper emblem.
@@ -905,12 +1280,23 @@ Window {
                     id: cardWallpaper
                     anchors.fill: cardMask
                     visible: false
+                    layer.enabled: true
                     themeDirectory: window.themeDirectory
                     fill: window.theme.desktop?.background ?? ({ color: "#2d6a4f" })
                 }
+                Image {
+                    id: cardPicture
+                    anchors.fill: cardMask
+                    visible: false
+                    layer.enabled: true
+                    source: window.desktopPictureUrl
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize: Qt.size(224, 224)
+                    asynchronous: true
+                }
                 MultiEffect {
                     anchors.fill: cardMask
-                    source: cardWallpaper
+                    source: cardPicture.status === Image.Ready ? cardPicture : cardWallpaper
                     maskEnabled: true
                     maskSource: cardMask
                 }
@@ -962,7 +1348,9 @@ Window {
             Column {
                 id: cardRows
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width
+                readonly property real maxAvailable: Math.max(0, window.wantedWidth - 2 * window.cardSidePadding)
+                readonly property real shownValueWidth: Math.max(0, Math.min(window.cardValueWidth, maxAvailable - window.cardLabelWidth - window.cardRowGap))
+                width: Math.min(maxAvailable, window.cardLabelWidth + window.cardRowGap + shownValueWidth)
                 spacing: 6
 
                 Repeater {
@@ -970,26 +1358,25 @@ Window {
                     Row {
                         required property var modelData
                         width: cardRows.width
-                        spacing: 10
+                        spacing: window.cardRowGap
 
                         Text {
-                            width: Math.round(parent.width * 0.38)
+                            width: window.cardLabelWidth
                             horizontalAlignment: Text.AlignRight
                             text: modelData.label
                             color: ThemeValues.color(looks.text_color ?? "#000000")
                             font.family: window.typeFor("about_label").family
                             font.pixelSize: window.typeFor("about_label").size
                             font.bold: true
-                            elide: Text.ElideRight
                         }
                         Text {
-                            width: parent.width - Math.round(parent.width * 0.38) - 10
+                            width: cardRows.shownValueWidth
                             horizontalAlignment: Text.AlignLeft
                             text: modelData.value
                             color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#606060")
                             font.family: window.typeFor("about_value").family
                             font.pixelSize: window.typeFor("about_value").size
-                            elide: Text.ElideRight
+                            wrapMode: Text.WordWrap
                         }
                     }
                 }
@@ -1018,6 +1405,7 @@ Window {
         }
 
         Column {
+            id: cardFooter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 14
             width: parent.width

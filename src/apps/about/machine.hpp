@@ -27,6 +27,7 @@ class Machine : public QObject
     // Empty for a name that is not known or a fact that was not found.
     Q_INVOKABLE QString fact(const QString& name) const;
     Q_INVOKABLE QVariantMap storageStats() const;
+    Q_INVOKABLE QVariantMap memoryDetails() const;
     Q_INVOKABLE QVariantList displays() const;
     Q_INVOKABLE QVariantList storageVolumes() const;
 
@@ -47,7 +48,6 @@ class Machine : public QObject
     QString uptime() const;
     QString displayServer() const;
     QVariantList graphicsDevices() const;
-    QVariantMap memoryDetails() const;
     QString formatSystemReport(
         const QString& desktopName, const QString& mavernixVersion, const QStringList& networkLines) const;
 
@@ -55,6 +55,7 @@ class Machine : public QObject
     static QString formatStorageSize(double gigabytes);
     static QString formatCpuTopology(int physicalCores, int logicalThreads);
     static QString parseCpuTopology(const QStringList& cpuinfoLines);
+    static QVariantMap parseMemorySlots(const QStringList& udevLines);
     static QString formatComputerName(const QString& sysVendor, const QString& productName,
         const QString& productVersion, const QString& boardVendor, const QString& boardName);
     static QString formatGraphicsSummary(const QStringList& gpuNames);
