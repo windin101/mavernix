@@ -131,6 +131,7 @@ TIGER_PREFPANE_FIX_DEVICES = (
 CLASSIC_APP_LINKS = {
     "Applications/Calendar.app": "iCal.app",
     "Applications/Contacts.app": "Address Book.app",
+    "Applications/Messages.app": "iChat.app",
     "Applications/Notes.app": "Stickies.app",
     "Applications/Utilities/Screenshot.app": "Grab.app",
     "System/Library/PreferencePanes/PrintAndScan.prefPane": "PrintAndFax.prefPane",
@@ -431,6 +432,115 @@ def separate_tiger_input_icons(tiger_dir: Path, donor_dir: Path) -> None:
                     out.unlink()
                 img.save(out, optimize=True)
     print(f"  separated Keyboard/Mouse/Touchpad icons in {tiger_dir}")
+
+
+def extract_ichat_icons(osx_dir: Path, data_home: Path) -> None:
+    """Extract only Apple's Aqua iChat.app icon from each retro OS X disc and
+    install it as com.apple.iChat.png into the existing MacOS-Tiger,
+    MacOS-SnowLeopard, and MacOS-MountainLion icon packs."""
+    specs = [
+        ("MacOS-Tiger", osx_dir / "Mac_OS_X_tiger_cd02.iso",
+         "Mac OS X Install Disc 2/Packages/iChat.pkg/Contents/Archive.pax.gz", "pax"),
+        ("MacOS-SnowLeopard", osx_dir / "OSX Snow Leopard.dmg",
+         "Mac OS X Install DVD/System/Installation/Packages/iChat.pkg", "xar"),
+        ("MacOS-MountainLion", osx_dir / "Mac OS X Lion 10.7.5.dmg",
+         "Mac OS X Install ESD/Packages/iChat.pkg", "xar"),
+    ]
+    for theme_name, image_path, inner_path, kind in specs:
+        dest_dir = data_home / "icons" / theme_name
+        if not dest_dir.is_dir():
+            print(f"Skipping {theme_name}: not installed at {dest_dir}")
+            continue
+        if not image_path.is_file():
+            raise RuntimeError(f"Missing disc image for {theme_name}: {image_path}")
+        print(f"=== Extracting iChat icon for {theme_name} ===")
+        with tempfile.TemporaryDirectory(prefix=f"osx-ichat-{theme_name}-") as td:
+            td_path = Path(td)
+            work = td_path / "work"
+            root = work / "root"
+            root.mkdir(parents=True)
+            out = td_path / "out"
+            pkgs_tmp = td_path / "pkgs"
+
+            run_7z_extract(image_path, pkgs_tmp, [inner_path])
+            if kind == "pax":
+                pax_files = sorted(pkgs_tmp.rglob("Archive.pax.gz"))
+                if not pax_files:
+                    raise RuntimeError(f"No Archive.pax.gz found for {theme_name} ({inner_path})")
+                for pax in pax_files:
+                    unpack_cpio_stream(pax, root)
+            else:
+                pkg_files = sorted(pkgs_tmp.rglob("*.pkg"))
+                if not pkg_files:
+                    raise RuntimeError(f"No iChat.pkg found for {theme_name} ({inner_path})")
+                extract_xar_pkg_payloads(pkg_files, root)
+
+            apply_classic_compat(root)
+            res = subprocess.run(
+                [sys.executable, str(BACKEND_DIR / "make_icons.py"), str(work), str(out),
+                 "--theme-name", theme_name, "--allow-missing"],
+                capture_output=True, text=True,
+            )
+            if res.returncode != 0:
+                raise RuntimeError(f"make_icons.py failed for {theme_name}:\n{res.stderr}\n{res.stdout}")
+
+            icons_out = out / "share" / "icons" / theme_name
+            produced: list[tuple[int, Path]] = []
+            for p in sorted(icons_out.glob("*x*/apps/com.apple.iChat.png")):
+                size_str = p.parent.parent.name.split("x", 1)[0]
+                if size_str.isdigit():
+                    produced.append((int(size_str), p))
+            if not produced:
+                found_icons = [str(p.relative_to(root)) for p in sorted(root.rglob("*.icns"))[:20]]
+                raise RuntimeError(
+                    f"make_icons.py produced no com.apple.iChat.png for {theme_name}. "
+                    f"Extracted .icns files: {found_icons}"
+                )
+
+            produced_by_size = {sz: path for sz, path in produced}
+            largest_sz, largest_path = max(produced, key=lambda item: item[0])
+            largest_img = Image.open(largest_path).convert("RGBA")
+
+            installed_sizes: list[int] = []
+            for sz, src_path in sorted(produced):
+                target = dest_dir / f"{sz}x{sz}" / "apps" / "com.apple.iChat.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_symlink() or target.exists():
+                    target.unlink()
+                shutil.copy2(src_path, target)
+                installed_sizes.append(sz)
+
+            # Fill any remaining <N>x<N>/apps/ directories in the installed pack
+            # so no size falls back to Mojave.
+            for size_dir in sorted(dest_dir.iterdir()):
+                if not size_dir.is_dir():
+                    continue
+                m = re.match(r"^(\d+)x\1$", size_dir.name)
+                if not m:
+                    continue
+                sz = int(m.group(1))
+                if sz in produced_by_size:
+                    continue
+                apps_dir = size_dir / "apps"
+                if not apps_dir.is_dir():
+                    continue
+                target = apps_dir / "com.apple.iChat.png"
+                if target.is_symlink() or target.exists():
+                    target.unlink()
+                img = largest_img.resize((sz, sz), Image.Resampling.LANCZOS) if largest_img.size != (sz, sz) else largest_img
+                img.save(target, optimize=True)
+                installed_sizes.append(sz)
+
+            print(f"  installed com.apple.iChat.png (native max {largest_sz}x{largest_sz}) into sizes: {sorted(installed_sizes)}")
+
+        cache_res = subprocess.run(
+            ["gtk-update-icon-cache", "-f", "-t", str(dest_dir)],
+            capture_output=True, text=True,
+        )
+        if cache_res.returncode == 0:
+            print(f"  updated icon cache for {dest_dir}")
+        else:
+            print(f"  WARN: gtk-update-icon-cache returned {cache_res.returncode}: {cache_res.stderr.strip()}")
 
 
 def extract_snow_leopard(osx_dir: Path, data_home: Path) -> None:
@@ -951,6 +1061,8 @@ def main() -> None:
     parser.add_argument("--era", choices=("tiger", "snow-leopard", "mountain-lion", "big-sur", "all"))
     parser.add_argument("--fix-installed", action="store_true",
                         help="Fix Tiger prefPane sheets and refresh aliases on already-installed themes")
+    parser.add_argument("--extract-ichat", action="store_true",
+                        help="Extract only Apple's Aqua iChat icon from retro OS X discs into installed packs")
     parser.add_argument("--staged-zip", type=Path, default=None,
                         help="Use an already-extracted Big Sur MacSoftwareUpdate .zip")
     parser.add_argument("--keep-root", type=Path, default=None,
@@ -968,12 +1080,15 @@ def main() -> None:
     if args.fix_installed:
         fix_installed(args.data_home)
         return
+    if args.extract_ichat:
+        extract_ichat_icons(args.osx_dir, args.data_home)
+        return
     if args.build_bigsur_from_root is not None:
         with tempfile.TemporaryDirectory(prefix="osx-bigsur-build-") as td:
             build_big_sur_outputs(args.build_bigsur_from_root, Path(td) / "out", args.data_home)
         return
     if not args.era:
-        parser.error("specify --era or --fix-installed")
+        parser.error("specify --era, --fix-installed, or --extract-ichat")
 
     eras = ("tiger", "snow-leopard", "mountain-lion", "big-sur") if args.era == "all" else (args.era,)
     for era in eras:
