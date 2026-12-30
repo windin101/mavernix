@@ -32,6 +32,7 @@ class SettingsSidebar : public QWidget
 
     void selectPane(const QString& name);
     void focusSearch();
+    void setIconStyle(const QString& style, const QString& tone, const QColor& accent);
     QString firstPaneName() const;
     QLineEdit* searchEdit() const { return search_edit; }
 

@@ -353,6 +353,25 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         }
 
         sidebar = new SettingsSidebar(sidebar_groups, words);
+        {
+            const bool darkPal = SettingsUI::isDarkPalette(palette());
+            const QString savedStyle =
+                choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
+            const QString savedTone =
+                choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style_tone")).toString().trimmed().toLower();
+            const QString savedAccent =
+                choices.current(QStringLiteral("appearance"), QStringLiteral("accent")).toString().trimmed().toLower();
+            QColor accentCol = palette().color(QPalette::Highlight);
+            if (savedAccent == QLatin1String("blue")) accentCol = darkPal ? QColor(0x0a, 0x84, 0xff) : QColor(0x00, 0x7a, 0xff);
+            else if (savedAccent == QLatin1String("purple")) accentCol = darkPal ? QColor(0xbf, 0x5a, 0xf2) : QColor(0x95, 0x3d, 0x96);
+            else if (savedAccent == QLatin1String("pink")) accentCol = darkPal ? QColor(0xff, 0x37, 0x5f) : QColor(0xf7, 0x4f, 0x9e);
+            else if (savedAccent == QLatin1String("red")) accentCol = darkPal ? QColor(0xff, 0x45, 0x3a) : QColor(0xe0, 0x38, 0x3e);
+            else if (savedAccent == QLatin1String("orange")) accentCol = darkPal ? QColor(0xff, 0x9f, 0x0a) : QColor(0xf7, 0x82, 0x1b);
+            else if (savedAccent == QLatin1String("yellow")) accentCol = darkPal ? QColor(0xe0, 0xa8, 0x00) : QColor(0xd6, 0x98, 0x00);
+            else if (savedAccent == QLatin1String("green")) accentCol = darkPal ? QColor(0x30, 0xd1, 0x58) : QColor(0x62, 0xba, 0x46);
+            else if (savedAccent == QLatin1String("graphite")) accentCol = darkPal ? QColor(0x98, 0x98, 0x9d) : QColor(0x8e, 0x8e, 0x93);
+            sidebar->setIconStyle(savedStyle, savedTone, accentCol);
+        }
         connect(sidebar, &SettingsSidebar::paneSelected, this, &SettingsWindow::showPane);
         connect(sidebar, &SettingsSidebar::resetAllRequested, this, &SettingsWindow::resetAll);
 
@@ -702,7 +721,15 @@ QWidget* SettingsWindow::makePane(const QString& name)
     }
     if (name == QLatin1String("theme"))
     {
-        return new ThemePane(choices);
+        auto* pane = new ThemePane(choices);
+        connect(pane, &ThemePane::iconStyleChanged, this,
+            [this](const QString& style, const QString& tone, const QColor& accent) {
+            if (sidebar != nullptr)
+            {
+                sidebar->setIconStyle(style, tone, accent);
+            }
+        });
+        return pane;
     }
     if (name == QLatin1String("desktop"))
     {

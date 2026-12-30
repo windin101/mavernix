@@ -1,10 +1,8 @@
 #include "icons-pane.hpp"
 
-#include <QCheckBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QLabel>
@@ -20,12 +18,12 @@
 #include "choices.hpp"
 #include "icon-chooser.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 #include "source-list-delegate.hpp"
 
 // The list's rows are drawn at 32 (source-list-delegate.cpp).
-static const int detail_icon_size_px = 96;
+static const int detail_icon_size_px = 84;
 static const int list_icon_size_px = 32;
-static const int search_to_list_px = 6;
 
 // Anything not beginning with "/" is a theme icon name, as the shell reads
 // it (src/shell/IconSource.qml).
@@ -48,35 +46,46 @@ IconsPane::IconsPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
 {
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
     applications = installed_applications();
+    setFixedWidth(intro_width_px);
 
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(pane_spacing_px);
+    rows->setSpacing(14);
 
-    auto* intro = new QLabel;
-    intro->setText(in_lines_of(
-        word("icons_intro", "Give an application another icon, one of the icon theme's or a picture of your own, or "
-                            "another name. They are shown instead of the application's own wherever the desktop "
-                            "shows applications: the dock, the menu bar, the list of all applications, the "
-                            "program switcher and the search."),
-        intro->fontMetrics(), intro_width_px));
-    rows->addWidget(intro);
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0xff, 0x95, 0x00), QStringLiteral("applications-other"),
+        word("icons_title", "App Icons & Names"),
+        word("icons_intro",
+            "Give an application another icon or name across the dock, menu bar, app grid, switcher, and search.")));
 
     if (applications.isEmpty())
     {
+        auto* empty_card = new SettingsUI::SettingsCard;
         auto* none = new QLabel(word("icons_none", "No applications are installed."));
-        none->setEnabled(false);
+        none->setStyleSheet(
+            QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
         none->setAlignment(Qt::AlignCenter);
-        none->setMinimumHeight(detail_box_size.height());
-        rows->addWidget(none);
+        none->setMinimumHeight(180);
+        empty_card->addCustomWidget(none, 16, 16);
+        rows->addWidget(empty_card);
+        rows->addStretch(1);
         return;
     }
 
-    auto* side_by_side = new QHBoxLayout;
-    side_by_side->setSpacing(list_to_box_px);
-    side_by_side->addWidget(buildList(), 0, Qt::AlignVCenter);
-    side_by_side->addWidget(buildDetail(), 0, Qt::AlignVCenter);
-    rows->addLayout(side_by_side);
+    auto* split_card = new SettingsUI::SettingsCard;
+    auto* split = new QWidget;
+    auto* side_by_side = new QHBoxLayout(split);
+    side_by_side->setContentsMargins(0, 0, 0, 0);
+    side_by_side->setSpacing(0);
+    side_by_side->addWidget(buildList());
+    auto* vline = new QFrame;
+    vline->setFixedWidth(1);
+    vline->setStyleSheet(
+        QStringLiteral("background: %1;").arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+    side_by_side->addWidget(vline);
+    side_by_side->addWidget(buildDetail(), 1);
+    split_card->addCustomWidget(split, 0, 0);
+    rows->addWidget(split_card);
+    rows->addStretch(1);
     fillList(QString());
 }
 
@@ -88,9 +97,10 @@ QString IconsPane::word(const char* key, const char* fallback) const
 QWidget* IconsPane::buildList()
 {
     auto* column = new QWidget;
+    column->setFixedWidth(228);
     auto* rows = new QVBoxLayout(column);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(search_to_list_px);
+    rows->setContentsMargins(10, 10, 10, 10);
+    rows->setSpacing(8);
 
     search = new QLineEdit;
     search->setPlaceholderText(word("icons_search", "Search"));
@@ -98,13 +108,13 @@ QWidget* IconsPane::buildList()
     rows->addWidget(search);
 
     list = new QListWidget;
-    // Together as high as the Extensions pane's list.
-    list->setFixedSize(
-        source_list_size.width(), source_list_size.height() - search->sizeHint().height() - search_to_list_px);
+    list->setMinimumHeight(340);
+    list->setFrameShape(QFrame::NoFrame);
+    list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
     list->setItemDelegate(new SourceListDelegate(list));
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setIconSize(QSize(list_icon_size_px, list_icon_size_px));
-    rows->addWidget(list);
+    rows->addWidget(list, 1);
 
     connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
         // A heading cannot be chosen; the arrow keys step over it.
@@ -114,25 +124,23 @@ QWidget* IconsPane::buildList()
         }
     });
     connect(search, &QLineEdit::textChanged, this, [this]() { fillList(shown_id); });
-    column->setFixedSize(source_list_size);
     return column;
 }
 
 QWidget* IconsPane::buildDetail()
 {
-    auto* box = new QGroupBox;
-    box->setFixedSize(detail_box_size);
+    auto* box = new QWidget;
     detail = box;
     auto* rows = new QVBoxLayout(box);
-    rows->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
-    rows->setSpacing(pane_spacing_px);
+    rows->setContentsMargins(18, 18, 18, 18);
+    rows->setSpacing(12);
 
     detail_icon = new QLabel;
     detail_icon->setFixedSize(detail_icon_size_px, detail_icon_size_px);
     rows->addWidget(detail_icon, 0, Qt::AlignHCenter);
 
     detail_name = new QLabel;
-    QFont name_font = detail_name->font();
+    QFont name_font = SettingsUI::adjustedFont(detail_name->font(), 2);
     name_font.setBold(true);
     detail_name->setFont(name_font);
     detail_name->setAlignment(Qt::AlignHCenter);
@@ -140,18 +148,26 @@ QWidget* IconsPane::buildDetail()
 
     // The ID names the application in the user's file.
     detail_id = new QLabel;
-    detail_id->setFont(scaled_font(detail_id->font(), small_words_scale));
-    detail_id->setEnabled(false);
+    detail_id->setFont(SettingsUI::adjustedFont(detail_id->font(), -1));
+    detail_id->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     detail_id->setAlignment(Qt::AlignHCenter);
     rows->addWidget(detail_id);
 
-    auto* divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setFrameShadow(QFrame::Sunken);
-    rows->addWidget(divider);
+    auto make_divider = [this]() {
+        auto* div = new QFrame;
+        div->setFixedHeight(1);
+        div->setStyleSheet(
+            QStringLiteral("background: %1;").arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        return div;
+    };
+
+    rows->addWidget(make_divider());
 
     detail_state = new QLabel;
-    detail_state->setFont(scaled_font(detail_state->font(), small_words_scale));
+    detail_state->setWordWrap(true);
+    detail_state->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     detail_state->setAlignment(Qt::AlignHCenter);
     rows->addWidget(detail_state);
 
@@ -161,11 +177,14 @@ QWidget* IconsPane::buildDetail()
     default_button = new QPushButton(word("icons_use_default", "Use Original"));
     connect(default_button, &QPushButton::clicked, this, [this]() { changeIcon(shown_id, QString()); });
     auto* buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
     buttons->addStretch();
     buttons->addWidget(choose_button);
     buttons->addWidget(default_button);
     buttons->addStretch();
     rows->addLayout(buttons);
+
+    rows->addWidget(make_divider());
 
     // An empty field, showing the application's own name, keeps that name.
     name_field = new QLineEdit;
@@ -173,14 +192,26 @@ QWidget* IconsPane::buildDetail()
     original_name_button = new QPushButton(word("icons_name_use_original", "Use Original"));
     connect(original_name_button, &QPushButton::clicked, this, [this]() { changeName(QString()); });
     auto* name_row = new QHBoxLayout;
-    name_row->addWidget(new QLabel(word("icons_name_label", "Name:")));
+    name_row->setSpacing(8);
+    QString name_label = word("icons_name_label", "Name:");
+    if (name_label.endsWith(QLatin1Char(':')))
+    {
+        name_label.chop(1);
+    }
+    name_row->addWidget(new QLabel(name_label));
     name_row->addWidget(name_field, 1);
     name_row->addWidget(original_name_button);
     rows->addLayout(name_row);
 
-    in_grid = new QCheckBox(word("icons_in_app_grid", "Show in the app grid"));
-    connect(in_grid, &QCheckBox::toggled, this, [this](bool on) { showInGrid(shown_id, on); });
-    rows->addWidget(in_grid, 0, Qt::AlignHCenter);
+    rows->addWidget(make_divider());
+
+    auto* grid_row = new QHBoxLayout;
+    grid_row->setSpacing(12);
+    grid_row->addWidget(new QLabel(word("icons_in_app_grid", "Show in the app grid")), 1);
+    in_grid = new SettingsUI::ToggleSwitch;
+    connect(in_grid, &SettingsUI::ToggleSwitch::toggled, this, [this](bool on) { showInGrid(shown_id, on); });
+    grid_row->addWidget(in_grid, 0, Qt::AlignVCenter);
+    rows->addLayout(grid_row);
 
     rows->addStretch(1);
     return box;
@@ -361,7 +392,7 @@ void IconsPane::showApplication(const QString& id)
     {
         state = word("icons_state_theme", "The icon is %1 from the icon theme.").arg(choice);
     }
-    detail_state->setText(in_lines_of(state, detail_state->fontMetrics(), box_text_width_px));
+    detail_state->setText(state);
     default_button->setEnabled(!choice.isEmpty());
 
     const QString chosen_name = chosenNameOf(id);

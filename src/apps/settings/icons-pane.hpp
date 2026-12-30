@@ -17,11 +17,15 @@
 #include "installed-applications.hpp"
 
 class Choices;
-class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class IconsPane : public QWidget
 {
@@ -77,6 +81,6 @@ class IconsPane : public QWidget
     QPushButton* default_button = nullptr;
     QLineEdit* name_field = nullptr;
     QPushButton* original_name_button = nullptr;
-    QCheckBox* in_grid = nullptr;
+    SettingsUI::ToggleSwitch* in_grid = nullptr;
     QString shown_id;
 };

@@ -1,17 +1,27 @@
 #include "toolkits-pane.hpp"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QFormLayout>
+#include <QLabel>
 #include <QProcess>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <algorithm>
 
 #include "choices.hpp"
 #include "icon-theme-names.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
+
+static QString strip_colon(QString s)
+{
+    if (s.endsWith(QLatin1Char(':')))
+    {
+        s.chop(1);
+    }
+    return s;
+}
 
 static const QString gtk_table = QStringLiteral("gtk");
 static const QString qt_table = QStringLiteral("qt");
@@ -41,16 +51,6 @@ QStringList icon_theme_choices(const Choices& choices)
         picked.append(choices.current(icons_table, key).toString());
     }
     return picked;
-}
-
-// A checkbox for a toolkit's "use_theme" key.
-static QCheckBox* use_theme_box(Choices& choices, const QString& table, const QString& words)
-{
-    auto* box = new QCheckBox(words);
-    box->setChecked(choices.value(table, QStringLiteral("use_theme")).toBool());
-    QObject::connect(box, &QCheckBox::toggled, box,
-        [&choices, table](bool on) { choices.set(table, QStringLiteral("use_theme"), on); });
-    return box;
 }
 
 // What the icon theme boxes say, from the config's words.
@@ -156,27 +156,54 @@ ToolkitsPane::ToolkitsPane(Choices& choices, QWidget* parent) : QWidget(parent),
         choices, {word("toolkits_icons_own", "The theme's own"), word("toolkits_icons_plasma", "used by Plasma"),
                      word("toolkits_icons_gnome", "used by GNOME")});
     auto* program_icons = icon_theme_box(choices, icon_themes, icon_theme_keys[0]);
+    program_icons->setMinimumWidth(220);
     auto* desktop_icons = icon_theme_box(choices, icon_themes, icon_theme_keys[1]);
+    desktop_icons->setMinimumWidth(220);
+    setFixedWidth(intro_width_px);
 
-    auto* gtk_theme = use_theme_box(choices, gtk_table, word("toolkits_gtk_theme", "Drawn in the desktop's look"));
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(14);
 
-    auto* qt_theme = use_theme_box(choices, qt_table, word("toolkits_qt_theme", "Drawn in the desktop's look"));
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0xaf, 0x52, 0xde), QStringLiteral("preferences-system"),
+        word("toolkits_title", "App Style"),
+        word("toolkits_intro", "Choose icon themes and native styling for GTK, Qt, and KDE applications.")));
 
-    // Labels in one column, ending where the controls begin.
-    auto* form = new QFormLayout(this);
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    form->setVerticalSpacing(14);
-    // A control is as wide as what it shows, not as the window.
-    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-    form->addRow(word("toolkits_icons", "Icons in programs:"),
-        with_note_under(program_icons,
-            word("toolkits_icons_note",
-                "GTK, Qt and KDE programs. Programs that are open keep theirs until they start again."),
-            0));
-    form->addRow(word("toolkits_icons_desktop", "Icons in the Dock\nand menu bar:"),
-        with_note_under(desktop_icons,
-            word("toolkits_icons_desktop_note", "Also the app grid, the program switcher and the search."), 0));
-    form->addRow(word("toolkits_gtk", "GTK programs:"), with_note(gtk_theme, word("toolkits_gtk_theme_note", "")));
-    form->addRow(word("toolkits_qt", "Qt programs:"), with_note(qt_theme, word("toolkits_qt_theme_note", "")));
+    rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Icon Themes")));
+    auto* icons_card = new SettingsUI::SettingsCard;
+    icons_card->addRow(strip_colon(word("toolkits_icons", "Icons in programs:")), program_icons,
+        word("toolkits_icons_note",
+            "GTK, Qt and KDE programs. Programs that are open keep theirs until they start again."));
+    const QString desktop_label =
+        strip_colon(word("toolkits_icons_desktop", "Icons in the Dock\nand menu bar:"))
+            .replace(QLatin1Char('\n'), QLatin1Char(' '));
+    icons_card->addRow(desktop_label, desktop_icons,
+        word("toolkits_icons_desktop_note", "Also the app grid, the program switcher and the search."));
+    rows->addWidget(icons_card);
+
+    const auto make_subtitle = [](const QString& primary, const QString& extra) {
+        if (extra.isEmpty())
+        {
+            return primary;
+        }
+        return QStringLiteral("%1 — %2").arg(primary, extra);
+    };
+
+    rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Application Toolkits")));
+    auto* toolkits_card = new SettingsUI::SettingsCard;
+
+    auto* gtk_toggle = toolkits_card->addToggleRow(strip_colon(word("toolkits_gtk", "GTK programs:")),
+        choices.value(gtk_table, QStringLiteral("use_theme")).toBool(),
+        make_subtitle(word("toolkits_gtk_theme", "Drawn in the desktop's look"), word("toolkits_gtk_theme_note", "")));
+    connect(gtk_toggle, &SettingsUI::ToggleSwitch::toggled, this,
+        [this](bool on) { this->choices.set(gtk_table, QStringLiteral("use_theme"), on); });
+
+    auto* qt_toggle = toolkits_card->addToggleRow(strip_colon(word("toolkits_qt", "Qt programs:")),
+        choices.value(qt_table, QStringLiteral("use_theme")).toBool(),
+        make_subtitle(word("toolkits_qt_theme", "Drawn in the desktop's look"), word("toolkits_qt_theme_note", "")));
+    connect(qt_toggle, &SettingsUI::ToggleSwitch::toggled, this,
+        [this](bool on) { this->choices.set(qt_table, QStringLiteral("use_theme"), on); });
+
+    rows->addWidget(toolkits_card);
+    rows->addStretch(1);
 }

@@ -34,19 +34,19 @@ Item {
     readonly property var glassOpacity: userChoices.value("appearance", "glass_opacity")
     readonly property string iconStyle: {
         const s = String(userChoices.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
-        return (s === "clear" || s === "tinted") ? s : "default"
+        return (s === "dark" || s === "clear" || s === "tinted") ? s : "default"
     }
+    readonly property string iconTonePref:
+        String(userChoices.value("appearance", "icon_style_tone") ?? "").trim().toLowerCase()
 
     readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
     readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
 
-    readonly property color accentColor: {
-        const userAccent = userChoices.value("theme", "accent")
-        if (typeof userAccent === "string" && userAccent.startsWith("#")) {
-            return userAccent
-        }
-        return ThemeValues.color(settings.theme?.controls?.highlight_color ?? "#007aff")
-    }
+    readonly property bool iconStyleDark:
+        ThemeValues.resolveIconToneIsDark(iconStyle, iconTonePref, isDark)
+
+    readonly property color accentColor:
+        ThemeValues.resolveAccentColor(userChoices, settings, iconStyleDark || isDark)
 
     readonly property bool dimmed: {
         if (editMode) {
@@ -196,6 +196,7 @@ Item {
             dimmed: widgetHost.dimmed
             glassOpacity: widgetHost.glassOpacity
             iconStyle: widgetHost.iconStyle
+            iconStyleDark: widgetHost.iconStyleDark
             editMode: widgetHost.editMode
             configurable: Boolean(meta.configurable)
             usableArea: widgetHost.area

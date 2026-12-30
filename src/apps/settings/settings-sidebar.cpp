@@ -33,6 +33,7 @@ enum SidebarRoles
     RolePaneName = Qt::UserRole + 1,
     RoleKeywords = Qt::UserRole + 2,
     RoleSearchTitle = Qt::UserRole + 3,
+    RoleIconName = Qt::UserRole + 4,
 };
 
 constexpr int kKindPane = 1;
@@ -89,10 +90,13 @@ QColor badgeColorForPane(const QString& name)
     return QColor(0x8e, 0x8e, 0x93);
 }
 
-QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
+QIcon makeSidebarBadge(const QString& paneName, const QString& iconName, const QString& style = QString(),
+    bool darkTone = false, const QColor& accent = QColor())
 {
     const int size = 22;
     const QColor base = badgeColorForPane(paneName);
+    const QString normStyle = style.trimmed().toLower();
+    const QColor resolvedAccent = accent.isValid() ? accent : base;
     const QIcon source = QIcon::fromTheme(iconName + QStringLiteral("-symbolic"),
         QIcon::fromTheme(iconName, QIcon::fromTheme(QStringLiteral("preferences-system"))));
 
@@ -109,9 +113,58 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
 
         const QRectF badge(0.5, 0.5, size - 1.0, size - 1.0);
         QLinearGradient grad(badge.topLeft(), badge.bottomLeft());
-        grad.setColorAt(0.0, base.lighter(115));
-        grad.setColorAt(1.0, base.darker(108));
-        p.setPen(QPen(QColor(0, 0, 0, 32), 0.75));
+        QColor borderColor(0, 0, 0, 32);
+        QColor glyphColor(Qt::white);
+
+        if (normStyle == QLatin1String("dark") && darkTone)
+        {
+            grad.setColorAt(0.0, QColor(0x2b, 0x2d, 0x34));
+            grad.setColorAt(1.0, QColor(0x16, 0x17, 0x1c));
+            borderColor = QColor(255, 255, 255, 42);
+            glyphColor = base.lighter(115);
+        }
+        else if (normStyle == QLatin1String("clear"))
+        {
+            if (darkTone)
+            {
+                grad.setColorAt(0.0, QColor(0x34, 0x36, 0x3c));
+                grad.setColorAt(1.0, QColor(0x1c, 0x1d, 0x22));
+                borderColor = QColor(255, 255, 255, 85);
+            }
+            else
+            {
+                grad.setColorAt(0.0, QColor(0x8e, 0x92, 0x9a));
+                grad.setColorAt(1.0, QColor(0x6e, 0x72, 0x7a));
+                borderColor = QColor(255, 255, 255, 130);
+            }
+            glyphColor = Qt::white;
+        }
+        else if (normStyle == QLatin1String("tinted"))
+        {
+            if (darkTone)
+            {
+                grad.setColorAt(0.0, resolvedAccent.darker(260));
+                grad.setColorAt(1.0, resolvedAccent.darker(380));
+                borderColor = resolvedAccent;
+                borderColor.setAlpha(155);
+                glyphColor = resolvedAccent.lighter(135);
+            }
+            else
+            {
+                grad.setColorAt(0.0, resolvedAccent.lighter(145));
+                grad.setColorAt(1.0, resolvedAccent.lighter(115));
+                borderColor = resolvedAccent.darker(115);
+                borderColor.setAlpha(110);
+                glyphColor = resolvedAccent.darker(145);
+            }
+        }
+        else
+        {
+            grad.setColorAt(0.0, base.lighter(115));
+            grad.setColorAt(1.0, base.darker(108));
+        }
+
+        p.setPen(QPen(borderColor, 0.75));
         p.setBrush(grad);
         p.drawRoundedRect(badge, 5.5, 5.5);
 
@@ -121,21 +174,21 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
         if (paneName == QLatin1String("theme"))
         {
             // Half-filled contrast circle (Light / Dark appearance).
-            p.setPen(QPen(Qt::white, 1.35));
+            p.setPen(QPen(glyphColor, 1.35));
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(glyphRect.adjusted(1.0, 1.0, -1.0, -1.0));
             p.setPen(Qt::NoPen);
-            p.setBrush(Qt::white);
+            p.setBrush(glyphColor);
             p.drawPie(glyphRect.adjusted(1.0, 1.0, -1.0, -1.0), 90 * 16, 180 * 16);
         }
         else if (paneName == QLatin1String("dock"))
         {
             // Screen outline with a horizontal Dock pill along the bottom.
-            p.setPen(QPen(Qt::white, 1.25));
+            p.setPen(QPen(glyphColor, 1.25));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(glyphRect.adjusted(0.5, 1.5, -0.5, -1.5), 2.2, 2.2);
             p.setPen(Qt::NoPen);
-            p.setBrush(Qt::white);
+            p.setBrush(glyphColor);
             p.drawRoundedRect(QRectF(glyphRect.left() + 2.5, glyphRect.bottom() - 4.4, glyphRect.width() - 5.0, 2.0),
                 1.0, 1.0);
         }
@@ -143,7 +196,7 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
         {
             // 2x2 rounded workspace tiles (Mission Control).
             p.setPen(Qt::NoPen);
-            p.setBrush(Qt::white);
+            p.setBrush(glyphColor);
             const double tile = 5.2;
             const double gap = 2.0;
             const double ox = glyphRect.left() + (glyphSize - (2 * tile + gap)) / 2.0;
@@ -155,12 +208,12 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
         }
         else if (paneName == QLatin1String("accounts"))
         {
-            // Clean white @ glyph for Internet Accounts.
+            // Clean @ glyph for Internet Accounts.
             QFont atFont = p.font();
             atFont.setPixelSize(13);
             atFont.setBold(true);
             p.setFont(atFont);
-            p.setPen(Qt::white);
+            p.setPen(glyphColor);
             p.drawText(glyphRect.adjusted(0.0, -1.0, 0.0, 0.0), Qt::AlignCenter, QStringLiteral("@"));
         }
         else
@@ -168,14 +221,13 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName)
             QPixmap glyph = source.pixmap(glyphSize * dpr, glyphSize * dpr);
             if (!glyph.isNull())
             {
-                // Render monochrome white badge symbol.
                 QPixmap tinted(glyph.size());
                 tinted.setDevicePixelRatio(glyph.devicePixelRatio());
                 tinted.fill(Qt::transparent);
                 QPainter tp(&tinted);
                 tp.drawPixmap(0, 0, glyph);
                 tp.setCompositionMode(QPainter::CompositionMode_SourceIn);
-                tp.fillRect(tinted.rect(), Qt::white);
+                tp.fillRect(tinted.rect(), glyphColor);
                 tp.end();
 
                 p.drawPixmap(glyphRect, tinted, tinted.rect());
@@ -421,6 +473,7 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
             item->setData(RolePaneName, entry.name);
             item->setData(RoleSearchTitle, singleTitle);
             item->setData(RoleKeywords, entry.keywords);
+            item->setData(RoleIconName, entry.icon);
         }
         addedGroup = true;
     }
@@ -649,6 +702,42 @@ void SettingsSidebar::focusSearch()
 {
     search_edit->setFocus();
     search_edit->selectAll();
+}
+
+void SettingsSidebar::setIconStyle(const QString& style, const QString& tone, const QColor& accent)
+{
+    const QString normStyle = style.trimmed().toLower();
+    const QString normTone = tone.trimmed().toLower();
+    const bool desktopDark = SettingsUI::isDarkPalette(palette());
+    bool darkTone = desktopDark;
+    if (normTone == QLatin1String("dark"))
+    {
+        darkTone = true;
+    }
+    else if (normTone == QLatin1String("light"))
+    {
+        darkTone = false;
+    }
+    else if (normTone == QLatin1String("auto"))
+    {
+        darkTone = desktopDark;
+    }
+    else if (normStyle == QLatin1String("dark") || normStyle == QLatin1String("tinted"))
+    {
+        darkTone = true;
+    }
+
+    for (int i = 0; i < list->count(); ++i)
+    {
+        QListWidgetItem* item = list->item(i);
+        if (item->data(RoleKind).toInt() != kKindPane)
+        {
+            continue;
+        }
+        const QString paneName = item->data(RolePaneName).toString();
+        const QString iconName = item->data(RoleIconName).toString();
+        item->setIcon(makeSidebarBadge(paneName, iconName, normStyle, darkTone, accent));
+    }
 }
 
 QString SettingsSidebar::firstPaneName() const

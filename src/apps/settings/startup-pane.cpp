@@ -16,10 +16,9 @@
 #include "choices.hpp"
 #include "installed-programs.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 #include "startup-entries.hpp"
 
-// Short enough that a problem and the note under the buttons fit too.
-static const int list_height_px = 200;
 static const int icon_size_px = 24;
 static const int chooser_width_px = 360;
 static const int chooser_height_px = 420;
@@ -57,21 +56,25 @@ class KeysToList : public QObject
 StartupPane::StartupPane(Choices& choices, QWidget* parent) : QWidget(parent)
 {
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
+    setFixedWidth(intro_width_px);
     auto* rows = new QVBoxLayout(this);
-    // Its parts are as wide as the pane may be; a margin would push them out of the window.
     rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(pane_spacing_px);
+    rows->setSpacing(14);
 
-    auto* intro = new QLabel(word(
-        "startup_intro", "These programs open by themselves when you log in. Untick one to keep it from opening."));
-    intro->setWordWrap(true);
-    intro->setFixedWidth(intro_width_px);
-    rows->addWidget(intro);
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0x63, 0x63, 0x66), QStringLiteral("preferences-system-startup"),
+        word("startup_title", "Login Items"),
+        word("startup_intro", "These programs open by themselves when you log in. Untick one to keep it from opening.")));
+
+    rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Open at Login")));
+    auto* list_card = new SettingsUI::SettingsCard;
 
     list = new QListWidget;
-    list->setFixedSize(intro_width_px, list_height_px);
+    list->setFrameShape(QFrame::NoFrame);
+    list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
+    list->setMinimumHeight(210);
+    list->setMaximumHeight(280);
     list->setIconSize(QSize(icon_size_px, icon_size_px));
-    rows->addWidget(list);
+    list_card->addCustomWidget(list, 8, 8);
 
     // In the empty list, instead of nothing.
     empty_label = new QLabel(word("startup_none", "No programs open at login."));
@@ -82,15 +85,19 @@ StartupPane::StartupPane(Choices& choices, QWidget* parent) : QWidget(parent)
 
     auto* add = new QPushButton(word("startup_add", "Add…"));
     remove = new QPushButton(word("startup_remove", "Remove"));
-    auto* buttons = new QHBoxLayout;
+    auto* action_bar = new QWidget;
+    auto* buttons = new QHBoxLayout(action_bar);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(8);
     buttons->addWidget(add);
     buttons->addWidget(remove);
     buttons->addStretch();
-    rows->addLayout(buttons);
+    list_card->addCustomWidget(action_bar, 14, 10);
+    rows->addWidget(list_card);
 
     problem_label = new QLabel;
     problem_label->setWordWrap(true);
-    problem_label->setFixedWidth(intro_width_px);
+    problem_label->setStyleSheet(QStringLiteral("color: #d70015;"));
     problem_label->hide();
     rows->addWidget(problem_label);
 
@@ -112,23 +119,31 @@ StartupPane::StartupPane(Choices& choices, QWidget* parent) : QWidget(parent)
     }
     if (!note.isEmpty())
     {
-        // As wide as the list above it; with its width fixed, a wrapping
-        // label asks for the height it fills.
+        auto* note_card = new SettingsUI::SettingsCard;
+        auto* note_wrap = new QWidget;
+        auto* note_layout = new QHBoxLayout(note_wrap);
+        note_layout->setContentsMargins(0, 0, 0, 0);
+        note_layout->setSpacing(12);
         auto* note_label = new QLabel(note);
         note_label->setWordWrap(true);
-        note_label->setFixedWidth(intro_width_px);
-        rows->addWidget(note_label);
+        note_label->setStyleSheet(
+            QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+        note_layout->addWidget(note_label, 1);
+        // Turned off in the config: a button turns it back on, rather than a file to edit.
+        if (switched_off)
+        {
+            auto* turn_on = new QPushButton(word("startup_turn_on", "Open Them at Login"));
+            connect(turn_on, &QPushButton::clicked, this, [&choices, turn_on]() {
+                choices.set(QStringLiteral("session"), QStringLiteral("users_autostart"), true);
+                turn_on->setEnabled(false);
+            });
+            note_layout->addWidget(turn_on, 0, Qt::AlignVCenter);
+        }
+        note_card->addCustomWidget(note_wrap, 16, 12);
+        rows->addWidget(note_card);
     }
-    // Turned off in the config: a button turns it back on, rather than a file to edit.
-    if (switched_off)
-    {
-        auto* turn_on = new QPushButton(word("startup_turn_on", "Open Them at Login"));
-        connect(turn_on, &QPushButton::clicked, this, [&choices, turn_on]() {
-            choices.set(QStringLiteral("session"), QStringLiteral("users_autostart"), true);
-            turn_on->setEnabled(false);
-        });
-        rows->addWidget(turn_on, 0, Qt::AlignLeft);
-    }
+
+    rows->addStretch(1);
 
     connect(list, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
         const QString file_name = item->data(FileNameRole).toString();

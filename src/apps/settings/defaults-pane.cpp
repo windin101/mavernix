@@ -1,7 +1,6 @@
 #include "defaults-pane.hpp"
 
 #include <QComboBox>
-#include <QFormLayout>
 #include <QLabel>
 #include <QVBoxLayout>
 
@@ -10,6 +9,16 @@
 #include "choices.hpp"
 #include "installed-programs.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
+
+static QString strip_colon(QString s)
+{
+    if (s.endsWith(QLatin1Char(':')))
+    {
+        s.chop(1);
+    }
+    return s;
+}
 
 // A group of MIME types one program is chosen for ("pictures"). The first
 // type is the one asked which programs are registered; a web address opens
@@ -45,26 +54,24 @@ DefaultsPane::DefaultsPane(Choices& choices, QWidget* parent) : QWidget(parent)
     const auto word = [&words](const QString& key, const QString& fallback) {
         return words.value(key, fallback).toString();
     };
+    setFixedWidth(intro_width_px);
 
     auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
     rows->setSpacing(14);
 
-    auto* intro = new QLabel(word(QStringLiteral("defaults_intro"),
-        QStringLiteral("Choose the program that opens each kind of file or web address.")));
-    intro->setWordWrap(true);
-    intro->setAlignment(Qt::AlignHCenter);
-    rows->addWidget(intro);
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0x8e, 0x8e, 0x93), QStringLiteral("applications-other"),
+        word(QStringLiteral("defaults_title"), QStringLiteral("Default Apps")),
+        word(QStringLiteral("defaults_intro"),
+            QStringLiteral("Choose the program that opens each kind of file or web address."))));
 
     // Said under the choices when a choice could not be kept.
     auto* problem_label = new QLabel;
     problem_label->setWordWrap(true);
-    problem_label->setAlignment(Qt::AlignHCenter);
+    problem_label->setStyleSheet(QStringLiteral("color: #d70015;"));
+    problem_label->hide();
 
-    auto* form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    form->setVerticalSpacing(12);
-    // A list is as wide as the longest program's name, not as the window.
-    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    auto* card = new SettingsUI::SettingsCard;
 
     QList<QComboBox*> lists;
     for (const KindGroup& group : kind_groups())
@@ -107,14 +114,16 @@ DefaultsPane::DefaultsPane(Choices& choices, QWidget* parent) : QWidget(parent)
             {
                 return;
             }
-            problem_label->setText(make_usual_program(id, kinds));
+            const QString problem = make_usual_program(id, kinds);
+            problem_label->setText(problem);
+            problem_label->setVisible(!problem.isEmpty());
         });
-        form->addRow(title, list);
+        card->addRow(strip_colon(title), list);
         lists.append(list);
     }
 
     // The lists are of one width, the widest one's, so that they line up.
-    int widest_px = 0;
+    int widest_px = 210;
     for (const QComboBox* list : lists)
     {
         widest_px = std::max(widest_px, list->sizeHint().width());
@@ -124,6 +133,7 @@ DefaultsPane::DefaultsPane(Choices& choices, QWidget* parent) : QWidget(parent)
         list->setMinimumWidth(widest_px);
     }
 
-    rows->addLayout(form);
+    rows->addWidget(card);
     rows->addWidget(problem_label);
+    rows->addStretch(1);
 }

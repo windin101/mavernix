@@ -21,6 +21,9 @@ Item {
     property bool shadowEnabled: true
     property real pressedDarken: 1.0
     property bool pressed: false
+    property string iconStyle: "default"
+    property bool iconStyleDark: false
+    property color accentColor: "#0a84ff"
 
     readonly property int count: Math.min(4, entries ? entries.length : 0)
     readonly property real box: Math.max(1, drawnWidth)
@@ -35,10 +38,39 @@ Item {
             yScale: stack.shrink
         }
 
-        layer.enabled: stack.pressed && stack.pressedDarken < 1
+        layer.enabled: (stack.pressed && stack.pressedDarken < 1) || stack.iconStyle !== "default"
         layer.effect: MultiEffect {
-            colorization: 1 - stack.pressedDarken
-            colorizationColor: "black"
+            colorization: {
+                if (stack.pressed && stack.pressedDarken < 1) return 1 - stack.pressedDarken
+                if (stack.iconStyle === "tinted") return 1.0
+                return 0.0
+            }
+            colorizationColor: {
+                if (stack.pressed && stack.pressedDarken < 1) return "black"
+                if (stack.iconStyle === "tinted") return stack.iconStyleDark ? Qt.lighter(stack.accentColor, 1.18) : Qt.lighter(stack.accentColor, 1.08)
+                return "#ffffff"
+            }
+            saturation: {
+                if (stack.pressed && stack.pressedDarken < 1) return 0
+                if (stack.iconStyle === "tinted") return 0.25
+                if (stack.iconStyle === "clear") return -1.0
+                if (stack.iconStyle === "dark") return 0.10
+                return 0
+            }
+            contrast: {
+                if (stack.pressed && stack.pressedDarken < 1) return 0
+                if (stack.iconStyle === "tinted") return stack.iconStyleDark ? 0.24 : 0.14
+                if (stack.iconStyle === "clear") return 0.22
+                if (stack.iconStyle === "dark") return 0.18
+                return 0
+            }
+            brightness: {
+                if (stack.pressed && stack.pressedDarken < 1) return 0
+                if (stack.iconStyle === "tinted") return stack.iconStyleDark ? -0.06 : 0.14
+                if (stack.iconStyle === "clear") return stack.iconStyleDark ? -0.10 : 0.18
+                if (stack.iconStyle === "dark") return -0.22
+                return 0
+            }
         }
 
         Repeater {

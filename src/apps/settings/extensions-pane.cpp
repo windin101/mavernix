@@ -1,13 +1,11 @@
 #include "extensions-pane.hpp"
 
-#include <QCheckBox>
 #include <QDesktopServices>
 #include <QDoubleSpinBox>
 #include <QDir>
 #include <QFileSystemWatcher>
 #include <QFileInfo>
 #include <QFrame>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -21,45 +19,54 @@
 #include <algorithm>
 
 #include "choices.hpp"
-#include "source-list-delegate.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
+#include "source-list-delegate.hpp"
 
-// The box and the gap after it; with less, a line that just fits is cut off.
-static const int tick_box_width_px = 40;
 static const int detail_icon_size_px = 48;
-// A setting stands in line with the words of the switch above it.
-static const int setting_indent_px = 22;
 // Enough for a setting like 0.125.
 static const int setting_decimals = 3;
 
 ExtensionsPane::ExtensionsPane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
+    setFixedWidth(intro_width_px);
 
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(pane_spacing_px);
+    rows->setSpacing(14);
 
-    auto* intro = new QLabel;
-    intro->setText(
-        in_lines_of(word("extensions_intro", "Extensions add features to the desktop. Switch them on or off here."),
-            intro->fontMetrics(), intro_width_px));
-    rows->addWidget(intro);
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0x58, 0x56, 0xd6), QStringLiteral("preferences-plugin"),
+        word("extensions_title", "Extensions"),
+        word("extensions_intro", "Extensions add features to the desktop. Switch them on or off here."),
+        buildFolderButton()));
 
+    auto* empty_card = new SettingsUI::SettingsCard;
     none = new QLabel(word("extensions_none", "No extensions are installed."));
-    none->setEnabled(false);
+    none->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     none->setAlignment(Qt::AlignCenter);
-    none->setMinimumHeight(detail_box_size.height());
-    rows->addWidget(none);
+    none->setMinimumHeight(180);
+    empty_card->addCustomWidget(none, 16, 16);
+    none_card = empty_card;
+    rows->addWidget(none_card);
 
-    some = new QWidget;
-    auto* side_by_side = new QHBoxLayout(some);
+    auto* split_card = new SettingsUI::SettingsCard;
+    auto* split = new QWidget;
+    auto* side_by_side = new QHBoxLayout(split);
     side_by_side->setContentsMargins(0, 0, 0, 0);
-    side_by_side->setSpacing(list_to_box_px);
-    side_by_side->addWidget(buildList(), 0, Qt::AlignVCenter);
-    side_by_side->addWidget(buildDetail(), 0, Qt::AlignVCenter);
+    side_by_side->setSpacing(0);
+    side_by_side->addWidget(buildList());
+    auto* vline = new QFrame;
+    vline->setFixedWidth(1);
+    vline->setStyleSheet(
+        QStringLiteral("background: %1;").arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+    side_by_side->addWidget(vline);
+    side_by_side->addWidget(buildDetail(), 1);
+    split_card->addCustomWidget(split, 0, 0);
+    some = split_card;
     rows->addWidget(some);
-    rows->addWidget(buildFolderButton(), 0, Qt::AlignLeft);
+    rows->addStretch(1);
 
     found = choices.extensions();
     enabled = enabledInFile();
@@ -113,7 +120,7 @@ void ExtensionsPane::reload()
 
 void ExtensionsPane::showFound()
 {
-    none->setVisible(found.isEmpty());
+    none_card->setVisible(found.isEmpty());
     some->setVisible(!found.isEmpty());
     if (!found.isEmpty())
     {
@@ -129,7 +136,10 @@ QString ExtensionsPane::word(const char* key, const char* fallback) const
 QWidget* ExtensionsPane::buildList()
 {
     list = new QListWidget;
-    list->setFixedSize(source_list_size);
+    list->setFixedWidth(220);
+    list->setMinimumHeight(360);
+    list->setFrameShape(QFrame::NoFrame);
+    list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
     list->setItemDelegate(new SourceListDelegate(list));
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setIconSize(QSize(32, 32));
@@ -145,25 +155,26 @@ QWidget* ExtensionsPane::buildList()
 
 QWidget* ExtensionsPane::buildDetail()
 {
-    auto* box = new QGroupBox;
-    box->setFixedSize(detail_box_size);
+    auto* box = new QWidget;
     auto* rows = new QVBoxLayout(box);
-    rows->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
-    rows->setSpacing(pane_spacing_px);
+    rows->setContentsMargins(18, 16, 18, 16);
+    rows->setSpacing(12);
 
     auto* heading = new QHBoxLayout;
+    heading->setSpacing(12);
     detail_icon = new QLabel;
     detail_icon->setFixedSize(detail_icon_size_px, detail_icon_size_px);
     heading->addWidget(detail_icon);
     auto* names = new QVBoxLayout;
     names->setSpacing(2);
     detail_title = new QLabel;
-    QFont title_font = detail_title->font();
+    QFont title_font = SettingsUI::adjustedFont(detail_title->font(), 2);
     title_font.setBold(true);
     detail_title->setFont(title_font);
     detail_version = new QLabel;
-    detail_version->setFont(scaled_font(detail_version->font(), small_words_scale));
-    detail_version->setEnabled(false);
+    detail_version->setFont(SettingsUI::adjustedFont(detail_version->font(), -1));
+    detail_version->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     names->addStretch();
     names->addWidget(detail_title);
     names->addWidget(detail_version);
@@ -172,27 +183,38 @@ QWidget* ExtensionsPane::buildDetail()
     rows->addLayout(heading);
 
     detail_description = new QLabel;
-    detail_description->setFont(scaled_font(detail_description->font(), small_words_scale));
+    detail_description->setWordWrap(true);
+    detail_description->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     rows->addWidget(detail_description);
 
     auto* divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setFrameShadow(QFrame::Sunken);
+    divider->setFixedHeight(1);
+    divider->setStyleSheet(
+        QStringLiteral("background: %1;").arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
     rows->addWidget(divider);
 
-    detail_switch = new QCheckBox;
-    connect(detail_switch, &QCheckBox::toggled, this, [this](bool on) {
+    auto* switch_row = new QHBoxLayout;
+    switch_row->setContentsMargins(0, 0, 0, 0);
+    switch_row->setSpacing(12);
+    detail_switch_label = new QLabel;
+    detail_switch_label->setWordWrap(true);
+    detail_switch = new SettingsUI::ToggleSwitch;
+    connect(detail_switch, &SettingsUI::ToggleSwitch::toggled, this, [this](bool on) {
         change(shown_name, on);
         // The extension moves to the other group; its settings are
         // available only while it is on.
         detail_settings->setEnabled(on);
         fillList(shown_name);
     });
-    rows->addWidget(detail_switch);
+    switch_row->addWidget(detail_switch_label, 1);
+    switch_row->addWidget(detail_switch, 0, Qt::AlignVCenter);
+    rows->addLayout(switch_row);
 
     detail_settings = new QWidget;
     detail_settings_rows = new QVBoxLayout(detail_settings);
-    detail_settings_rows->setContentsMargins(setting_indent_px, 0, 0, 0);
+    detail_settings_rows->setContentsMargins(0, 4, 0, 0);
+    detail_settings_rows->setSpacing(10);
     rows->addWidget(detail_settings);
     // Without it, spare height is shared with the labels above.
     rows->addStretch(1);
@@ -298,12 +320,11 @@ void ExtensionsPane::showExtension(const QString& name)
     detail_title->setText(title);
     const QString version = manifest.value(QStringLiteral("version")).toString();
     detail_version->setText(version.isEmpty() ? QString() : word("extensions_version", "Version %1").arg(version));
-    detail_description->setText(in_lines_of(manifest.value(QStringLiteral("description")).toString(),
-        detail_description->fontMetrics(), box_text_width_px));
+    detail_description->setText(manifest.value(QStringLiteral("description")).toString());
 
     const bool on = isEnabled(name);
     const QSignalBlocker quiet(detail_switch);
-    detail_switch->setText(word("extensions_switch", "Turn on %1").arg(title));
+    detail_switch_label->setText(word("extensions_switch", "Turn on %1").arg(title));
     detail_switch->setChecked(on);
 
     // A tick box for each yes-or-no setting with a label ([settings_labels]
@@ -383,14 +404,18 @@ void ExtensionsPane::showExtension(const QString& name)
             detail_settings_rows->addWidget(labelled);
             continue;
         }
-        // A tick box does not wrap its words by itself.
-        auto* setting = new QCheckBox;
-        setting->setText(in_lines_of(label.value().toString(), setting->fontMetrics(),
-            box_text_width_px - setting_indent_px - tick_box_width_px));
-        setting->setChecked(value.toBool());
-        connect(setting, &QCheckBox::toggled, this,
+        auto* row = new QWidget;
+        auto* row_layout = new QHBoxLayout(row);
+        row_layout->setContentsMargins(0, 0, 0, 0);
+        row_layout->setSpacing(12);
+        auto* row_label = new QLabel(label.value().toString());
+        row_label->setWordWrap(true);
+        auto* setting = new SettingsUI::ToggleSwitch(value.toBool());
+        connect(setting, &SettingsUI::ToggleSwitch::toggled, this,
             [this, name, key](bool setting_on) { changeSetting(name, key, setting_on); });
-        detail_settings_rows->addWidget(setting);
+        row_layout->addWidget(row_label, 1);
+        row_layout->addWidget(setting, 0, Qt::AlignVCenter);
+        detail_settings_rows->addWidget(row);
     }
     detail_settings->setEnabled(on);
 }

@@ -58,3 +58,44 @@ function easing(curve) {
     }
     return QtQuick.Easing.InOutQuad
 }
+
+// Resolves user accent preference (appearance.accent) into a QML color,
+// falling back to the theme's highlight color.
+function resolveAccentColor(choices, settings, isDark) {
+    const raw = String(choices?.value("appearance", "accent") ?? "").trim().toLowerCase()
+    const named = {
+        blue:     isDark ? "#0a84ff" : "#007aff",
+        purple:   isDark ? "#bf5af2" : "#953d96",
+        pink:     isDark ? "#ff375f" : "#f74f9e",
+        red:      isDark ? "#ff453a" : "#e0383e",
+        orange:   isDark ? "#ff9f0a" : "#f7821b",
+        yellow:   isDark ? "#e0a800" : "#d69800",
+        green:    isDark ? "#30d158" : "#62ba46",
+        graphite: isDark ? "#98989d" : "#8e8e93",
+    }
+    if (named[raw] !== undefined) {
+        return color(named[raw])
+    }
+    if (raw.startsWith("#") && (raw.length === 7 || raw.length === 9)) {
+        return color(raw)
+    }
+    return color(settings?.theme?.controls?.highlight_color ?? (isDark ? "#0a84ff" : "#007aff"))
+}
+
+// Resolves whether an icon/widget style should render in dark tone.
+function resolveIconToneIsDark(iconStyle, tonePref, desktopIsDark) {
+    const t = String(tonePref ?? "").trim().toLowerCase()
+    if (t === "dark") {
+        return true
+    }
+    if (t === "light") {
+        return false
+    }
+    if (t === "auto") {
+        return Boolean(desktopIsDark)
+    }
+    if (iconStyle === "dark" || iconStyle === "tinted") {
+        return true
+    }
+    return Boolean(desktopIsDark)
+}

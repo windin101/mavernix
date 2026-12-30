@@ -8,11 +8,15 @@
 #include <QWidget>
 
 class Choices;
-class QCheckBox;
 class QFileSystemWatcher;
 class QLabel;
 class QListWidget;
 class QVBoxLayout;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class ExtensionsPane : public QWidget
 {
@@ -52,6 +56,7 @@ class ExtensionsPane : public QWidget
     QStringList enabled;
 
     QFileSystemWatcher* watcher = nullptr;
+    QWidget* none_card = nullptr;
     QLabel* none = nullptr;
     // The list and the chosen one's details, while there are any.
     QWidget* some = nullptr;
@@ -60,7 +65,8 @@ class ExtensionsPane : public QWidget
     QLabel* detail_title = nullptr;
     QLabel* detail_version = nullptr;
     QLabel* detail_description = nullptr;
-    QCheckBox* detail_switch = nullptr;
+    QLabel* detail_switch_label = nullptr;
+    SettingsUI::ToggleSwitch* detail_switch = nullptr;
     // The extension's own settings, replaced whenever another is chosen.
     QWidget* detail_settings = nullptr;
     QVBoxLayout* detail_settings_rows = nullptr;

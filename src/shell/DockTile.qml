@@ -22,6 +22,7 @@ Item {
     // The shell's UserChoices, or null.
     property var choices: null
     property string iconStyle: "default"
+    property bool iconStyleDark: false
     property color accentColor: "#0a84ff"
     required property var entry
     // An icon that is not the icon theme's own (0 to 1, 0 for any size) spans
@@ -196,10 +197,10 @@ Item {
         }
     }
 
-    // Glass icon plate for Clear / Tinted Liquid Glass styles.
+    // Glass / Dark / Tinted icon plate for Golden Gate icon styles.
     Rectangle {
         visible: !tile.hasStackPreview && tile.iconSource !== "" && tile.minimizedWindow === null
-            && (tile.iconStyle === "clear" || tile.iconStyle === "tinted")
+            && tile.iconStyle !== "default"
         x: icon.x
         y: icon.y
         width: icon.width
@@ -207,13 +208,27 @@ Item {
         radius: Math.round(icon.width * 0.24)
         scale: icon.scale
         opacity: tile.shownShare
-        color: tile.iconStyle === "tinted"
-            ? Qt.rgba(tile.accentColor.r, tile.accentColor.g, tile.accentColor.b, 0.28)
-            : Qt.rgba(1, 1, 1, 0.22)
+        color: {
+            if (tile.iconStyle === "tinted") {
+                return tile.iconStyleDark
+                    ? Qt.rgba(tile.accentColor.r * 0.14 + 0.03, tile.accentColor.g * 0.14 + 0.03, tile.accentColor.b * 0.18 + 0.05, 0.86)
+                    : Qt.rgba(tile.accentColor.r * 0.52 + 0.44, tile.accentColor.g * 0.52 + 0.44, tile.accentColor.b * 0.52 + 0.44, 0.62)
+            }
+            if (tile.iconStyle === "clear") {
+                return tile.iconStyleDark ? Qt.rgba(0.10, 0.11, 0.13, 0.72) : Qt.rgba(1, 1, 1, 0.34)
+            }
+            return Qt.rgba(0.11, 0.12, 0.14, 0.84)
+        }
         border.width: 1
-        border.color: tile.iconStyle === "tinted"
-            ? Qt.rgba(1, 1, 1, 0.42)
-            : Qt.rgba(1, 1, 1, 0.50)
+        border.color: {
+            if (tile.iconStyle === "tinted") {
+                return Qt.rgba(Math.min(1, tile.accentColor.r * 1.15), Math.min(1, tile.accentColor.g * 1.15), Math.min(1, tile.accentColor.b * 1.15), tile.iconStyleDark ? 0.58 : 0.72)
+            }
+            if (tile.iconStyle === "clear") {
+                return tile.iconStyleDark ? Qt.rgba(1, 1, 1, 0.34) : Qt.rgba(1, 1, 1, 0.62)
+            }
+            return Qt.rgba(1, 1, 1, 0.18)
+        }
     }
 
     Image {
@@ -236,20 +251,39 @@ Item {
         mipmap: tile.drawnIconSize > 0
 
         // Mixing with black by (1 - pressedDarken) multiplies by pressedDarken.
-        layer.enabled: press.pressed || (tile.minimizedWindow === null && (tile.iconStyle === "clear" || tile.iconStyle === "tinted"))
+        layer.enabled: press.pressed || (tile.minimizedWindow === null && tile.iconStyle !== "default")
         layer.effect: MultiEffect {
-            colorization: press.pressed
-                ? (1 - tile.pressedDarken)
-                : (tile.iconStyle === "tinted" ? 0.48 : (tile.iconStyle === "clear" ? 0.12 : 0))
-            colorizationColor: press.pressed
-                ? "black"
-                : (tile.iconStyle === "tinted" ? tile.accentColor : "#ffffff")
-            saturation: (!press.pressed && tile.iconStyle === "clear")
-                ? -0.92
-                : ((!press.pressed && tile.iconStyle === "tinted") ? -0.88 : 0)
-            brightness: (!press.pressed && tile.iconStyle === "clear")
-                ? 0.12
-                : ((!press.pressed && tile.iconStyle === "tinted") ? 0.04 : 0)
+            colorization: {
+                if (press.pressed) return 1 - tile.pressedDarken
+                if (tile.iconStyle === "tinted") return 1.0
+                return 0.0
+            }
+            colorizationColor: {
+                if (press.pressed) return "black"
+                if (tile.iconStyle === "tinted") return tile.iconStyleDark ? Qt.lighter(tile.accentColor, 1.18) : Qt.lighter(tile.accentColor, 1.08)
+                return "#ffffff"
+            }
+            saturation: {
+                if (press.pressed) return 0
+                if (tile.iconStyle === "tinted") return 0.25
+                if (tile.iconStyle === "clear") return -1.0
+                if (tile.iconStyle === "dark") return 0.10
+                return 0
+            }
+            contrast: {
+                if (press.pressed) return 0
+                if (tile.iconStyle === "tinted") return tile.iconStyleDark ? 0.24 : 0.14
+                if (tile.iconStyle === "clear") return 0.22
+                if (tile.iconStyle === "dark") return 0.18
+                return 0
+            }
+            brightness: {
+                if (press.pressed) return 0
+                if (tile.iconStyle === "tinted") return tile.iconStyleDark ? -0.06 : 0.14
+                if (tile.iconStyle === "clear") return tile.iconStyleDark ? -0.10 : 0.18
+                if (tile.iconStyle === "dark") return -0.22
+                return 0
+            }
         }
     }
 
@@ -268,6 +302,9 @@ Item {
         opacity: tile.shownShare
         pressed: press.pressed
         pressedDarken: tile.pressedDarken
+        iconStyle: tile.iconStyle
+        iconStyleDark: tile.iconStyleDark
+        accentColor: tile.accentColor
     }
 
     Item {

@@ -1,9 +1,7 @@
 #include "desktops-pane.hpp"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -16,6 +14,16 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
+
+static QString strip_colon(QString s)
+{
+    if (s.endsWith(QLatin1Char(':')))
+    {
+        s.chop(1);
+    }
+    return s;
+}
 
 // How long a window is held at the screen's side before it goes to the
 // next desktop, when the config names no time.
@@ -130,17 +138,32 @@ DesktopsPane::DesktopsPane(Choices& choices, QWidget* parent) : QWidget(parent),
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
     const QString table = QStringLiteral("desktops");
+    setFixedWidth(intro_width_px);
+
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(14);
+
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0x5a, 0xc8, 0xfa), QStringLiteral("preferences-desktop-virtual"),
+        word("desktops_title", "Mission Control"),
+        word("desktops_intro", "Configure virtual desktops, trackpad gestures, window overview, and hot corners.")));
+
+    rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Spaces & Gestures")));
+    auto* spaces_card = new SettingsUI::SettingsCard;
 
     // How many desktops. (The overview of all windows changes the same
     // number; whichever was used last holds.)
     auto* count = new QSpinBox;
+    count->setMinimumWidth(90);
     const int most = choices.value(table, QStringLiteral("most")).toInt();
     count->setRange(1, most > 0 ? most : 16);
     count->setValue(qMax(1, choices.value(table, QStringLiteral("count")).toInt()));
     connect(count, &QSpinBox::valueChanged, this,
         [this, table](int value) { this->choices.set(table, QStringLiteral("count"), value); });
+    spaces_card->addRow(strip_colon(word("desktops_count", "Desktops:")), count);
 
     auto* swipe = new QComboBox;
+    swipe->setMinimumWidth(180);
     const struct
     {
         int fingers;
@@ -163,43 +186,37 @@ DesktopsPane::DesktopsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     connect(swipe, &QComboBox::activated, this, [this, table, swipe](int index) {
         this->choices.set(table, QStringLiteral("swipe_fingers"), swipe->itemData(index).toInt());
     });
+    spaces_card->addRow(strip_colon(word("desktops_swipe", "Swipe between desktops:")), swipe);
 
     // Whether a window held at the screen's side goes to the next desktop.
     // Switched on again it waits as long as it did before, or the usual time.
     const QVariant wait_now = choices.value(table, QStringLiteral("drag_to_edge_ms"));
     const int wait_when_on = wait_now.toInt() > 0 ? wait_now.toInt() : usual_edge_wait_ms;
-    auto* edge =
-        new QCheckBox(word("desktops_drag_to_edge", "A window held at the screen's side goes to the next desktop"));
-    edge->setChecked(wait_now.isValid() && wait_now.toInt() > 0);
-    connect(edge, &QCheckBox::toggled, this, [this, table, wait_when_on](bool on) {
+    auto* edge = spaces_card->addToggleRow(
+        word("desktops_drag_to_edge", "A window held at the screen's side goes to the next desktop"),
+        wait_now.isValid() && wait_now.toInt() > 0);
+    connect(edge, &SettingsUI::ToggleSwitch::toggled, this, [this, table, wait_when_on](bool on) {
         this->choices.set(table, QStringLiteral("drag_to_edge_ms"), on ? wait_when_on : never);
     });
 
     const QVariant show_icons = choices.value(QStringLiteral("window_overview"), QStringLiteral("show_group_icons"));
-    auto* group_icons = new QCheckBox(word("desktops_show_group_icons", "Show application icons under windows"));
-    group_icons->setChecked(!show_icons.isValid() || show_icons.toBool());
-    connect(group_icons, &QCheckBox::toggled, this, [this](bool on) {
+    auto* group_icons = spaces_card->addToggleRow(
+        word("desktops_show_group_icons", "Show application icons under windows"),
+        !show_icons.isValid() || show_icons.toBool(),
+        word("desktops_show_group_icons_note", "When turned off, window names appear when you point at a window."));
+    connect(group_icons, &SettingsUI::ToggleSwitch::toggled, this, [this](bool on) {
         this->choices.set(QStringLiteral("window_overview"), QStringLiteral("show_group_icons"), on);
     });
+    rows->addWidget(spaces_card);
 
-    // Labels in one column, ending where the controls begin.
-    auto* form = new QFormLayout(this);
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    form->setVerticalSpacing(14);
-    // A control is as wide as what it shows, not as the window.
-    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-    form->addRow(word("desktops_count", "Desktops:"), count);
-    form->addRow(word("desktops_swipe", "Swipe between desktops:"), swipe);
-    form->addRow(QString(), edge);
-    form->addRow(
-        QString(), with_note(group_icons, word("desktops_show_group_icons_note",
-                                              "When turned off, window names appear when you point at a window.")));
+    rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Hot Corners")));
+    auto* corners_card = new SettingsUI::SettingsCard;
 
     // Hot Corners button opening the visual "Active Screen Corners" dialog.
     auto* corners_btn = new QPushButton(word("desktops_hot_corners_btn", "Hot Corners…"));
     auto* corners_summary = new QLabel(hotCornerSummary(choices));
-    corners_summary->setEnabled(false);
+    corners_summary->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
 
     connect(corners_btn, &QPushButton::clicked, this, [this, corners_summary]() {
         QDialog dialog(this);
@@ -264,11 +281,14 @@ DesktopsPane::DesktopsPane(Choices& choices, QWidget* parent) : QWidget(parent),
         corners_summary->setText(hotCornerSummary(this->choices));
     });
 
-    auto* corners_row = new QHBoxLayout;
-    corners_row->setSpacing(10);
-    corners_row->addWidget(corners_btn);
-    corners_row->addWidget(corners_summary);
     auto* corners_wrap = new QWidget;
-    corners_wrap->setLayout(corners_row);
-    form->addRow(word("desktops_hot_corners", "Hot Corners:"), corners_wrap);
+    auto* corners_row = new QHBoxLayout(corners_wrap);
+    corners_row->setContentsMargins(0, 0, 0, 0);
+    corners_row->setSpacing(10);
+    corners_row->addWidget(corners_summary);
+    corners_row->addWidget(corners_btn);
+    corners_card->addRow(strip_colon(word("desktops_hot_corners", "Hot Corners:")), corners_wrap,
+        QStringLiteral("Trigger Mission Control, Spotlight, or Lock Screen from screen corners."));
+    rows->addWidget(corners_card);
+    rows->addStretch(1);
 }

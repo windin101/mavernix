@@ -18,6 +18,12 @@ class QListWidget;
 class QPushButton;
 class QTimer;
 
+namespace SettingsUI
+{
+class SettingsCard;
+class ToggleSwitch;
+}
+
 class NetworkPane : public QWidget
 {
     Q_OBJECT
@@ -122,9 +128,10 @@ class NetworkPane : public QWidget
     QString word(const char* key, const char* fallback) const;
 
     QListWidget* services = nullptr;
+    SettingsUI::SettingsCard* status_card = nullptr;
     QLabel* status = nullptr;
     QPushButton* details_button = nullptr;
-    QPushButton* switch_button = nullptr;
+    SettingsUI::ToggleSwitch* wifi_switch = nullptr;
     QLabel* explanation = nullptr;
     QListWidget* network_list = nullptr;
     QPushButton* connect_button = nullptr;
@@ -140,6 +147,7 @@ class NetworkPane : public QWidget
     QLabel* domains_line = nullptr;
     QLabel* ipv6_line = nullptr;
     QWidget* service_actions = nullptr;
+    QWidget* service_actions_row = nullptr;
     QPushButton* toggle_active_button = nullptr;
     QPushButton* renew_lease_button = nullptr;
     QWidget* wifi_part = nullptr;

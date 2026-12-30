@@ -22,6 +22,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -100,6 +101,41 @@ const AccentDef kAccents[] = {
     {"graphite", "Graphite", QColor(0x8e, 0x8e, 0x93), QColor(0x98, 0x98, 0x9d)},
 };
 constexpr int kAccentCount = static_cast<int>(sizeof(kAccents) / sizeof(kAccents[0]));
+
+QColor resolveAccentColor(const QString& accentId, bool dark, const QPalette& pal)
+{
+    const QString key = accentId.trimmed().toLower();
+    for (int i = 0; i < kAccentCount; ++i)
+    {
+        if (key == QLatin1String(kAccents[i].id) && key != QLatin1String("default"))
+        {
+            return dark ? kAccents[i].dark : kAccents[i].light;
+        }
+    }
+    return pal.color(QPalette::Highlight);
+}
+
+bool resolveIconToneDark(const QString& style, const QString& tone, bool desktopIsDark)
+{
+    const QString t = tone.trimmed().toLower();
+    if (t == QLatin1String("dark"))
+    {
+        return true;
+    }
+    if (t == QLatin1String("light"))
+    {
+        return false;
+    }
+    if (t == QLatin1String("auto"))
+    {
+        return desktopIsDark;
+    }
+    if (style == QLatin1String("dark") || style == QLatin1String("tinted"))
+    {
+        return true;
+    }
+    return desktopIsDark;
+}
 
 class ThemePreviewCard : public QPushButton
 {
@@ -751,6 +787,18 @@ class IconStyleTile : public QPushButton
 
     QString styleValue() const { return style_value; }
 
+    void setTintAccent(const QColor& c)
+    {
+        tint_accent = c;
+        update();
+    }
+
+    void setDarkTone(bool dark)
+    {
+        dark_tone = dark;
+        update();
+    }
+
   protected:
     void paintEvent(QPaintEvent*) override
     {
@@ -766,46 +814,76 @@ class IconStyleTile : public QPushButton
             p.drawRoundedRect(box.adjusted(-3.0, -3.0, 3.0, 3.0), 12.0, 12.0);
         }
 
+        const bool isDarkStyle = (style_value == QLatin1String("dark"));
         const bool isClear = (style_value == QLatin1String("clear"));
         const bool isTinted = (style_value == QLatin1String("tinted"));
 
         QLinearGradient bg(box.topLeft(), box.bottomLeft());
-        if (isClear)
+        QColor borderColor(0, 0, 0, 35);
+        QColor sunColor(0xff, 0xc8, 0x2c);
+        QColor cloudColor(255, 255, 255, 248);
+
+        if (isDarkStyle)
         {
-            bg.setColorAt(0.0, QColor(150, 154, 162, 180));
-            bg.setColorAt(1.0, QColor(102, 106, 114, 210));
+            bg.setColorAt(0.0, QColor(0x2b, 0x2d, 0x34));
+            bg.setColorAt(1.0, QColor(0x16, 0x17, 0x1c));
+            borderColor = QColor(255, 255, 255, 50);
+            cloudColor = QColor(240, 242, 248, 240);
+        }
+        else if (isClear)
+        {
+            if (dark_tone)
+            {
+                bg.setColorAt(0.0, QColor(0x36, 0x38, 0x40, 220));
+                bg.setColorAt(1.0, QColor(0x1c, 0x1d, 0x22, 235));
+                borderColor = QColor(255, 255, 255, 110);
+                sunColor = QColor(255, 255, 255, 185);
+                cloudColor = QColor(255, 255, 255, 215);
+            }
+            else
+            {
+                bg.setColorAt(0.0, QColor(0x9e, 0xa2, 0xaa, 195));
+                bg.setColorAt(1.0, QColor(0x72, 0x76, 0x7e, 215));
+                borderColor = QColor(255, 255, 255, 165);
+                sunColor = QColor(255, 255, 255, 200);
+                cloudColor = QColor(255, 255, 255, 235);
+            }
         }
         else if (isTinted)
         {
-            bg.setColorAt(0.0, tint_accent.lighter(128));
-            bg.setColorAt(1.0, tint_accent.darker(110));
+            if (dark_tone)
+            {
+                bg.setColorAt(0.0, tint_accent.darker(260));
+                bg.setColorAt(1.0, tint_accent.darker(380));
+                borderColor = tint_accent.lighter(115);
+                borderColor.setAlpha(165);
+                sunColor = tint_accent.lighter(135);
+                cloudColor = tint_accent.lighter(145);
+            }
+            else
+            {
+                bg.setColorAt(0.0, tint_accent.lighter(132));
+                bg.setColorAt(1.0, tint_accent.darker(105));
+                borderColor = QColor(255, 255, 255, 145);
+                sunColor = QColor(255, 255, 255, 225);
+                cloudColor = QColor(255, 255, 255, 248);
+            }
         }
         else
         {
             bg.setColorAt(0.0, QColor(0x47, 0xa8, 0xff));
             bg.setColorAt(1.0, QColor(0x0b, 0x6b, 0xd8));
         }
-        p.setPen(QPen(isClear ? QColor(255, 255, 255, 160) : QColor(0, 0, 0, 35), 1.0));
+        p.setPen(QPen(borderColor, 1.0));
         p.setBrush(bg);
         p.drawRoundedRect(box, 10.0, 10.0);
 
         // Mini sun + cloud weather icon glyph.
         p.setPen(Qt::NoPen);
-        if (isClear)
-        {
-            p.setBrush(QColor(255, 255, 255, 195));
-        }
-        else if (isTinted)
-        {
-            p.setBrush(QColor(255, 255, 255, 215));
-        }
-        else
-        {
-            p.setBrush(QColor(0xff, 0xc8, 0x2c));
-        }
+        p.setBrush(sunColor);
         p.drawEllipse(QPointF(box.left() + 26.0, box.top() + 18.0), 7.5, 7.5);
 
-        p.setBrush(isClear ? QColor(255, 255, 255, 230) : QColor(255, 255, 255, 248));
+        p.setBrush(cloudColor);
         p.drawEllipse(QRectF(box.left() + 10.0, box.top() + 20.0, 15.0, 13.0));
         p.drawEllipse(QRectF(box.left() + 18.0, box.top() + 17.0, 14.0, 15.0));
         p.drawRoundedRect(QRectF(box.left() + 12.0, box.top() + 25.0, 20.0, 9.0), 4.5, 4.5);
@@ -822,6 +900,7 @@ class IconStyleTile : public QPushButton
     QString style_value;
     QString tile_label;
     QColor tint_accent;
+    bool dark_tone = true;
 };
 
 } // namespace
@@ -1082,8 +1161,10 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     accent_col->addWidget(accent_name_lbl);
 
+    auto notify_accent_change = std::make_shared<std::function<void(const QString&)>>();
+
     connect(accent_group, &QButtonGroup::idClicked, this,
-        [&choices, card_group, accent_group, accent_name_lbl, current, problem](int id) {
+        [&choices, card_group, accent_group, accent_name_lbl, current, problem, notify_accent_change](int id) {
         auto* btn = static_cast<AccentSwatchButton*>(accent_group->button(id));
         if (btn == nullptr)
         {
@@ -1104,6 +1185,11 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         {
             problem->setText(err);
             return;
+        }
+
+        if (*notify_accent_change)
+        {
+            (*notify_accent_change)(chosen_id);
         }
 
         QString target = current;
@@ -1229,28 +1315,126 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
 
     const QString saved_style =
         choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
-    auto* style_tiles_host = new QWidget;
-    auto* style_tiles_row = new QHBoxLayout(style_tiles_host);
+    const QString saved_tone =
+        choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style_tone")).toString().trimmed().toLower();
+    auto state_accent = std::make_shared<QString>(active_accent);
+    auto state_style = std::make_shared<QString>(saved_style);
+    auto state_tone = std::make_shared<QString>(saved_tone);
+
+    auto* style_col_host = new QWidget;
+    auto* style_col = new QVBoxLayout(style_col_host);
+    style_col->setContentsMargins(0, 0, 0, 0);
+    style_col->setSpacing(6);
+
+    auto* style_tiles_row = new QHBoxLayout;
     style_tiles_row->setContentsMargins(0, 0, 0, 0);
     style_tiles_row->setSpacing(6);
     auto* style_group = new QButtonGroup(this);
     style_group->setExclusive(true);
 
-    const QColor active_tint = palette().color(QPalette::Highlight);
+    const bool initial_dark_tone = resolveIconToneDark(saved_style, saved_tone, is_dark_now);
+    const QColor active_tint = resolveAccentColor(active_accent, initial_dark_tone || is_dark_now, palette());
     auto* default_tile = new IconStyleTile(QString(), word("appearance_icon_style_default_short", "Default"), active_tint);
+    auto* dark_tile = new IconStyleTile(QStringLiteral("dark"), word("appearance_icon_style_dark_short", "Dark"), active_tint);
     auto* clear_tile = new IconStyleTile(QStringLiteral("clear"), word("appearance_icon_style_clear_short", "Clear"), active_tint);
     auto* tinted_tile = new IconStyleTile(QStringLiteral("tinted"), word("appearance_icon_style_tinted_short", "Tinted"), active_tint);
-    default_tile->setChecked(saved_style.isEmpty());
+    clear_tile->setDarkTone(initial_dark_tone);
+    tinted_tile->setDarkTone(initial_dark_tone);
+    default_tile->setChecked(saved_style.isEmpty() || (saved_style != QLatin1String("dark") &&
+                                                       saved_style != QLatin1String("clear") &&
+                                                       saved_style != QLatin1String("tinted")));
+    dark_tile->setChecked(saved_style == QLatin1String("dark"));
     clear_tile->setChecked(saved_style == QLatin1String("clear"));
     tinted_tile->setChecked(saved_style == QLatin1String("tinted"));
     style_group->addButton(default_tile, 0);
-    style_group->addButton(clear_tile, 1);
-    style_group->addButton(tinted_tile, 2);
+    style_group->addButton(dark_tile, 1);
+    style_group->addButton(clear_tile, 2);
+    style_group->addButton(tinted_tile, 3);
     style_tiles_row->addWidget(default_tile);
+    style_tiles_row->addWidget(dark_tile);
     style_tiles_row->addWidget(clear_tile);
     style_tiles_row->addWidget(tinted_tile);
+    style_col->addLayout(style_tiles_row);
 
-    connect(style_group, &QButtonGroup::idClicked, this, [&choices, style_group, problem](int id) {
+    auto* tone_row_host = new QWidget;
+    auto* tone_row = new QHBoxLayout(tone_row_host);
+    tone_row->setContentsMargins(0, 0, 0, 0);
+    tone_row->setSpacing(12);
+    tone_row->addStretch(1);
+    auto* tone_light = new QRadioButton(word("appearance_icon_tone_light", "Light"));
+    auto* tone_dark = new QRadioButton(word("appearance_icon_tone_dark", "Dark"));
+    auto* tone_auto = new QRadioButton(word("appearance_icon_tone_auto", "Auto"));
+    auto* tone_group = new QButtonGroup(this);
+    tone_group->setExclusive(true);
+    tone_group->addButton(tone_light, 0);
+    tone_group->addButton(tone_dark, 1);
+    tone_group->addButton(tone_auto, 2);
+    tone_row->addWidget(tone_light);
+    tone_row->addWidget(tone_dark);
+    tone_row->addWidget(tone_auto);
+    style_col->addWidget(tone_row_host);
+
+    const auto syncToneControls = [this, tone_row_host, tone_light, tone_dark, tone_auto, tone_group, clear_tile,
+                                      tinted_tile, state_accent, is_dark_now](const QString& style, const QString& tone) {
+        const QSignalBlocker block(tone_group);
+        const bool isDefault = style.isEmpty();
+        const bool isDarkStyle = (style == QLatin1String("dark"));
+        tone_row_host->setVisible(!isDefault);
+        if (!isDefault)
+        {
+            tone_light->setVisible(!isDarkStyle);
+            tone_dark->setText(isDarkStyle ? QStringLiteral("Always") : QStringLiteral("Dark"));
+            if (isDarkStyle)
+            {
+                if (tone == QLatin1String("auto"))
+                {
+                    tone_auto->setChecked(true);
+                }
+                else
+                {
+                    tone_dark->setChecked(true);
+                }
+            }
+            else if (tone == QLatin1String("light"))
+            {
+                tone_light->setChecked(true);
+            }
+            else if (tone == QLatin1String("dark"))
+            {
+                tone_dark->setChecked(true);
+            }
+            else if (tone == QLatin1String("auto"))
+            {
+                tone_auto->setChecked(true);
+            }
+            else if (style == QLatin1String("tinted"))
+            {
+                tone_dark->setChecked(true);
+            }
+            else
+            {
+                tone_auto->setChecked(true);
+            }
+        }
+        const bool darkTone = resolveIconToneDark(style, tone, is_dark_now);
+        const QColor resolved = resolveAccentColor(*state_accent, darkTone || is_dark_now, palette());
+        clear_tile->setDarkTone(darkTone);
+        tinted_tile->setDarkTone(darkTone);
+        tinted_tile->setTintAccent(resolved);
+    };
+    syncToneControls(*state_style, *state_tone);
+
+    *notify_accent_change = [this, state_accent, state_style, state_tone, tinted_tile, is_dark_now](const QString& id) {
+        *state_accent = id;
+        const bool darkTone = resolveIconToneDark(*state_style, *state_tone, is_dark_now);
+        const QColor resolved = resolveAccentColor(id, darkTone || is_dark_now, palette());
+        tinted_tile->setTintAccent(resolved);
+        emit iconStyleChanged(*state_style, *state_tone, resolved);
+    };
+
+    connect(style_group, &QButtonGroup::idClicked, this,
+        [this, &choices, style_group, problem, state_accent, state_style, state_tone, syncToneControls,
+            is_dark_now](int id) {
         auto* tile = static_cast<IconStyleTile*>(style_group->button(id));
         if (tile == nullptr)
         {
@@ -1267,10 +1451,28 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
             err = choices.set(QStringLiteral("appearance"), QStringLiteral("icon_style"), val);
         }
         problem->setText(err);
+        *state_style = val;
+        syncToneControls(*state_style, *state_tone);
+        const bool darkTone = resolveIconToneDark(*state_style, *state_tone, is_dark_now);
+        emit iconStyleChanged(*state_style, *state_tone, resolveAccentColor(*state_accent, darkTone || is_dark_now, palette()));
     });
-    icons_card->addRow(word("appearance_icon_style", "Icon & widget style"), style_tiles_host,
+
+    connect(tone_group, &QButtonGroup::idClicked, this,
+        [this, &choices, problem, state_accent, state_style, state_tone, syncToneControls, is_dark_now](int id) {
+        const QString tone = (id == 0) ? QStringLiteral("light")
+                             : (id == 1) ? QStringLiteral("dark")
+                                         : QStringLiteral("auto");
+        const QString err = choices.set(QStringLiteral("appearance"), QStringLiteral("icon_style_tone"), tone);
+        problem->setText(err);
+        *state_tone = tone;
+        syncToneControls(*state_style, *state_tone);
+        const bool darkTone = resolveIconToneDark(*state_style, *state_tone, is_dark_now);
+        emit iconStyleChanged(*state_style, *state_tone, resolveAccentColor(*state_accent, darkTone || is_dark_now, palette()));
+    });
+
+    icons_card->addRow(word("appearance_icon_style", "Icon & widget style"), style_col_host,
         word("appearance_icon_style_note",
-            "Switches Dock icons and desktop widgets between Full Color, Clear, and Tinted live."));
+            "Switches Dock icons, Settings badges, and desktop widgets between Default, Dark, Clear, and Tinted live."));
 
     auto* icon_combo = new QComboBox;
     icon_combo->setMinimumContentsLength(22);

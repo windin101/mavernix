@@ -3,6 +3,7 @@
 // and right-click context menu (Small / Medium / Large / Edit Widgets / Remove).
 
 import QtQuick
+import QtQuick.Effects
 import ".." as Shell
 import "WidgetLayout.js" as WidgetLayout
 
@@ -18,6 +19,8 @@ Item {
     property bool dimmed: false
     property var glassOpacity: undefined
     property string iconStyle: "default"
+    property bool iconStyleDark: false
+    readonly property bool effectiveDark: (iconStyle === "default") ? isDark : iconStyleDark
     property bool editMode: false
     property bool configurable: false
     property var usableArea: ({ left: 22, top: 44, right: 1200, bottom: 720 })
@@ -41,7 +44,7 @@ Item {
     readonly property var dims: WidgetLayout.widgetDimensions(widgetSize)
     readonly property real cornerRadius: WidgetLayout.CORNER_RADIUS
     readonly property color effectiveAccent:
-        dimmed ? (isDark ? "#b4b4ba" : "#6e6e73") : accentColor
+        dimmed ? (effectiveDark ? "#b4b4ba" : "#6e6e73") : accentColor
     readonly property real baseGlassAlpha: {
         if (typeof glassOpacity === "number" && !isNaN(glassOpacity)) {
             return 0.32 + Math.max(0, Math.min(1, glassOpacity)) * 0.62
@@ -95,7 +98,7 @@ Item {
         anchors.rightMargin: -1
         anchors.bottomMargin: -5
         radius: frame.cornerRadius + 2
-        color: Qt.rgba(0, 0, 0, frame.isDark ? 0.30 : 0.14)
+        color: Qt.rgba(0, 0, 0, frame.effectiveDark ? 0.30 : 0.14)
     }
 
     // Translucent glass card (matching ControlCenterPopover material).
@@ -103,16 +106,28 @@ Item {
         id: cardBg
         anchors.fill: parent
         radius: frame.cornerRadius
-        color: frame.isDark
-            ? Qt.rgba(0.14, 0.15, 0.17, frame.effectiveCardAlpha)
-            : Qt.rgba(0.94, 0.95, 0.97, frame.effectiveCardAlpha)
+        color: {
+            if (frame.iconStyle === "tinted") {
+                return frame.effectiveDark
+                    ? Qt.rgba(frame.accentColor.r * 0.18 + 0.06, frame.accentColor.g * 0.18 + 0.06, frame.accentColor.b * 0.22 + 0.07, frame.effectiveCardAlpha)
+                    : Qt.rgba(frame.accentColor.r * 0.34 + 0.64, frame.accentColor.g * 0.34 + 0.64, frame.accentColor.b * 0.34 + 0.64, frame.effectiveCardAlpha)
+            }
+            if (frame.iconStyle === "clear") {
+                return frame.effectiveDark
+                    ? Qt.rgba(0.11, 0.11, 0.13, frame.effectiveCardAlpha)
+                    : Qt.rgba(0.92, 0.92, 0.94, frame.effectiveCardAlpha)
+            }
+            return frame.effectiveDark
+                ? Qt.rgba(0.12, 0.13, 0.15, frame.effectiveCardAlpha)
+                : Qt.rgba(0.94, 0.95, 0.97, frame.effectiveCardAlpha)
+        }
         border.width: 1
         border.color: frame.dragging
             ? frame.accentColor
             : (frame.iconStyle === "tinted"
-                ? Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, frame.isDark ? 0.48 : 0.38)
-                : (frame.isDark ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.28 : 0.18)
-                                : Qt.rgba(0, 0, 0, frame.iconStyle === "clear" ? 0.08 : 0.10)))
+                ? Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, frame.effectiveDark ? 0.62 : 0.55)
+                : (frame.effectiveDark ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.28 : 0.18)
+                                         : Qt.rgba(0, 0, 0, frame.iconStyle === "clear" ? 0.08 : 0.10)))
         Behavior on color { ColorAnimation { duration: 220 } }
 
         // Optional Tinted Liquid Glass color wash.
@@ -120,7 +135,16 @@ Item {
             visible: frame.iconStyle === "tinted"
             anchors.fill: parent
             radius: frame.cornerRadius
-            color: Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, frame.isDark ? 0.22 : 0.14)
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, frame.effectiveDark ? 0.34 : 0.26)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, 0.12)
+                }
+            }
         }
 
         // Subtle top specular sheen.
@@ -131,7 +155,7 @@ Item {
             gradient: Gradient {
                 GradientStop {
                     position: 0.0
-                    color: frame.isDark
+                    color: frame.effectiveDark
                         ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.16 : 0.08)
                         : Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.68 : 0.50)
                 }
@@ -149,7 +173,7 @@ Item {
             radius: frame.cornerRadius - 1
             color: "transparent"
             border.width: 1
-            border.color: frame.isDark
+            border.color: frame.effectiveDark
                 ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.22 : 0.08)
                 : Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.72 : 0.55)
         }
@@ -201,6 +225,17 @@ Item {
         opacity: frame.dimmed ? 0.72 : 1.0
         Behavior on opacity { NumberAnimation { duration: 220 } }
 
+        layer.enabled: frame.iconStyle === "tinted" || frame.iconStyle === "clear"
+        layer.effect: MultiEffect {
+            saturation: frame.iconStyle === "tinted" ? 0.25 : -1.0
+            colorization: frame.iconStyle === "tinted" ? 1.0 : 0.0
+            colorizationColor: frame.effectiveDark ? Qt.lighter(frame.accentColor, 1.25) : frame.accentColor
+            contrast: frame.iconStyle === "tinted" ? 0.16 : 0.10
+            brightness: frame.iconStyle === "tinted"
+                ? (frame.effectiveDark ? 0.08 : -0.04)
+                : (frame.effectiveDark ? 0.06 : 0.0)
+        }
+
         Loader {
             id: contentLoader
             anchors.fill: parent
@@ -226,7 +261,7 @@ Item {
             loaded.size = Qt.binding(() => frame.widgetSize)
         }
         if ("isDark" in loaded) {
-            loaded.isDark = Qt.binding(() => frame.isDark)
+            loaded.isDark = Qt.binding(() => frame.effectiveDark)
         }
         if ("accentColor" in loaded) {
             loaded.accentColor = Qt.binding(() => frame.effectiveAccent)

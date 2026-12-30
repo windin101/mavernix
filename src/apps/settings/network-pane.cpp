@@ -34,6 +34,16 @@
 #include "network-details-dialog.hpp"
 #include "network-ip-utils.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
+
+static QString strip_colon(QString s)
+{
+    if (s.endsWith(QLatin1Char(':')))
+    {
+        s.chop(1);
+    }
+    return s;
+}
 
 // A connection's settings: setting name -> its properties.
 using ConnectionSettings = QMap<QString, QVariantMap>;
@@ -71,17 +81,9 @@ static const int call_timeout_ms = 1000;
 // While the pane is on screen, Wi-Fi networks are looked for this often.
 static const int scan_interval_ms = 15000;
 static const int dot_size = 12;
-static const int network_list_height_px = 150;
-// The window cannot be resized: the connections' list is narrow, and the box
-// beside it takes the rest of the pane's width.
-static const int services_width_px = 150;
-static const int box_width_px = intro_width_px - services_width_px - list_to_box_px;
-// Text in the box is broken into lines no wider than this, by hand: a label
-// that wraps by itself asks for far more height than it fills.
-static const int box_text_px = box_width_px - 2 * box_margin_px - 8;
 // Maximum width for right-hand summary values so long IPv6/DNS strings never
-// push the non-resizable Settings window wider than intro_width_px.
-static const int summary_value_max_px = box_text_px - 135;
+// push the Settings window wider than its canvas.
+static const int summary_value_max_px = 380;
 
 static QString read_sysfs_line(const QString& path)
 {
@@ -183,39 +185,101 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     qDBusRegisterMetaType<ConnectionSettings>();
     qDBusRegisterMetaType<QList<QVariantMap>>();
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
+    setFixedWidth(intro_width_px);
 
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(14);
+
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0x00, 0x7a, 0xff), QStringLiteral("preferences-system-network"),
+        word("network_title", "Network"),
+        word("network_intro",
+            "Manage Wi-Fi and wired Ethernet connections, IP configuration, and saved networks.")));
+
+    rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Network Services")));
+    auto* services_card = new SettingsUI::SettingsCard;
     services = new QListWidget;
-    services->setFixedWidth(services_width_px);
+    services->setFrameShape(QFrame::NoFrame);
+    services->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
     services->setIconSize(QSize(dot_size, dot_size));
+    services->setFixedHeight(96);
     connect(services, &QListWidget::currentRowChanged, this, &NetworkPane::showChosen);
+    services_card->addCustomWidget(services, 8, 6);
+    rows->addWidget(services_card);
 
+    status_card = new SettingsUI::SettingsCard;
+
+    auto* status_header = new QWidget;
+    auto* header_layout = new QHBoxLayout(status_header);
+    header_layout->setContentsMargins(0, 0, 0, 0);
+    header_layout->setSpacing(12);
+
+    auto* status_texts = new QVBoxLayout;
+    status_texts->setContentsMargins(0, 0, 0, 0);
+    status_texts->setSpacing(4);
     status = new QLabel;
-    QFont bold = status->font();
+    QFont bold = SettingsUI::adjustedFont(status->font(), 1);
     bold.setBold(true);
     status->setFont(bold);
+    explanation = new QLabel;
+    explanation->setWordWrap(true);
+    explanation->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    explanation->setFont(SettingsUI::adjustedFont(explanation->font(), -1));
+    explanation->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    status_texts->addWidget(status);
+    status_texts->addWidget(explanation);
+    header_layout->addLayout(status_texts, 1);
+
     details_button = new QPushButton(word("network_details", "Details…"));
     connect(details_button, &QPushButton::clicked, this, &NetworkPane::openDetails);
-    switch_button = new QPushButton;
-    connect(switch_button, &QPushButton::clicked, this, [this]() {
-        call_async(manager_path, properties_interface, "Set",
-            {manager_interface, QStringLiteral("WirelessEnabled"), QVariant::fromValue(QDBusVariant(!wifi_on))});
-    });
-    auto* status_row = new QHBoxLayout;
-    status_row->addWidget(status);
-    status_row->addStretch();
-    status_row->addWidget(details_button);
-    status_row->addWidget(switch_button);
+    header_layout->addWidget(details_button, 0, Qt::AlignVCenter);
 
-    explanation = new QLabel;
-    const QFont small = scaled_font(explanation->font(), small_words_scale);
-    explanation->setFont(small);
+    wifi_switch = new SettingsUI::ToggleSwitch;
+    connect(wifi_switch, &SettingsUI::ToggleSwitch::toggled, this, [this](bool on) {
+        if (on == wifi_on)
+        {
+            return;
+        }
+        call_async(manager_path, properties_interface, "Set",
+            {manager_interface, QStringLiteral("WirelessEnabled"), QVariant::fromValue(QDBusVariant(on))});
+    });
+    header_layout->addWidget(wifi_switch, 0, Qt::AlignVCenter);
+    status_card->addCustomWidget(status_header, 16, 12);
+
+    toggle_active_button = new QPushButton(word("network_make_inactive", "Make Inactive"));
+    connect(toggle_active_button, &QPushButton::clicked, this, &NetworkPane::toggleEthernetActive);
+    renew_lease_button = new QPushButton(word("network_renew_dhcp", "Renew DHCP Lease"));
+    connect(renew_lease_button, &QPushButton::clicked, this, &NetworkPane::renewDhcpLease);
+
+    service_actions = new QWidget;
+    auto* action_row = new QHBoxLayout(service_actions);
+    action_row->setContentsMargins(0, 0, 0, 0);
+    action_row->setSpacing(8);
+    action_row->addWidget(toggle_active_button);
+    action_row->addWidget(renew_lease_button);
+    action_row->addStretch();
+    service_actions_row = status_card->addCustomWidget(service_actions, 16, 10);
+    rows->addWidget(status_card);
 
     // Every network in reach and every saved one, each saying what it is.
+    wifi_part = new QWidget;
+    auto* wifi_rows = new QVBoxLayout(wifi_part);
+    wifi_rows->setContentsMargins(0, 0, 0, 0);
+    wifi_rows->setSpacing(8);
+    wifi_rows->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Wi-Fi Networks")));
+
+    auto* wifi_card = new SettingsUI::SettingsCard;
     network_list = new QListWidget;
-    network_list->setFixedHeight(network_list_height_px);
+    network_list->setFrameShape(QFrame::NoFrame);
+    network_list->setStyleSheet(
+        QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
+    network_list->setMinimumHeight(170);
+    network_list->setMaximumHeight(220);
     network_list->setIconSize(QSize(16, 16));
     connect(network_list, &QListWidget::currentRowChanged, this, &NetworkPane::showButtons);
     connect(network_list, &QListWidget::itemDoubleClicked, this, &NetworkPane::connectChosen);
+    wifi_card->addCustomWidget(network_list, 8, 8);
 
     // One button connects to the chosen network, or disconnects from it if
     // it is the one in use: three buttons fit the box where four did not.
@@ -235,25 +299,31 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     });
     connect(forget_button, &QPushButton::clicked, this, &NetworkPane::forgetChosen);
     connect(hidden_button, &QPushButton::clicked, this, &NetworkPane::joinHidden);
-    auto* buttons = new QHBoxLayout;
+    auto* buttons_widget = new QWidget;
+    auto* buttons = new QHBoxLayout(buttons_widget);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(8);
     buttons->addWidget(hidden_button);
     buttons->addStretch();
     buttons->addWidget(forget_button);
     buttons->addWidget(connect_button);
+    wifi_card->addCustomWidget(buttons_widget, 14, 10);
+    wifi_rows->addWidget(wifi_card);
 
     progress = new QLabel;
-    progress->setFont(small);
-
-    wifi_part = new QWidget;
-    auto* wifi_rows = new QVBoxLayout(wifi_part);
-    wifi_rows->setContentsMargins(0, 0, 0, 0);
-    wifi_rows->addWidget(network_list);
-    wifi_rows->addLayout(buttons);
+    progress->setWordWrap(true);
+    progress->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    progress->setFont(SettingsUI::adjustedFont(progress->font(), -1));
+    progress->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    progress->hide();
     wifi_rows->addWidget(progress);
+    rows->addWidget(wifi_part);
 
     auto make_value_label = []() {
         auto* label = new QLabel;
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         label->setWordWrap(false);
         label->setMaximumWidth(summary_value_max_px);
         return label;
@@ -266,53 +336,23 @@ NetworkPane::NetworkPane(Choices& choices, QWidget* parent) : QWidget(parent)
     domains_line = make_value_label();
     ipv6_line = make_value_label();
 
-    auto* addresses = new QFormLayout;
-    addresses->setContentsMargins(0, 0, 0, 0);
-    addresses->setLabelAlignment(Qt::AlignRight);
-    addresses->setVerticalSpacing(6);
-    addresses->addRow(word("network_ipv4_configured", "IPv4 Configured:"), ipv4_method_line);
-    addresses->addRow(word("network_address", "IP Address:"), address_line);
-    addresses->addRow(word("network_subnet_mask", "Subnet Mask:"), subnet_line);
-    addresses->addRow(word("network_router", "Router:"), router_line);
-    addresses->addRow(word("network_dns_servers", "DNS Servers:"), dns_line);
-    addresses->addRow(word("network_search_domains", "Search Domains:"), domains_line);
-    addresses->addRow(word("network_ipv6_address", "IPv6 Address:"), ipv6_line);
-
     summary_part = new QWidget;
-    summary_part->setLayout(addresses);
+    auto* summary_layout = new QVBoxLayout(summary_part);
+    summary_layout->setContentsMargins(0, 0, 0, 0);
+    summary_layout->setSpacing(8);
+    summary_layout->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Connection Details")));
+    auto* summary_card = new SettingsUI::SettingsCard;
+    summary_card->addRow(strip_colon(word("network_ipv4_configured", "IPv4 Configured:")), ipv4_method_line);
+    summary_card->addRow(strip_colon(word("network_address", "IP Address:")), address_line);
+    summary_card->addRow(strip_colon(word("network_subnet_mask", "Subnet Mask:")), subnet_line);
+    summary_card->addRow(strip_colon(word("network_router", "Router:")), router_line);
+    summary_card->addRow(strip_colon(word("network_dns_servers", "DNS Servers:")), dns_line);
+    summary_card->addRow(strip_colon(word("network_search_domains", "Search Domains:")), domains_line);
+    summary_card->addRow(strip_colon(word("network_ipv6_address", "IPv6 Address:")), ipv6_line);
+    summary_layout->addWidget(summary_card);
+    rows->addWidget(summary_part);
 
-    toggle_active_button = new QPushButton(word("network_make_inactive", "Make Inactive"));
-    connect(toggle_active_button, &QPushButton::clicked, this, &NetworkPane::toggleEthernetActive);
-    renew_lease_button = new QPushButton(word("network_renew_dhcp", "Renew DHCP Lease"));
-    connect(renew_lease_button, &QPushButton::clicked, this, &NetworkPane::renewDhcpLease);
-
-    service_actions = new QWidget;
-    auto* action_row = new QHBoxLayout(service_actions);
-    action_row->setContentsMargins(0, 0, 0, 0);
-    action_row->setSpacing(8);
-    action_row->addWidget(toggle_active_button);
-    action_row->addWidget(renew_lease_button);
-    action_row->addStretch();
-
-    auto* box = new QFrame;
-    box->setFrameShape(QFrame::StyledPanel);
-    box->setFixedWidth(box_width_px);
-    auto* box_rows = new QVBoxLayout(box);
-    box_rows->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
-    box_rows->setSpacing(10);
-    box_rows->addLayout(status_row);
-    box_rows->addWidget(explanation);
-    box_rows->addWidget(wifi_part);
-    box_rows->addWidget(summary_part);
-    box_rows->addWidget(service_actions);
-    box_rows->addStretch();
-
-    auto* columns = new QHBoxLayout(this);
-    // The list and the box fill the pane's width; a margin would push them out of the window.
-    columns->setContentsMargins(0, 0, 0, 0);
-    columns->setSpacing(list_to_box_px);
-    columns->addWidget(services);
-    columns->addWidget(box);
+    rows->addStretch(1);
 
     reading_soon = new QTimer(this);
     reading_soon->setSingleShot(true);
@@ -397,12 +437,22 @@ void NetworkPane::hideEvent(QHideEvent* event)
 
 void NetworkPane::tell(const QString& text)
 {
-    progress->setText(in_lines_of(text, progress->fontMetrics(), box_text_px));
+    progress->setText(text);
+    progress->setVisible(!text.isEmpty());
+    progress->updateGeometry();
+    updateGeometry();
 }
 
 void NetworkPane::explain(const QString& text)
 {
-    explanation->setText(in_lines_of(text, explanation->fontMetrics(), box_text_px));
+    explanation->setText(text);
+    explanation->setVisible(!text.isEmpty());
+    explanation->updateGeometry();
+    if (status_card != nullptr)
+    {
+        status_card->updateGeometry();
+    }
+    updateGeometry();
 }
 
 void NetworkPane::readAll()
@@ -687,6 +737,7 @@ void NetworkPane::readAll()
         }
         services->setCurrentRow(qMin(chosen_before, services->count() - 1));
     }
+    services->setFixedHeight(qBound(52, services->count() * 44 + 8, 144));
     showChosen();
 }
 
@@ -728,12 +779,14 @@ void NetworkPane::showChosen()
     const bool wifi = device != nullptr && device->wifi;
     const bool connected = device != nullptr && device->state == activated_state;
 
-    switch_button->setVisible(wifi);
-    switch_button->setText(
-        wifi_on ? word("network_turn_off", "Turn Wi-Fi Off") : word("network_turn_on", "Turn Wi-Fi On"));
+    wifi_switch->setVisible(wifi);
+    {
+        const QSignalBlocker quiet(wifi_switch);
+        wifi_switch->setChecked(wifi_on);
+    }
     wifi_part->setVisible(wifi && wifi_on);
     summary_part->setVisible(have_network_manager && device != nullptr && connected);
-    service_actions->setVisible(have_network_manager && device != nullptr);
+    status_card->setRowVisible(service_actions_row, have_network_manager && device != nullptr && (!wifi || connected));
     toggle_active_button->setVisible(!wifi);
     toggle_active_button->setText(
         connected ? word("network_make_inactive", "Make Inactive") : word("network_make_active", "Make Active"));

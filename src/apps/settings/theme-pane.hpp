@@ -14,4 +14,7 @@ class ThemePane : public QWidget
 
   public:
     ThemePane(Choices& choices, QWidget* parent = nullptr);
+
+  signals:
+    void iconStyleChanged(const QString& style, const QString& tone, const QColor& accent);
 };

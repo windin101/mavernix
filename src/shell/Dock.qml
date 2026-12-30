@@ -67,11 +67,18 @@ PanelWindow {
     readonly property var previewFrame: settings.theme.desktop?.icons?.preview_frame ?? null
     readonly property var glassOverride: choices?.value("appearance", "glass_opacity")
     readonly property bool hasGlassOverride: typeof glassOverride === "number" && !isNaN(glassOverride)
+    readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
+    readonly property bool isDarkDesktop: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
     readonly property string iconStyle: {
         const s = String(choices?.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
-        return (s === "clear" || s === "tinted") ? s : "default"
+        return (s === "dark" || s === "clear" || s === "tinted") ? s : "default"
     }
-    readonly property color accentColor: ThemeValues.color(settings.theme?.controls?.highlight_color ?? "#007aff")
+    readonly property string iconTonePref:
+        String(choices?.value("appearance", "icon_style_tone") ?? "").trim().toLowerCase()
+    readonly property bool iconStyleDark:
+        ThemeValues.resolveIconToneIsDark(iconStyle, iconTonePref, isDarkDesktop)
+    readonly property color accentColor:
+        ThemeValues.resolveAccentColor(choices, settings, iconStyleDark || isDarkDesktop)
     readonly property bool isLiquidGlassDesktop: {
         const d = String(settings.desktop ?? "")
         return d.startsWith("tahoe") || d.startsWith("golden-gate") || (hasGlassOverride && glassOverride < 0.55)
@@ -1452,6 +1459,7 @@ PanelWindow {
             foreignIconFill: dock.looks.foreign_icon_fill ?? 0.9
             choices: dock.choices
             iconStyle: dock.iconStyle
+            iconStyleDark: dock.iconStyleDark
             accentColor: dock.accentColor
             minimizedWindow: place.window
             custom: place.custom ?? null
