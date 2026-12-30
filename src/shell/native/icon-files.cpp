@@ -1,11 +1,15 @@
 #include "icon-files.hpp"
+#include "live-calendar-icon.hpp"
 
+#include <QDate>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
 #include <QImageReader>
+#include <QList>
 #include <QMutex>
+#include <QPointer>
 #include <QtMath>
 #include <QPainter>
 #include <QtGui/private/qiconloader_p.h>
@@ -180,6 +184,69 @@ QImage read_scaled(const QString& path, const QSize& wanted)
 
 static const int settle_ms = 1500;
 
+namespace
+{
+class TodayClock
+{
+  public:
+    static TodayClock& instance()
+    {
+        static TodayClock clock;
+        return clock;
+    }
+
+    QString key() const
+    {
+        return currentKey;
+    }
+
+    void attach(IconFiles* target)
+    {
+        watchers.append(QPointer<IconFiles>(target));
+        if (!timer.isActive())
+        {
+            timer.start();
+        }
+    }
+
+  private:
+    TodayClock() : currentKey(QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")))
+    {
+        timer.setInterval(60000);
+        QObject::connect(&timer, &QTimer::timeout, &timer, [this]() { check(); });
+    }
+
+    void check()
+    {
+        const QString now = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"));
+        if (now == currentKey)
+        {
+            return;
+        }
+        currentKey = now;
+        for (int i = watchers.size() - 1; i >= 0; --i)
+        {
+            if (IconFiles* w = watchers.at(i).data())
+            {
+                emit w->todayKeyChanged();
+            }
+            else
+            {
+                watchers.removeAt(i);
+            }
+        }
+        if (watchers.isEmpty())
+        {
+            timer.stop();
+        }
+    }
+
+    QString currentKey;
+    QTimer timer;
+    QList<QPointer<IconFiles>> watchers;
+};
+} // namespace
+
 IconFiles::IconFiles(QObject* parent) : QObject(parent)
 {
     settle.setSingleShot(true);
@@ -188,11 +255,17 @@ IconFiles::IconFiles(QObject* parent) : QObject(parent)
     connect(&folders, &QFileSystemWatcher::directoryChanged, &settle, qOverload<>(&QTimer::start));
     connect(&folders, &QFileSystemWatcher::fileChanged, &settle, qOverload<>(&QTimer::start));
     watchFolders();
+    TodayClock::instance().attach(this);
 }
 
 int IconFiles::revision() const
 {
     return currentRevision;
+}
+
+QString IconFiles::todayKey() const
+{
+    return TodayClock::instance().key();
 }
 
 void IconFiles::watchFolders()
@@ -320,6 +393,10 @@ QImage ThemeIconProvider::requestImage(const QString& address, QSize* size, cons
 QImage ThemeIconProvider::picture(const QString& name, const QSize& wanted)
 {
     const int side = qMax(wanted.width(), wanted.height());
+    if (name == QLatin1String("__live_calendar__"))
+    {
+        return LiveCalendarIcon::render(QDate::currentDate(), side > 0 ? side : default_side);
+    }
     QString path = name;
     if (!name.startsWith(QLatin1Char('/')))
     {

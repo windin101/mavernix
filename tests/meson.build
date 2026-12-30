@@ -157,6 +157,28 @@ tests = {
         'include': [test_sources / 'apps/contacts', test_sources / 'apps/common'],
         'dependencies': [qt_widgets],
     },
+    'calendar-api': {
+        'sources': [
+            test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/calendar/calendar-api.cpp',
+            qt.compile_moc(
+                headers: [
+                    test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/calendar/calendar-api.hpp',
+                ],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': [test_sources / 'apps/calendar', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets],
+    },
+    'live-calendar-icon': {
+        'sources': [
+            test_sources / 'shell/native/live-calendar-icon.cpp',
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_quick],
+    },
 }
 
 foreach name, test_parts : tests

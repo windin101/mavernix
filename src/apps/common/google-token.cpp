@@ -6,7 +6,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QHash>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
@@ -107,6 +109,69 @@ void applyMavernixInterfaceFont(QApplication& app)
     }
 }
 
+QString resolveMavernixAccentHex()
+{
+    static const QHash<QString, QString> kAccentMap = {
+        {QStringLiteral("blue"), QStringLiteral("#007aff")},
+        {QStringLiteral("purple"), QStringLiteral("#953d96")},
+        {QStringLiteral("pink"), QStringLiteral("#f74f9e")},
+        {QStringLiteral("red"), QStringLiteral("#e0383e")},
+        {QStringLiteral("orange"), QStringLiteral("#f7821b")},
+        {QStringLiteral("yellow"), QStringLiteral("#d69800")},
+        {QStringLiteral("green"), QStringLiteral("#62ba46")},
+        {QStringLiteral("graphite"), QStringLiteral("#8e8e93")},
+    };
+
+    QFile plainFile(QDir::homePath() + QStringLiteral("/.config/mavernix/plain.json"));
+    if (plainFile.open(QIODevice::ReadOnly))
+    {
+        const QJsonDocument doc = QJsonDocument::fromJson(plainFile.readAll());
+        if (doc.isObject())
+        {
+            const QString name = doc.object()
+                                     .value(QStringLiteral("appearance"))
+                                     .toObject()
+                                     .value(QStringLiteral("accent"))
+                                     .toString()
+                                     .trimmed()
+                                     .toLower();
+            if (kAccentMap.contains(name))
+            {
+                return kAccentMap.value(name);
+            }
+        }
+    }
+
+    const QString settingsPath = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
+    if (!settingsPath.isEmpty())
+    {
+        QFile settingsFile(settingsPath);
+        if (settingsFile.open(QIODevice::ReadOnly))
+        {
+            const QJsonDocument doc = QJsonDocument::fromJson(settingsFile.readAll());
+            if (doc.isObject())
+            {
+                const QString hex = doc.object()
+                                        .value(QStringLiteral("theme"))
+                                        .toObject()
+                                        .value(QStringLiteral("controls"))
+                                        .toObject()
+                                        .value(QStringLiteral("highlight_color"))
+                                        .toString()
+                                        .trimmed()
+                                        .toLower();
+                static const QRegularExpression kHexRe(QStringLiteral("^#[0-9a-f]{6}$"));
+                if (kHexRe.match(hex).hasMatch())
+                {
+                    return hex;
+                }
+            }
+        }
+    }
+
+    return QStringLiteral("#0a84ff");
+}
+
 GoogleTokenStore::GoogleTokenStore(QObject* parent) : QObject(parent)
 {
     reload();
@@ -129,6 +194,7 @@ bool GoogleTokenStore::reload()
         m_accessToken.clear();
         m_refreshToken.clear();
         m_expiryEpoch = 0;
+        m_calendarEnabled = false;
         m_tasksEnabled = false;
         m_contactsEnabled = false;
         return false;
@@ -137,6 +203,7 @@ bool GoogleTokenStore::reload()
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
     if (!doc.isObject())
     {
+        m_calendarEnabled = false;
         m_tasksEnabled = false;
         m_contactsEnabled = false;
         return false;
@@ -151,6 +218,7 @@ bool GoogleTokenStore::reload()
     m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
 
     const bool tokenAvailable = hasToken();
+    m_calendarEnabled = tokenAvailable && m_oauthJson.value(QStringLiteral("calendar_enabled")).toBool(true);
     m_tasksEnabled = tokenAvailable && m_oauthJson.value(QStringLiteral("tasks_enabled")).toBool(true);
     m_contactsEnabled = tokenAvailable && m_oauthJson.value(QStringLiteral("contacts_enabled")).toBool(true);
     return tokenAvailable;
@@ -159,6 +227,11 @@ bool GoogleTokenStore::reload()
 bool GoogleTokenStore::hasToken() const
 {
     return !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
+}
+
+bool GoogleTokenStore::calendarEnabled() const
+{
+    return m_calendarEnabled;
 }
 
 bool GoogleTokenStore::tasksEnabled() const

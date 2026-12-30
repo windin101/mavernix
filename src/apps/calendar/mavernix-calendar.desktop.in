@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+GenericName=Calendar
+Comment=View and manage your Google Calendar
+Exec=@BINDIR@/mavernix-calendar
+TryExec=@BINDIR@/mavernix-calendar
+Icon=office-calendar
+Terminal=false
+StartupWMClass=mavernix-calendar
+Categories=Office;Calendar;
+Keywords=calendar;events;schedule;meetings;google;

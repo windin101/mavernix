@@ -24,6 +24,7 @@
 #include "icon-files.hpp"
 #include "launcher-badges.hpp"
 #include "lid-watch.hpp"
+#include "live-calendar-icon.hpp"
 #include "main-screen.hpp"
 #include "map-tile-cache.hpp"
 #include "menu-registrar.hpp"
@@ -104,4 +105,5 @@ void ShellNativePlugin::initializeEngine(QQmlEngine* engine, const char* uri)
     engine->addImageProvider(QStringLiteral("svg-icon"), new SvgIconProvider);
     engine->addImageProvider(QStringLiteral("theme-icon"), new ThemeIconProvider);
     engine->addImageProvider(QStringLiteral("fitted-icon"), new FittedIconProvider);
+    engine->addImageProvider(QStringLiteral("live-calendar"), new LiveCalendarIconProvider);
 }

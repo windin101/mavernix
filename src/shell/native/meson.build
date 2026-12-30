@@ -64,6 +64,7 @@ shared_module(
         'icon-files.cpp',
         'launcher-badges.cpp',
         'lid-watch.cpp',
+        'live-calendar-icon.cpp',
         'main-screen.cpp',
         'map-tile-cache.cpp',
         'menu-registrar.cpp',

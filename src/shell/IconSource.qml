@@ -24,6 +24,9 @@ IconFiles {
     // The icon of this name; if there is none, the icon named `fallback`;
     // without a fallback, Quickshell's picture for a missing icon.
     function path(name, fallback) {
+        if (name === "__live_calendar__" || name === "mavernix-calendar") {
+            return "image://live-calendar/" + source.todayKey
+        }
         const own = find(name)
         if (own !== "") {
             return own
@@ -41,6 +44,9 @@ IconFiles {
         const chosen = (entry && choices) ? (choices.value("app_icons", entry.id) ?? "") : ""
         if (chosen !== "" && find(chosen) !== "") {
             return chosen
+        }
+        if ((entry?.id ?? "") === "mavernix-calendar") {
+            return "__live_calendar__"
         }
         return entry?.icon ?? ""
     }
@@ -65,6 +71,9 @@ IconFiles {
     // The icon of this name, shrunk to span at most `fill` of its square
     // unless the icon theme has it itself; else as path() gives it.
     function fitted(name, fill, fallback) {
+        if (name === "__live_calendar__" || name === "mavernix-calendar") {
+            return "image://live-calendar/" + source.todayKey
+        }
         if (fill > 0 && find(name) !== "" && !source.isThemeOwn(name, source.revision)) {
             return "image://fitted-icon/" + fill + "/" + source.revision + "/" + name
         }

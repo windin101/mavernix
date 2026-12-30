@@ -13,6 +13,7 @@
 class QApplication;
 
 void applyMavernixInterfaceFont(QApplication& app);
+QString resolveMavernixAccentHex();
 
 class GoogleTokenStore : public QObject
 {
@@ -26,6 +27,7 @@ class GoogleTokenStore : public QObject
     QString oauthFilePath() const;
     bool reload();
     bool hasToken() const;
+    bool calendarEnabled() const;
     bool tasksEnabled() const;
     bool contactsEnabled() const;
 
@@ -41,6 +43,7 @@ class GoogleTokenStore : public QObject
     QString m_accessToken;
     QString m_refreshToken;
     qint64 m_expiryEpoch = 0;
+    bool m_calendarEnabled = false;
     bool m_tasksEnabled = false;
     bool m_contactsEnabled = false;
 };

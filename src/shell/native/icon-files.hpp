@@ -24,11 +24,13 @@ class IconFiles : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+    Q_PROPERTY(QString todayKey READ todayKey NOTIFY todayKeyChanged)
 
   public:
     explicit IconFiles(QObject* parent = nullptr);
 
     int revision() const;
+    QString todayKey() const;
 
     // An Image source for the icon, or "" if the theme has none. `name` may
     // be a file path. Pass `revision` so the binding updates with it.
@@ -40,6 +42,7 @@ class IconFiles : public QObject
 
   signals:
     void revisionChanged();
+    void todayKeyChanged();
 
   private:
     void watchFolders();
