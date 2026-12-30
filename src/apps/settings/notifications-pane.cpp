@@ -43,38 +43,6 @@ QIcon appIcon(const QString& icon)
     return QIcon::fromTheme(icon, QIcon::fromTheme(QStringLiteral("application-x-executable")));
 }
 
-QIcon dndMoonIcon(int size)
-{
-    const int dpr = 2;
-    QPixmap pm(size * dpr, size * dpr);
-    pm.setDevicePixelRatio(dpr);
-    pm.fill(Qt::transparent);
-
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-
-    QLinearGradient bg(0, 0, 0, size);
-    bg.setColorAt(0.0, QColor(0x6e, 0x6b, 0xff));
-    bg.setColorAt(1.0, QColor(0x4b, 0x45, 0xc6));
-    p.setPen(Qt::NoPen);
-    p.setBrush(bg);
-    p.drawRoundedRect(QRectF(1, 1, size - 2, size - 2), size * 0.24, size * 0.24);
-
-    // Draw crisp crescent moon using path subtraction.
-    const double cx = size * 0.5;
-    const double cy = size * 0.5;
-    const double r = size * 0.28;
-    QPainterPath outer;
-    outer.addEllipse(QPointF(cx, cy), r, r);
-    QPainterPath inner;
-    inner.addEllipse(QPointF(cx + r * 0.42, cy - r * 0.28), r * 0.84, r * 0.84);
-    p.setBrush(Qt::white);
-    p.drawPath(outer.subtracted(inner));
-    p.end();
-
-    return QIcon(pm);
-}
-
 bool boolChoice(const Choices& choices, const QString& table, const QString& key, bool fallback)
 {
     const QVariant v = choices.value(table, key);
@@ -98,9 +66,14 @@ class AlertStyleCard : public QPushButton
     {
         setCheckable(true);
         setFixedSize(136, 98);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         setFlat(true);
+        setProperty("modernCustom", true);
     }
+
+    QSize sizeHint() const override { return QSize(136, 98); }
+    QSize minimumSizeHint() const override { return QSize(136, 98); }
 
   protected:
     void paintEvent(QPaintEvent*) override
@@ -202,104 +175,32 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
     const QStringList initial_muted = choices.value(table, QStringLiteral("muted_apps")).toStringList();
     muted_apps = QSet<QString>(initial_muted.begin(), initial_muted.end());
 
-    const int sidebar_width = 215;
-    const int box_width = intro_width_px - sidebar_width - list_to_box_px;
-    const int pane_height = 365;
+    setFixedWidth(intro_width_px);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
 
-    auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(list_to_box_px);
+    root->addWidget(SettingsUI::makeHeroBanner(QColor(0xff, 0x3b, 0x30),
+        QStringLiteral("preferences-system-notifications"), word("notifications_title", "Notifications"),
+        word("notifications_intro",
+            "Customize Do Not Disturb, banner timing, alert sounds, and per-application alerts."),
+        nullptr, this));
 
-    // --- Left source list ---------------------------------------------------
-    source_list = new QListWidget;
-    source_list->setFixedSize(sidebar_width, pane_height);
-    source_list->setIconSize(QSize(20, 20));
-    source_list->setUniformItemSizes(false);
+    // --- Section: Do Not Disturb & Banners ----------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("notifications_dnd_heading", "Do Not Disturb & Banners")));
+    auto* dnd_card = new SettingsUI::SettingsCard(this);
 
-    dnd_item = new QListWidgetItem(dndMoonIcon(22), word("notifications_dnd_label", "Do Not Disturb"), source_list);
-    dnd_item->setData(RoleKind, QStringLiteral("dnd"));
-    dnd_item->setSizeHint(QSize(sidebar_width - 10, 30));
-
-    auto* header_item = new QListWidgetItem(word("notifications_apps_header", "Applications"), source_list);
-    header_item->setFlags(Qt::NoItemFlags);
-    header_item->setData(RoleKind, QStringLiteral("header"));
-    QFont header_font = header_item->font();
-    header_font.setBold(true);
-    header_font = scaled_font(header_font, small_words_scale);
-    header_item->setFont(header_font);
-    header_item->setForeground(palette().color(QPalette::Disabled, QPalette::Text));
-    header_item->setSizeHint(QSize(sidebar_width - 10, 24));
-
-    QSet<QString> added_names;
-    for (const InstalledApplication& app : installed_applications())
-    {
-        if (added_names.contains(app.name))
-        {
-            continue;
-        }
-        added_names.insert(app.name);
-        auto* item = new QListWidgetItem(appIcon(app.icon), app.name, source_list);
-        item->setData(RoleKind, QStringLiteral("app"));
-        item->setData(RoleAppName, app.name);
-        item->setSizeHint(QSize(sidebar_width - 10, 26));
-        updateAppRowText(app.name, muted_apps.contains(app.name));
-    }
-    for (const QString& name : initial_muted)
-    {
-        if (!added_names.contains(name))
-        {
-            added_names.insert(name);
-            auto* item = new QListWidgetItem(
-                QIcon::fromTheme(QStringLiteral("application-x-executable")), name, source_list);
-            item->setData(RoleKind, QStringLiteral("app"));
-            item->setData(RoleAppName, name);
-            item->setSizeHint(QSize(sidebar_width - 10, 26));
-            updateAppRowText(name, true);
-        }
-    }
-    row->addWidget(source_list);
-
-    // --- Right detail panel -------------------------------------------------
-    auto* box = new QFrame;
-    box->setFrameShape(QFrame::StyledPanel);
-    box->setFixedSize(box_width, pane_height);
-    auto* box_layout = new QVBoxLayout(box);
-    box_layout->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
-
-    pages = new QStackedWidget;
-    box_layout->addWidget(pages);
-    row->addWidget(box);
-
-    // Page 0: Do Not Disturb + global banner & sound settings
-    auto* dnd_page = new QWidget;
-    auto* dnd_layout = new QVBoxLayout(dnd_page);
-    dnd_layout->setContentsMargins(0, 0, 0, 0);
-    dnd_layout->setSpacing(14);
-
-    auto* dnd_header = new QHBoxLayout;
-    dnd_header->setSpacing(10);
-    auto* moon_label = new QLabel;
-    moon_label->setPixmap(dndMoonIcon(32).pixmap(32, 32));
-    dnd_header->addWidget(moon_label);
-    auto* dnd_title = new QLabel(word("notifications_dnd_label", "Do Not Disturb"));
-    QFont title_font = SettingsUI::adjustedFont(dnd_title->font(), 3);
-    title_font.setBold(true);
-    dnd_title->setFont(title_font);
-    dnd_header->addWidget(dnd_title);
-    dnd_header->addStretch();
-    dnd_layout->addLayout(dnd_header);
-
-    dnd_enabled = new QCheckBox(word("notifications_dnd", "Turn on Do Not Disturb"));
-    dnd_enabled->setChecked(boolChoice(choices, table, QStringLiteral("do_not_disturb"), false));
-    connect(dnd_enabled, &QCheckBox::toggled, this, [this, table](bool on) {
-        this->choices.set(table, QStringLiteral("do_not_disturb"), on);
-        updateDndSidebarRow();
-    });
-    dnd_layout->addWidget(with_note(dnd_enabled,
+    dnd_enabled = dnd_card->addToggleRow(word("notifications_dnd_label", "Do Not Disturb"),
+        boolChoice(choices, table, QStringLiteral("do_not_disturb"), false),
         word("notifications_dnd_note",
-            "Banners and alert sounds are silenced; notifications still appear in Notification Center.")));
+            "Banners and alert sounds are silenced; notifications still appear in Notification Center."));
+    connect(dnd_enabled, &QAbstractButton::toggled, this, [this, table](bool on) {
+        this->choices.set(table, QStringLiteral("do_not_disturb"), on);
+    });
 
-    dnd_schedule = new QCheckBox(word("notifications_dnd_schedule", "Scheduled:"));
+    const bool scheduled = boolChoice(choices, table, QStringLiteral("dnd_schedule"), false);
+    dnd_schedule = dnd_card->addToggleRow(word("notifications_dnd_schedule", "Scheduled Do Not Disturb"), scheduled);
+
     const auto timeBox = [&](const char* key, const char* fallback) {
         const QVariant raw = choices.value(table, QLatin1String(key));
         const QString text = raw.isValid() ? raw.toString() : QString::fromUtf8(fallback);
@@ -314,21 +215,21 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
     dnd_from = timeBox("dnd_from", "22:00");
     dnd_until = timeBox("dnd_until", "07:00");
 
-    auto* schedule_row = new QHBoxLayout;
+    auto* schedule_host = new QWidget;
+    auto* schedule_row = new QHBoxLayout(schedule_host);
+    schedule_row->setContentsMargins(0, 0, 0, 0);
     schedule_row->setSpacing(6);
-    schedule_row->addWidget(dnd_schedule);
-    schedule_row->addWidget(new QLabel(word("notifications_dnd_from", "from")));
+    schedule_row->addWidget(new QLabel(word("notifications_dnd_from", "From")));
     schedule_row->addWidget(dnd_from);
     schedule_row->addWidget(new QLabel(word("notifications_dnd_until", "to")));
     schedule_row->addWidget(dnd_until);
-    schedule_row->addStretch();
-
-    const bool scheduled = boolChoice(choices, table, QStringLiteral("dnd_schedule"), false);
-    dnd_schedule->setChecked(scheduled);
+    auto* sched_hours_row = dnd_card->addRow(word("notifications_dnd_hours", "Schedule hours"), schedule_host);
+    sched_hours_row->setEnabled(scheduled);
     dnd_from->setEnabled(scheduled);
     dnd_until->setEnabled(scheduled);
 
-    connect(dnd_schedule, &QCheckBox::toggled, this, [this, table, time_format](bool on) {
+    connect(dnd_schedule, &QAbstractButton::toggled, this, [this, table, time_format, sched_hours_row](bool on) {
+        sched_hours_row->setEnabled(on);
         dnd_from->setEnabled(on);
         dnd_until->setEnabled(on);
         if (on)
@@ -337,7 +238,6 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
             this->choices.set(table, QStringLiteral("dnd_until"), dnd_until->time().toString(time_format));
         }
         this->choices.set(table, QStringLiteral("dnd_schedule"), on);
-        updateDndSidebarRow();
     });
     connect(dnd_from, &QTimeEdit::timeChanged, this, [this, table, time_format](const QTime& time) {
         this->choices.set(table, QStringLiteral("dnd_from"), time.toString(time_format));
@@ -345,53 +245,88 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
     connect(dnd_until, &QTimeEdit::timeChanged, this, [this, table, time_format](const QTime& time) {
         this->choices.set(table, QStringLiteral("dnd_until"), time.toString(time_format));
     });
-    dnd_layout->addLayout(schedule_row);
 
-    auto* sep = new QFrame;
-    sep->setFrameShape(QFrame::HLine);
-    sep->setFrameShadow(QFrame::Sunken);
-    dnd_layout->addWidget(sep);
-
-    auto* banner_label = new QLabel(word("banner_time", "Notification banners stay:"));
-    dnd_layout->addWidget(banner_label);
     const QVariant chosen_seconds = choices.value(table, QStringLiteral("banner_seconds"));
     banner_slider = stops_slider(
         {2, 3, 4, 5, 7, 10, 15, 20}, chosen_seconds.isValid() ? chosen_seconds.toDouble() : 5, [this, table](double v) {
         this->choices.set(table, QStringLiteral("banner_seconds"), qRound(v));
     });
-    dnd_layout->addWidget(
+    dnd_card->addRow(word("banner_time", "Banner duration"),
         with_end_words(banner_slider, word("banner_time_short", "Briefly"), word("banner_time_long", "Long")));
 
-    play_sound = new QCheckBox(word("notifications_sound", "Play sound for notifications"));
-    play_sound->setChecked(boolChoice(choices, table, QStringLiteral("sound"), true));
-    connect(play_sound, &QCheckBox::toggled, this,
+    play_sound = dnd_card->addToggleRow(word("notifications_sound", "Play sound for notifications"),
+        boolChoice(choices, table, QStringLiteral("sound"), true));
+    connect(play_sound, &QAbstractButton::toggled, this,
         [this, table](bool on) { this->choices.set(table, QStringLiteral("sound"), on); });
-    dnd_layout->addWidget(play_sound);
-    dnd_layout->addStretch();
-    pages->addWidget(dnd_page);
+    root->addWidget(dnd_card);
 
-    // Page 1: Per-application alert style cards
+    // --- Section: Application Notifications ---------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("notifications_apps_header", "Application Notifications")));
+    auto* apps_card = new SettingsUI::SettingsCard(this);
+    auto* split_host = new QWidget;
+    auto* split_row = new QHBoxLayout(split_host);
+    split_row->setContentsMargins(0, 0, 0, 0);
+    split_row->setSpacing(0);
+
+    source_list = new QListWidget;
+    source_list->setFixedSize(215, 240);
+    source_list->setIconSize(QSize(20, 20));
+    source_list->setUniformItemSizes(true);
+
+    QSet<QString> added_names;
+    for (const InstalledApplication& app : installed_applications())
+    {
+        if (added_names.contains(app.name))
+        {
+            continue;
+        }
+        added_names.insert(app.name);
+        auto* item = new QListWidgetItem(appIcon(app.icon), app.name, source_list);
+        item->setData(RoleKind, QStringLiteral("app"));
+        item->setData(RoleAppName, app.name);
+        updateAppRowText(app.name, muted_apps.contains(app.name));
+    }
+    for (const QString& name : initial_muted)
+    {
+        if (!added_names.contains(name))
+        {
+            added_names.insert(name);
+            auto* item = new QListWidgetItem(
+                QIcon::fromTheme(QStringLiteral("application-x-executable")), name, source_list);
+            item->setData(RoleKind, QStringLiteral("app"));
+            item->setData(RoleAppName, name);
+            updateAppRowText(name, true);
+        }
+    }
+    split_row->addWidget(source_list);
+
+    auto* vdiv = new QFrame;
+    vdiv->setFixedWidth(1);
+    vdiv->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                            .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+    split_row->addWidget(vdiv);
+
     auto* app_page = new QWidget;
     auto* app_layout = new QVBoxLayout(app_page);
-    app_layout->setContentsMargins(0, 0, 0, 0);
-    app_layout->setSpacing(14);
+    app_layout->setContentsMargins(18, 16, 18, 16);
+    app_layout->setSpacing(12);
 
     auto* app_header = new QHBoxLayout;
-    app_header->setSpacing(12);
+    app_header->setSpacing(10);
     app_icon_label = new QLabel;
-    app_icon_label->setFixedSize(36, 36);
+    app_icon_label->setFixedSize(32, 32);
     app_name_label = new QLabel;
+    QFont title_font = SettingsUI::adjustedFont(app_name_label->font(), 2);
+    title_font.setBold(true);
     app_name_label->setFont(title_font);
     app_header->addWidget(app_icon_label);
     app_header->addWidget(app_name_label, 1);
     app_layout->addLayout(app_header);
 
-    auto* app_sep = new QFrame;
-    app_sep->setFrameShape(QFrame::HLine);
-    app_sep->setFrameShadow(QFrame::Sunken);
-    app_layout->addWidget(app_sep);
-
-    auto* style_heading = new QLabel(word("notifications_alert_style", "Alert style:"));
+    auto* style_heading = new QLabel(word("notifications_alert_style", "Alert style"));
+    QFont shf = style_heading->font();
+    shf.setBold(true);
+    style_heading->setFont(shf);
     app_layout->addWidget(style_heading);
 
     card_none = new AlertStyleCard(word("notifications_style_none", "None"), false);
@@ -410,7 +345,7 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
     });
 
     auto* cards_row = new QHBoxLayout;
-    cards_row->setSpacing(18);
+    cards_row->setSpacing(14);
     cards_row->addWidget(card_none);
     cards_row->addWidget(card_banners);
     cards_row->addStretch();
@@ -419,16 +354,28 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
     app_style_note = new QLabel;
     app_style_note->setWordWrap(true);
     app_style_note->setFont(scaled_font(app_style_note->font(), small_words_scale));
-    app_style_note->setEnabled(false);
+    app_style_note->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     app_layout->addWidget(app_style_note);
     app_layout->addStretch();
-    pages->addWidget(app_page);
+
+    split_row->addWidget(app_page, 1);
+    apps_card->addCustomWidget(split_host, 0, 0);
+    root->addWidget(apps_card);
 
     connect(source_list, &QListWidget::currentItemChanged, this,
         [this](QListWidgetItem* current, QListWidgetItem*) { updateSelection(current); });
 
-    updateDndSidebarRow();
-    source_list->setCurrentRow(0);
+    if (source_list->count() > 0)
+    {
+        source_list->setCurrentRow(0);
+    }
+    else
+    {
+        app_name_label->setText(QStringLiteral("No applications found"));
+        card_none->setVisible(false);
+        card_banners->setVisible(false);
+    }
 
     // Watch the user choices file so DND toggles in the top bar or
     // Notification Center reflect immediately.
@@ -449,24 +396,13 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
 
 void NotificationsPane::updateSelection(QListWidgetItem* item)
 {
-    if (item == nullptr)
-    {
-        return;
-    }
-    const QString kind = item->data(RoleKind).toString();
-    if (kind == QLatin1String("dnd"))
-    {
-        selected_app.clear();
-        pages->setCurrentIndex(0);
-        return;
-    }
-    if (kind != QLatin1String("app"))
+    if (item == nullptr || item->data(RoleKind).toString() != QLatin1String("app"))
     {
         return;
     }
 
     selected_app = item->data(RoleAppName).toString();
-    app_icon_label->setPixmap(item->icon().pixmap(36, 36));
+    app_icon_label->setPixmap(item->icon().pixmap(32, 32));
     app_name_label->setText(selected_app);
 
     const bool is_muted = muted_apps.contains(selected_app);
@@ -477,17 +413,6 @@ void NotificationsPane::updateSelection(QListWidgetItem* item)
     app_style_note->setText(
         is_muted ? QStringLiteral("Notifications from %1 are muted and will not show banners.").arg(selected_app)
                  : QStringLiteral("Banners appear in the upper-right corner and go away automatically."));
-    pages->setCurrentIndex(1);
-}
-
-void NotificationsPane::updateDndSidebarRow()
-{
-    if (dnd_item == nullptr)
-    {
-        return;
-    }
-    const bool on = dnd_enabled != nullptr && dnd_enabled->isChecked();
-    dnd_item->setText(on ? QStringLiteral("Do Not Disturb  ·  On") : QStringLiteral("Do Not Disturb"));
 }
 
 void NotificationsPane::updateAppRowText(const QString& appName, bool muted)
@@ -570,7 +495,6 @@ void NotificationsPane::showCurrent()
     }
 
     play_sound->setChecked(currentBoolChoice(choices, table, QStringLiteral("sound"), true));
-    updateDndSidebarRow();
 
     const QVariant muted_val = choices.current(table, QStringLiteral("muted_apps"));
     const QStringList muted = muted_val.isValid() ? muted_val.toStringList() : QStringList();

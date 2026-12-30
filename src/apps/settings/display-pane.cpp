@@ -25,6 +25,7 @@
 #include "pane-parts.hpp"
 #include "screen-arrangement.hpp"
 #include "screen-layout.hpp"
+#include "settings-controls.hpp"
 
 // The screen's backlight, as the kernel offers it: the first one under
 // /sys/class/backlight. Empty if the screen has none (most desktop screens).
@@ -79,14 +80,17 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
         stops.append(stop);
     }
 
+    setFixedWidth(intro_width_px);
+
     // With several screens: the picture of them, and whose settings follow.
     arrangement = new ScreenArrangement;
-    // Grey and centred, as wide as the pane.
-    const auto note_of = [](const QString& text) {
-        auto* note = new QLabel;
-        note->setEnabled(false);
+    const auto note_of = [this](const QString& text) {
+        auto* note = new QLabel(text);
+        note->setWordWrap(true);
         note->setAlignment(Qt::AlignHCenter);
-        note->setText(in_lines_of(text, note->fontMetrics(), intro_width_px));
+        note->setFont(scaled_font(note->font(), small_words_scale));
+        note->setStyleSheet(
+            QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
         return note;
     };
     arrangement_note = note_of(word("display_arrangement_note",
@@ -108,7 +112,9 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     scale->setTickInterval(1);
     scale->setFixedWidth(slider_width_px);
     looks_like = new QLabel;
-    looks_like->setEnabled(false);
+    looks_like->setFont(scaled_font(looks_like->font(), small_words_scale));
+    looks_like->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
 
     connect(automatic, &QRadioButton::toggled, this, [this](bool on) {
         scale->setEnabled(!on);
@@ -137,9 +143,13 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     auto* choice = new QWidget;
     auto* choice_rows = new QVBoxLayout(choice);
     choice_rows->setContentsMargins(0, 0, 0, 0);
-    choice_rows->setSpacing(8);
-    choice_rows->addWidget(automatic);
-    choice_rows->addWidget(chosen);
+    choice_rows->setSpacing(6);
+    auto* mode_radios = new QHBoxLayout;
+    mode_radios->setSpacing(14);
+    mode_radios->addWidget(automatic);
+    mode_radios->addWidget(chosen);
+    mode_radios->addStretch();
+    choice_rows->addLayout(mode_radios);
     choice_rows->addWidget(
         with_end_words(scale, word("display_larger", "Larger"), word("display_smaller", "More room")));
     choice_rows->addWidget(looks_like);
@@ -147,63 +157,41 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     const QString note = word("display_note", "");
     if (!note.isEmpty())
     {
-        // Broken by hand: a label that wraps by itself asks for far more height.
-        auto* note_label = new QLabel;
-        note_label->setEnabled(false);
-        note_label->setText(in_lines_of(note, note_label->fontMetrics(), 260));
+        auto* note_label = new QLabel(note);
+        note_label->setWordWrap(true);
+        note_label->setFont(scaled_font(note_label->font(), small_words_scale));
+        note_label->setStyleSheet(
+            QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
         choice_rows->addWidget(note_label);
     }
 
-    main_here = new QCheckBox(word("display_main_here", "Show the menu bar and dock on this screen"));
-    connect(main_here, &QCheckBox::toggled, this, [this](bool on) {
-        if (on)
-        {
-            this->choices.set(QStringLiteral("display"), QStringLiteral("main_screen"), picked);
-            arrangement->setMain(picked);
-            // Another screen is made the main one from there, not by unticking this one.
-            main_here->setEnabled(false);
-        }
-    });
-
-    use_here = new QCheckBox(word("display_use_here", "Use this screen"));
-    connect(use_here, &QCheckBox::toggled, this, [this](bool on) {
-        if (!on)
-        {
-            setScreenEnabled(picked, false);
-        }
-    });
-
-    // For every screen: X11 programs at the screen's own pixels instead of
-    // stretched, sizing themselves by the main screen's scale ([display] sharp_x11).
-    auto* sharp_x11 = new QCheckBox(word("display_sharp_x11", "Draw X11 programs sharply on scaled screens"));
-    sharp_x11->setChecked(choices.value(QStringLiteral("display"), QStringLiteral("sharp_x11")).toBool());
-    connect(sharp_x11, &QCheckBox::toggled, this,
-        [this](bool on) { this->choices.set(QStringLiteral("display"), QStringLiteral("sharp_x11"), on); });
-    auto* sharp_x11_row = with_note(sharp_x11,
-        word("display_sharp_x11_note",
-            "X11 programs draw at the screen's own pixels, so they look sharp; some games may look smaller."));
-
-    off_screens = new QWidget;
-    off_rows = new QVBoxLayout(off_screens);
-    off_rows->setContentsMargins(0, 0, 0, 0);
-
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(pane_spacing_px);
-    rows->addWidget(arrangement, 0, Qt::AlignHCenter);
-    rows->addWidget(arrangement_note, 0, Qt::AlignHCenter);
-    rows->addWidget(picked_title, 0, Qt::AlignHCenter);
-    form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    rows->addLayout(form);
-    rows->addWidget(one_screen_note, 0, Qt::AlignHCenter);
-    rows->addWidget(off_screens, 0, Qt::AlignHCenter);
-    rows->addWidget(sharp_x11_row, 0, Qt::AlignHCenter);
-    rows->addStretch();
+    rows->setSpacing(12);
 
-    // The screen's resolution and refresh rate come first: what is drawn
-    // larger or smaller is made of those pixels.
+    // --- Top Arrangement Card -----------------------------------------------
+    auto* arrangement_card = new SettingsUI::SettingsCard(this);
+    auto* arr_host = new QWidget;
+    auto* arr_col = new QVBoxLayout(arr_host);
+    arr_col->setContentsMargins(0, 0, 0, 0);
+    arr_col->setSpacing(8);
+    arr_col->addWidget(arrangement, 0, Qt::AlignHCenter);
+    arr_col->addWidget(arrangement_note);
+    arr_col->addWidget(picked_title, 0, Qt::AlignHCenter);
+    arr_col->addWidget(one_screen_note);
+    arrangement_card->addCustomWidget(arr_host, 16, 14);
+    rows->addWidget(arrangement_card);
+
+    // --- Section: Display Settings Card -------------------------------------
+    rows->addWidget(SettingsUI::makeSectionHeading(word("display_settings_heading", "Display Settings")));
+    settings_card = new SettingsUI::SettingsCard(this);
+
+    auto* modes_host = new QWidget;
+    form = new QFormLayout(modes_host);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    form->setHorizontalSpacing(14);
+    form->setVerticalSpacing(10);
     modes = new DisplayModes(choices, this);
     modes->addRowsTo(form);
     connect(modes, &DisplayModes::modeChanged, this, [this](const QString& name, QSize pixels) {
@@ -213,25 +201,68 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
             showLooksLike();
         }
     });
-    form->addRow(word("display_size", "Size of text and pictures:"), choice);
-    form->addRow(QString(), main_here);
-    form->addRow(QString(), use_here);
+    settings_card->addCustomWidget(modes_host, 16, 12);
+
+    settings_card->addRow(word("display_size", "Scaling"), choice);
 
     // Brightness, for a screen with a backlight; the brightness keys change it too.
     backlight = backlight_name();
     if (!backlight.isEmpty())
     {
         brightness = new QSlider(Qt::Horizontal);
-        // Not down to 0, which would leave a black screen and no way to see the slider.
         brightness->setRange(5, 100);
-        brightness->setMinimumWidth(220);
+        brightness->setFixedWidth(slider_width_px);
         brightness->setValue(backlight_percent(backlight));
         follow_slider(
             brightness, brightness_step_ms, [this](int percent) { set_backlight_percent(backlight, percent); });
-        brightness_row = with_end_words(
+        auto* b_ctrl = with_end_words(
             brightness, word("display_brightness_low", "Dim"), word("display_brightness_high", "Bright"));
-        form->addRow(word("display_brightness", "Brightness:"), brightness_row);
+        brightness_row = settings_card->addRow(word("display_brightness", "Brightness"), b_ctrl);
     }
+
+    main_here = settings_card->addToggleRow(word("display_main_here", "Show menu bar and Dock on this display"), false);
+    main_here_row = main_here->parentWidget();
+    connect(main_here, &QAbstractButton::toggled, this, [this](bool on) {
+        if (on)
+        {
+            this->choices.set(QStringLiteral("display"), QStringLiteral("main_screen"), picked);
+            arrangement->setMain(picked);
+            main_here->setEnabled(false);
+        }
+    });
+
+    use_here = settings_card->addToggleRow(word("display_use_here", "Use this display"), true);
+    use_here_row = use_here->parentWidget();
+    connect(use_here, &QAbstractButton::toggled, this, [this](bool on) {
+        if (!on)
+        {
+            setScreenEnabled(picked, false);
+        }
+    });
+    rows->addWidget(settings_card);
+
+    // Turned-off displays card (hidden when empty).
+    auto* off_card = new SettingsUI::SettingsCard(this);
+    off_screens = off_card;
+    auto* off_host = new QWidget;
+    off_rows = new QVBoxLayout(off_host);
+    off_rows->setContentsMargins(0, 0, 0, 0);
+    off_rows->setSpacing(8);
+    off_card->addCustomWidget(off_host, 16, 12);
+    off_screens->setVisible(false);
+    rows->addWidget(off_screens);
+
+    // --- Section: Compatibility ---------------------------------------------
+    rows->addWidget(SettingsUI::makeSectionHeading(word("display_compat_heading", "Compatibility")));
+    auto* compat_card = new SettingsUI::SettingsCard(this);
+    auto* sharp_x11 = compat_card->addToggleRow(
+        word("display_sharp_x11", "Draw X11 programs sharply on scaled screens"),
+        choices.value(QStringLiteral("display"), QStringLiteral("sharp_x11")).toBool(),
+        word("display_sharp_x11_note",
+            "X11 programs draw at the screen's own pixels, so they look sharp; some games may look smaller."));
+    connect(sharp_x11, &QAbstractButton::toggled, this,
+        [this](bool on) { this->choices.set(QStringLiteral("display"), QStringLiteral("sharp_x11"), on); });
+    rows->addWidget(compat_card);
 
     connect(arrangement, &ScreenArrangement::picked, this, &DisplayPane::pick);
     connect(arrangement, &ScreenArrangement::arranged, this,
@@ -342,8 +373,11 @@ void DisplayPane::readScreens()
     arrangement_note->setVisible(several);
     picked_title->setVisible(several);
     one_screen_note->setVisible(!several);
-    form->setRowVisible(main_here, several);
-    form->setRowVisible(use_here, several);
+    if (settings_card != nullptr)
+    {
+        settings_card->setRowVisible(main_here_row, several);
+        settings_card->setRowVisible(use_here_row, several);
+    }
     showOffScreens();
 
     // Afresh even if the picked screen stays: the main screen, a name told
@@ -415,9 +449,9 @@ void DisplayPane::pick(const QString& name)
         use_here->setChecked(true);
     }
     // The backlight is the built-in panel's.
-    if (brightness_row != nullptr)
+    if (brightness_row != nullptr && settings_card != nullptr)
     {
-        form->setRowVisible(brightness_row, QGuiApplication::screens().size() < 2 || is_built_in(name));
+        settings_card->setRowVisible(brightness_row, QGuiApplication::screens().size() < 2 || is_built_in(name));
     }
 }
 

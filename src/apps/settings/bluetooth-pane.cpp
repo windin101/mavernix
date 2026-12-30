@@ -20,6 +20,8 @@
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 // GetManagedObjects' answer: object path -> interface -> properties.
 using InterfacesOfObject = QMap<QString, QVariantMap>;
@@ -36,8 +38,6 @@ static const char* objects_interface = "org.freedesktop.DBus.ObjectManager";
 // Changes come in bursts (a device connecting changes several things);
 // the list is read once after this long.
 static const int reading_delay_ms = 150;
-// Some six devices without scrolling.
-static const QSize list_size(380, 190);
 static const int device_icon_size = 32;
 
 BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent)
@@ -46,8 +46,13 @@ BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent
     qDBusRegisterMetaType<ObjectsOfService>();
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
 
-    powered = new QCheckBox(word("bluetooth_on", "Bluetooth on"));
-    connect(powered, &QCheckBox::toggled, this, [this](bool on) {
+    setFixedWidth(intro_width_px);
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(12);
+
+    powered = new SettingsUI::ToggleSwitch(false);
+    connect(powered, &QAbstractButton::toggled, this, [this](bool on) {
         QDBusMessage change = QDBusMessage::createMethodCall(
             service_name, adapter_path, QLatin1String(properties_interface), QStringLiteral("Set"));
         change << QLatin1String(adapter_interface) << QStringLiteral("Powered")
@@ -55,10 +60,29 @@ BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent
         QDBusConnection::systemBus().asyncCall(change);
     });
 
+    rows->addWidget(SettingsUI::makeHeroBanner(QColor(0x00, 0x7a, 0xff), QStringLiteral("bluetooth"),
+        word("bluetooth_title", "Bluetooth"),
+        word("bluetooth_intro", "Connect to accessories such as speakers, headphones, keyboards, and mice."), powered,
+        this));
+
+    auto* header_row = new QHBoxLayout;
+    header_row->setContentsMargins(0, 0, 4, 0);
+    header_row->addWidget(SettingsUI::makeSectionHeading(word("bluetooth_devices", "Devices")));
+    header_row->addStretch();
+    state_line = new QLabel;
+    state_line->setFont(scaled_font(state_line->font(), small_words_scale));
+    state_line->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    header_row->addWidget(state_line, 0, Qt::AlignBottom);
+    rows->addLayout(header_row);
+
+    auto* devices_card = new SettingsUI::SettingsCard(this);
+
     devices = new QListWidget;
     devices->setIconSize(QSize(device_icon_size, device_icon_size));
-    devices->setFixedSize(list_size);
+    devices->setFixedHeight(220);
     connect(devices, &QListWidget::currentRowChanged, this, &BluetoothPane::showChosen);
+    devices_card->addCustomWidget(devices, 10, 10);
 
     connect_button = new QPushButton;
     forget_button = new QPushButton(word("bluetooth_forget", "Forget"));
@@ -96,19 +120,16 @@ BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent
         QDBusConnection::systemBus().asyncCall(forgetting);
     });
 
-    state_line = new QLabel;
-    state_line->setEnabled(false);
-
-    auto* buttons = new QHBoxLayout;
-    buttons->addWidget(state_line);
+    auto* buttons_host = new QWidget;
+    auto* buttons = new QHBoxLayout(buttons_host);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(8);
     buttons->addStretch();
     buttons->addWidget(forget_button);
     buttons->addWidget(connect_button);
+    devices_card->addCustomWidget(buttons_host, 14, 10);
 
-    auto* rows = new QVBoxLayout(this);
-    rows->addWidget(powered);
-    rows->addWidget(devices);
-    rows->addLayout(buttons);
+    rows->addWidget(devices_card);
 
     reading_soon = new QTimer(this);
     reading_soon->setSingleShot(true);

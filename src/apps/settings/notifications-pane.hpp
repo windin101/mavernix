@@ -1,6 +1,5 @@
-// The Notifications pane: macOS Mojave two-column source list with
-// Do Not Disturb (manual and scheduled), global banners/sound controls,
-// and per-application alert style cards (None / Banners).
+// The Notifications pane: Golden Gate grouped cards for Do Not Disturb,
+// banner timing, sound alerts, and per-application alert style cards.
 
 #pragma once
 
@@ -10,14 +9,17 @@
 
 class AlertStyleCard;
 class Choices;
-class QCheckBox;
 class QFileSystemWatcher;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QSlider;
-class QStackedWidget;
 class QTimeEdit;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class NotificationsPane : public QWidget
 {
@@ -29,7 +31,6 @@ class NotificationsPane : public QWidget
   private:
     void showCurrent();
     void updateSelection(QListWidgetItem* item);
-    void updateDndSidebarRow();
     void updateAppRowText(const QString& appName, bool muted);
     void setAppMuted(const QString& appName, bool muted);
     void writeMutedApps();
@@ -39,18 +40,16 @@ class NotificationsPane : public QWidget
     QString selected_app;
 
     QListWidget* source_list = nullptr;
-    QListWidgetItem* dnd_item = nullptr;
-    QStackedWidget* pages = nullptr;
 
-    // Page 0: Do Not Disturb & global controls
-    QCheckBox* dnd_enabled = nullptr;
-    QCheckBox* dnd_schedule = nullptr;
+    // Do Not Disturb & global controls
+    SettingsUI::ToggleSwitch* dnd_enabled = nullptr;
+    SettingsUI::ToggleSwitch* dnd_schedule = nullptr;
     QTimeEdit* dnd_from = nullptr;
     QTimeEdit* dnd_until = nullptr;
-    QCheckBox* play_sound = nullptr;
+    SettingsUI::ToggleSwitch* play_sound = nullptr;
     QSlider* banner_slider = nullptr;
 
-    // Page 1: Per-app alert style
+    // Per-app alert style
     QLabel* app_icon_label = nullptr;
     QLabel* app_name_label = nullptr;
     AlertStyleCard* card_none = nullptr;

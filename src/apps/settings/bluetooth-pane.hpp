@@ -10,11 +10,15 @@
 #include <QWidget>
 
 class Choices;
-class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
 class QTimer;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class BluetoothPane : public QWidget
 {
@@ -41,7 +45,7 @@ class BluetoothPane : public QWidget
     QVariantMap words;
     QString word(const char* key, const char* fallback) const;
 
-    QCheckBox* powered = nullptr;
+    SettingsUI::ToggleSwitch* powered = nullptr;
     QListWidget* devices = nullptr;
     QPushButton* connect_button = nullptr;
     QPushButton* forget_button = nullptr;

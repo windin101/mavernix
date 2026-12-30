@@ -16,6 +16,7 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 // In minutes; "never" comes after them.
 static const int stop_minutes[] = {1, 3, 5, 10, 15, 20, 25, 30, 45, 60, 75, 90, 105, 120, 180};
@@ -24,8 +25,6 @@ static const int minutes_per_hour = 60;
 // Wide enough that neighbouring stops are easy to tell apart, narrow
 // enough that the longer label and the longest time fit beside it.
 static const int slider_width_px = 260;
-// The notes under the lock tick box are no wider than this.
-static const int lock_note_width_px = 340;
 // How long after the last step made with the keys the times are written.
 // Each write of [idle] makes the session rewrite the compositor's config,
 // so holding an arrow key must not write at every stop.
@@ -48,12 +47,29 @@ EnergyPane::EnergyPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     }
     stops.append(0);
 
-    auto* screen_off_row = timeSlider(QStringLiteral("screen_off_after_seconds"), screen_off);
-    auto* sleep_row = timeSlider(QStringLiteral("sleep_after_seconds"), sleep);
+    setFixedWidth(intro_width_px);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
 
-    locks = new QCheckBox(word("energy_lock", "Lock the screen when it switches off and before sleep"));
-    locks->setChecked(choices.value(QStringLiteral("idle"), QStringLiteral("lock_before_sleep")).toBool() ||
-                      choices.value(QStringLiteral("idle"), QStringLiteral("lock_after_seconds")).toInt() > 0);
+    root->addWidget(SettingsUI::makeHeroBanner(QColor(0x34, 0xc7, 0x59),
+        QStringLiteral("preferences-system-power-management"), word("energy_title", "Energy Saver"),
+        word("energy_intro", "Control when the display turns off, when your computer sleeps, and screen locking."),
+        nullptr, this));
+
+    // --- Section: Idle & Lock -----------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("energy_idle_heading", "Idle & Lock")));
+    idle_card = new SettingsUI::SettingsCard(this);
+
+    QWidget* screen_off_ctrl = timeSlider(QStringLiteral("screen_off_after_seconds"), screen_off);
+    QWidget* sleep_ctrl = timeSlider(QStringLiteral("sleep_after_seconds"), sleep);
+    idle_card->addRow(word("energy_screen_off", "Switch screen off after"), screen_off_ctrl);
+    idle_card->addRow(word("energy_sleep", "Put computer to sleep after"), sleep_ctrl);
+
+    const bool initial_lock = choices.value(QStringLiteral("idle"), QStringLiteral("lock_before_sleep")).toBool() ||
+                              choices.value(QStringLiteral("idle"), QStringLiteral("lock_after_seconds")).toInt() > 0;
+    locks = idle_card->addToggleRow(
+        word("energy_lock", "Lock screen when off and before sleep"), initial_lock, word("energy_lock_note", ""));
 
     // The screen switches off no later than the computer sleeps: moving one
     // slider past the other takes the other along. "Never" is the last stop.
@@ -69,95 +85,69 @@ EnergyPane::EnergyPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
             sleep->setValue(stop);
         }
     });
-    // A config written by hand may have them the wrong way round: put right,
-    // and so written, as a slider moved there would be.
     if (screen_off->value() > sleep->value())
     {
         screen_off->setValue(sleep->value());
     }
-    connect(locks, &QCheckBox::toggled, this, [this]() { write(); });
+    connect(locks, &QAbstractButton::toggled, this, [this]() { write(); });
 
-    // Under the tick box: what it means (the config's energy_lock_note), and
-    // a warning when the lock never comes by itself. Lines are broken here:
-    // a label that wraps by itself asks for far more height than it fills.
-    auto* lock_group = new QWidget;
-    auto* lock_rows = new QVBoxLayout(lock_group);
-    lock_rows->setContentsMargins(0, 0, 0, 0);
-    lock_rows->setSpacing(2);
-    lock_rows->addWidget(locks);
-    const QString meaning = word("energy_lock_note", "");
-    if (!meaning.isEmpty())
-    {
-        auto* meaning_label = new QLabel;
-        meaning_label->setFont(scaled_font(meaning_label->font(), small_words_scale));
-        meaning_label->setEnabled(false);
-        meaning_label->setContentsMargins(22, 0, 0, 0);
-        meaning_label->setText(in_lines_of(meaning, meaning_label->fontMetrics(), lock_note_width_px));
-        lock_rows->addWidget(meaning_label);
-    }
     lock_note = new QLabel;
+    lock_note->setWordWrap(true);
     lock_note->setFont(scaled_font(lock_note->font(), small_words_scale));
-    lock_note->setContentsMargins(22, 0, 0, 0);
-    lock_rows->addWidget(lock_note);
+    lock_note->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    lock_note_row = idle_card->addCustomWidget(lock_note, 16, 10);
+
     connect(screen_off, &QSlider::valueChanged, this, &EnergyPane::showLockNote);
     connect(sleep, &QSlider::valueChanged, this, &EnergyPane::showLockNote);
-    connect(locks, &QCheckBox::toggled, this, &EnergyPane::showLockNote);
-
-    auto* form = new QFormLayout(this);
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    form->setVerticalSpacing(14);
-    form->addRow(word("energy_screen_off", "Switch the screen off after:"), screen_off_row);
-    form->addRow(word("energy_sleep", "Put the computer to sleep after:"), sleep_row);
-    form->addRow(QString(), lock_group);
+    connect(locks, &QAbstractButton::toggled, this, &EnergyPane::showLockNote);
     showLockNote();
+    root->addWidget(idle_card);
 
-    // What the shell does with it (src/shell/Idle.qml); "sleep" is the
-    // system's own rule, which usually sleeps.
-    {
-        auto* lid = new QComboBox;
-        lid->addItem(word("energy_lid_sleep", "Sleep"), QStringLiteral("sleep"));
-        lid->addItem(word("energy_lid_lock", "Lock the screen"), QStringLiteral("lock"));
-        lid->addItem(word("energy_lid_nothing", "Do nothing"), QStringLiteral("nothing"));
-        const QString chosen = choices.value(QStringLiteral("power"), QStringLiteral("lid_closed")).toString();
-        lid->setCurrentIndex(qMax(0, lid->findData(chosen)));
-        connect(lid, &QComboBox::activated, this, [this, lid]() {
-            this->choices.set(QStringLiteral("power"), QStringLiteral("lid_closed"), lid->currentData());
-        });
-        // As wide as its longest choice, not as the pane.
-        lid->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        form->addRow(word("energy_lid", "When the lid is closed:"), lid);
+    // --- Section: Lid Action (shown only when UPower reports a lid) ---------
+    auto* lid_heading = SettingsUI::makeSectionHeading(word("energy_lid_heading", "Lid Action"));
+    auto* lid_card = new SettingsUI::SettingsCard(this);
 
-        // As a Mac with its lid shut and a screen plugged in.
-        auto* lid_off = new QCheckBox(word("energy_lid_screen_off",
-            "Turn off the built-in screen while the lid is closed and another screen is connected"));
-        lid_off->setChecked(choices.value(QStringLiteral("power"), QStringLiteral("lid_turns_off_screen")).toBool());
-        connect(lid_off, &QCheckBox::toggled, this, [this](bool on) {
-            this->choices.set(QStringLiteral("power"), QStringLiteral("lid_turns_off_screen"), on);
-        });
-        form->addRow(QString(), lid_off);
+    auto* lid = new QComboBox;
+    lid->addItem(word("energy_lid_sleep", "Sleep"), QStringLiteral("sleep"));
+    lid->addItem(word("energy_lid_lock", "Lock the screen"), QStringLiteral("lock"));
+    lid->addItem(word("energy_lid_nothing", "Do nothing"), QStringLiteral("nothing"));
+    const QString chosen = choices.value(QStringLiteral("power"), QStringLiteral("lid_closed")).toString();
+    lid->setCurrentIndex(qMax(0, lid->findData(chosen)));
+    connect(lid, &QComboBox::activated, this, [this, lid]() {
+        this->choices.set(QStringLiteral("power"), QStringLiteral("lid_closed"), lid->currentData());
+    });
+    lid_card->addRow(word("energy_lid", "When the lid is closed"), lid);
 
-        // Shown once UPower says this computer has a lid; asked aside, so
-        // a slow or missing UPower does not hold the window up.
-        form->setRowVisible(lid, false);
-        form->setRowVisible(lid_off, false);
-        QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.UPower"),
-            QStringLiteral("/org/freedesktop/UPower"), QStringLiteral("org.freedesktop.DBus.Properties"),
-            QStringLiteral("Get"));
-        ask << QStringLiteral("org.freedesktop.UPower") << QStringLiteral("LidIsPresent");
-        auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(ask), this);
-        connect(
-            watcher, &QDBusPendingCallWatcher::finished, this, [form, lid, lid_off](QDBusPendingCallWatcher* finished) {
-            const QDBusPendingReply<QDBusVariant> reply = *finished;
-            finished->deleteLater();
-            const bool has_lid = !reply.isError() && reply.value().variant().toBool();
-            form->setRowVisible(lid, has_lid);
-            form->setRowVisible(lid_off, has_lid);
-        });
-    }
+    auto* lid_off = lid_card->addToggleRow(
+        word("energy_lid_screen_off",
+            "Turn off the built-in screen while the lid is closed and another screen is connected"),
+        choices.value(QStringLiteral("power"), QStringLiteral("lid_turns_off_screen")).toBool());
+    connect(lid_off, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("power"), QStringLiteral("lid_turns_off_screen"), on);
+    });
+
+    lid_heading->setVisible(false);
+    lid_card->setVisible(false);
+    root->addWidget(lid_heading);
+    root->addWidget(lid_card);
+
+    QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.UPower"),
+        QStringLiteral("/org/freedesktop/UPower"), QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("Get"));
+    ask << QStringLiteral("org.freedesktop.UPower") << QStringLiteral("LidIsPresent");
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(ask), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [lid_heading, lid_card](QDBusPendingCallWatcher* finished) {
+        const QDBusPendingReply<QDBusVariant> reply = *finished;
+        finished->deleteLater();
+        const bool has_lid = !reply.isError() && reply.value().variant().toBool();
+        lid_heading->setVisible(has_lid);
+        lid_card->setVisible(has_lid);
+    });
 }
 
-QHBoxLayout* EnergyPane::timeSlider(const QString& key, QSlider*& slider)
+QWidget* EnergyPane::timeSlider(const QString& key, QSlider*& slider)
 {
     const int chosen_seconds = choices.value(QStringLiteral("idle"), key).toInt();
 
@@ -183,6 +173,7 @@ QHBoxLayout* EnergyPane::timeSlider(const QString& key, QSlider*& slider)
     slider->setFixedWidth(slider_width_px);
     slider->setValue(nearest);
     auto* time = new QLabel(written(stops[nearest]));
+    time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     // As wide as the longest time, so the form does not shift as it changes.
     int widest_px = 0;
     for (const int seconds : stops)
@@ -206,12 +197,13 @@ QHBoxLayout* EnergyPane::timeSlider(const QString& key, QSlider*& slider)
         write();
     });
 
-    auto* row = new QHBoxLayout;
+    auto* host = new QWidget;
+    auto* row = new QHBoxLayout(host);
+    row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(10);
     row->addWidget(slider);
     row->addWidget(time);
-    row->addStretch();
-    return row;
+    return host;
 }
 
 EnergyPane::~EnergyPane()
@@ -274,7 +266,6 @@ void EnergyPane::showLockNote()
     // "Never" is the last stop of both sliders.
     const int never = stops.size() - 1;
     const bool never_idle = screen_off->value() == never && sleep->value() == never;
-    lock_note->setVisible(locks->isChecked() && never_idle);
     const QString warning =
         words
             .value(QStringLiteral("energy_lock_never"),
@@ -282,5 +273,9 @@ void EnergyPane::showLockNote()
                     "The screen never switches off and the computer never sleeps, so it won't lock by itself. "
                     "Lock it any time from the menu bar."))
             .toString();
-    lock_note->setText(in_lines_of(warning, lock_note->fontMetrics(), lock_note_width_px));
+    lock_note->setText(warning);
+    if (idle_card != nullptr && lock_note_row != nullptr)
+    {
+        idle_card->setRowVisible(lock_note_row, locks->isChecked() && never_idle);
+    }
 }

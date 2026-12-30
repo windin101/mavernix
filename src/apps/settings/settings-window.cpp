@@ -453,6 +453,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 
         pages->setAutoFillBackground(false);
         scroll_area = new QScrollArea;
+        scroll_area->setObjectName(QStringLiteral("settingsMainScroll"));
         scroll_area->setFrameShape(QFrame::NoFrame);
         scroll_area->setWidgetResizable(true);
         scroll_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

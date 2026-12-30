@@ -24,7 +24,6 @@
 
 class Choices;
 class DisplayModes;
-class QCheckBox;
 class QFormLayout;
 class QLabel;
 class QRadioButton;
@@ -33,6 +32,12 @@ class QSlider;
 class QTimer;
 class QVBoxLayout;
 class ScreenArrangement;
+
+namespace SettingsUI
+{
+class SettingsCard;
+class ToggleSwitch;
+}
 
 class DisplayPane : public QWidget
 {
@@ -80,8 +85,11 @@ class DisplayPane : public QWidget
     QRadioButton* chosen;
     QSlider* scale;
     QLabel* looks_like;
-    QCheckBox* main_here;
-    QCheckBox* use_here;
+    SettingsUI::SettingsCard* settings_card = nullptr;
+    SettingsUI::ToggleSwitch* main_here = nullptr;
+    QWidget* main_here_row = nullptr;
+    SettingsUI::ToggleSwitch* use_here = nullptr;
+    QWidget* use_here_row = nullptr;
     // The screens turned off, each with a button.
     QWidget* off_screens;
     QVBoxLayout* off_rows;

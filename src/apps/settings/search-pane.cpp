@@ -9,11 +9,12 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 static QString toTildePath(const QString& path)
 {
@@ -54,38 +55,47 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
 
     const QString table = QStringLiteral("search");
 
+    setFixedWidth(intro_width_px);
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    auto* tabs = new QTabWidget;
-    outer->addWidget(tabs);
+    outer->setSpacing(12);
 
-    // --- Tab 1: Search Results ----------------------------------------------
-    auto* results_tab = new QWidget;
-    auto* form = new QFormLayout(results_tab);
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    form->setVerticalSpacing(12);
-    form->setContentsMargins(20, 20, 20, 20);
+    outer->addWidget(SettingsUI::makeHeroBanner(QColor(0x8e, 0x8e, 0x93), QStringLiteral("system-search"),
+        word("search_title", "Spotlight"),
+        word("search_intro", "Quickly find applications, settings, files, folders, and perform calculations."), nullptr,
+        this));
 
+    auto* seg = new SettingsUI::SegmentedControl(this);
+    seg->addSegment(word("search_tab_results", "Search Results"));
+    seg->addSegment(word("search_tab_privacy", "Privacy"));
+    outer->addWidget(seg);
+
+    auto* stack = new QStackedWidget(this);
+    outer->addWidget(stack);
+
+    // --- Page 0: Search Results ---------------------------------------------
+    auto* results_page = new QWidget;
+    auto* results_layout = new QVBoxLayout(results_page);
+    results_layout->setContentsMargins(0, 0, 0, 0);
+    results_layout->setSpacing(12);
+
+    results_layout->addWidget(SettingsUI::makeSectionHeading(word("search_categories_heading", "Categories")));
+    auto* cat_card = new SettingsUI::SettingsCard(results_page);
     const auto addCategory = [&](const char* key, const char* labelKey, const char* fallback) {
-        auto* box = new QCheckBox(word(labelKey, fallback));
-        box->setChecked(boolDefaultTrue(choices, table, QLatin1String(key)));
-        connect(box, &QCheckBox::toggled, this,
+        auto* sw = cat_card->addToggleRow(word(labelKey, fallback), boolDefaultTrue(choices, table, QLatin1String(key)));
+        connect(sw, &QAbstractButton::toggled, this,
             [this, table, k = QLatin1String(key)](bool on) { this->choices.set(table, k, on); });
-        return box;
     };
+    addCategory("show_calculator", "search_cat_calc", "Calculator");
+    addCategory("show_applications", "search_cat_apps", "Applications");
+    addCategory("show_settings", "search_cat_settings", "System Settings");
+    addCategory("show_files", "search_cat_files", "Files");
+    addCategory("show_folders", "search_cat_folders", "Folders");
+    addCategory("show_web", "search_cat_web", "Web Searches");
+    results_layout->addWidget(cat_card);
 
-    auto* categories = new QWidget;
-    auto* cat_rows = new QVBoxLayout(categories);
-    cat_rows->setContentsMargins(0, 0, 0, 0);
-    cat_rows->setSpacing(4);
-    cat_rows->addWidget(addCategory("show_calculator", "search_cat_calc", "Calculator"));
-    cat_rows->addWidget(addCategory("show_applications", "search_cat_apps", "Applications"));
-    cat_rows->addWidget(addCategory("show_settings", "search_cat_settings", "System Preferences"));
-    cat_rows->addWidget(addCategory("show_files", "search_cat_files", "Files"));
-    cat_rows->addWidget(addCategory("show_folders", "search_cat_folders", "Folders"));
-    cat_rows->addWidget(addCategory("show_web", "search_cat_web", "Web Searches"));
-    form->addRow(word("search_categories", "Show results for:"), categories);
+    results_layout->addWidget(SettingsUI::makeSectionHeading(word("search_limits_heading", "Limits & Folders")));
+    auto* limits_card = new SettingsUI::SettingsCard(results_page);
 
     auto* limit_spin = new QSpinBox;
     limit_spin->setRange(1, 20);
@@ -93,7 +103,7 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     limit_spin->setValue(limit_val.isValid() ? limit_val.toInt() : 5);
     connect(limit_spin, &QSpinBox::valueChanged, this,
         [this, table](int value) { this->choices.set(table, QStringLiteral("most_of_a_kind"), value); });
-    form->addRow(word("search_limit", "Results per category:"), limit_spin);
+    limits_card->addRow(word("search_limit", "Results per category"), limit_spin);
 
     auto* depth_spin = new QSpinBox;
     depth_spin->setRange(1, 8);
@@ -101,10 +111,21 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     depth_spin->setValue(depth_val.isValid() ? depth_val.toInt() : 4);
     connect(depth_spin, &QSpinBox::valueChanged, this,
         [this, table](int value) { this->choices.set(table, QStringLiteral("depth"), value); });
-    form->addRow(word("search_depth", "Folder search depth:"), depth_spin);
+    limits_card->addRow(word("search_depth", "Folder search depth"), depth_spin);
+
+    auto* folder_host = new QWidget;
+    auto* folder_col = new QVBoxLayout(folder_host);
+    folder_col->setContentsMargins(0, 0, 0, 0);
+    folder_col->setSpacing(8);
+
+    auto* folders_lbl = new QLabel(word("search_folders", "Search folders"));
+    QFont flf = folders_lbl->font();
+    flf.setBold(true);
+    folders_lbl->setFont(flf);
+    folder_col->addWidget(folders_lbl);
 
     auto* folders_list = new QListWidget;
-    folders_list->setFixedSize(300, 100);
+    folders_list->setFixedHeight(120);
     const QVariant folders_val = choices.value(table, QStringLiteral("folders"));
     QStringList folders = folders_val.isValid() ? folders_val.toStringList() : QStringList{QStringLiteral("~")};
     if (folders.isEmpty())
@@ -112,6 +133,7 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
         folders.append(QStringLiteral("~"));
     }
     folders_list->addItems(folders);
+    folder_col->addWidget(folders_list);
 
     auto* add_folder = new QPushButton(word("search_add_folder", "Add Folder…"));
     auto* remove_folder = new QPushButton(word("search_remove", "Remove"));
@@ -147,34 +169,37 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     });
 
     auto* folder_buttons = new QHBoxLayout;
-    folder_buttons->addWidget(add_folder);
-    folder_buttons->addWidget(remove_folder);
+    folder_buttons->setSpacing(8);
     folder_buttons->addStretch();
-
-    auto* folder_box = new QWidget;
-    auto* folder_col = new QVBoxLayout(folder_box);
-    folder_col->setContentsMargins(0, 0, 0, 0);
-    folder_col->setSpacing(6);
-    folder_col->addWidget(folders_list);
+    folder_buttons->addWidget(remove_folder);
+    folder_buttons->addWidget(add_folder);
     folder_col->addLayout(folder_buttons);
-    form->addRow(word("search_folders", "Search folders:"), folder_box);
 
-    tabs->addTab(results_tab, word("search_tab_results", "Search Results"));
+    limits_card->addCustomWidget(folder_host, 16, 12);
+    results_layout->addWidget(limits_card);
+    stack->addWidget(results_page);
 
-    // --- Tab 2: Privacy -----------------------------------------------------
-    auto* privacy_tab = new QWidget;
-    auto* privacy_col = new QVBoxLayout(privacy_tab);
-    privacy_col->setContentsMargins(20, 20, 20, 20);
+    // --- Page 1: Privacy ----------------------------------------------------
+    auto* privacy_page = new QWidget;
+    auto* privacy_layout = new QVBoxLayout(privacy_page);
+    privacy_layout->setContentsMargins(0, 0, 0, 0);
+    privacy_layout->setSpacing(12);
+
+    auto* privacy_card = new SettingsUI::SettingsCard(privacy_page);
+    auto* privacy_host = new QWidget;
+    auto* privacy_col = new QVBoxLayout(privacy_host);
+    privacy_col->setContentsMargins(0, 0, 0, 0);
     privacy_col->setSpacing(10);
 
-    auto* privacy_note = new QLabel;
-    privacy_note->setText(in_lines_of(
-        word("search_privacy_note", "Prevent Search from looking inside these folders:"),
-        privacy_note->fontMetrics(), 420));
+    auto* privacy_note = new QLabel(word("search_privacy_note", "Prevent Search from looking inside these folders:"));
+    privacy_note->setWordWrap(true);
+    privacy_note->setFont(scaled_font(privacy_note->font(), small_words_scale));
+    privacy_note->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     privacy_col->addWidget(privacy_note);
 
     auto* excluded_list = new QListWidget;
-    excluded_list->setFixedHeight(180);
+    excluded_list->setFixedHeight(190);
     const QVariant excluded_val = choices.value(table, QStringLiteral("excluded_folders"));
     if (excluded_val.isValid())
     {
@@ -216,10 +241,25 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     });
 
     auto* excluded_buttons = new QHBoxLayout;
-    excluded_buttons->addWidget(add_excluded);
-    excluded_buttons->addWidget(remove_excluded);
+    excluded_buttons->setSpacing(8);
     excluded_buttons->addStretch();
+    excluded_buttons->addWidget(remove_excluded);
+    excluded_buttons->addWidget(add_excluded);
     privacy_col->addLayout(excluded_buttons);
 
-    tabs->addTab(privacy_tab, word("search_tab_privacy", "Privacy"));
+    privacy_card->addCustomWidget(privacy_host, 16, 12);
+    privacy_layout->addWidget(privacy_card);
+    stack->addWidget(privacy_page);
+
+    const auto syncStackPolicy = [stack](int index) {
+        stack->setCurrentIndex(index);
+        for (int i = 0; i < stack->count(); ++i)
+        {
+            stack->widget(i)->setSizePolicy(
+                QSizePolicy::Preferred, i == index ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
+        stack->updateGeometry();
+    };
+    connect(seg, &SettingsUI::SegmentedControl::currentChanged, this, syncStackPolicy);
+    syncStackPolicy(0);
 }

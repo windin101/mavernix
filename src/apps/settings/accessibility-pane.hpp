@@ -1,4 +1,4 @@
-// The Accessibility pane: macOS two-column layout covering Display & Pointer
+// The Accessibility pane: Golden Gate grouped cards covering Display & Pointer
 // (cursor size, shake to locate, reduce transparency, reduce motion), Audio &
 // Alerts (screen flash, UI/volume sounds), and Keyboard (repeat delay/speed).
 
@@ -7,9 +7,13 @@
 #include <QWidget>
 
 class Choices;
-class QCheckBox;
 class QFileSystemWatcher;
 class QSlider;
+
+namespace SettingsUI
+{
+class ToggleSwitch;
+}
 
 class AccessibilityPane : public QWidget
 {
@@ -23,13 +27,13 @@ class AccessibilityPane : public QWidget
 
     Choices& choices;
     QSlider* cursor_slider = nullptr;
-    QCheckBox* shake_box = nullptr;
+    SettingsUI::ToggleSwitch* shake_box = nullptr;
     QSlider* shake_slider = nullptr;
-    QCheckBox* reduce_transparency = nullptr;
-    QCheckBox* reduce_motion = nullptr;
-    QCheckBox* flash_box = nullptr;
-    QCheckBox* ui_sounds_box = nullptr;
-    QCheckBox* volume_feedback_box = nullptr;
+    SettingsUI::ToggleSwitch* reduce_transparency = nullptr;
+    SettingsUI::ToggleSwitch* reduce_motion = nullptr;
+    SettingsUI::ToggleSwitch* flash_box = nullptr;
+    SettingsUI::ToggleSwitch* ui_sounds_box = nullptr;
+    SettingsUI::ToggleSwitch* volume_feedback_box = nullptr;
     QSlider* repeat_delay_slider = nullptr;
     QSlider* repeat_rate_slider = nullptr;
     QFileSystemWatcher* watcher = nullptr;

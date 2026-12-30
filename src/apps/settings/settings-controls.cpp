@@ -118,7 +118,7 @@ QString modernControlStyleSheet(const QPalette& pal)
     const QColor combo_hover = dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 14);
     const QColor combo_badge = dark ? QColor(255, 255, 255, 32) : QColor(0, 0, 0, 20);
     const QColor combo_badge_hover = dark ? QColor(255, 255, 255, 48) : QColor(0, 0, 0, 32);
-    const QColor popup_bg = dark ? QColor(0x2c, 0x2c, 0x2e) : QColor(0xff, 0xff, 0xff);
+    const QString popup_hex = dark ? QStringLiteral("#2c2c2e") : QStringLiteral("#ffffff");
     const QColor popup_border = dark ? QColor(255, 255, 255, 38) : QColor(0, 0, 0, 28);
     const QColor spin_bg = dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 12);
     const QColor spin_border = dark ? QColor(255, 255, 255, 26) : QColor(0, 0, 0, 20);
@@ -130,8 +130,8 @@ QString modernControlStyleSheet(const QPalette& pal)
 
     return QStringLiteral(
                "QWidget#settingsRightCanvas { background-color: %1; }"
-               "QWidget#settingsRightCanvas QScrollArea { background: transparent; border: none; }"
-               "QWidget#settingsRightCanvas QScrollArea > QWidget > QWidget { background: transparent; }"
+               "QWidget#settingsRightCanvas QScrollArea#settingsMainScroll { background: transparent; border: none; }"
+               "QWidget#settingsRightCanvas QScrollArea#settingsMainScroll > QWidget > QWidget { background: transparent; }"
                "QWidget#settingsRightCanvas QWidget#settingsPage { background: transparent; }"
                "QWidget#settingsRightCanvas QFrame#settingsCard {"
                "  background-color: %2; border: 1px solid %3; border-radius: 12px; }"
@@ -159,6 +159,7 @@ QString modernControlStyleSheet(const QPalette& pal)
                "QWidget#settingsRightCanvas QPushButton[modernCustom=\"true\"] {"
                "  background: transparent; border: none; padding: 0; }"
                "QWidget#settingsRightCanvas QComboBox {"
+               "  combobox-popup: 0;"
                "  background-color: transparent; color: %9; border: 1px solid transparent;"
                "  border-radius: 7px; padding: 3px 28px 3px 10px; min-height: 20px; }"
                "QWidget#settingsRightCanvas QComboBox:hover,"
@@ -178,9 +179,26 @@ QString modernControlStyleSheet(const QPalette& pal)
                "  background-color: %18; color: %9; border: 1px solid %19;"
                "  border-radius: 8px; padding: 4px; outline: none;"
                "  selection-background-color: %5; selection-color: %14; }"
+               "QWidget#settingsRightCanvas QComboBox QAbstractItemView::item {"
+               "  background-color: %18; color: %9; border-radius: 5px; padding: 4px 8px; min-height: 20px; }"
+               "QWidget#settingsRightCanvas QComboBox QAbstractItemView::item:selected,"
+               "QWidget#settingsRightCanvas QComboBox QAbstractItemView::item:hover {"
+               "  background-color: %5; color: %14; }"
+               "QWidget#settingsRightCanvas QMenu {"
+               "  background-color: %18; color: %9; border: 1px solid %19;"
+               "  border-radius: 8px; padding: 4px; }"
+               "QWidget#settingsRightCanvas QMenu::item {"
+               "  background-color: transparent; color: %9; border-radius: 5px; padding: 4px 12px; }"
+               "QWidget#settingsRightCanvas QMenu::item:selected {"
+               "  background-color: %5; color: %14; }"
                "QWidget#settingsRightCanvas QTimeEdit, QWidget#settingsRightCanvas QSpinBox {"
                "  background-color: %20; color: %9; border: 1px solid %21;"
                "  border-radius: 7px; padding: 3px 22px 3px 8px; min-height: 20px; }"
+               "QWidget#settingsRightCanvas QLineEdit {"
+               "  background-color: %20; color: %9; border: 1px solid %21;"
+               "  border-radius: 7px; padding: 3px 8px; min-height: 20px; }"
+               "QWidget#settingsRightCanvas QLineEdit:focus { border-color: %5; }"
+               "QWidget#settingsRightCanvas QLineEdit:disabled { color: %13; border-color: %3; }"
                "QWidget#settingsRightCanvas QTimeEdit:disabled, QWidget#settingsRightCanvas QSpinBox:disabled {"
                "  color: %13; border-color: %3; }"
                "QWidget#settingsRightCanvas QTimeEdit::up-button, QWidget#settingsRightCanvas QSpinBox::up-button {"
@@ -207,7 +225,7 @@ QString modernControlStyleSheet(const QPalette& pal)
                    cssRgba(handle_border), cssRgba(dark ? QColor(120, 120, 124) : QColor(225, 225, 228)),
                    cssRgba(btn_bg), cssRgba(text), cssRgba(btn_hover), cssRgba(btn_pressed), cssRgba(btn_disabled),
                    cssRgba(disabled_text), cssRgba(accent_text), cssRgba(combo_hover), cssRgba(combo_badge),
-                   cssRgba(combo_badge_hover), cssRgba(popup_bg), cssRgba(popup_border), cssRgba(spin_bg),
+                   cssRgba(combo_badge_hover), popup_hex, cssRgba(popup_border), cssRgba(spin_bg),
                    cssRgba(spin_border), cssRgba(list_hover), suffix) +
            modernScrollBarStyleSheet(pal);
 }

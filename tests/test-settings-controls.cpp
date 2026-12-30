@@ -145,6 +145,11 @@ class TestSettingsControls : public QObject
         QVERIFY(lightCss.contains(QStringLiteral(":/settings/icons/spin-up-light.svg")));
         QVERIFY(lightCss.contains(QStringLiteral(":/settings/icons/spin-down-light.svg")));
         QVERIFY(lightCss.contains(QStringLiteral("QScrollBar::handle:vertical")));
+        QVERIFY(lightCss.contains(QStringLiteral("combobox-popup: 0;")));
+        QVERIFY(lightCss.contains(QStringLiteral("QScrollArea#settingsMainScroll")));
+        QVERIFY(lightCss.contains(QStringLiteral("QWidget#settingsRightCanvas QMenu")));
+        QVERIFY(lightCss.contains(QStringLiteral("QComboBox QAbstractItemView")));
+        QVERIFY(lightCss.contains(QStringLiteral("#ffffff")));
 
         QPalette dark;
         dark.setColor(QPalette::Window, QColor(0x20, 0x20, 0x22));
@@ -152,6 +157,7 @@ class TestSettingsControls : public QObject
         QVERIFY(darkCss.contains(QStringLiteral(":/settings/icons/combo-chevrons-dark.svg")));
         QVERIFY(darkCss.contains(QStringLiteral(":/settings/icons/spin-up-dark.svg")));
         QVERIFY(darkCss.contains(QStringLiteral(":/settings/icons/spin-down-dark.svg")));
+        QVERIFY(darkCss.contains(QStringLiteral("#2c2c2e")));
 
         QWidget host;
         host.setObjectName(QStringLiteral("settingsRightCanvas"));

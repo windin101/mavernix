@@ -7,6 +7,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QLabel>
 #include <QListWidget>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -15,6 +16,7 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 static bool boolChoiceOr(const Choices& choices, const QString& table, const QString& key, bool fallback)
 {
@@ -52,43 +54,20 @@ AccessibilityPane::AccessibilityPane(Choices& choices, QWidget* parent) : QWidge
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    const int sidebar_width = 175;
-    const int box_width = intro_width_px - sidebar_width - list_to_box_px;
-    const int pane_height = 330;
+    setFixedWidth(intro_width_px);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
 
-    auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(list_to_box_px);
+    root->addWidget(SettingsUI::makeHeroBanner(QColor(0x00, 0x7a, 0xff),
+        QStringLiteral("preferences-desktop-accessibility"), word("accessibility_title", "Accessibility"),
+        word("accessibility_intro",
+            "Personalize display, pointer, motion, audio alerts, and keyboard repeat settings."),
+        nullptr, this));
 
-    auto* sidebar = new QListWidget;
-    sidebar->setFixedSize(sidebar_width, pane_height);
-    sidebar->setIconSize(QSize(20, 20));
-    sidebar->addItem(new QListWidgetItem(
-        QIcon::fromTheme(QStringLiteral("preferences-desktop-display")),
-        word("access_cat_display", "Display & Pointer")));
-    sidebar->addItem(new QListWidgetItem(
-        QIcon::fromTheme(QStringLiteral("preferences-desktop-sound")),
-        word("access_cat_audio", "Audio & Alerts")));
-    sidebar->addItem(new QListWidgetItem(
-        QIcon::fromTheme(QStringLiteral("input-keyboard")),
-        word("access_cat_keyboard", "Keyboard")));
-    row->addWidget(sidebar);
-
-    auto* box = new QFrame;
-    box->setFrameShape(QFrame::StyledPanel);
-    box->setFixedSize(box_width, pane_height);
-    auto* box_layout = new QVBoxLayout(box);
-    box_layout->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
-
-    auto* pages = new QStackedWidget;
-    box_layout->addWidget(pages);
-    row->addWidget(box);
-
-    // --- Page 0: Display & Pointer ------------------------------------------
-    auto* display_page = new QWidget;
-    auto* display_form = new QFormLayout(display_page);
-    display_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    display_form->setVerticalSpacing(14);
+    // --- Section: Display & Pointer -----------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("access_cat_display", "Display & Pointer")));
+    auto* display_card = new SettingsUI::SettingsCard(this);
 
     const QVariant cur_cursor = choices.value(QStringLiteral("input"), QStringLiteral("cursor_size"));
     const double cursor_val = cur_cursor.isValid()
@@ -97,87 +76,73 @@ AccessibilityPane::AccessibilityPane(Choices& choices, QWidget* parent) : QWidge
     cursor_slider = stops_slider(cursor_stops, cursor_val, [this](double v) {
         this->choices.set(QStringLiteral("input"), QStringLiteral("cursor_size"), qRound(v));
     });
-    display_form->addRow(word("access_cursor_size", "Cursor size:"),
+    display_card->addRow(word("access_cursor_size", "Cursor size"),
         with_end_words(cursor_slider, word("access_cursor_normal", "Normal"), word("access_cursor_large", "Large")));
 
-    shake_box = new QCheckBox(word("access_shake", "Shake mouse pointer to locate"));
-    shake_box->setChecked(boolChoiceOr(choices, QStringLiteral("input"), QStringLiteral("shake_to_find"), false));
-    connect(shake_box, &QCheckBox::toggled, this, [this](bool on) {
+    shake_box = display_card->addToggleRow(word("access_shake", "Shake mouse pointer to locate"),
+        boolChoiceOr(choices, QStringLiteral("input"), QStringLiteral("shake_to_find"), false));
+    connect(shake_box, &QAbstractButton::toggled, this, [this](bool on) {
         shake_slider->setEnabled(on);
         this->choices.set(QStringLiteral("input"), QStringLiteral("shake_to_find"), on);
     });
-    display_form->addRow(QString(), shake_box);
 
     const QVariant sens_val = choices.value(QStringLiteral("input"), QStringLiteral("shake_sensitivity"));
     shake_slider = stops_slider({1, 2, 3, 4, 5}, sens_val.isValid() ? sens_val.toDouble() : 3, [this](double v) {
         this->choices.set(QStringLiteral("input"), QStringLiteral("shake_sensitivity"), qRound(v));
     });
-    shake_slider->setEnabled(shake_box->isChecked());
-    display_form->addRow(word("access_shake_sens", "Sensitivity:"),
+    auto* shake_row = display_card->addRow(word("access_shake_sens", "Shake sensitivity"),
         with_end_words(shake_slider, QStringLiteral("Little"), QStringLiteral("Lots")));
+    shake_row->setEnabled(shake_box->isChecked());
+    connect(shake_box, &QAbstractButton::toggled, shake_row, &QWidget::setEnabled);
 
     const bool any_trans = boolChoiceOr(choices, QStringLiteral("panel"), QStringLiteral("translucent_menu_bar"), false) ||
                            boolChoiceOr(choices, QStringLiteral("blur"), QStringLiteral("menu_bar"), false) ||
                            boolChoiceOr(choices, QStringLiteral("blur"), QStringLiteral("dock_shelf"), false);
-    reduce_transparency = new QCheckBox(word("access_reduce_transparency", "Reduce transparency"));
-    reduce_transparency->setChecked(!any_trans);
-    connect(reduce_transparency, &QCheckBox::toggled, this, [this](bool reduce) {
+    reduce_transparency = display_card->addToggleRow(word("access_reduce_transparency", "Reduce transparency"),
+        !any_trans, word("access_reduce_transparency_note", "Disables menu bar translucency and Dock blur."));
+    connect(reduce_transparency, &QAbstractButton::toggled, this, [this](bool reduce) {
         this->choices.set(QStringLiteral("panel"), QStringLiteral("translucent_menu_bar"), !reduce);
         this->choices.set(QStringLiteral("blur"), QStringLiteral("menu_bar"), !reduce);
         this->choices.set(QStringLiteral("blur"), QStringLiteral("dock_shelf"), !reduce);
     });
-    display_form->addRow(QString(),
-        with_note(reduce_transparency,
-            word("access_reduce_transparency_note", "Disables menu bar translucency and Dock blur.")));
 
-    reduce_motion = new QCheckBox(word("access_reduce_motion", "Reduce motion"));
-    reduce_motion->setChecked(boolChoiceOr(choices, QStringLiteral("window"), QStringLiteral("reduce_motion"), false));
-    connect(reduce_motion, &QCheckBox::toggled, this,
+    reduce_motion = display_card->addToggleRow(word("access_reduce_motion", "Reduce motion"),
+        boolChoiceOr(choices, QStringLiteral("window"), QStringLiteral("reduce_motion"), false),
+        word("access_reduce_motion_note", "Turns off window open, close, minimize, and resize animations."));
+    connect(reduce_motion, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("window"), QStringLiteral("reduce_motion"), on); });
-    display_form->addRow(QString(),
-        with_note(reduce_motion,
-            word("access_reduce_motion_note", "Turns off window open, close, minimize, and resize animations.")));
+    root->addWidget(display_card);
 
-    pages->addWidget(display_page);
+    // --- Section: Audio & Alerts --------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("access_cat_audio", "Audio & Alerts")));
+    auto* audio_card = new SettingsUI::SettingsCard(this);
 
-    // --- Page 1: Audio & Alerts ---------------------------------------------
-    auto* audio_page = new QWidget;
-    auto* audio_form = new QFormLayout(audio_page);
-    audio_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    audio_form->setVerticalSpacing(14);
-
-    flash_box = new QCheckBox(word("access_flash", "Flash the screen when taking a screenshot"));
-    flash_box->setChecked(boolChoiceOr(choices, QStringLiteral("screenshot"), QStringLiteral("flash"), false));
-    connect(flash_box, &QCheckBox::toggled, this,
+    flash_box = audio_card->addToggleRow(word("access_flash", "Flash the screen when taking a screenshot"),
+        boolChoiceOr(choices, QStringLiteral("screenshot"), QStringLiteral("flash"), false));
+    connect(flash_box, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("screenshot"), QStringLiteral("flash"), on); });
-    audio_form->addRow(QString(), flash_box);
 
-    ui_sounds_box = new QCheckBox(word("access_ui_sounds", "Play user interface sound effects"));
-    ui_sounds_box->setChecked(boolChoiceOr(choices, QStringLiteral("sounds"), QStringLiteral("enabled"), true));
-    connect(ui_sounds_box, &QCheckBox::toggled, this,
+    ui_sounds_box = audio_card->addToggleRow(word("access_ui_sounds", "Play user interface sound effects"),
+        boolChoiceOr(choices, QStringLiteral("sounds"), QStringLiteral("enabled"), true));
+    connect(ui_sounds_box, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("sounds"), QStringLiteral("enabled"), on); });
-    audio_form->addRow(QString(), ui_sounds_box);
 
-    volume_feedback_box = new QCheckBox(word("access_volume_feedback", "Play feedback when volume is changed"));
-    volume_feedback_box->setChecked(boolChoiceOr(choices, QStringLiteral("sounds"), QStringLiteral("volume_feedback"), true));
-    connect(volume_feedback_box, &QCheckBox::toggled, this,
+    volume_feedback_box = audio_card->addToggleRow(word("access_volume_feedback", "Play feedback when volume is changed"),
+        boolChoiceOr(choices, QStringLiteral("sounds"), QStringLiteral("volume_feedback"), true));
+    connect(volume_feedback_box, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("sounds"), QStringLiteral("volume_feedback"), on); });
-    audio_form->addRow(QString(), volume_feedback_box);
+    root->addWidget(audio_card);
 
-    pages->addWidget(audio_page);
-
-    // --- Page 2: Keyboard ---------------------------------------------------
-    auto* kb_page = new QWidget;
-    auto* kb_form = new QFormLayout(kb_page);
-    kb_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    kb_form->setVerticalSpacing(16);
+    // --- Section: Keyboard --------------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("access_cat_keyboard", "Keyboard")));
+    auto* kb_card = new SettingsUI::SettingsCard(this);
 
     const QVariant delay_val = choices.value(QStringLiteral("input"), QStringLiteral("key_repeat_delay_ms"));
     repeat_delay_slider = stops_slider(repeat_delay_stops, delay_val.isValid() ? delay_val.toDouble() : 400,
         [this](double v) {
             this->choices.set(QStringLiteral("input"), QStringLiteral("key_repeat_delay_ms"), qRound(v));
         });
-    kb_form->addRow(word("access_repeat_delay", "Delay until repeat:"),
+    kb_card->addRow(word("access_repeat_delay", "Delay until repeat"),
         with_end_words(repeat_delay_slider, QStringLiteral("Short"), QStringLiteral("Long")));
 
     const QVariant rate_val = choices.value(QStringLiteral("input"), QStringLiteral("key_repeat_per_second"));
@@ -185,13 +150,9 @@ AccessibilityPane::AccessibilityPane(Choices& choices, QWidget* parent) : QWidge
         [this](double v) {
             this->choices.set(QStringLiteral("input"), QStringLiteral("key_repeat_per_second"), qRound(v));
         });
-    kb_form->addRow(word("access_repeat_rate", "Key repeat speed:"),
+    kb_card->addRow(word("access_repeat_rate", "Key repeat speed"),
         with_end_words(repeat_rate_slider, QStringLiteral("Slow"), QStringLiteral("Fast")));
-
-    pages->addWidget(kb_page);
-
-    connect(sidebar, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
-    sidebar->setCurrentRow(0);
+    root->addWidget(kb_card);
 
     const QString choices_file = choices.userChoicesFile();
     watcher = new QFileSystemWatcher(this);

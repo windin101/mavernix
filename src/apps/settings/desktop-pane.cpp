@@ -16,6 +16,7 @@
 #include "choices.hpp"
 #include "pane-parts.hpp"
 #include "picture-chooser.hpp"
+#include "settings-controls.hpp"
 
 // The field for the desktop's name is as wide as a short name needs.
 static const int name_field_width_px = 200;
@@ -26,27 +27,24 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(14);
-    setMaximumWidth(intro_width_px);
+    root->setSpacing(12);
+    setFixedWidth(intro_width_px);
 
+    auto* chooser_card = new SettingsUI::SettingsCard(this);
     auto* chooser = new PictureChooser(choices);
-    root->addWidget(chooser);
+    chooser_card->addCustomWidget(chooser, 14, 12);
+    root->addWidget(chooser_card);
 
-    auto* sep = new QFrame;
-    sep->setFrameShape(QFrame::HLine);
-    sep->setFrameShadow(QFrame::Sunken);
-    root->addWidget(sep);
+    // --- Section: Menu Bar --------------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(
+        words.value(QStringLiteral("menu_bar_section"), QStringLiteral("Menu Bar")).toString()));
+    auto* bar_card = new SettingsUI::SettingsCard(this);
 
-    auto* form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    form->setVerticalSpacing(12);
-    form->setHorizontalSpacing(12);
-
-    auto* translucent = new QCheckBox(
-        words.value(QStringLiteral("translucent_menu_bar"), QStringLiteral("Translucent menu bar")).toString());
-    translucent->setObjectName(QStringLiteral("translucent_menu_bar"));
     const QVariant translucency = choices.value(QStringLiteral("panel"), QStringLiteral("translucent_menu_bar"));
-    translucent->setChecked(translucency.toBool());
+    auto* translucent = bar_card->addToggleRow(
+        words.value(QStringLiteral("translucent_menu_bar"), QStringLiteral("Translucent menu bar")).toString(),
+        translucency.toBool());
+    translucent->setObjectName(QStringLiteral("translucent_menu_bar"));
 
     // How much of the desktop shows through the translucent menu bar ([blur]
     // panel_opacity); the theme's, else opaque, until chosen.
@@ -63,12 +61,15 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
         choices.set(QStringLiteral("blur"), QStringLiteral("panel_opacity"), value);
         chooser->setMenuBarPreview(translucent->isChecked(), value);
     });
-    auto* transparency_row = with_end_words(transparency,
+    auto* transparency_ctrl = with_end_words(transparency,
         words.value(QStringLiteral("menu_bar_transparency_low"), QStringLiteral("Opaque")).toString(),
         words.value(QStringLiteral("menu_bar_transparency_high"), QStringLiteral("Clear")).toString());
+    auto* transparency_row = bar_card->addRow(
+        words.value(QStringLiteral("menu_bar_transparency"), QStringLiteral("Transparency")).toString(),
+        transparency_ctrl);
     transparency_row->setEnabled(translucent->isChecked());
 
-    connect(translucent, &QCheckBox::toggled, this, [&choices, chooser, transparency_row](bool on) {
+    connect(translucent, &QAbstractButton::toggled, this, [&choices, chooser, transparency_row](bool on) {
         choices.set(QStringLiteral("panel"), QStringLiteral("translucent_menu_bar"), on);
         transparency_row->setEnabled(on);
         const QVariant cur = choices.value(QStringLiteral("blur"), QStringLiteral("panel_opacity"));
@@ -78,27 +79,54 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
         chooser->setMenuBarPreview(on, opacity);
     });
 
-    form->addRow(QString(), translucent);
-    form->addRow(words.value(QStringLiteral("menu_bar_transparency"), QStringLiteral("Transparency:")).toString(),
-        transparency_row);
+    // The name the menu bar shows while no window is active, over the
+    // desktop's own first menu ([desktop_menus] name). A desktop without
+    // those menus has no name to change.
+    const QVariant name = choices.value(QStringLiteral("desktop_menus"), QStringLiteral("name"));
+    if (name.isValid())
+    {
+        auto* name_field = new QLineEdit(name.toString());
+        name_field->setFixedWidth(name_field_width_px);
+        bar_card->addRow(
+            words.value(QStringLiteral("desktop_name"), QStringLiteral("Name in the menu bar")).toString(), name_field,
+            words
+                .value(QStringLiteral("desktop_name_note"),
+                    QStringLiteral("Shown at the top left while no window is active."))
+                .toString());
+        connect(name_field, &QLineEdit::editingFinished, this, [&choices, name_field]() {
+            const QString wanted = name_field->text().trimmed();
+            const QString current = choices.value(QStringLiteral("desktop_menus"), QStringLiteral("name")).toString();
+            if (wanted.isEmpty())
+            {
+                name_field->setText(current);
+                return;
+            }
+            if (wanted != current)
+            {
+                choices.set(QStringLiteral("desktop_menus"), QStringLiteral("name"), wanted);
+            }
+        });
+    }
+    root->addWidget(bar_card);
 
-    // The files of the Desktop folder as icons; the shell follows at once.
-    auto* files = new QCheckBox(
+    // --- Section: Desktop & Widgets -----------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(
+        words.value(QStringLiteral("desktop_widgets_section"), QStringLiteral("Desktop & Widgets")).toString()));
+    auto* desktop_card = new SettingsUI::SettingsCard(this);
+
+    auto* files = desktop_card->addToggleRow(
         words.value(QStringLiteral("desktop_show_files"), QStringLiteral("Show the files of the Desktop folder"))
-            .toString());
-    files->setChecked(choices.value(QStringLiteral("desktop_files"), QStringLiteral("show")).toBool());
-    connect(files, &QCheckBox::toggled, this,
+            .toString(),
+        choices.value(QStringLiteral("desktop_files"), QStringLiteral("show")).toBool());
+    connect(files, &QAbstractButton::toggled, this,
         [&choices](bool on) { choices.set(QStringLiteral("desktop_files"), QStringLiteral("show"), on); });
-    form->addRow(QString(), files);
 
-    // Desktop widgets (Sonoma-style native shell widgets).
-    auto* widgets_enabled = new QCheckBox(
-        words.value(QStringLiteral("desktop_show_widgets"), QStringLiteral("Show desktop widgets")).toString());
     const QVariant widgets_on = choices.value(QStringLiteral("desktop_widgets"), QStringLiteral("enabled"));
-    widgets_enabled->setChecked(widgets_on.isValid() ? widgets_on.toBool() : true);
-    connect(widgets_enabled, &QCheckBox::toggled, this,
+    auto* widgets_enabled = desktop_card->addToggleRow(
+        words.value(QStringLiteral("desktop_show_widgets"), QStringLiteral("Show desktop widgets")).toString(),
+        widgets_on.isValid() ? widgets_on.toBool() : true);
+    connect(widgets_enabled, &QAbstractButton::toggled, this,
         [&choices](bool on) { choices.set(QStringLiteral("desktop_widgets"), QStringLiteral("enabled"), on); });
-    form->addRow(QString(), widgets_enabled);
 
     auto* widget_style = new QComboBox;
     widget_style->addItem(QStringLiteral("Full-colour"), QStringLiteral("full-color"));
@@ -124,43 +152,13 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
                                       QStringLiteral("shell"), QStringLiteral("run"), QStringLiteral("edit_widgets")});
     });
 
-    auto* widget_row = new QHBoxLayout;
+    auto* widget_host = new QWidget;
+    auto* widget_row = new QHBoxLayout(widget_host);
     widget_row->setContentsMargins(0, 0, 0, 0);
     widget_row->setSpacing(8);
     widget_row->addWidget(widget_style);
     widget_row->addWidget(edit_widgets_btn);
-    widget_row->addStretch();
-    form->addRow(words.value(QStringLiteral("desktop_widgets_style"), QStringLiteral("Widgets:")).toString(), widget_row);
-
-    // The name the menu bar shows while no window is active, over the
-    // desktop's own first menu ([desktop_menus] name). A desktop without
-    // those menus has no name to change.
-    const QVariant name = choices.value(QStringLiteral("desktop_menus"), QStringLiteral("name"));
-    if (name.isValid())
-    {
-        auto* name_field = new QLineEdit(name.toString());
-        name_field->setFixedWidth(name_field_width_px);
-        form->addRow(words.value(QStringLiteral("desktop_name"), QStringLiteral("Name in the menu bar:")).toString(),
-            with_note_under(name_field,
-                words
-                    .value(QStringLiteral("desktop_name_note"),
-                        QStringLiteral("Shown at the top left while no window is active."))
-                    .toString(),
-                0));
-        connect(name_field, &QLineEdit::editingFinished, this, [&choices, name_field]() {
-            const QString wanted = name_field->text().trimmed();
-            const QString current = choices.value(QStringLiteral("desktop_menus"), QStringLiteral("name")).toString();
-            if (wanted.isEmpty())
-            {
-                name_field->setText(current);
-                return;
-            }
-            if (wanted != current)
-            {
-                choices.set(QStringLiteral("desktop_menus"), QStringLiteral("name"), wanted);
-            }
-        });
-    }
-
-    root->addLayout(form);
+    desktop_card->addRow(
+        words.value(QStringLiteral("desktop_widgets_style"), QStringLiteral("Widgets")).toString(), widget_host);
+    root->addWidget(desktop_card);
 }
