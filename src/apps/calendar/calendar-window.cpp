@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -49,14 +50,39 @@ QIcon makeDotIcon(const QString& colorHex, int size = 12)
     return QIcon(pix);
 }
 
-QString softTintRgba(const QString& colorHex, double alpha)
+bool isDarkPalette(const QWidget* w)
 {
-    const QColor c(colorHex);
-    return QStringLiteral("rgba(%1, %2, %3, %4)")
-        .arg(c.red())
-        .arg(c.green())
-        .arg(c.blue())
-        .arg(alpha, 0, 'f', 2);
+    return w != nullptr && w->palette().color(QPalette::Window).lightness() < 128;
+}
+
+QString mutedTextHex(bool isDark)
+{
+    return isDark ? QStringLiteral("#98989d") : QStringLiteral("#636366");
+}
+
+QColor gridLineColor(bool isDark)
+{
+    return isDark ? QColor(QStringLiteral("#38383a")) : QColor(QStringLiteral("#d1d1d6"));
+}
+
+QColor cellBgColor(bool inMonth, bool isWeekend, bool isDark)
+{
+    if (!inMonth)
+    {
+        return isDark ? QColor(QStringLiteral("#18181a")) : QColor(QStringLiteral("#f2f2f4"));
+    }
+    if (isWeekend)
+    {
+        return isDark ? QColor(QStringLiteral("#232326")) : QColor(QStringLiteral("#f7f7f9"));
+    }
+    return isDark ? QColor(QStringLiteral("#1e1e20")) : QColor(QStringLiteral("#ffffff"));
+}
+
+QColor alphaColor(const QString& colorHex, double alpha)
+{
+    QColor c(colorHex);
+    c.setAlphaF(qBound(0.0, alpha, 1.0));
+    return c;
 }
 
 QString pillTextColorFor(const QString& bgHex)
@@ -112,13 +138,37 @@ QString eventSummaryText(const CalendarApiUtil::CalendarEvent& ev)
 class ClickableDayCell : public QFrame
 {
   public:
-    ClickableDayCell(const QDate& date, std::function<void(const QDate&)> onClick,
+    ClickableDayCell(const QDate& date, const QColor& bgColor, bool selected, const QColor& selectedFill,
+                     const QColor& selectedBorder, std::function<void(const QDate&)> onClick,
                      std::function<void(const QDate&)> onDoubleClick, QWidget* parent = nullptr)
-        : QFrame(parent), m_date(date), m_onClick(std::move(onClick)), m_onDoubleClick(std::move(onDoubleClick))
+        : QFrame(parent), m_date(date), m_bgColor(bgColor), m_selected(selected), m_selectedFill(selectedFill),
+          m_selectedBorder(selectedBorder), m_onClick(std::move(onClick)), m_onDoubleClick(std::move(onDoubleClick))
     {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+        setMinimumWidth(0);
+        setMinimumHeight(86);
+        setAutoFillBackground(false);
     }
 
+    QSize sizeHint() const override { return QSize(0, 86); }
+    QSize minimumSizeHint() const override { return QSize(0, 86); }
+
   protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), m_bgColor);
+        if (m_selected)
+        {
+            p.fillRect(rect(), m_selectedFill);
+            QPen pen(m_selectedBorder, 2.0);
+            pen.setJoinStyle(Qt::MiterJoin);
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(rect().adjusted(1, 1, -1, -1));
+        }
+    }
+
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton && m_onClick)
@@ -141,8 +191,232 @@ class ClickableDayCell : public QFrame
 
   private:
     QDate m_date;
+    QColor m_bgColor;
+    bool m_selected = false;
+    QColor m_selectedFill;
+    QColor m_selectedBorder;
     std::function<void(const QDate&)> m_onClick;
     std::function<void(const QDate&)> m_onDoubleClick;
+};
+
+class WeekDayColumn : public QFrame
+{
+  public:
+    WeekDayColumn(const QColor& bgColor, bool selected, const QColor& selectedFill, const QColor& selectedBorder,
+                  QWidget* parent = nullptr)
+        : QFrame(parent), m_bgColor(bgColor), m_selected(selected), m_selectedFill(selectedFill),
+          m_selectedBorder(selectedBorder)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+        setMinimumWidth(0);
+    }
+
+    QSize sizeHint() const override { return QSize(0, 200); }
+    QSize minimumSizeHint() const override { return QSize(0, 0); }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), m_bgColor);
+        if (m_selected)
+        {
+            p.fillRect(rect(), m_selectedFill);
+            QPen pen(m_selectedBorder, 2.0);
+            pen.setJoinStyle(Qt::MiterJoin);
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(rect().adjusted(1, 1, -1, -1));
+        }
+    }
+
+  private:
+    QColor m_bgColor;
+    bool m_selected = false;
+    QColor m_selectedFill;
+    QColor m_selectedBorder;
+};
+
+class ElidedEventPill : public QPushButton
+{
+  public:
+    ElidedEventPill(const QString& text, const QString& colorHex, bool allDay, bool isDark, QWidget* parent = nullptr)
+        : QPushButton(parent), m_text(text), m_color(colorHex), m_allDay(allDay), m_isDark(isDark)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setMinimumWidth(0);
+        setFixedHeight(20);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+    }
+
+    QSize sizeHint() const override { return QSize(0, 20); }
+    QSize minimumSizeHint() const override { return QSize(0, 20); }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = QRectF(rect()).adjusted(0.0, 0.5, 0.0, -0.5);
+        const bool hovered = underMouse();
+        const bool pressed = isDown();
+
+        if (m_allDay)
+        {
+            QColor bg = m_color;
+            if (pressed)
+            {
+                bg = bg.darker(118);
+            }
+            else if (hovered)
+            {
+                bg = bg.darker(108);
+            }
+            QPainterPath path;
+            path.addRoundedRect(r, 4.0, 4.0);
+            p.fillPath(path, bg);
+
+            QFont f = font();
+            f.setPixelSize(10);
+            f.setWeight(QFont::DemiBold);
+            p.setFont(f);
+            p.setPen(QColor(pillTextColorFor(m_color.name())));
+
+            const QRect textRect = rect().adjusted(5, 0, -5, 0);
+            if (textRect.width() > 0)
+            {
+                const QString elided = p.fontMetrics().elidedText(m_text, Qt::ElideRight, textRect.width());
+                p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
+            }
+        }
+        else
+        {
+            QColor bg = m_color;
+            bg.setAlphaF(pressed ? 0.30 : (hovered ? 0.24 : 0.16));
+            QPainterPath path;
+            path.addRoundedRect(r, 3.0, 3.0);
+            p.save();
+            p.setClipPath(path);
+            p.fillRect(r, bg);
+            p.fillRect(QRectF(r.left(), r.top(), 3.0, r.height()), m_color);
+            p.restore();
+
+            QFont f = font();
+            f.setPixelSize(10);
+            f.setWeight(QFont::Normal);
+            p.setFont(f);
+            p.setPen(m_isDark ? QColor(QStringLiteral("#f2f2f7")) : QColor(QStringLiteral("#1d1d1f")));
+
+            const QRect textRect = rect().adjusted(6, 0, -4, 0);
+            if (textRect.width() > 0)
+            {
+                const QString elided = p.fontMetrics().elidedText(m_text, Qt::ElideRight, textRect.width());
+                p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
+            }
+        }
+    }
+
+  private:
+    QString m_text;
+    QColor m_color;
+    bool m_allDay = false;
+    bool m_isDark = false;
+};
+
+class ElidedEventCard : public QPushButton
+{
+  public:
+    ElidedEventCard(const QStringList& lines, const QString& colorHex, bool allDay, bool isDark,
+                    QWidget* parent = nullptr)
+        : QPushButton(parent), m_lines(lines), m_color(colorHex), m_allDay(allDay), m_isDark(isDark)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setMinimumWidth(0);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFixedHeight(cardHeight());
+    }
+
+    QSize sizeHint() const override { return QSize(0, cardHeight()); }
+    QSize minimumSizeHint() const override { return QSize(0, 34); }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = QRectF(rect()).adjusted(0.0, 0.5, 0.0, -0.5);
+        const bool hovered = underMouse();
+        const bool pressed = isDown();
+
+        QPainterPath path;
+        path.addRoundedRect(r, 6.0, 6.0);
+        if (m_allDay)
+        {
+            QColor bg = m_color;
+            if (pressed)
+            {
+                bg = bg.darker(118);
+            }
+            else if (hovered)
+            {
+                bg = bg.darker(108);
+            }
+            p.fillPath(path, bg);
+        }
+        else
+        {
+            QColor bg = m_color;
+            bg.setAlphaF(pressed ? 0.30 : (hovered ? 0.24 : 0.16));
+            p.save();
+            p.setClipPath(path);
+            p.fillRect(r, bg);
+            p.fillRect(QRectF(r.left(), r.top(), 4.0, r.height()), m_color);
+            p.restore();
+        }
+
+        const QColor fg = m_allDay ? QColor(pillTextColorFor(m_color.name()))
+                                   : (m_isDark ? QColor(QStringLiteral("#f2f2f7")) : QColor(QStringLiteral("#1d1d1f")));
+        const int leftPad = m_allDay ? 7 : 9;
+        const int rightPad = 6;
+        const int availW = qMax(0, width() - leftPad - rightPad);
+        const int lineH = lineHeightPx();
+        int y = 6;
+
+        for (int i = 0; i < m_lines.size(); ++i)
+        {
+            QFont f = font();
+            f.setPixelSize(11);
+            f.setWeight(i == 0 && m_allDay ? QFont::DemiBold : (i == 1 ? QFont::Medium : QFont::Normal));
+            p.setFont(f);
+            p.setPen(fg);
+            const QString elided = p.fontMetrics().elidedText(m_lines.at(i), Qt::ElideRight, availW);
+            p.drawText(QRect(leftPad, y, availW, lineH), Qt::AlignLeft | Qt::AlignVCenter, elided);
+            y += lineH + 2;
+        }
+    }
+
+  private:
+    int lineHeightPx() const
+    {
+        QFont f = font();
+        f.setPixelSize(11);
+        return qMax(14, QFontMetrics(f).height());
+    }
+
+    int cardHeight() const
+    {
+        const int count = qMax(1, static_cast<int>(m_lines.size()));
+        return qMax(34, 12 + count * lineHeightPx() + (count - 1) * 2);
+    }
+
+    QStringList m_lines;
+    QColor m_color;
+    bool m_allDay = false;
+    bool m_isDark = false;
 };
 
 } // namespace
@@ -164,7 +438,8 @@ CalendarWindow::CalendarWindow(QWidget* parent)
         m_accountsBtn->setVisible(!m_client.isEnabled());
     });
     connect(&m_client, &CalendarClient::statusChanged, this, [this](const QString& msg) {
-        m_statusLabel->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 12px;"));
+        m_statusLabel->setStyleSheet(
+            QStringLiteral("color: %1; font-size: 12px;").arg(mutedTextHex(isDarkPalette(this))));
         m_statusLabel->setText(msg);
     });
     connect(&m_client, &CalendarClient::errorOccurred, this, [this](const QString& msg) {
@@ -196,13 +471,16 @@ void CalendarWindow::setupUi()
     sideLayout->setContentsMargins(12, 12, 12, 12);
     sideLayout->setSpacing(10);
 
+    const QString mutedHex = mutedTextHex(isDarkPalette(this));
     auto* calHeading = new QLabel(QStringLiteral("CALENDARS"), sidebar);
-    calHeading->setStyleSheet(QStringLiteral("font-size: 11px; font-weight: 600; color: palette(mid);"));
+    calHeading->setStyleSheet(QStringLiteral("font-size: 11px; font-weight: 600; color: %1;").arg(mutedHex));
     sideLayout->addWidget(calHeading);
 
     m_calendarsList = new QListWidget(sidebar);
     m_calendarsList->setFrameShape(QFrame::NoFrame);
-    m_calendarsList->setMaximumHeight(220);
+    m_calendarsList->setMaximumHeight(240);
+    m_calendarsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_calendarsList->setTextElideMode(Qt::ElideRight);
     m_calendarsList->setStyleSheet(
         QStringLiteral("QListWidget { outline: 0; background: transparent; }"
                        "QListWidget::item { padding: 5px 8px; border-radius: 6px; color: palette(text); }"
@@ -277,7 +555,7 @@ void CalendarWindow::setupUi()
 
     m_headerTitle = new QLabel(mainPane);
     m_headerTitle->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700;"));
-    m_headerTitle->setMinimumWidth(165);
+    m_headerTitle->setMinimumWidth(140);
     topBar->addWidget(m_headerTitle);
 
     auto* prevBtn = new QPushButton(QStringLiteral("\u2039"), mainPane);
@@ -311,6 +589,7 @@ void CalendarWindow::setupUi()
     m_searchEdit = new QLineEdit(mainPane);
     m_searchEdit->setPlaceholderText(QStringLiteral("Search events"));
     m_searchEdit->setClearButtonEnabled(true);
+    m_searchEdit->setMinimumWidth(120);
     m_searchEdit->setMaximumWidth(180);
     connect(m_searchEdit, &QLineEdit::textChanged, this, &CalendarWindow::rebuildAllViews);
     topBar->addWidget(m_searchEdit);
@@ -339,12 +618,14 @@ void CalendarWindow::setupUi()
     m_monthScroll = new QScrollArea(m_stack);
     m_monthScroll->setWidgetResizable(true);
     m_monthScroll->setFrameShape(QFrame::NoFrame);
+    m_monthScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_stack->addWidget(m_monthScroll);
 
     // Page 1: Week
     m_weekScroll = new QScrollArea(m_stack);
     m_weekScroll->setWidgetResizable(true);
     m_weekScroll->setFrameShape(QFrame::NoFrame);
+    m_weekScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_stack->addWidget(m_weekScroll);
 
     // Page 2: Agenda
@@ -382,7 +663,7 @@ void CalendarWindow::setupUi()
     mainLayout->addWidget(m_stack, 1);
 
     m_statusLabel = new QLabel(QStringLiteral("Loading calendars…"), mainPane);
-    m_statusLabel->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 12px;"));
+    m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(mutedHex));
     mainLayout->addWidget(m_statusLabel);
 
     splitter->addWidget(sidebar);
@@ -562,32 +843,43 @@ void CalendarWindow::rebuildMonthView()
         old->deleteLater();
     }
 
-    auto* host = new QWidget(m_monthScroll);
-    auto* outer = new QVBoxLayout(host);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(4);
+    const bool isDark = isDarkPalette(this);
+    const QString mutedHex = mutedTextHex(isDark);
+    const QColor lineColor = gridLineColor(isDark);
+    const QColor headerBg = isDark ? QColor(QStringLiteral("#252528")) : QColor(QStringLiteral("#f5f5f7"));
+    const QColor selectedFill = alphaColor(m_accentHex, isDark ? 0.22 : 0.10);
+    const QColor selectedBorder(m_accentHex);
 
-    // Weekday headers
-    auto* headerGrid = new QGridLayout();
-    headerGrid->setContentsMargins(0, 0, 0, 0);
-    headerGrid->setSpacing(4);
+    auto* host = new QFrame(m_monthScroll);
+    host->setObjectName(QStringLiteral("monthGridContainer"));
+    host->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    host->setStyleSheet(
+        QStringLiteral("QFrame#monthGridContainer { background-color: %1; border: none; }").arg(lineColor.name()));
+
+    auto* grid = new QGridLayout(host);
+    grid->setContentsMargins(1, 1, 1, 1);
+    grid->setSpacing(1);
+
+    // Row 0: Weekday headers inside the same 7-column grid so alignment is exact.
+    grid->setRowStretch(0, 0);
     const QStringList dayNames = {QStringLiteral("Mon"), QStringLiteral("Tue"), QStringLiteral("Wed"),
                                   QStringLiteral("Thu"), QStringLiteral("Fri"), QStringLiteral("Sat"),
                                   QStringLiteral("Sun")};
     for (int col = 0; col < 7; ++col)
     {
+        grid->setColumnStretch(col, 1);
+        grid->setColumnMinimumWidth(col, 0);
         auto* lbl = new QLabel(dayNames.at(col), host);
+        lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        lbl->setMinimumWidth(0);
+        lbl->setFixedHeight(24);
         lbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         lbl->setStyleSheet(
-            QStringLiteral("font-size: 11px; font-weight: 600; color: palette(mid); padding-right: 6px;"));
-        headerGrid->addWidget(lbl, 0, col);
-        headerGrid->setColumnStretch(col, 1);
+            QStringLiteral("background-color: %1; font-size: 11px; font-weight: 600; color: %2; "
+                           "padding-right: 7px; border: none;")
+                .arg(headerBg.name(), mutedHex));
+        grid->addWidget(lbl, 0, col);
     }
-    outer->addLayout(headerGrid);
-
-    auto* grid = new QGridLayout();
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setSpacing(4);
 
     const QDate today = QDate::currentDate();
     const QDate gridStart = mondayOfWeek(QDate(m_displayMonth.year(), m_displayMonth.month(), 1));
@@ -595,32 +887,20 @@ void CalendarWindow::rebuildMonthView()
 
     for (int row = 0; row < 6; ++row)
     {
-        grid->setRowStretch(row, 1);
+        grid->setRowStretch(row + 1, 1);
         for (int col = 0; col < 7; ++col)
         {
-            grid->setColumnStretch(col, 1);
             const QDate cellDate = gridStart.addDays(row * 7 + col);
             const bool inMonth = (cellDate.month() == m_displayMonth.month());
+            const bool isWeekend = (col >= 5);
             const bool isToday = (cellDate == today);
             const bool isSelected = (cellDate == m_selectedDate);
 
             auto* cell = new ClickableDayCell(
-                cellDate,
+                cellDate, cellBgColor(inMonth, isWeekend, isDark), isSelected, selectedFill, selectedBorder,
                 [this](const QDate& d) { selectDate(d, false); },
                 [this](const QDate& d) { openCreateDialog(d); },
                 host);
-            cell->setMinimumHeight(86);
-
-            const QString borderCss = isSelected
-                                          ? QStringLiteral("2px solid %1").arg(m_accentHex)
-                                          : QStringLiteral("1px solid rgba(128, 128, 128, 0.20)");
-            const QString bgCss = isSelected
-                                      ? softTintRgba(m_accentHex, 0.08)
-                                      : (inMonth ? QStringLiteral("palette(base)")
-                                                 : QStringLiteral("rgba(128, 128, 128, 0.06)"));
-            cell->setStyleSheet(
-                QStringLiteral("ClickableDayCell { background-color: %1; border: %2; border-radius: 6px; }")
-                    .arg(bgCss, borderCss));
 
             auto* cellLayout = new QVBoxLayout(cell);
             cellLayout->setContentsMargins(5, 4, 5, 4);
@@ -643,7 +923,7 @@ void CalendarWindow::rebuildMonthView()
                 dayNum->setStyleSheet(
                     QStringLiteral("font-size: 12px; font-weight: %1; color: %2; border: none; background: transparent;")
                         .arg(inMonth ? QStringLiteral("600") : QStringLiteral("400"),
-                             inMonth ? QStringLiteral("palette(text)") : QStringLiteral("palette(mid)")));
+                             inMonth ? (isDark ? QStringLiteral("#f2f2f7") : QStringLiteral("#1d1d1f")) : mutedHex));
             }
             topRow->addWidget(dayNum);
             cellLayout->addLayout(topRow);
@@ -657,26 +937,8 @@ void CalendarWindow::rebuildMonthView()
                 const auto& ev = dayEvents.at(i);
                 const QString pillLabel =
                     ev.allDay ? ev.title : QStringLiteral("%1 %2").arg(ev.timeLabel, ev.title);
-                auto* pill = new QPushButton(pillLabel, cell);
-                pill->setCursor(Qt::PointingHandCursor);
-                pill->setMaximumHeight(20);
+                auto* pill = new ElidedEventPill(pillLabel, ev.color, ev.allDay, isDark, cell);
                 pill->setToolTip(eventSummaryText(ev));
-                if (ev.allDay)
-                {
-                    pill->setStyleSheet(
-                        QStringLiteral("QPushButton { background-color: %1; color: %2; border: none; "
-                                       "border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 600; "
-                                       "text-align: left; }")
-                            .arg(ev.color, pillTextColorFor(ev.color)));
-                }
-                else
-                {
-                    pill->setStyleSheet(
-                        QStringLiteral("QPushButton { background-color: %1; color: palette(text); border: none; "
-                                       "border-left: 3px solid %2; border-radius: 3px; padding: 1px 4px; "
-                                       "font-size: 10px; text-align: left; }")
-                            .arg(softTintRgba(ev.color, 0.16), ev.color));
-                }
                 const auto evCopy = ev;
                 connect(pill, &QPushButton::clicked, this, [this, evCopy]() { openEventDialog(evCopy); });
                 cellLayout->addWidget(pill);
@@ -685,17 +947,18 @@ void CalendarWindow::rebuildMonthView()
             if (dayEvents.size() > kMaxShown)
             {
                 auto* more = new QLabel(QStringLiteral("+%1 more").arg(dayEvents.size() - kMaxShown), cell);
+                more->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+                more->setMinimumWidth(0);
                 more->setStyleSheet(
-                    QStringLiteral("font-size: 10px; color: palette(mid); border: none; background: transparent;"));
+                    QStringLiteral("font-size: 10px; color: %1; border: none; background: transparent;").arg(mutedHex));
                 cellLayout->addWidget(more);
             }
 
             cellLayout->addStretch();
-            grid->addWidget(cell, row, col);
+            grid->addWidget(cell, row + 1, col);
         }
     }
 
-    outer->addLayout(grid, 1);
     m_monthScroll->setWidget(host);
 }
 
@@ -706,10 +969,21 @@ void CalendarWindow::rebuildWeekView()
         old->deleteLater();
     }
 
-    auto* host = new QWidget(m_weekScroll);
-    auto* rowLayout = new QHBoxLayout(host);
-    rowLayout->setContentsMargins(0, 0, 0, 0);
-    rowLayout->setSpacing(6);
+    const bool isDark = isDarkPalette(this);
+    const QString mutedHex = mutedTextHex(isDark);
+    const QColor lineColor = gridLineColor(isDark);
+    const QColor selectedFill = alphaColor(m_accentHex, isDark ? 0.22 : 0.10);
+    const QColor selectedBorder(m_accentHex);
+
+    auto* host = new QFrame(m_weekScroll);
+    host->setObjectName(QStringLiteral("weekGridContainer"));
+    host->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    host->setStyleSheet(
+        QStringLiteral("QFrame#weekGridContainer { background-color: %1; border: none; }").arg(lineColor.name()));
+
+    auto* grid = new QGridLayout(host);
+    grid->setContentsMargins(1, 1, 1, 1);
+    grid->setSpacing(1);
 
     const QDate start = mondayOfWeek(m_selectedDate);
     const QDate today = QDate::currentDate();
@@ -717,25 +991,26 @@ void CalendarWindow::rebuildWeekView()
 
     for (int d = 0; d < 7; ++d)
     {
+        grid->setColumnStretch(d, 1);
+        grid->setColumnMinimumWidth(d, 0);
+
         const QDate date = start.addDays(d);
+        const bool isWeekend = (d >= 5);
         const bool isToday = (date == today);
         const bool isSelected = (date == m_selectedDate);
 
-        auto* colFrame = new QFrame(host);
-        colFrame->setMinimumWidth(110);
-        const QString borderCss = isSelected
-                                      ? QStringLiteral("2px solid %1").arg(m_accentHex)
-                                      : QStringLiteral("1px solid rgba(128, 128, 128, 0.20)");
-        colFrame->setStyleSheet(
-            QStringLiteral("QFrame { background-color: palette(base); border: %1; border-radius: 8px; }")
-                .arg(borderCss));
+        auto* colFrame =
+            new WeekDayColumn(cellBgColor(true, isWeekend, isDark), isSelected, selectedFill, selectedBorder, host);
 
         auto* colLayout = new QVBoxLayout(colFrame);
         colLayout->setContentsMargins(6, 6, 6, 6);
         colLayout->setSpacing(6);
 
         auto* headRow = new QHBoxLayout();
+        headRow->setContentsMargins(0, 0, 0, 0);
         auto* dayLabel = new QLabel(date.toString(QStringLiteral("ddd d")), colFrame);
+        dayLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        dayLabel->setMinimumWidth(0);
         if (isToday)
         {
             dayLabel->setStyleSheet(QStringLiteral(
@@ -744,11 +1019,11 @@ void CalendarWindow::rebuildWeekView()
         }
         else
         {
-            dayLabel->setStyleSheet(QStringLiteral(
-                "font-size: 12px; font-weight: 700; color: palette(text); border: none; background: transparent;"));
+            dayLabel->setStyleSheet(
+                QStringLiteral("font-size: 12px; font-weight: 700; color: %1; border: none; background: transparent;")
+                    .arg(isDark ? QStringLiteral("#f2f2f7") : QStringLiteral("#1d1d1f")));
         }
-        headRow->addWidget(dayLabel);
-        headRow->addStretch();
+        headRow->addWidget(dayLabel, 1);
 
         auto* addBtn = new QPushButton(QStringLiteral("+"), colFrame);
         addBtn->setFixedSize(22, 22);
@@ -762,34 +1037,39 @@ void CalendarWindow::rebuildWeekView()
         if (dayEvents.isEmpty())
         {
             auto* none = new QLabel(QStringLiteral("No events"), colFrame);
+            none->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            none->setMinimumWidth(0);
             none->setStyleSheet(
-                QStringLiteral("font-size: 11px; color: palette(mid); border: none; background: transparent;"));
+                QStringLiteral("font-size: 11px; color: %1; border: none; background: transparent;").arg(mutedHex));
             colLayout->addWidget(none);
         }
         else
         {
             for (const auto& ev : dayEvents)
             {
-                auto* card = new QPushButton(colFrame);
-                card->setCursor(Qt::PointingHandCursor);
-                QString text = ev.allDay ? ev.title : QStringLiteral("%1\n%2").arg(ev.timeLabel, ev.title);
+                QStringList lines;
+                if (ev.allDay)
+                {
+                    lines.append(ev.title);
+                }
+                else
+                {
+                    lines.append(ev.timeLabel);
+                    lines.append(ev.title);
+                }
                 if (!ev.location.isEmpty())
                 {
-                    text += QStringLiteral("\n%1").arg(ev.location);
+                    lines.append(ev.location);
                 }
-                card->setText(text);
-                card->setStyleSheet(
-                    QStringLiteral("QPushButton { background-color: %1; color: palette(text); border: none; "
-                                   "border-left: 4px solid %2; border-radius: 6px; padding: 6px; "
-                                   "font-size: 11px; text-align: left; }")
-                        .arg(softTintRgba(ev.color, 0.16), ev.color));
+                auto* card = new ElidedEventCard(lines, ev.color, ev.allDay, isDark, colFrame);
+                card->setToolTip(eventSummaryText(ev));
                 const auto evCopy = ev;
                 connect(card, &QPushButton::clicked, this, [this, evCopy]() { openEventDialog(evCopy); });
                 colLayout->addWidget(card);
             }
         }
         colLayout->addStretch();
-        rowLayout->addWidget(colFrame, 1);
+        grid->addWidget(colFrame, 0, d);
     }
 
     m_weekScroll->setWidget(host);
