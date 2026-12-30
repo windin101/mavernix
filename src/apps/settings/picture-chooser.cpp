@@ -1,8 +1,11 @@
 #include "picture-chooser.hpp"
 
+#include <QAction>
 #include <QButtonGroup>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -13,6 +16,8 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
@@ -22,6 +27,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -41,14 +47,29 @@ const QSize CELL_SIZE(138, 102);
 const QSize PREVIEW_SIZE(216, 130);
 const int LIST_HEIGHT_PX = 316;
 const int LIST_LEAST_HEIGHT_PX = CELL_SIZE.height() + 14;
-const int MAX_PICTURES_FILES = 36;
+const int MAX_PICTURES_FILES = 120;
+const int MAX_FOLDER_FILES = 500;
 
 enum ItemRoles
 {
     RoleValue = Qt::UserRole,
     RoleCategory = Qt::UserRole + 1,
     RoleLabel = Qt::UserRole + 2,
+    RoleFolderPath = Qt::UserRole + 3,
 };
+
+const QStringList& imageFilters()
+{
+    static const QStringList filters = {
+        QStringLiteral("*.jpg"),
+        QStringLiteral("*.jpeg"),
+        QStringLiteral("*.png"),
+        QStringLiteral("*.webp"),
+        QStringLiteral("*.bmp"),
+        QStringLiteral("*.svg"),
+    };
+    return filters;
+}
 
 struct DecodedImage
 {
@@ -285,6 +306,8 @@ QString categoryLabel(const QString& cat)
     if (cat == QLatin1String("macos")) return QStringLiteral("macOS");
     if (cat == QLatin1String("modern")) return QStringLiteral("Modern");
     if (cat == QLatin1String("theme")) return QStringLiteral("Theme");
+    if (cat == QLatin1String("imported")) return QStringLiteral("Imported");
+    if (cat == QLatin1String("folders")) return QStringLiteral("Folders");
     if (cat == QLatin1String("pictures")) return QStringLiteral("Pictures");
     return QStringLiteral("All");
 }
@@ -424,24 +447,19 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
 
     auto* btn_row = new QHBoxLayout;
     btn_row->setSpacing(8);
-    auto* choose_file = new QPushButton(word("desktop_picture_choose", "Choose Picture…"));
-    connect(choose_file, &QPushButton::clicked, this, [this, choose_file]() {
-        const QString pictures_folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-        const QString heading = choose_file->text().remove(QChar(0x2026));
-        const QString file = QFileDialog::getOpenFileName(
-            this, heading, pictures_folder, QStringLiteral("Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.svg)"));
-        if (!file.isEmpty())
-        {
-            addPicture(file, QStringLiteral("pictures"));
-            updateCategoryButtons();
-            choose(file);
-        }
-    });
+    auto* add_btn = new QPushButton(word("desktop_picture_add", "Add…"));
+    auto* add_menu = new QMenu(add_btn);
+    add_menu->addAction(word("desktop_picture_import", "Import Pictures…"), this, &PictureChooser::importPictures);
+    add_menu->addAction(word("desktop_picture_add_folder", "Add Folder…"), this, &PictureChooser::addFolder);
+    add_menu->addSeparator();
+    manage_folders_action = add_menu->addAction(
+        word("desktop_picture_manage_folders", "Manage Folders…"), this, &PictureChooser::manageFolders);
+    add_btn->setMenu(add_menu);
 
     auto* use_default = new QPushButton(word("desktop_picture_default", "Use Default"));
     connect(use_default, &QPushButton::clicked, this, [this]() { choose(QString()); });
 
-    btn_row->addWidget(choose_file);
+    btn_row->addWidget(add_btn);
     btn_row->addWidget(use_default);
     btn_row->addStretch();
     meta_col->addLayout(btn_row);
@@ -461,6 +479,8 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         QStringLiteral("macos"),
         QStringLiteral("modern"),
         QStringLiteral("theme"),
+        QStringLiteral("imported"),
+        QStringLiteral("folders"),
         QStringLiteral("pictures"),
     };
     for (int i = 0; i < catIds.size(); i++)
@@ -503,25 +523,19 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
     list->setMaximumHeight(LIST_HEIGHT_PX);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setFrameShape(QFrame::StyledPanel);
+    list->setContextMenuPolicy(Qt::CustomContextMenu);
     list->setItemDelegate(new WallpaperThumbDelegate(list));
+    connect(list, &QWidget::customContextMenuRequested, this, &PictureChooser::showItemContextMenu);
     rows->addWidget(list);
 
     // Populate "macOS" category from local 6K/5K archive (~/.local/share/mavernix/wallpapers),
     // sorted newest-first with clean display names and no cap.
-    const QStringList imageFilters = {
-        QStringLiteral("*.jpg"),
-        QStringLiteral("*.jpeg"),
-        QStringLiteral("*.png"),
-        QStringLiteral("*.webp"),
-        QStringLiteral("*.bmp"),
-        QStringLiteral("*.svg"),
-    };
     const QString macosDirPath =
         QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mavernix/wallpapers");
     const QDir macosDir(macosDirPath);
     if (macosDir.exists())
     {
-        QFileInfoList macosFiles = macosDir.entryInfoList(imageFilters, QDir::Files);
+        QFileInfoList macosFiles = macosDir.entryInfoList(imageFilters(), QDir::Files);
         std::sort(macosFiles.begin(), macosFiles.end(), [](const QFileInfo& a, const QFileInfo& b) {
             const auto ka = macosSortKey(a.completeBaseName());
             const auto kb = macosSortKey(b.completeBaseName());
@@ -597,7 +611,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
             {
                 scannedDirs.insert(canon);
             }
-            for (const QString& file : folder.entryList(imageFilters, QDir::Files, QDir::Name))
+            for (const QString& file : folder.entryList(imageFilters(), QDir::Files, QDir::Name))
             {
                 seenThemeFiles.insert(file.toLower());
                 addPicture(folder_in_theme + QLatin1Char('/') + file, QStringLiteral("theme"));
@@ -634,7 +648,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
             {
                 scannedDirs.insert(canon);
             }
-            for (const QFileInfo& fi : wpDir.entryInfoList(imageFilters, QDir::Files, QDir::Name))
+            for (const QFileInfo& fi : wpDir.entryInfoList(imageFilters(), QDir::Files, QDir::Name))
             {
                 const QString key = fi.fileName().toLower();
                 if (seenThemeFiles.contains(key))
@@ -646,6 +660,9 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
             }
         }
     }
+
+    loadImportedPictures();
+    loadUserFolders();
 
     // Populate "Pictures" category from ~/Pictures/Wallpapers and ~/Pictures.
     const QString picturesRoot = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
@@ -665,7 +682,7 @@ PictureChooser::PictureChooser(Choices& choices, QWidget* parent)
         {
             continue;
         }
-        for (const QFileInfo& fi : dir.entryInfoList(imageFilters, QDir::Files, QDir::Name))
+        for (const QFileInfo& fi : dir.entryInfoList(imageFilters(), QDir::Files, QDir::Name))
         {
             if (userAdded >= MAX_PICTURES_FILES)
             {
@@ -888,6 +905,369 @@ void PictureChooser::updatePreview(const QString& value)
             current_subtitle->setText(QStringLiteral("Vector wallpaper  ·  %1").arg(sourceTag));
         }
     });
+}
+
+QString PictureChooser::importedDirPath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+           QStringLiteral("/mavernix/wallpapers/imported");
+}
+
+QStringList PictureChooser::userFolders() const
+{
+    return choices.value(QStringLiteral("desktop"), QStringLiteral("wallpaper_folders")).toStringList();
+}
+
+void PictureChooser::loadImportedPictures()
+{
+    const QDir dir(importedDirPath());
+    if (!dir.exists())
+    {
+        return;
+    }
+    QFileInfoList files = dir.entryInfoList(imageFilters(), QDir::Files);
+    std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        if (a.lastModified() != b.lastModified())
+        {
+            return a.lastModified() > b.lastModified();
+        }
+        return a.fileName().localeAwareCompare(b.fileName()) < 0;
+    });
+    for (const QFileInfo& fi : files)
+    {
+        addPicture(fi.absoluteFilePath(), QStringLiteral("imported"));
+    }
+}
+
+void PictureChooser::loadUserFolders()
+{
+    const QStringList folders = userFolders();
+    if (manage_folders_action != nullptr)
+    {
+        manage_folders_action->setEnabled(!folders.isEmpty());
+    }
+    for (const QString& folder : folders)
+    {
+        const QDir dir(folder);
+        if (!dir.exists())
+        {
+            continue;
+        }
+        QFileInfoList files = dir.entryInfoList(imageFilters(), QDir::Files);
+        std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
+            const auto ka = macosSortKey(a.completeBaseName());
+            const auto kb = macosSortKey(b.completeBaseName());
+            if (std::get<0>(ka) != 0 || std::get<0>(kb) != 0)
+            {
+                if (std::get<0>(ka) != std::get<0>(kb)) return std::get<0>(ka) > std::get<0>(kb);
+                if (std::get<1>(ka) != std::get<1>(kb)) return std::get<1>(ka) > std::get<1>(kb);
+            }
+            return std::get<2>(ka) < std::get<2>(kb);
+        });
+        int added = 0;
+        for (const QFileInfo& fi : files)
+        {
+            if (added >= MAX_FOLDER_FILES)
+            {
+                break;
+            }
+            const QString path = fi.absoluteFilePath();
+            const QString label = std::get<0>(macosSortKey(fi.completeBaseName())) > 0
+                                      ? formatMacosWallpaperLabel(fi.completeBaseName())
+                                      : fi.completeBaseName();
+            addPicture(path, QStringLiteral("folders"), label);
+            if (QListWidgetItem* item = findItemByValue(path))
+            {
+                if (item->data(RoleCategory).toString() == QLatin1String("folders"))
+                {
+                    item->setData(RoleFolderPath, folder);
+                }
+            }
+            added++;
+        }
+    }
+}
+
+void PictureChooser::reloadUserFolders()
+{
+    for (int i = list->count() - 1; i >= 0; --i)
+    {
+        if (list->item(i)->data(RoleCategory).toString() == QLatin1String("folders"))
+        {
+            delete list->takeItem(i);
+        }
+    }
+    loadUserFolders();
+    updateCategoryButtons();
+    if (active_category == QLatin1String("folders"))
+    {
+        bool anyFolders = false;
+        for (int i = 0; i < list->count(); ++i)
+        {
+            if (list->item(i)->data(RoleCategory).toString() == QLatin1String("folders"))
+            {
+                anyFolders = true;
+                break;
+            }
+        }
+        if (!anyFolders)
+        {
+            active_category = QStringLiteral("all");
+            if (auto* allBtn = category_buttons.value(QStringLiteral("all")))
+            {
+                allBtn->setChecked(true);
+            }
+        }
+    }
+    applyCategoryFilter(active_category);
+    markChosen();
+}
+
+void PictureChooser::importPictures()
+{
+    const QString pictures_folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    const QStringList files = QFileDialog::getOpenFileNames(this, QStringLiteral("Import Wallpapers"), pictures_folder,
+        QStringLiteral("Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.svg)"));
+    if (files.isEmpty())
+    {
+        return;
+    }
+
+    const QString destDir = importedDirPath();
+    if (!QDir().mkpath(destDir))
+    {
+        QMessageBox::warning(this, QStringLiteral("Import Wallpapers"),
+            QStringLiteral("Could not create the imported wallpapers folder."));
+        return;
+    }
+    const QString destCanon = QFileInfo(destDir).canonicalFilePath();
+
+    QString firstImported;
+    int skipped = 0;
+    for (const QString& src : files)
+    {
+        const QFileInfo srcInfo(src);
+        if (!srcInfo.exists() || !srcInfo.isFile())
+        {
+            skipped++;
+            continue;
+        }
+        const bool isSvg = srcInfo.suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
+        if (isSvg ? srcInfo.size() <= 0 : !QImageReader(src).canRead())
+        {
+            skipped++;
+            continue;
+        }
+
+        QString finalPath;
+        if (!destCanon.isEmpty() && srcInfo.canonicalPath() == destCanon)
+        {
+            finalPath = srcInfo.absoluteFilePath();
+        }
+        else
+        {
+            const QString fileName = srcInfo.fileName();
+            const QFileInfo candidateInfo(fileName);
+            const QString stem = candidateInfo.completeBaseName();
+            const QString ext = candidateInfo.suffix();
+            finalPath = destDir + QLatin1Char('/') + fileName;
+            int n = 2;
+            while (QFileInfo::exists(finalPath))
+            {
+                const QString numbered = ext.isEmpty() ? QStringLiteral("%1-%2").arg(stem).arg(n)
+                                                       : QStringLiteral("%1-%2.%3").arg(stem).arg(n).arg(ext);
+                finalPath = destDir + QLatin1Char('/') + numbered;
+                n++;
+            }
+            if (!QFile::copy(src, finalPath))
+            {
+                skipped++;
+                continue;
+            }
+        }
+
+        addPicture(finalPath, QStringLiteral("imported"));
+        if (firstImported.isEmpty())
+        {
+            firstImported = finalPath;
+        }
+    }
+
+    updateCategoryButtons();
+    if (!firstImported.isEmpty())
+    {
+        choose(firstImported);
+    }
+    if (skipped > 0)
+    {
+        QMessageBox::warning(this, QStringLiteral("Import Wallpapers"),
+            skipped == 1 ? QStringLiteral("1 selected file could not be read as a supported image and was skipped.")
+                         : QStringLiteral("%1 selected files could not be read as supported images and were skipped.")
+                               .arg(skipped));
+    }
+}
+
+void PictureChooser::addFolder()
+{
+    const QString pictures_folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    const QString picked = QFileDialog::getExistingDirectory(this, QStringLiteral("Add Wallpaper Folder"), pictures_folder);
+    if (picked.isEmpty())
+    {
+        return;
+    }
+    const QString canon = QFileInfo(picked).canonicalFilePath();
+    if (canon.isEmpty())
+    {
+        return;
+    }
+    const QString homeCanon = QFileInfo(QDir::homePath()).canonicalFilePath();
+    if (canon == QLatin1String("/") || (!homeCanon.isEmpty() && canon == homeCanon))
+    {
+        QMessageBox::information(this, QStringLiteral("Add Wallpaper Folder"),
+            QStringLiteral("Please choose a specific wallpaper subfolder instead of the root or entire home directory."));
+        return;
+    }
+
+    if (QDir(canon).entryInfoList(imageFilters(), QDir::Files).isEmpty())
+    {
+        QMessageBox::information(this, QStringLiteral("Add Wallpaper Folder"),
+            QStringLiteral("No supported images were found in this folder."));
+        return;
+    }
+
+    QStringList folders = userFolders();
+    if (!folders.contains(canon))
+    {
+        folders.append(canon);
+        choices.set(QStringLiteral("desktop"), QStringLiteral("wallpaper_folders"), folders);
+    }
+    reloadUserFolders();
+    if (auto* btn = category_buttons.value(QStringLiteral("folders")))
+    {
+        btn->setChecked(true);
+        applyCategoryFilter(QStringLiteral("folders"));
+    }
+}
+
+void PictureChooser::manageFolders()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Wallpaper Folders"));
+    dialog.resize(460, 300);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(16, 16, 16, 14);
+    layout->setSpacing(12);
+
+    auto* folderList = new QListWidget;
+    layout->addWidget(folderList, 1);
+
+    auto* btnRow = new QHBoxLayout;
+    auto* addBtn = new QPushButton(QStringLiteral("Add Folder…"));
+    auto* removeBtn = new QPushButton(QStringLiteral("Remove"));
+    auto* doneBtn = new QPushButton(QStringLiteral("Done"));
+    doneBtn->setDefault(true);
+    btnRow->addWidget(addBtn);
+    btnRow->addWidget(removeBtn);
+    btnRow->addStretch();
+    btnRow->addWidget(doneBtn);
+    layout->addLayout(btnRow);
+
+    const auto refreshList = [this, folderList, removeBtn]() {
+        folderList->clear();
+        const QStringList folders = userFolders();
+        for (const QString& folder : folders)
+        {
+            const int count = QDir(folder).exists()
+                                  ? static_cast<int>(QDir(folder).entryInfoList(imageFilters(), QDir::Files).size())
+                                  : 0;
+            const QString label = QStringLiteral("%1  (%2 %3)")
+                                      .arg(folder)
+                                      .arg(count)
+                                      .arg(count == 1 ? QStringLiteral("image") : QStringLiteral("images"));
+            auto* item = new QListWidgetItem(label, folderList);
+            item->setData(Qt::UserRole, folder);
+        }
+        removeBtn->setEnabled(folderList->currentItem() != nullptr);
+    };
+    refreshList();
+
+    connect(folderList, &QListWidget::currentItemChanged, &dialog,
+        [removeBtn](QListWidgetItem* current) { removeBtn->setEnabled(current != nullptr); });
+    connect(addBtn, &QPushButton::clicked, &dialog, [this, refreshList]() {
+        addFolder();
+        refreshList();
+    });
+    connect(removeBtn, &QPushButton::clicked, &dialog, [this, folderList, refreshList]() {
+        const QListWidgetItem* current = folderList->currentItem();
+        if (current == nullptr)
+        {
+            return;
+        }
+        const QString target = current->data(Qt::UserRole).toString();
+        QStringList folders = userFolders();
+        folders.removeAll(target);
+        choices.set(QStringLiteral("desktop"), QStringLiteral("wallpaper_folders"), folders);
+        reloadUserFolders();
+        refreshList();
+    });
+    connect(doneBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+
+    dialog.exec();
+}
+
+void PictureChooser::showItemContextMenu(const QPoint& pos)
+{
+    QListWidgetItem* item = list->itemAt(pos);
+    if (item == nullptr)
+    {
+        return;
+    }
+    const QString value = item->data(RoleValue).toString();
+    const QString category = item->data(RoleCategory).toString();
+    const QString folderPath = item->data(RoleFolderPath).toString();
+    const QString fullPath = fileOf(value);
+
+    QMenu menu(this);
+    menu.addAction(QStringLiteral("Set as Wallpaper"), this, [this, value]() { choose(value); });
+    menu.addAction(QStringLiteral("Open Containing Folder"), this, [fullPath]() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(fullPath).absolutePath()));
+    });
+
+    if (category == QLatin1String("imported"))
+    {
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Move Imported Picture to Trash"), this, [this, value, fullPath]() {
+            if (!QFile::moveToTrash(fullPath))
+            {
+                QMessageBox::warning(this, QStringLiteral("Wallpaper"),
+                    QStringLiteral("Could not move this picture to the Trash."));
+                return;
+            }
+            if (QListWidgetItem* victim = findItemByValue(value))
+            {
+                delete list->takeItem(list->row(victim));
+            }
+            updateCategoryButtons();
+            if (choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString() == value)
+            {
+                choose(QString());
+            }
+        });
+    }
+    else if (category == QLatin1String("folders") && !folderPath.isEmpty())
+    {
+        menu.addSeparator();
+        const QString dirName = QFileInfo(folderPath).fileName();
+        menu.addAction(QStringLiteral("Remove Folder “%1” from Picker").arg(dirName), this, [this, folderPath]() {
+            QStringList folders = userFolders();
+            folders.removeAll(folderPath);
+            choices.set(QStringLiteral("desktop"), QStringLiteral("wallpaper_folders"), folders);
+            reloadUserFolders();
+        });
+    }
+
+    menu.exec(list->viewport()->mapToGlobal(pos));
 }
 
 QListWidgetItem* PictureChooser::findItemByValue(const QString& value) const

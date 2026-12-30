@@ -11,6 +11,7 @@
 
 class Choices;
 class DesktopPreviewWidget;
+class QAction;
 class QButtonGroup;
 class QLabel;
 class QListWidget;
@@ -37,6 +38,15 @@ class PictureChooser : public QWidget
     void updateCategoryButtons();
     void loadThumbnail(const QString& value);
     void updatePreview(const QString& value);
+    void importPictures();
+    void addFolder();
+    void manageFolders();
+    void loadImportedPictures();
+    void loadUserFolders();
+    void reloadUserFolders();
+    void showItemContextMenu(const QPoint& pos);
+    QStringList userFolders() const;
+    QString importedDirPath() const;
     QListWidgetItem* findItemByValue(const QString& value) const;
     QString fileOf(const QString& value) const;
     QString themeBackground() const;
@@ -46,6 +56,7 @@ class PictureChooser : public QWidget
     QLabel* current_title = nullptr;
     QLabel* current_subtitle = nullptr;
     QButtonGroup* category_group = nullptr;
+    QAction* manage_folders_action = nullptr;
     QMap<QString, QPushButton*> category_buttons;
     QListWidget* list = nullptr;
     QString active_category;
