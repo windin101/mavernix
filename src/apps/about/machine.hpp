@@ -11,6 +11,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -20,7 +21,9 @@ class Machine : public QObject
 
   public:
     // One fact by its name: "processor", "memory", "graphics", "computer",
-    // "startup_disk", "os_name", "os_version", "kernel", "host_name".
+    // "startup_disk", "os_name", "os_version", "kernel", "host_name",
+    // "motherboard", "bios", "architecture", "cpu_topology", "uptime",
+    // "display_server".
     // Empty for a name that is not known or a fact that was not found.
     Q_INVOKABLE QString fact(const QString& name) const;
     Q_INVOKABLE QVariantMap storageStats() const;
@@ -36,4 +39,23 @@ class Machine : public QObject
     QString osVersion() const;
     QString kernel() const;
     QString hostName() const;
+
+    QString motherboard() const;
+    QString biosVersion() const;
+    QString architecture() const;
+    QString cpuTopology() const;
+    QString uptime() const;
+    QString displayServer() const;
+    QVariantList graphicsDevices() const;
+    QVariantMap memoryDetails() const;
+    QString formatSystemReport(
+        const QString& desktopName, const QString& mavernixVersion, const QStringList& networkLines) const;
+
+    static QString formatUptimeSeconds(qint64 seconds);
+    static QString formatStorageSize(double gigabytes);
+    static QString formatCpuTopology(int physicalCores, int logicalThreads);
+    static QString parseCpuTopology(const QStringList& cpuinfoLines);
+    static QString formatComputerName(const QString& sysVendor, const QString& productName,
+        const QString& productVersion, const QString& boardVendor, const QString& boardName);
+    static QString formatGraphicsSummary(const QStringList& gpuNames);
 };

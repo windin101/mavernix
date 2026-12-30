@@ -1,0 +1,83 @@
+based_on = "mojave-dark"
+
+[theme]
+name = "Golden Gate Dark"
+description = "Dark refined tinted glass and balanced rounded chrome after macOS 27 Golden Gate."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 30
+
+[window.frame]
+corner_radius = 14
+bottom_corner_radius = 14
+
+[window.shadow]
+color = "#000000b4"
+blur_radius = 56
+offset = [0, 22]
+
+[panel]
+height = 28
+background = { color = "#1b191d" }
+separator = ["#ffffff14"]
+highlight = ["#ffffff1c"]
+menu_gap = 5
+title_highlight = { color = "#ffffff26", radius = 7 }
+title_highlight_text_color = "#ffffff"
+title_highlight_inset = [3, 2]
+logo_highlighted = "images/panel-logo.png"
+
+[menu]
+background = "#222026da"
+corner_radius = 12
+padding = 6
+item_height = 22
+text_baseline_row = 15
+highlight = { color = "#0a84ff", radius = 7 }
+highlight_inset = [0, 5]
+shadow = { color = "#0000006e", offset = [0, 12], blur = 26 }
+
+[dock]
+base = [0.0, 12]
+headroom = 5
+end_padding = [0.0, 10]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = false
+bottom_gap = 7
+height_above_base = [1.0, 5]
+background = { color = "#1e1c22ac", radius = 20, border = { color = "#ffffff46", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#ffffffdd", radius = 2 }
+width = 4
+height = 4
+center_height = 9
+
+[dock.separator]
+width = 0.5
+bottom = 12
+top_gap = 8
+color = "#ffffff33"
+line_width = 1
+
+[notifications.banner]
+backgrounds = [
+    { color = "#222026de", radius = 15, border = { color = "#ffffff2a", width = 1 } },
+    { color = "#222026de", radius = 15, border = { color = "#ffffff2a", width = 1 } },
+    { color = "#222026de", radius = 15, border = { color = "#ffffff2a", width = 1 } },
+]
+
+[search.box]
+background = "#222026da"
+corner_radius = 16
+
+[about]
+layout = "card"
+width = 300
+height = 446

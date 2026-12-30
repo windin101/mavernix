@@ -68,6 +68,7 @@ QIcon smallSearchIcon(const QColor& color)
 
 QColor badgeColorForPane(const QString& name)
 {
+    if (name == QLatin1String("about")) return QColor(0x8e, 0x8e, 0x93);
     if (name == QLatin1String("network")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("bluetooth")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("notifications")) return QColor(0xff, 0x3b, 0x30);

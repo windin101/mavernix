@@ -13,7 +13,7 @@ layout = "sidebar"
 groups = [
     ["network", "bluetooth"],
     ["notifications", "sound"],
-    ["theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
+    ["about", "theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
     ["users", "accounts", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
     ["keyboard", "trackpad", "mouse", "printers"],
 ]
@@ -38,7 +38,7 @@ restore_window = "<ctrl> <alt> KEY_BACKSPACE"
 
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 15 Sequoia"]
-more_command = ["mavernix-settings"]
+more_command = ["mavernix-settings", "about"]
 
 [about.words]
 more = "More Info…"

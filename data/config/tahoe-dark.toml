@@ -1,0 +1,4 @@
+# The Tahoe Dark desktop. Everything else is shared with tahoe.toml.
+
+based_on = "tahoe"
+theme = "tahoe-dark"

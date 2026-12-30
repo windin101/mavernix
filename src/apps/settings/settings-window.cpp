@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "about-pane.hpp"
 #include "accessibility-pane.hpp"
 #include "accounts-pane.hpp"
 #include "bluetooth-pane.hpp"
@@ -96,6 +97,8 @@ struct KnownPane
     const char* keywords;
 };
 static const KnownPane known_panes[] = {
+    {"about", "help-about", "About",
+        "about this pc mac computer hardware cpu gpu ram memory disk storage displays kernel os version bios motherboard system report info"},
     {"dock", "preferences-dock", "Dock & Menu Bar",
         "taskbar launcher magnification hide autohide size menu bar status icons"},
     {"notifications", "preferences-system-notifications", "Notifications",
@@ -252,7 +255,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             {
                 std::fprintf(stderr,
                     "mavernix-settings: the config asks for a pane \"%s\", "
-                    "which this program does not have; known: theme, desktop, dock, icons, sound, trackpad, mouse, "
+                    "which this program does not have; known: about, theme, desktop, dock, icons, sound, trackpad, mouse, "
                     "energy, "
                     "display, desktops, windows, toolkits, extensions, network, bluetooth, keyboard, defaults, "
                     "notifications, search, datetime, users, printers, accessibility\n",
@@ -596,6 +599,12 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
 
 QWidget* SettingsWindow::makePane(const QString& name)
 {
+    if (name == QLatin1String("about"))
+    {
+        auto* pane = new AboutPane(choices);
+        connect(pane, &AboutPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
     if (name == QLatin1String("dock"))
     {
         return new DockPane(choices);
@@ -722,7 +731,27 @@ void SettingsWindow::showPane(const QString& name)
 {
     if (!pane_pages.contains(name))
     {
-        return;
+        if (name == QLatin1String("about"))
+        {
+            QWidget* pane = makePane(name);
+            auto* page = new QWidget;
+            auto* page_rows = new QVBoxLayout(page);
+            const int page_margin = 20;
+            page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+            page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
+            page_rows->addStretch();
+            pane_widgets.insert(name, pane);
+            pane_pages.insert(name, pages->addWidget(page));
+            if (!sidebar_mode)
+            {
+                page->installEventFilter(this);
+            }
+            pane_titles.insert(name, QStringLiteral("About"));
+        }
+        else
+        {
+            return;
+        }
     }
     visit(name);
 }

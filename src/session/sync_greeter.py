@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 DEFAULT_GREETER_DIR = Path("/var/lib/mavernix-greeter")
-MODERN_PREFIXES = ("big-sur", "monterey", "sonoma", "sequoia")
+MODERN_PREFIXES = ("big-sur", "monterey", "sonoma", "sequoia", "tahoe", "golden-gate")
 ALLOWED_WALLPAPER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".avif"}
 
 

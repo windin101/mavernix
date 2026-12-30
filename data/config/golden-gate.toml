@@ -1,0 +1,27 @@
+# The Golden Gate desktop: refined tinted glass, balanced 14 px rounded corners,
+# and crisp hierarchy after macOS 27 Golden Gate.
+
+based_on = "sequoia"
+theme = "golden-gate"
+
+[panel]
+translucent_menu_bar = true
+
+[blur]
+panel_opacity = 0.48
+dock_opacity = 0.66
+menu_bar = true
+dock_shelf = true
+overlays = true
+saturation = 1.25
+
+[window]
+tile_margins = true
+tile_margin_px = 8
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after macOS 27 Golden Gate"]
+more_command = ["mavernix-settings", "about"]
+
+[about.words]
+more = "More Info…"

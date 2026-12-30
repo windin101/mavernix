@@ -16,6 +16,8 @@ Item {
     property bool isDark: true
     property color accentColor: "#0a84ff"
     property bool dimmed: false
+    property var glassOpacity: undefined
+    property string iconStyle: "default"
     property bool editMode: false
     property bool configurable: false
     property var usableArea: ({ left: 22, top: 44, right: 1200, bottom: 720 })
@@ -40,6 +42,26 @@ Item {
     readonly property real cornerRadius: WidgetLayout.CORNER_RADIUS
     readonly property color effectiveAccent:
         dimmed ? (isDark ? "#b4b4ba" : "#6e6e73") : accentColor
+    readonly property real baseGlassAlpha: {
+        if (typeof glassOpacity === "number" && !isNaN(glassOpacity)) {
+            return 0.32 + Math.max(0, Math.min(1, glassOpacity)) * 0.62
+        }
+        const d = String(settings.desktop ?? "")
+        if (d.startsWith("tahoe")) {
+            return 0.54
+        }
+        if (d.startsWith("golden-gate")) {
+            return 0.68
+        }
+        return isDark ? 0.78 : 0.80
+    }
+    readonly property real effectiveCardAlpha: {
+        let a = dimmed ? (baseGlassAlpha * 0.72) : baseGlassAlpha
+        if (iconStyle === "clear") {
+            a *= 0.72
+        }
+        return Math.max(0.18, Math.min(0.96, a))
+    }
 
     width: dims.width
     height: dims.height
@@ -82,13 +104,24 @@ Item {
         anchors.fill: parent
         radius: frame.cornerRadius
         color: frame.isDark
-            ? (frame.dimmed ? Qt.rgba(0.14, 0.15, 0.17, 0.56) : Qt.rgba(0.14, 0.15, 0.17, 0.78))
-            : (frame.dimmed ? Qt.rgba(0.94, 0.95, 0.97, 0.58) : Qt.rgba(0.94, 0.95, 0.97, 0.80))
+            ? Qt.rgba(0.14, 0.15, 0.17, frame.effectiveCardAlpha)
+            : Qt.rgba(0.94, 0.95, 0.97, frame.effectiveCardAlpha)
         border.width: 1
         border.color: frame.dragging
             ? frame.accentColor
-            : (frame.isDark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.10))
+            : (frame.iconStyle === "tinted"
+                ? Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, frame.isDark ? 0.48 : 0.38)
+                : (frame.isDark ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.28 : 0.18)
+                                : Qt.rgba(0, 0, 0, frame.iconStyle === "clear" ? 0.08 : 0.10)))
         Behavior on color { ColorAnimation { duration: 220 } }
+
+        // Optional Tinted Liquid Glass color wash.
+        Rectangle {
+            visible: frame.iconStyle === "tinted"
+            anchors.fill: parent
+            radius: frame.cornerRadius
+            color: Qt.rgba(frame.accentColor.r, frame.accentColor.g, frame.accentColor.b, frame.isDark ? 0.22 : 0.14)
+        }
 
         // Subtle top specular sheen.
         Rectangle {
@@ -98,7 +131,9 @@ Item {
             gradient: Gradient {
                 GradientStop {
                     position: 0.0
-                    color: frame.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.50)
+                    color: frame.isDark
+                        ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.16 : 0.08)
+                        : Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.68 : 0.50)
                 }
                 GradientStop {
                     position: 0.45
@@ -114,7 +149,9 @@ Item {
             radius: frame.cornerRadius - 1
             color: "transparent"
             border.width: 1
-            border.color: frame.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.55)
+            border.color: frame.isDark
+                ? Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.22 : 0.08)
+                : Qt.rgba(1, 1, 1, frame.iconStyle === "clear" ? 0.72 : 0.55)
         }
     }
 
@@ -195,7 +232,7 @@ Item {
             loaded.accentColor = Qt.binding(() => frame.effectiveAccent)
         }
         if ("dimmed" in loaded) {
-            loaded.dimmed = Qt.binding(() => frame.dimmed)
+            loaded.dimmed = Qt.binding(() => frame.dimmed || frame.iconStyle === "clear")
         }
         if ("config" in loaded) {
             loaded.config = Qt.binding(() => frame.widgetData.config ?? ({}))

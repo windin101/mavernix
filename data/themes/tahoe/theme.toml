@@ -1,0 +1,83 @@
+based_on = "mojave"
+
+[theme]
+name = "Tahoe"
+description = "Transparent menu bar, tall rounded chrome, and clear Liquid Glass Dock after macOS 26 Tahoe."
+format = 0
+
+[desktop]
+background = { image = "images/wallpaper.svg", fit = "cover" }
+
+[window.titlebar]
+height = 30
+
+[window.frame]
+corner_radius = 18
+bottom_corner_radius = 18
+
+[window.shadow]
+color = "#0000008c"
+blur_radius = 60
+offset = [0, 24]
+
+[panel]
+height = 28
+background = { color = "#f4f8fc" }
+separator = []
+highlight = []
+menu_gap = 6
+title_highlight = { color = "#ffffff55", radius = 8 }
+title_highlight_text_color = "#11161d"
+title_highlight_inset = [3, 2]
+logo_highlighted = "images/panel-logo.png"
+
+[menu]
+background = "#f4f8fcc8"
+corner_radius = 14
+padding = 6
+item_height = 22
+text_baseline_row = 15
+highlight = { color = "#007aff", radius = 8 }
+highlight_inset = [0, 5]
+shadow = { color = "#00000042", offset = [0, 14], blur = 28 }
+
+[dock]
+base = [0.0, 12]
+headroom = 6
+end_padding = [0.0, 12]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = false
+bottom_gap = 8
+height_above_base = [1.0, 6]
+background = { color = "#eef6ff80", radius = 22, border = { color = "#ffffffcc", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#101820cc", radius = 2 }
+width = 4
+height = 4
+center_height = 9
+
+[dock.separator]
+width = 0.5
+bottom = 12
+top_gap = 8
+color = "#0000002c"
+line_width = 1
+
+[notifications.banner]
+backgrounds = [
+    { color = "#f4f8fcd0", radius = 16, border = { color = "#ffffffb0", width = 1 } },
+    { color = "#f4f8fcd0", radius = 16, border = { color = "#ffffffb0", width = 1 } },
+    { color = "#f4f8fcd0", radius = 16, border = { color = "#ffffffb0", width = 1 } },
+]
+
+[search.box]
+background = "#f4f8fcc8"
+corner_radius = 18
+
+[about]
+layout = "card"
+width = 300
+height = 446

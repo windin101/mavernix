@@ -210,6 +210,14 @@ tests = {
         'include': test_sources / 'apps/common',
         'dependencies': [qt_widgets, libsecret],
     },
+    'machine': {
+        'sources': [
+            test_sources / 'apps/about/machine.cpp',
+            qt.compile_moc(headers: test_sources / 'apps/about/machine.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'apps/about',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

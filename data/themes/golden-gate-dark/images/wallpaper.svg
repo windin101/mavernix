@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#0b0d1f"/>
+      <stop offset="48%" stop-color="#2a1d3d"/>
+      <stop offset="80%" stop-color="#6e3044"/>
+      <stop offset="100%" stop-color="#c46b47"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="60%" cy="68%" r="34%">
+      <stop offset="0%" stop-color="#ffaa66" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#b84a4a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#2a1d3d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hills" x1="0" y1="0" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#191124" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#24152b" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="bay" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4d2638"/>
+      <stop offset="42%" stop-color="#1f1b33"/>
+      <stop offset="100%" stop-color="#090b17"/>
+    </linearGradient>
+    <linearGradient id="bridge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c84b31"/>
+      <stop offset="100%" stop-color="#631f16"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+  <path d="M0,715 C240,620 490,665 760,695 C1060,728 1390,640 1690,668 C1790,676 1860,685 1920,692 L1920,760 L0,760 Z" fill="url(#hills)"/>
+  <g stroke="url(#bridge)" fill="none" stroke-linecap="round">
+    <path d="M0,690 Q280,685 520,390 Q960,680 1400,390 Q1640,685 1920,690" stroke-width="5"/>
+    <line x1="0" y1="680" x2="1920" y2="680" stroke-width="10"/>
+    <g stroke-width="2" opacity="0.55">
+      <line x1="620" y1="478" x2="620" y2="680"/><line x1="720" y1="538" x2="720" y2="680"/>
+      <line x1="820" y1="576" x2="820" y2="680"/><line x1="920" y1="596" x2="920" y2="680"/>
+      <line x1="1000" y1="596" x2="1000" y2="680"/><line x1="1100" y1="576" x2="1100" y2="680"/>
+      <line x1="1200" y1="538" x2="1200" y2="680"/><line x1="1300" y1="478" x2="1300" y2="680"/>
+    </g>
+  </g>
+  <g fill="url(#bridge)">
+    <rect x="506" y="382" width="12" height="318" rx="2"/>
+    <rect x="530" y="382" width="12" height="318" rx="2"/>
+    <rect x="506" y="420" width="36" height="10"/>
+    <rect x="506" y="492" width="36" height="10"/>
+    <rect x="506" y="568" width="36" height="10"/>
+    <rect x="1382" y="382" width="12" height="318" rx="2"/>
+    <rect x="1406" y="382" width="12" height="318" rx="2"/>
+    <rect x="1382" y="420" width="36" height="10"/>
+    <rect x="1382" y="492" width="36" height="10"/>
+    <rect x="1382" y="568" width="36" height="10"/>
+  </g>
+  <!-- Warm beacon lights on towers -->
+  <circle cx="524" cy="380" r="4" fill="#ffd28a" opacity="0.9"/>
+  <circle cx="1400" cy="380" r="4" fill="#ffd28a" opacity="0.9"/>
+  <path d="M0,715 C380,698 860,728 1340,708 C1620,696 1800,712 1920,708 L1920,1080 L0,1080 Z" fill="url(#bay)"/>
+  <path d="M0,850 C420,815 900,890 1380,835 C1660,805 1810,842 1920,828 L1920,1080 L0,1080 Z" fill="#ff9f68" opacity="0.09"/>
+</svg>

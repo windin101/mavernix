@@ -1,0 +1,27 @@
+# The Tahoe desktop: inherits Sequoia layout with transparent menu bar,
+# 18 px rounded corners, and clear Liquid Glass surfaces after macOS 26 Tahoe.
+
+based_on = "sequoia"
+theme = "tahoe"
+
+[panel]
+translucent_menu_bar = true
+
+[blur]
+panel_opacity = 0.0
+dock_opacity = 0.52
+menu_bar = false
+dock_shelf = true
+overlays = true
+saturation = 1.35
+
+[window]
+tile_margins = true
+tile_margin_px = 10
+
+[about]
+footer = ["Mavernix", "A desktop for Linux, after macOS 26 Tahoe"]
+more_command = ["mavernix-settings", "about"]
+
+[about.words]
+more = "More Info…"

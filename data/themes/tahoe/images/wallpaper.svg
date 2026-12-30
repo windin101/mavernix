@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#0b64b8"/>
+      <stop offset="46%" stop-color="#3fa9e0"/>
+      <stop offset="82%" stop-color="#a6e1fa"/>
+      <stop offset="100%" stop-color="#d8f3ff"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="72%" cy="22%" r="44%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.82"/>
+      <stop offset="45%" stop-color="#d7f2ff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#d7f2ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ridgeFar" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#6fa8dc" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#b6d9f4" stop-opacity="0.84"/>
+    </linearGradient>
+    <linearGradient id="ridgeNear" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0%" stop-color="#2c6e91" stop-opacity="0.94"/>
+      <stop offset="55%" stop-color="#3d8da8" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#1f5373" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#56c7d9"/>
+      <stop offset="40%" stop-color="#1b8bb5"/>
+      <stop offset="100%" stop-color="#0c4c78"/>
+    </linearGradient>
+    <linearGradient id="shimmer1" x1="0" y1="0" x2="1" y2="0.2">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="45%" stop-color="#e0fbff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="shimmer2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7ef2ff" stop-opacity="0.04"/>
+      <stop offset="55%" stop-color="#d4faff" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#sun)"/>
+  <path d="M0,530 L210,410 L420,475 L680,350 L940,455 L1210,335 L1490,440 L1740,370 L1920,435 L1920,760 L0,760 Z" fill="url(#ridgeFar)"/>
+  <path d="M0,605 L270,485 L510,560 L790,430 L1080,545 L1370,425 L1660,530 L1920,470 L1920,760 L0,760 Z" fill="url(#ridgeNear)"/>
+  <path d="M0,645 C360,620 760,665 1180,632 C1520,606 1760,648 1920,630 L1920,1080 L0,1080 Z" fill="url(#lake)"/>
+  <path d="M0,740 C380,690 760,775 1160,720 C1480,678 1720,745 1920,710 L1920,860 C1620,810 1240,860 880,815 C520,772 220,835 0,800 Z" fill="url(#shimmer1)"/>
+  <path d="M0,880 C440,825 860,925 1300,865 C1590,826 1780,895 1920,860 L1920,1080 L0,1080 Z" fill="url(#shimmer2)"/>
+</svg>

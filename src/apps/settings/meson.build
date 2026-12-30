@@ -2,7 +2,7 @@
 # the session makes Qt programs follow the desktop's theme.
 
 moc_sources = qt.compile_moc(
-    headers: ['settings-window.hpp', 'settings-sidebar.hpp', 'overview.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
+    headers: ['settings-window.hpp', 'settings-sidebar.hpp', 'overview.hpp', 'about-pane.hpp', '../about/machine.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
         'trackpad-pane.hpp', 'mouse-pane.hpp', 'network-pane.hpp', 'network-details-dialog.hpp', 'picture-chooser.hpp', 'energy-pane.hpp', 'display-pane.hpp',
         'desktops-pane.hpp', 'windows-pane.hpp', 'toolkits-pane.hpp', 'extensions-pane.hpp', 'source-list-delegate.hpp', 'bluetooth-pane.hpp',
         'icons-pane.hpp', 'keyboard-pane.hpp', 'defaults-pane.hpp', 'shortcut-editor.hpp', 'program-shortcut-dialog.hpp',
@@ -20,6 +20,8 @@ executable(
         'settings-window.cpp',
         'settings-sidebar.cpp',
         'overview.cpp',
+        'about-pane.cpp',
+        '../about/machine.cpp',
         'dock-pane.cpp',
         'desktop-pane.cpp',
         'theme-pane.cpp',
@@ -75,7 +77,8 @@ executable(
         'accounts-pane.cpp',
         moc_sources,
     ],
-    include_directories: include_directories('../common'),
+    include_directories: include_directories('../common', '../about'),
+    cpp_args: ['-DMAVERNIX_VERSION="' + meson.project_version() + '"'],
     dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio, libsecret],
     install: true,
     install_dir: mavernix_bindir,

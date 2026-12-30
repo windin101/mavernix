@@ -1,0 +1,4 @@
+# The Golden Gate Dark desktop. Everything else is shared with golden-gate.toml.
+
+based_on = "golden-gate"
+theme = "golden-gate-dark"

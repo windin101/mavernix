@@ -31,6 +31,12 @@ Item {
         return (typeof val === "string" && val !== "") ? val : "full-color"
     }
 
+    readonly property var glassOpacity: userChoices.value("appearance", "glass_opacity")
+    readonly property string iconStyle: {
+        const s = String(userChoices.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
+        return (s === "clear" || s === "tinted") ? s : "default"
+    }
+
     readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
     readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
 
@@ -188,6 +194,8 @@ Item {
             isDark: widgetHost.isDark
             accentColor: widgetHost.accentColor
             dimmed: widgetHost.dimmed
+            glassOpacity: widgetHost.glassOpacity
+            iconStyle: widgetHost.iconStyle
             editMode: widgetHost.editMode
             configurable: Boolean(meta.configurable)
             usableArea: widgetHost.area

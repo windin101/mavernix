@@ -65,6 +65,17 @@ PanelWindow {
     readonly property var config: settings.config.dock
     readonly property string themeDirectory: settings.theme_directory
     readonly property var previewFrame: settings.theme.desktop?.icons?.preview_frame ?? null
+    readonly property var glassOverride: choices?.value("appearance", "glass_opacity")
+    readonly property bool hasGlassOverride: typeof glassOverride === "number" && !isNaN(glassOverride)
+    readonly property string iconStyle: {
+        const s = String(choices?.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
+        return (s === "clear" || s === "tinted") ? s : "default"
+    }
+    readonly property color accentColor: ThemeValues.color(settings.theme?.controls?.highlight_color ?? "#007aff")
+    readonly property bool isLiquidGlassDesktop: {
+        const d = String(settings.desktop ?? "")
+        return d.startsWith("tahoe") || d.startsWith("golden-gate") || (hasGlassOverride && glassOverride < 0.55)
+    }
 
 
     // Publish shelf geometry as its size, screen or visibility changes.
@@ -1134,11 +1145,14 @@ PanelWindow {
         id: shelf
         visible: !dock.windowReflections
         // The shelf's finish is independent of the menu bar's translucency.
-        opacity: (dock.choices.value("blur", "dock_shelf") ?? false)
-                 && (dock.choices.value("blur", "dock")
-                  ?? dock.settings.theme.blur?.dock ?? false)
-                 ? Math.max(0, Math.min(1, dock.choices.value("blur", "dock_opacity")
-                    ?? dock.settings.theme.blur?.dock_opacity ?? 1)) : 1
+        opacity: dock.hasGlassOverride
+                 ? (0.26 + Math.max(0, Math.min(1, dock.glassOverride)) * 0.74)
+                 : ((dock.choices.value("blur", "dock_shelf") ?? false)
+                    && (dock.choices.value("blur", "dock")
+                     ?? dock.settings.theme.blur?.dock ?? false)
+                    ? Math.max(0, Math.min(1, dock.choices.value("blur", "dock_opacity")
+                       ?? dock.settings.config.blur?.dock_opacity
+                       ?? dock.settings.theme.blur?.dock_opacity ?? 1)) : 1)
         x: dock.shelfEdges.left
         width: dock.shelfEdges.right - dock.shelfEdges.left
         height: dock.shelfHeight
@@ -1213,12 +1227,39 @@ PanelWindow {
         id: boxShelf
         Item {
             readonly property bool flatBottom: dock.looks.shelf.flat_bottom ?? false
+            readonly property real shelfRadius: dock.looks.shelf.background?.radius ?? 18
             clip: flatBottom
             Fill {
                 anchors.fill: parent
-                anchors.bottomMargin: flatBottom ? -(dock.looks.shelf.background?.radius ?? 0) : 0
+                anchors.bottomMargin: flatBottom ? -shelfRadius : 0
                 fill: dock.looks.shelf.background
                 themeDirectory: dock.themeDirectory
+            }
+            // Liquid Glass specular top sheen and inner rim highlight.
+            Rectangle {
+                visible: !flatBottom
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, shelfRadius - 1)
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: Qt.rgba(1, 1, 1, dock.isLiquidGlassDesktop ? 0.30 : 0.16)
+                    }
+                    GradientStop {
+                        position: 0.45
+                        color: Qt.rgba(1, 1, 1, 0.0)
+                    }
+                }
+            }
+            Rectangle {
+                visible: !flatBottom
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, shelfRadius - 1)
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, dock.isLiquidGlassDesktop ? 0.34 : 0.16)
             }
         }
     }
@@ -1410,6 +1451,8 @@ PanelWindow {
             appId: place.appId ?? ""
             foreignIconFill: dock.looks.foreign_icon_fill ?? 0.9
             choices: dock.choices
+            iconStyle: dock.iconStyle
+            accentColor: dock.accentColor
             minimizedWindow: place.window
             custom: place.custom ?? null
             dockFolders: folders

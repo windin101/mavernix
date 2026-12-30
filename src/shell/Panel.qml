@@ -103,13 +103,25 @@ PanelWindow {
 
     readonly property bool translucentMenuBar:
         choices?.value("panel", "translucent_menu_bar") ?? layout.translucent_menu_bar ?? false
+    readonly property var glassOverride: choices?.value("appearance", "glass_opacity")
+    readonly property bool hasGlassOverride: typeof glassOverride === "number" && !isNaN(glassOverride)
+    readonly property real effectivePanelOpacity: {
+        if (hasGlassOverride) {
+            return Math.max(0, Math.min(1, glassOverride))
+        }
+        if (translucentMenuBar) {
+            return Math.max(0, Math.min(1,
+                panel.choices?.value("blur", "panel_opacity")
+                ?? panel.settings.config.blur?.panel_opacity
+                ?? panel.settings.theme.blur?.panel_opacity ?? 1))
+        }
+        return 1
+    }
 
     Fill {
         id: background
         fill: panel.looks.background
-        opacity: panel.translucentMenuBar
-                 ? Math.max(0, Math.min(1, panel.choices?.value("blur", "panel_opacity")
-                    ?? panel.settings.theme.blur?.panel_opacity ?? 1)) : 1
+        opacity: panel.effectivePanelOpacity
         themeDirectory: panel.themeDirectory
         anchors {
             left: parent.left
@@ -121,6 +133,7 @@ PanelWindow {
 
     Column {
         id: separator
+        opacity: panel.effectivePanelOpacity < 0.08 ? 0 : 1
         anchors {
             left: parent.left
             right: parent.right
@@ -144,6 +157,7 @@ PanelWindow {
 
     Column {
         id: highlight
+        opacity: panel.effectivePanelOpacity < 0.08 ? 0 : 1
         anchors {
             left: parent.left
             right: parent.right

@@ -22,9 +22,14 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QTimeEdit>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 #include "choices.hpp"
 #include "icon-theme-names.hpp"
@@ -125,10 +130,12 @@ class ThemePreviewCard : public QPushButton
         const bool isMonterey = desktop_name.startsWith(QLatin1String("monterey"));
         const bool isSonoma = desktop_name.startsWith(QLatin1String("sonoma"));
         const bool isSequoia = desktop_name.startsWith(QLatin1String("sequoia"));
+        const bool isTahoe = desktop_name.startsWith(QLatin1String("tahoe"));
+        const bool isGoldenGate = desktop_name.startsWith(QLatin1String("golden-gate"));
         const bool isMojave = desktop_name.startsWith(QLatin1String("mojave"));
         const bool isCatalina = desktop_name.startsWith(QLatin1String("catalina"));
         const bool isSeaLion = desktop_name.startsWith(QLatin1String("sea-lion"));
-        const bool isFloatingDock = isBigSur || isMonterey || isSonoma || isSequoia;
+        const bool isFloatingDock = isBigSur || isMonterey || isSonoma || isSequoia || isTahoe || isGoldenGate;
         const bool isFlushFlatDock = isYosemite || isElCapitan || isSierra || isHighSierra || isMojave || isCatalina;
 
         if (selected)
@@ -253,6 +260,30 @@ class ThemePreviewCard : public QPushButton
             wall.setColorAt(0.55, QColor(0x16, 0x3a, 0x37));
             wall.setColorAt(1.0, QColor(0x2c, 0x23, 0x38));
         }
+        else if (isTahoe && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x64, 0xb8));
+            wall.setColorAt(0.52, QColor(0x56, 0xc7, 0xd9));
+            wall.setColorAt(1.0, QColor(0x0c, 0x4c, 0x78));
+        }
+        else if (isTahoe && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x05, 0x0b, 0x18));
+            wall.setColorAt(0.52, QColor(0x15, 0x4d, 0x70));
+            wall.setColorAt(1.0, QColor(0x04, 0x12, 0x24));
+        }
+        else if (isGoldenGate && !isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x3b, 0x5b, 0x9e));
+            wall.setColorAt(0.50, QColor(0xf2, 0x9f, 0x6d));
+            wall.setColorAt(1.0, QColor(0xb5, 0x5d, 0x6e));
+        }
+        else if (isGoldenGate && isDark)
+        {
+            wall.setColorAt(0.0, QColor(0x0b, 0x0d, 0x1f));
+            wall.setColorAt(0.52, QColor(0x6e, 0x30, 0x44));
+            wall.setColorAt(1.0, QColor(0xc4, 0x6b, 0x47));
+        }
         else if (isMojave && !isDark)
         {
             wall.setColorAt(0.0, QColor(0x56, 0x98, 0xd0));
@@ -279,12 +310,13 @@ class ThemePreviewCard : public QPushButton
         p.fillRect(preview, wall);
 
         // Mini menu bar strip.
+        const int barAlpha = isTahoe ? 45 : (isGoldenGate ? 145 : (isDark ? 200 : 205));
         p.fillRect(QRectF(preview.left(), preview.top(), preview.width(), 8.0),
-            isDark ? QColor(28, 28, 32, 200) : QColor(255, 255, 255, 205));
+            isDark ? QColor(28, 28, 32, barAlpha) : QColor(255, 255, 255, barAlpha));
 
         // Mini app window.
         const QRectF win(preview.left() + 24.0, preview.top() + 16.0, 84.0, 34.0);
-        const double winRadius = isFloatingDock ? 4.5 : 2.5;
+        const double winRadius = isTahoe ? 6.0 : (isGoldenGate ? 5.0 : (isFloatingDock ? 4.5 : 2.5));
         p.setPen(QPen(isDark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 0.75));
         p.setBrush(isDark ? QColor(42, 42, 46, 238) : QColor(246, 246, 248, 240));
         p.drawRoundedRect(win, winRadius, winRadius);
@@ -604,6 +636,89 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         with_note_under(swatch_wrap,
             word("appearance_accent_note", "Applies to menus, Control Center, selections, and newly opened apps."), 0));
 
+    // --- Liquid Glass transparency slider (live, no restart) ----------------
+    auto* glass_slider = new QSlider(Qt::Horizontal);
+    glass_slider->setRange(0, 100);
+    const QVariant saved_glass = choices.current(QStringLiteral("appearance"), QStringLiteral("glass_opacity"));
+    const bool has_glass_override = saved_glass.isValid() && !saved_glass.isNull();
+    const int initial_glass = has_glass_override
+                                  ? std::clamp(static_cast<int>(std::lround(saved_glass.toDouble() * 100.0)), 0, 100)
+                                  : (current.startsWith(QLatin1String("tahoe"))
+                                         ? 25
+                                         : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70));
+    glass_slider->setValue(initial_glass);
+
+    auto* glass_value = new QLabel(has_glass_override ? QStringLiteral("%1%").arg(initial_glass)
+                                                      : word("appearance_glass_auto", "Auto"));
+    glass_value->setMinimumWidth(42);
+    glass_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+    auto* glass_auto_btn = new QPushButton(word("appearance_glass_reset", "Auto"));
+    glass_auto_btn->setEnabled(has_glass_override);
+
+    auto* glass_row = new QHBoxLayout;
+    glass_row->setContentsMargins(0, 0, 0, 0);
+    glass_row->setSpacing(8);
+    glass_row->addWidget(new QLabel(word("appearance_glass_clear", "Clear")));
+    glass_row->addWidget(glass_slider, 1);
+    glass_row->addWidget(new QLabel(word("appearance_glass_solid", "Solid")));
+    glass_row->addWidget(glass_value);
+    glass_row->addWidget(glass_auto_btn);
+
+    connect(glass_slider, &QSlider::valueChanged, this,
+        [&choices, glass_value, glass_auto_btn, problem](int val) {
+        const QString err = choices.set(QStringLiteral("appearance"), QStringLiteral("glass_opacity"), val / 100.0);
+        problem->setText(err);
+        glass_value->setText(QStringLiteral("%1%").arg(val));
+        glass_auto_btn->setEnabled(true);
+    });
+    connect(glass_auto_btn, &QPushButton::clicked, this,
+        [&choices, glass_slider, glass_value, glass_auto_btn, current, problem]() {
+        const QString err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("glass_opacity")}});
+        problem->setText(err);
+        const int fallback = current.startsWith(QLatin1String("tahoe"))
+                                 ? 25
+                                 : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70);
+        const QSignalBlocker block(glass_slider);
+        glass_slider->setValue(fallback);
+        glass_value->setText(QStringLiteral("Auto"));
+        glass_auto_btn->setEnabled(false);
+    });
+
+    auto* glass_wrap = new QWidget;
+    glass_wrap->setLayout(glass_row);
+    form->addRow(word("appearance_glass", "Liquid Glass:"),
+        with_note_under(glass_wrap,
+            word("appearance_glass_note", "Adjusts menu bar, Dock, Control Center, and widget translucency live."), 0));
+
+    // --- Icon & Widget style (live, no restart) -----------------------------
+    auto* icon_style_combo = new QComboBox;
+    icon_style_combo->addItem(word("appearance_icon_style_default", "Default (Full Color)"), QString());
+    icon_style_combo->addItem(word("appearance_icon_style_clear", "Clear (Liquid Glass)"), QStringLiteral("clear"));
+    icon_style_combo->addItem(word("appearance_icon_style_tinted", "Tinted (Accent Color)"), QStringLiteral("tinted"));
+    const QString saved_style =
+        choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
+    const int style_idx = icon_style_combo->findData(saved_style);
+    icon_style_combo->setCurrentIndex(style_idx >= 0 ? style_idx : 0);
+
+    connect(icon_style_combo, &QComboBox::activated, this, [&choices, icon_style_combo, problem](int index) {
+        const QString val = icon_style_combo->itemData(index).toString();
+        QString err;
+        if (val.isEmpty())
+        {
+            err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("icon_style")}});
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("appearance"), QStringLiteral("icon_style"), val);
+        }
+        problem->setText(err);
+    });
+    form->addRow(word("appearance_icon_style", "Icons & widgets:"),
+        with_note_under(icon_style_combo,
+            word("appearance_icon_style_note", "Switches Dock icons and desktop widgets between Full Color, Clear, and Tinted live."),
+            0));
+
     // Shared debounce timer for Icons & System font pickers so scrolling
     // through a dropdown does not restart the shell on every step.
     constexpr int mix_rest_ms = 700;
@@ -750,7 +865,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
 
     auto* layout_combo = new QComboBox;
     layout_combo->addItem(word("settings_layout_auto", "Automatic (Follow Theme)"), QString());
-    layout_combo->addItem(word("settings_layout_sidebar", "Sidebar (Ventura–Sequoia)"), QStringLiteral("sidebar"));
+    layout_combo->addItem(word("settings_layout_sidebar", "Sidebar (Ventura–Golden Gate)"), QStringLiteral("sidebar"));
     layout_combo->addItem(word("settings_layout_grid", "Icon Grid (Mojave–Big Sur)"), QStringLiteral("grid"));
     const QString override_layout = user_layout_override(choices);
     const int layout_idx = layout_combo->findData(override_layout);

@@ -13,3 +13,4 @@ dock_opacity = 0.72
 
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 11 Big Sur"]
+more_command = ["mavernix-settings", "about"]

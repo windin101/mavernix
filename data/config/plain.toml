@@ -501,7 +501,7 @@ more_rows = []
 # with nothing to do is left out (`keep_idle_buttons = true` keeps it,
 # greyed).
 # update_command = ["…"]
-# more_command = ["…"]
+more_command = ["mavernix-settings", "about"]
 footer = ["Mavernix"]
 
 [about.words]
@@ -548,10 +548,11 @@ groups = [
     ["theme", "desktop", "dock", "notifications", "search", "icons", "desktops", "windows", "defaults", "startup", "toolkits"],
     ["display", "energy", "keyboard", "mouse", "trackpad", "printers", "sound"],
     ["network", "bluetooth"],
-    ["users", "accounts", "accessibility", "datetime", "extensions"],
+    ["users", "accounts", "accessibility", "datetime", "extensions", "about"],
 ]
 
 [settings.words]
+about_title = "About"
 accounts_title = "Internet Accounts"
 notifications_title = "Notifications"
 notifications_dnd = "Turn on Do Not Disturb"

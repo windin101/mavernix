@@ -200,6 +200,127 @@ static double usable_memory_gigabytes()
     return std::ceil(kilobytes * 1024.0 / bytes_in_a_gigabyte);
 }
 
+QString Machine::formatCpuTopology(int physicalCores, int logicalThreads)
+{
+    if (physicalCores <= 0 && logicalThreads <= 0)
+    {
+        return QString();
+    }
+    if (physicalCores <= 0)
+    {
+        physicalCores = logicalThreads;
+    }
+    const QString core_word = (physicalCores == 1) ? QStringLiteral("core") : QStringLiteral("cores");
+    if (logicalThreads > physicalCores)
+    {
+        const QString thread_word = (logicalThreads == 1) ? QStringLiteral("thread") : QStringLiteral("threads");
+        return QStringLiteral("%1 %2 (%3 %4)").arg(physicalCores).arg(core_word).arg(logicalThreads).arg(thread_word);
+    }
+    return QStringLiteral("%1 %2").arg(physicalCores).arg(core_word);
+}
+
+QString Machine::parseCpuTopology(const QStringList& cpuinfoLines)
+{
+    int logical_threads = 0;
+    QSet<QString> unique_cores;
+    QMap<QString, int> cores_per_socket;
+
+    bool in_block = false;
+    QString physical_id;
+    QString core_id;
+    int cpu_cores = 0;
+
+    const auto flush_block = [&]() {
+        if (!in_block)
+        {
+            return;
+        }
+        const QString socket = physical_id.isEmpty() ? QStringLiteral("0") : physical_id;
+        if (!core_id.isEmpty())
+        {
+            unique_cores.insert(socket + QLatin1Char(':') + core_id);
+        }
+        if (cpu_cores > 0 && !cores_per_socket.contains(socket))
+        {
+            cores_per_socket.insert(socket, cpu_cores);
+        }
+        in_block = false;
+        physical_id.clear();
+        core_id.clear();
+        cpu_cores = 0;
+    };
+
+    for (const QString& raw_line : cpuinfoLines)
+    {
+        const QString line = raw_line.trimmed();
+        if (line.isEmpty())
+        {
+            flush_block();
+            continue;
+        }
+        const int sep = line.indexOf(QLatin1Char(':'));
+        if (sep < 0)
+        {
+            continue;
+        }
+        const QString key = line.left(sep).trimmed();
+        const QString value = line.mid(sep + 1).trimmed();
+        if (key == QLatin1String("processor"))
+        {
+            if (in_block)
+            {
+                flush_block();
+            }
+            in_block = true;
+            logical_threads += 1;
+        }
+        else if (in_block)
+        {
+            if (key == QLatin1String("physical id"))
+            {
+                physical_id = value;
+            }
+            else if (key == QLatin1String("core id"))
+            {
+                core_id = value;
+            }
+            else if (key == QLatin1String("cpu cores"))
+            {
+                bool ok = false;
+                const int parsed = value.toInt(&ok);
+                if (ok && parsed > 0)
+                {
+                    cpu_cores = parsed;
+                }
+            }
+        }
+    }
+    flush_block();
+
+    int physical_cores = 0;
+    if (!unique_cores.isEmpty())
+    {
+        physical_cores = static_cast<int>(unique_cores.size());
+    }
+    else if (!cores_per_socket.isEmpty())
+    {
+        for (int count : cores_per_socket)
+        {
+            physical_cores += count;
+        }
+    }
+    else
+    {
+        physical_cores = logical_threads;
+    }
+    return formatCpuTopology(physical_cores, logical_threads);
+}
+
+QString Machine::cpuTopology() const
+{
+    return parseCpuTopology(file_lines(QStringLiteral("/proc/cpuinfo")));
+}
+
 QString Machine::memory() const
 {
     const QMap<QString, QString> notes = memory_module_notes();
@@ -239,6 +360,25 @@ QString Machine::memory() const
         line += QStringLiteral(" ") + speed + QStringLiteral(" MHz");
     }
     return line + QStringLiteral(" ") + kind;
+}
+
+QVariantMap Machine::memoryDetails() const
+{
+    const QMap<QString, QString> facts = key_value_file(QStringLiteral("/proc/meminfo"), QLatin1Char(':'));
+    const double total_kb = facts.value(QStringLiteral("MemTotal")).section(QLatin1Char(' '), 0, 0).toDouble();
+    const double avail_kb = facts.value(QStringLiteral("MemAvailable")).section(QLatin1Char(' '), 0, 0).toDouble();
+    const double total_gb = (total_kb > 0.0) ? (total_kb * 1024.0 / bytes_in_a_gigabyte) : 0.0;
+    const double available_gb = (avail_kb > 0.0) ? qBound(0.0, avail_kb * 1024.0 / bytes_in_a_gigabyte, total_gb) : 0.0;
+    const double used_gb = qMax(0.0, total_gb - available_gb);
+    const double used_fraction = (total_gb > 0.0) ? qBound(0.0, used_gb / total_gb, 1.0) : 0.0;
+
+    QVariantMap details;
+    details.insert(QStringLiteral("total_text"), memory());
+    details.insert(QStringLiteral("total_gb"), total_gb);
+    details.insert(QStringLiteral("available_gb"), available_gb);
+    details.insert(QStringLiteral("used_gb"), used_gb);
+    details.insert(QStringLiteral("used_fraction"), used_fraction);
+    return details;
 }
 
 // --- Graphics ----------------------------------------------------------------------
@@ -312,13 +452,45 @@ static QString pci_device_name(const QString& maker_number, const QString& devic
     return maker;
 }
 
-QString Machine::graphics() const
+QString Machine::formatGraphicsSummary(const QStringList& gpuNames)
+{
+    QStringList order;
+    QMap<QString, int> counts;
+    for (const QString& raw : gpuNames)
+    {
+        const QString name = raw.trimmed();
+        if (name.isEmpty())
+        {
+            continue;
+        }
+        if (!counts.contains(name))
+        {
+            order.append(name);
+            counts.insert(name, 1);
+        }
+        else
+        {
+            counts[name] += 1;
+        }
+    }
+
+    QStringList formatted;
+    formatted.reserve(order.size());
+    for (const QString& name : order)
+    {
+        const int count = counts.value(name);
+        formatted.append(count > 1 ? QStringLiteral("%1 × %2").arg(count).arg(name) : name);
+    }
+    return formatted.join(QStringLiteral(", "));
+}
+
+QVariantList Machine::graphicsDevices() const
 {
     // The kernel lists every graphics card as /sys/class/drm/cardN (and
     // each card's plugs as cardN-NAME, which are not cards).
     const QDir cards_folder(QStringLiteral("/sys/class/drm"));
     const QRegularExpression card_name(QStringLiteral("^card[0-9]+$"));
-    QStringList names;
+    QList<QVariantMap> devices;
     for (const QString& entry : cards_folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
     {
         if (!card_name.match(entry).hasMatch())
@@ -333,22 +505,51 @@ QString Machine::graphics() const
         {
             continue;
         }
-        const QString name = pci_device_name(maker_number, device_number);
-        if (name.isEmpty() || names.contains(name))
+        QString name = pci_device_name(maker_number, device_number);
+        if (name.isEmpty())
         {
-            continue;
+            name = QStringLiteral("GPU (%1:%2)").arg(maker_number, device_number);
         }
-        // The card the machine started its screen on comes first.
-        if (file_text(device + QStringLiteral("boot_vga")) == QLatin1String("1"))
-        {
-            names.prepend(name);
-        }
-        else
-        {
-            names.append(name);
-        }
+
+        const QString driver_target = QFileInfo(device + QStringLiteral("driver")).canonicalFilePath();
+        const QString driver = driver_target.isEmpty() ? QString() : QFileInfo(driver_target).fileName();
+
+        bool vram_ok = false;
+        const qint64 vram_bytes = file_text(device + QStringLiteral("mem_info_vram_total")).toLongLong(&vram_ok);
+        const double vram_gb = (vram_ok && vram_bytes > 0) ? (static_cast<double>(vram_bytes) / bytes_in_a_gigabyte) : 0.0;
+        const bool boot_vga = file_text(device + QStringLiteral("boot_vga")) == QLatin1String("1");
+
+        QVariantMap map;
+        map.insert(QStringLiteral("card"), entry);
+        map.insert(QStringLiteral("name"), name);
+        map.insert(QStringLiteral("driver"), driver);
+        map.insert(QStringLiteral("vram_gb"), vram_gb);
+        map.insert(QStringLiteral("boot_vga"), boot_vga);
+        devices.append(map);
     }
-    return names.join(QStringLiteral(", "));
+
+    // The card the machine started its screen on comes first.
+    std::stable_sort(devices.begin(), devices.end(), [](const QVariantMap& a, const QVariantMap& b) {
+        return a.value(QStringLiteral("boot_vga")).toBool() && !b.value(QStringLiteral("boot_vga")).toBool();
+    });
+
+    QVariantList result;
+    result.reserve(devices.size());
+    for (const QVariantMap& map : devices)
+    {
+        result.append(map);
+    }
+    return result;
+}
+
+QString Machine::graphics() const
+{
+    QStringList names;
+    for (const QVariant& item : graphicsDevices())
+    {
+        names.append(item.toMap().value(QStringLiteral("name")).toString());
+    }
+    return formatGraphicsSummary(names);
 }
 
 // --- The computer's model -------------------------------------------------------------
@@ -373,30 +574,112 @@ static bool says_something(const QString& text)
     return true;
 }
 
-QString Machine::computer() const
+QString Machine::formatComputerName(const QString& sysVendor, const QString& productName,
+    const QString& productVersion, const QString& boardVendor, const QString& boardName)
 {
-    const QString folder = QStringLiteral("/sys/class/dmi/id/");
-    const QString maker = file_text(folder + QStringLiteral("sys_vendor"));
-    QString model = file_text(folder + QStringLiteral("product_name"));
+    const QString sys_vendor = sysVendor.trimmed();
+    const QString product_name = productName.trimmed();
+    const QString product_version = productVersion.trimmed();
+    const QString board_vendor = boardVendor.trimmed();
+    const QString board_name = boardName.trimmed();
+
+    QString maker;
+    if (says_something(sys_vendor))
+    {
+        maker = sys_vendor;
+    }
+    else if (says_something(board_vendor))
+    {
+        maker = board_vendor;
+    }
+
+    QString model;
     // Lenovo writes a number of its own as the name ("20XW00FPGE") and the
     // name people know as the version ("ThinkPad X1 Carbon Gen 9").
-    const QString version = file_text(folder + QStringLiteral("product_version"));
-    if (maker.compare(QLatin1String("LENOVO"), Qt::CaseInsensitive) == 0 && says_something(version))
+    if (sys_vendor.compare(QLatin1String("LENOVO"), Qt::CaseInsensitive) == 0 && says_something(product_version))
     {
-        model = version;
+        model = product_version;
+    }
+    else if (says_something(product_name))
+    {
+        model = product_name;
+    }
+    else if (says_something(board_name))
+    {
+        model = board_name;
     }
 
     QStringList parts;
-    if (says_something(maker))
+    if (!maker.isEmpty())
     {
         parts.append(maker);
     }
     // Some models' names begin with their maker's already.
-    if (says_something(model))
+    if (!model.isEmpty())
     {
-        parts.append(model.startsWith(maker, Qt::CaseInsensitive) ? model.mid(maker.size()).trimmed() : model);
+        const QString trimmed_model = (!maker.isEmpty() && model.startsWith(maker, Qt::CaseInsensitive))
+            ? model.mid(maker.size()).trimmed()
+            : model;
+        if (!trimmed_model.isEmpty())
+        {
+            parts.append(trimmed_model);
+        }
     }
     return parts.join(QLatin1Char(' '));
+}
+
+QString Machine::computer() const
+{
+    const QString folder = QStringLiteral("/sys/class/dmi/id/");
+    return formatComputerName(file_text(folder + QStringLiteral("sys_vendor")),
+        file_text(folder + QStringLiteral("product_name")), file_text(folder + QStringLiteral("product_version")),
+        file_text(folder + QStringLiteral("board_vendor")), file_text(folder + QStringLiteral("board_name")));
+}
+
+QString Machine::motherboard() const
+{
+    const QString folder = QStringLiteral("/sys/class/dmi/id/");
+    const QString vendor = file_text(folder + QStringLiteral("board_vendor"));
+    const QString name = file_text(folder + QStringLiteral("board_name"));
+    QStringList parts;
+    if (says_something(vendor))
+    {
+        parts.append(vendor);
+    }
+    if (says_something(name))
+    {
+        const QString trimmed_name =
+            (!vendor.isEmpty() && name.startsWith(vendor, Qt::CaseInsensitive)) ? name.mid(vendor.size()).trimmed() : name;
+        if (!trimmed_name.isEmpty())
+        {
+            parts.append(trimmed_name);
+        }
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+QString Machine::biosVersion() const
+{
+    const QString folder = QStringLiteral("/sys/class/dmi/id/");
+    const QString vendor = file_text(folder + QStringLiteral("bios_vendor"));
+    const QString version = file_text(folder + QStringLiteral("bios_version"));
+    const QString date = file_text(folder + QStringLiteral("bios_date"));
+
+    QStringList parts;
+    if (says_something(vendor))
+    {
+        parts.append(vendor);
+    }
+    if (says_something(version))
+    {
+        parts.append(version);
+    }
+    QString text = parts.join(QLatin1Char(' '));
+    if (says_something(date))
+    {
+        text = text.isEmpty() ? date : (text + QStringLiteral(" (%1)").arg(date));
+    }
+    return text;
 }
 
 // --- The disk the system started from -------------------------------------------------
@@ -835,6 +1118,273 @@ QString Machine::hostName() const
     return QSysInfo::machineHostName();
 }
 
+QString Machine::formatStorageSize(double gigabytes)
+{
+    if (gigabytes >= 1000.0)
+    {
+        return QString::number(gigabytes / 1000.0, 'f', 2) + QStringLiteral(" TB");
+    }
+    if (gigabytes >= 1.0)
+    {
+        return QString::number(gigabytes, 'f', 1) + QStringLiteral(" GB");
+    }
+    return QString::number(qRound(gigabytes * 1000.0)) + QStringLiteral(" MB");
+}
+
+QString Machine::formatUptimeSeconds(qint64 seconds)
+{
+    if (seconds < 0)
+    {
+        return QString();
+    }
+    if (seconds < 60)
+    {
+        return QStringLiteral("Less than a minute");
+    }
+    const qint64 days = seconds / 86400;
+    const qint64 hours = (seconds % 86400) / 3600;
+    const qint64 minutes = (seconds % 3600) / 60;
+
+    QStringList parts;
+    if (days > 0)
+    {
+        parts.append(QStringLiteral("%1 %2").arg(days).arg(days == 1 ? QStringLiteral("day") : QStringLiteral("days")));
+    }
+    if (hours > 0)
+    {
+        parts.append(
+            QStringLiteral("%1 %2").arg(hours).arg(hours == 1 ? QStringLiteral("hour") : QStringLiteral("hours")));
+    }
+    if (minutes > 0)
+    {
+        parts.append(QStringLiteral("%1 %2")
+                .arg(minutes)
+                .arg(minutes == 1 ? QStringLiteral("minute") : QStringLiteral("minutes")));
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+QString Machine::uptime() const
+{
+    const QString raw = file_text(QStringLiteral("/proc/uptime"));
+    if (raw.isEmpty())
+    {
+        return QString();
+    }
+    bool ok = false;
+    const double seconds = raw.section(QLatin1Char(' '), 0, 0).toDouble(&ok);
+    if (!ok || !std::isfinite(seconds) || seconds < 0.0)
+    {
+        return QString();
+    }
+    return formatUptimeSeconds(static_cast<qint64>(seconds));
+}
+
+QString Machine::architecture() const
+{
+    return QSysInfo::currentCpuArchitecture();
+}
+
+QString Machine::displayServer() const
+{
+    const QString session_type = qEnvironmentVariable("XDG_SESSION_TYPE").trimmed().toLower();
+    const QString wayland_display = qEnvironmentVariable("WAYLAND_DISPLAY").trimmed();
+    const QString wayfire_socket = qEnvironmentVariable("WAYFIRE_SOCKET").trimmed();
+    if (session_type == QLatin1String("wayland") || !wayland_display.isEmpty())
+    {
+        if (!wayfire_socket.isEmpty())
+        {
+            return QStringLiteral("Wayland (Wayfire)");
+        }
+        return QStringLiteral("Wayland");
+    }
+    if (session_type == QLatin1String("x11"))
+    {
+        return QStringLiteral("X11");
+    }
+    return session_type;
+}
+
+QString Machine::formatSystemReport(
+    const QString& desktopName, const QString& mavernixVersion, const QStringList& networkLines) const
+{
+    QStringList lines;
+    const auto add_kv = [&lines](const QString& key, const QString& value) {
+        if (!value.trimmed().isEmpty())
+        {
+            lines.append(QStringLiteral("  %1: %2").arg(key, value.trimmed()));
+        }
+    };
+
+    lines.append(QStringLiteral("System"));
+    add_kv(QStringLiteral("Host Name"), hostName());
+    QString os_line = osName();
+    if (!osVersion().isEmpty())
+    {
+        os_line += QLatin1Char(' ') + osVersion();
+    }
+    add_kv(QStringLiteral("Operating System"), os_line);
+    add_kv(QStringLiteral("Kernel"), kernel());
+    QString desktop_line = mavernixVersion.isEmpty() ? QStringLiteral("Mavernix")
+                                                     : QStringLiteral("Mavernix %1").arg(mavernixVersion);
+    if (!desktopName.trimmed().isEmpty())
+    {
+        desktop_line += QStringLiteral(" (%1)").arg(desktopName.trimmed());
+    }
+    add_kv(QStringLiteral("Desktop"), desktop_line);
+    add_kv(QStringLiteral("Display Server"), displayServer());
+    add_kv(QStringLiteral("Uptime"), uptime());
+
+    lines.append(QString());
+    lines.append(QStringLiteral("Hardware"));
+    const QString model = computer();
+    const QString board = motherboard();
+    add_kv(QStringLiteral("Model"), model);
+    if (!board.isEmpty() && board != model)
+    {
+        add_kv(QStringLiteral("Motherboard"), board);
+    }
+    add_kv(QStringLiteral("Firmware / BIOS"), biosVersion());
+    QString cpu_line = processor();
+    const QString topo = cpuTopology();
+    const QString arch = architecture();
+    QStringList cpu_meta;
+    if (!topo.isEmpty())
+    {
+        cpu_meta.append(topo);
+    }
+    if (!arch.isEmpty())
+    {
+        cpu_meta.append(arch);
+    }
+    if (!cpu_meta.isEmpty())
+    {
+        cpu_line = cpu_line.isEmpty() ? cpu_meta.join(QStringLiteral(", "))
+                                      : QStringLiteral("%1 (%2)").arg(cpu_line, cpu_meta.join(QStringLiteral(", ")));
+    }
+    add_kv(QStringLiteral("Processor"), cpu_line);
+    const QVariantMap mem = memoryDetails();
+    QString mem_line = mem.value(QStringLiteral("total_text")).toString();
+    if (mem.value(QStringLiteral("total_gb")).toDouble() > 0.0)
+    {
+        mem_line += QStringLiteral(" (%1 GB used of %2 GB)")
+                        .arg(QString::number(mem.value(QStringLiteral("used_gb")).toDouble(), 'f', 1),
+                            QString::number(mem.value(QStringLiteral("total_gb")).toDouble(), 'f', 1));
+    }
+    add_kv(QStringLiteral("Memory"), mem_line);
+
+    const QVariantList gpus = graphicsDevices();
+    if (!gpus.isEmpty())
+    {
+        lines.append(QString());
+        lines.append(QStringLiteral("Graphics"));
+        for (const QVariant& item : gpus)
+        {
+            const QVariantMap gpu = item.toMap();
+            QString desc = gpu.value(QStringLiteral("name")).toString();
+            const double vram_gb = gpu.value(QStringLiteral("vram_gb")).toDouble();
+            const QString driver = gpu.value(QStringLiteral("driver")).toString();
+            QStringList extras;
+            if (vram_gb > 0.0)
+            {
+                extras.append(QStringLiteral("%1 GB VRAM").arg(short_number(vram_gb)));
+            }
+            if (!driver.isEmpty())
+            {
+                extras.append(QStringLiteral("driver: %1").arg(driver));
+            }
+            if (gpus.size() > 1 && gpu.value(QStringLiteral("boot_vga")).toBool())
+            {
+                extras.append(QStringLiteral("Primary"));
+            }
+            if (!extras.isEmpty())
+            {
+                desc += QStringLiteral(" (%1)").arg(extras.join(QStringLiteral(", ")));
+            }
+            add_kv(gpu.value(QStringLiteral("card")).toString(), desc);
+        }
+    }
+
+    const QVariantList display_list = displays();
+    if (!display_list.isEmpty())
+    {
+        lines.append(QString());
+        lines.append(QStringLiteral("Displays"));
+        for (const QVariant& item : display_list)
+        {
+            const QVariantMap d = item.toMap();
+            const double dpr = d.value(QStringLiteral("device_pixel_ratio"), 1.0).toDouble();
+            QString desc = QStringLiteral("%1 × %2")
+                               .arg(d.value(QStringLiteral("pixel_width")).toInt())
+                               .arg(d.value(QStringLiteral("pixel_height")).toInt());
+            if (dpr > 1.0)
+            {
+                desc += QStringLiteral(" (%1 × %2 logical, Retina)")
+                            .arg(d.value(QStringLiteral("logical_width")).toInt())
+                            .arg(d.value(QStringLiteral("logical_height")).toInt());
+            }
+            const double hz = d.value(QStringLiteral("refresh_rate")).toDouble();
+            if (hz > 0.0)
+            {
+                desc += QStringLiteral(" @ %1 Hz").arg(qRound(hz));
+            }
+            const int inches = d.value(QStringLiteral("diagonal_inches")).toInt();
+            if (inches > 0)
+            {
+                desc += QStringLiteral(", %1\"").arg(inches);
+            }
+            add_kv(d.value(QStringLiteral("title")).toString(), desc);
+        }
+    }
+
+    const QVariantList volumes = storageVolumes();
+    if (!volumes.isEmpty())
+    {
+        lines.append(QString());
+        lines.append(QStringLiteral("Storage"));
+        for (const QVariant& item : volumes)
+        {
+            const QVariantMap v = item.toMap();
+            const bool mounted = v.value(QStringLiteral("mounted")).toBool();
+            QString desc;
+            if (mounted)
+            {
+                desc = QStringLiteral("%1 available of %2 (%3)")
+                           .arg(formatStorageSize(v.value(QStringLiteral("available_gb")).toDouble()),
+                               formatStorageSize(v.value(QStringLiteral("total_gb")).toDouble()),
+                               v.value(QStringLiteral("mount_point")).toString());
+                const QString fs = v.value(QStringLiteral("fs_type")).toString();
+                if (!fs.isEmpty())
+                {
+                    desc += QStringLiteral(" [%1]").arg(fs);
+                }
+            }
+            else
+            {
+                desc = QStringLiteral("%1 (Not Mounted, %2)")
+                           .arg(formatStorageSize(v.value(QStringLiteral("total_gb")).toDouble()),
+                               v.value(QStringLiteral("device")).toString());
+            }
+            add_kv(v.value(QStringLiteral("name")).toString(), desc);
+        }
+    }
+
+    if (!networkLines.isEmpty())
+    {
+        lines.append(QString());
+        lines.append(QStringLiteral("Network"));
+        for (const QString& entry : networkLines)
+        {
+            if (!entry.trimmed().isEmpty())
+            {
+                lines.append(QStringLiteral("  %1").arg(entry.trimmed()));
+            }
+        }
+    }
+
+    return lines.join(QLatin1Char('\n'));
+}
+
 QString Machine::fact(const QString& name) const
 {
     if (name == QLatin1String("processor"))
@@ -855,5 +1405,17 @@ QString Machine::fact(const QString& name) const
         return kernel();
     if (name == QLatin1String("host_name"))
         return hostName();
+    if (name == QLatin1String("motherboard"))
+        return motherboard();
+    if (name == QLatin1String("bios"))
+        return biosVersion();
+    if (name == QLatin1String("architecture"))
+        return architecture();
+    if (name == QLatin1String("cpu_topology"))
+        return cpuTopology();
+    if (name == QLatin1String("uptime"))
+        return uptime();
+    if (name == QLatin1String("display_server"))
+        return displayServer();
     return QString();
 }

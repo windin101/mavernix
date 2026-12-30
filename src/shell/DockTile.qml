@@ -21,6 +21,8 @@ Item {
 
     // The shell's UserChoices, or null.
     property var choices: null
+    property string iconStyle: "default"
+    property color accentColor: "#0a84ff"
     required property var entry
     // An icon that is not the icon theme's own (0 to 1, 0 for any size) spans
     // at most this share of its square, as the theme's leave a margin.
@@ -194,6 +196,26 @@ Item {
         }
     }
 
+    // Glass icon plate for Clear / Tinted Liquid Glass styles.
+    Rectangle {
+        visible: !tile.hasStackPreview && tile.iconSource !== "" && tile.minimizedWindow === null
+            && (tile.iconStyle === "clear" || tile.iconStyle === "tinted")
+        x: icon.x
+        y: icon.y
+        width: icon.width
+        height: icon.height
+        radius: Math.round(icon.width * 0.24)
+        scale: icon.scale
+        opacity: tile.shownShare
+        color: tile.iconStyle === "tinted"
+            ? Qt.rgba(tile.accentColor.r, tile.accentColor.g, tile.accentColor.b, 0.28)
+            : Qt.rgba(1, 1, 1, 0.22)
+        border.width: 1
+        border.color: tile.iconStyle === "tinted"
+            ? Qt.rgba(1, 1, 1, 0.42)
+            : Qt.rgba(1, 1, 1, 0.50)
+    }
+
     Image {
         id: icon
         visible: !tile.hasStackPreview && tile.iconSource !== ""
@@ -214,10 +236,20 @@ Item {
         mipmap: tile.drawnIconSize > 0
 
         // Mixing with black by (1 - pressedDarken) multiplies by pressedDarken.
-        layer.enabled: press.pressed
+        layer.enabled: press.pressed || (tile.minimizedWindow === null && (tile.iconStyle === "clear" || tile.iconStyle === "tinted"))
         layer.effect: MultiEffect {
-            colorization: 1 - tile.pressedDarken
-            colorizationColor: "black"
+            colorization: press.pressed
+                ? (1 - tile.pressedDarken)
+                : (tile.iconStyle === "tinted" ? 0.48 : (tile.iconStyle === "clear" ? 0.12 : 0))
+            colorizationColor: press.pressed
+                ? "black"
+                : (tile.iconStyle === "tinted" ? tile.accentColor : "#ffffff")
+            saturation: (!press.pressed && tile.iconStyle === "clear")
+                ? -0.92
+                : ((!press.pressed && tile.iconStyle === "tinted") ? -0.88 : 0)
+            brightness: (!press.pressed && tile.iconStyle === "clear")
+                ? 0.12
+                : ((!press.pressed && tile.iconStyle === "tinted") ? 0.04 : 0)
         }
     }
 

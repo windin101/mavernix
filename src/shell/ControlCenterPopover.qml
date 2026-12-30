@@ -39,13 +39,33 @@ Item {
 
     readonly property color menuBg: ThemeValues.color(menuLooks.background ?? "#f4f4f6")
     readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
+    readonly property var glassOverride: panel?.choices?.value("appearance", "glass_opacity")
+    readonly property bool hasGlassOverride: typeof glassOverride === "number" && !isNaN(glassOverride)
+    readonly property string activeDesktop: String(panel?.settings?.desktop ?? "")
+    readonly property bool isLiquidGlassDesktop: activeDesktop.startsWith("tahoe") || activeDesktop.startsWith("golden-gate")
+    readonly property real glassAlpha: {
+        if (hasGlassOverride) {
+            return 0.50 + Math.max(0, Math.min(1, glassOverride)) * 0.46
+        }
+        if (activeDesktop.startsWith("tahoe")) {
+            return isDark ? 0.66 : 0.60
+        }
+        if (activeDesktop.startsWith("golden-gate")) {
+            return isDark ? 0.76 : 0.72
+        }
+        return isDark ? 0.84 : 0.80
+    }
     readonly property color accentColor: ThemeValues.color(controlsLooks.highlight_color ?? "#007aff")
     readonly property color focusColor: "#5856d6"
     readonly property color textPrimary: ThemeValues.color(menuLooks.text_color ?? (isDark ? "#ffffff" : "#1d1d1f"))
     readonly property color textSecondary: isDark ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(0, 0, 0, 0.54)
-    readonly property color shellBg: isDark ? Qt.rgba(0.14, 0.15, 0.17, 0.84) : Qt.rgba(0.93, 0.94, 0.97, 0.80)
+    readonly property color shellBg: isDark
+        ? Qt.rgba(0.14, 0.15, 0.17, glassAlpha)
+        : Qt.rgba(0.93, 0.94, 0.97, glassAlpha)
     readonly property color shellBorder: isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10)
-    readonly property color shellRim: isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.55)
+    readonly property color shellRim: (isLiquidGlassDesktop || (hasGlassOverride && glassOverride < 0.45))
+        ? (isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.72))
+        : (isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.55))
     readonly property color cardBg: isDark ? Qt.rgba(1, 1, 1, 0.095) : Qt.rgba(1, 1, 1, 0.72)
     readonly property color cardBorder: isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.055)
     readonly property color cardShadow: Qt.rgba(0, 0, 0, isDark ? 0.20 : 0.07)
