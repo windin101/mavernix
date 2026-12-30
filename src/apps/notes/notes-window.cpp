@@ -366,7 +366,21 @@ void NotesWindow::setupUi()
     // Page 1: Markdown preview
     m_preview = new QTextBrowser(m_editorStack);
     m_preview->setFrameShape(QFrame::NoFrame);
-    m_preview->setOpenExternalLinks(true);
+    m_preview->setOpenLinks(false);
+    connect(m_preview, &QTextBrowser::anchorClicked, this, [](const QUrl& url) {
+        if (isSafeHttpUrl(url))
+        {
+            QDesktopServices::openUrl(url);
+        }
+        else if (url.scheme().compare(QLatin1String("mailto"), Qt::CaseInsensitive) == 0)
+        {
+            const QUrl safe = buildSafeMailtoUrl(url.path());
+            if (safe.isValid())
+            {
+                QDesktopServices::openUrl(safe);
+            }
+        }
+    });
     m_preview->setStyleSheet(QStringLiteral(
         "QTextBrowser { background-color: palette(base); border-radius: 10px; padding: 16px; font-size: 14px; }"));
     m_editorStack->addWidget(m_preview);

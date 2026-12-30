@@ -139,4 +139,5 @@ class MapTileCache : public QObject
     int m_batchHeight = 160;
     QList<TileRequest> m_batchTiles;
     QHash<QString, QImage> m_batchImages;
+    quint64 m_instanceId = 0;
 };

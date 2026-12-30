@@ -136,7 +136,7 @@ Item {
                         acceptedButtons: Qt.LeftButton
                         cursorShape: (modelData.link ?? "") !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
-                            if ((modelData.link ?? "") !== "") {
+                            if (WidgetLayout.isSafeHttpUrl(modelData.link)) {
                                 Qt.openUrlExternally(modelData.link)
                             }
                         }

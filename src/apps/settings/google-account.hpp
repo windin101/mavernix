@@ -129,4 +129,5 @@ class GoogleAccountManager : public QObject
     QString m_pendingRedirectUri;
     bool m_signInInProgress = false;
     QTimer m_drivePollTimer;
+    QTimer m_signInTimeoutTimer;
 };

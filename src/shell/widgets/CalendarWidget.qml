@@ -77,7 +77,7 @@ Item {
             return
         }
         const link = String(ev.htmlLink ?? "").trim()
-        if (link !== "") {
+        if (WidgetLayout.isSafeHttpUrl(link)) {
             Qt.openUrlExternally(link)
         }
     }

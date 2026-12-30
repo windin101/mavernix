@@ -1,6 +1,8 @@
 #include <QTest>
+#include <QUrl>
 
 #include "contacts-api.hpp"
+#include "google-token.hpp"
 
 class TestContactsApi : public QObject
 {
@@ -63,6 +65,36 @@ class TestContactsApi : public QObject
         QCOMPARE(ContactsApiUtil::filterContacts(contacts, QStringLiteral("work.nz"), false).size(), 1);
         QCOMPARE(ContactsApiUtil::filterContacts(contacts, QStringLiteral("0100"), true).size(), 0);
         QCOMPARE(ContactsApiUtil::filterContacts(contacts, QStringLiteral("team lead"), true).size(), 1);
+    }
+
+    void urlAndMailtoSafetyAndEncoding()
+    {
+        QVERIFY(isSafeHttpUrl(QUrl(QStringLiteral("http://homeassistant.local:8123"))));
+        QVERIFY(isSafeHttpUrl(QUrl(QStringLiteral("https://example.com/a"))));
+        QVERIFY(!isSafeHttpUrl(QUrl(QStringLiteral("file:///etc/passwd"))));
+        QVERIFY(!isSafeHttpUrl(QUrl(QStringLiteral("javascript:alert(1)"))));
+        QVERIFY(!isSafeHttpUrl(QUrl(QStringLiteral("https://"))));
+
+        QVERIFY(isSafeHttpsUrl(QUrl(QStringLiteral("https://lh3.googleusercontent.com/pic"))));
+        QVERIFY(!isSafeHttpsUrl(QUrl(QStringLiteral("http://example.com/pic"))));
+
+        const QUrl okMail = buildSafeMailtoUrl(QStringLiteral("alice@example.com"));
+        QVERIFY(okMail.isValid());
+        QCOMPARE(okMail.scheme(), QStringLiteral("mailto"));
+        QCOMPARE(okMail.path(), QStringLiteral("alice@example.com"));
+
+        QVERIFY(!buildSafeMailtoUrl(QStringLiteral("alice@example.com?attach=/etc/passwd")).isValid());
+        QVERIFY(!buildSafeMailtoUrl(QStringLiteral("alice@example.com&subject=hi")).isValid());
+        QVERIFY(!buildSafeMailtoUrl(QStringLiteral("alice@example.com\nBcc:evil")).isValid());
+        QVERIFY(!buildSafeMailtoUrl(QStringLiteral("not-an-email")).isValid());
+        QVERIFY(!buildSafeMailtoUrl(QStringLiteral("a@b@c.com")).isValid());
+
+        const QByteArray weirdId =
+            "{\"connections\":[{\"resourceName\":\"people/c1?x=1#y\","
+            "\"names\":[{\"displayName\":\"Test\"}]}]}";
+        const auto parsed = ContactsApiUtil::parseContactsJson(weirdId);
+        QCOMPARE(parsed.size(), 1);
+        QCOMPARE(parsed[0].webUrl, QStringLiteral("https://contacts.google.com/person/c1%3Fx%3D1%23y"));
     }
 };
 

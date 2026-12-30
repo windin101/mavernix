@@ -95,7 +95,8 @@ static QString read_sysfs_line(const QString& path)
 
 static QString read_ethernet_speed(const QString& interface_name)
 {
-    if (interface_name.isEmpty())
+    if (interface_name.isEmpty() || interface_name.contains(QLatin1Char('/')) ||
+        interface_name.contains(QStringLiteral("..")))
     {
         return QString();
     }
@@ -964,7 +965,8 @@ void NetworkPane::toggleEthernetActive()
     QStringList args;
     if (!device->connection_uuid.isEmpty())
     {
-        args << QStringLiteral("connection") << QStringLiteral("up") << device->connection_uuid;
+        args << QStringLiteral("connection") << QStringLiteral("up") << QStringLiteral("uuid")
+             << device->connection_uuid;
     }
     else if (!device->interface_name.isEmpty())
     {
@@ -1010,7 +1012,8 @@ void NetworkPane::renewDhcpLease()
             }
             readAll();
         });
-    proc->start(QStringLiteral("nmcli"), {QStringLiteral("connection"), QStringLiteral("up"), device->connection_uuid});
+    proc->start(QStringLiteral("nmcli"),
+                {QStringLiteral("connection"), QStringLiteral("up"), QStringLiteral("uuid"), device->connection_uuid});
 }
 
 void NetworkPane::addAndActivate(

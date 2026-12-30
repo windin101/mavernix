@@ -41,11 +41,16 @@ Item {
         if (previewMode) {
             return ""
         }
+        if (rawTokenPath.indexOf("..") >= 0) {
+            return ""
+        }
         if (rawTokenPath.startsWith("~/")) {
             return homeDir + rawTokenPath.slice(1)
         }
         return rawTokenPath
     }
+
+    readonly property bool hasValidBaseUrl: WidgetLayout.isSafeHttpUrl(baseUrl)
 
     FileView {
         id: tokenFile
@@ -84,7 +89,7 @@ Item {
     }
 
     readonly property bool isConfigured: previewMode || (
-        baseUrl !== "" && bearerToken !== "" && entityList.length > 0
+        hasValidBaseUrl && bearerToken !== "" && entityList.length > 0
     )
 
     readonly property int maxVisible: isSmall ? 2 : (isLarge ? 8 : 4)

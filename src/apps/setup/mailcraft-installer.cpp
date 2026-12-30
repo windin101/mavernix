@@ -7,15 +7,84 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
+
+#include <cerrno>
+#include <fcntl.h>
+#include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
 
 const char* const kReleaseBase = "https://github.com/ZIDAN44/mailcraft/releases/download/v0.46.0";
 const char* const kArchiveName = "mailcraft-0.46.0-linux-x86_64.tar.gz";
+constexpr int kSumsTimeoutMs = 15000;
+constexpr int kArchiveTimeoutMs = 120000;
+constexpr qint64 kMaxSumsBytes = 256 * 1024;
+constexpr qint64 kMaxArchiveBytes = 200 * 1024 * 1024;
+
+bool writeAtomicMode(const QString& path, const QByteArray& bytes, mode_t mode)
+{
+    const QFileInfo info(path);
+    if (!QDir().mkpath(info.absolutePath()))
+    {
+        return false;
+    }
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+        if (fd >= 0 || errno != EEXIST)
+        {
+            break;
+        }
+    }
+    if (fd < 0)
+    {
+        return false;
+    }
+    ::fchmod(fd, mode);
+    const char* ptr = bytes.constData();
+    qint64 remaining = bytes.size();
+    while (remaining > 0)
+    {
+        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
+        if (written < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            ::close(fd);
+            ::unlink(tmpNative.constData());
+            return false;
+        }
+        ptr += written;
+        remaining -= written;
+    }
+    ::fsync(fd);
+    if (::close(fd) != 0)
+    {
+        ::unlink(tmpNative.constData());
+        return false;
+    }
+    const QByteArray finalNative = QFile::encodeName(path);
+    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
+    {
+        ::unlink(tmpNative.constData());
+        return false;
+    }
+    return true;
+}
 
 const char* const kWrapperScript =
     "#!/usr/bin/env python3\n"
@@ -68,7 +137,7 @@ const char* const kWrapperScript =
     "        return\n"
     "    ui = Path.home() / \".local\" / \"share\" / \"mailcraft\" / \"ui.json\"\n"
     "    accent = resolve_accent()\n"
-    "    if not ui.is_file() or not accent:\n"
+    "    if ui.is_symlink() or not ui.is_file() or not accent:\n"
     "        return\n"
     "    try:\n"
     "        data = json.loads(ui.read_text(\"utf-8\"))\n"
@@ -94,7 +163,7 @@ const char* const kWrapperScript =
     "sync_accent()\n"
     "oauth = Path.home() / \".config\" / \"mavernix\" / \"google-oauth.json\"\n"
     "env = os.environ.copy()\n"
-    "if oauth.is_file():\n"
+    "if not oauth.is_symlink() and oauth.is_file():\n"
     "    try:\n"
     "        d = json.loads(oauth.read_text(\"utf-8\"))\n"
     "        cid, csec = d.get(\"client_id\", \"\"), d.get(\"client_secret\", \"\")\n"
@@ -134,18 +203,52 @@ void MailcraftInstaller::install()
     const QUrl sumsUrl(QStringLiteral("%1/SHA256SUMS.txt").arg(QLatin1String(kReleaseBase)));
     QNetworkRequest req{sumsUrl};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(kSumsTimeoutMs);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError)
+    auto buf = std::make_shared<QByteArray>();
+    auto tooLarge = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+        if (*tooLarge)
         {
-            m_busy = false;
-            emit finished(false, QStringLiteral("Failed to download SHA256SUMS.txt: %1").arg(reply->errorString()));
             return;
         }
-        const QString expected =
-            SetupStateUtil::parseSha256ForFilename(reply->readAll(), QLatin1String(kArchiveName));
+        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (lenVar.isValid() && lenVar.toLongLong() > kMaxSumsBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+            return;
+        }
+        buf->append(reply->readAll());
+        if (buf->size() > kMaxSumsBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, buf, tooLarge]() {
+        if (!*tooLarge)
+        {
+            buf->append(reply->readAll());
+            if (buf->size() > kMaxSumsBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+            }
+        }
+        const bool netOk = !*tooLarge && (reply->error() == QNetworkReply::NoError);
+        const QString errStr = *tooLarge ? QStringLiteral("Checksum file exceeded size limit.") : reply->errorString();
+        reply->deleteLater();
+        if (!netOk)
+        {
+            m_busy = false;
+            emit finished(false, QStringLiteral("Failed to download SHA256SUMS.txt: %1").arg(errStr));
+            return;
+        }
+        const QString expected = SetupStateUtil::parseSha256ForFilename(*buf, QLatin1String(kArchiveName));
         if (expected.isEmpty())
         {
             m_busy = false;
@@ -163,32 +266,65 @@ void MailcraftInstaller::downloadArchive(const QString& expectedSha256)
     const QUrl archiveUrl(QStringLiteral("%1/%2").arg(QLatin1String(kReleaseBase), QLatin1String(kArchiveName)));
     QNetworkRequest req{archiveUrl};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(kArchiveTimeoutMs);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+    auto buf = std::make_shared<QByteArray>();
+    auto tooLarge = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply, buf, tooLarge](qint64 received, qint64 total) {
+        if (total > kMaxArchiveBytes || received > kMaxArchiveBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+            return;
+        }
         if (total > 0)
         {
             const int pct = 10 + static_cast<int>((received * 70LL) / total);
             emit progressChanged(pct, QStringLiteral("Downloading MailCraft v0.46.0…"));
         }
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, expectedSha256]() {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError)
+    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+        if (*tooLarge)
         {
-            m_busy = false;
-            emit finished(false, QStringLiteral("Download failed: %1").arg(reply->errorString()));
             return;
         }
-        const QByteArray bytes = reply->readAll();
+        buf->append(reply->readAll());
+        if (buf->size() > kMaxArchiveBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, expectedSha256, buf, tooLarge]() {
+        if (!*tooLarge)
+        {
+            buf->append(reply->readAll());
+            if (buf->size() > kMaxArchiveBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+            }
+        }
+        const bool netOk = !*tooLarge && (reply->error() == QNetworkReply::NoError);
+        const QString errStr = *tooLarge ? QStringLiteral("Archive exceeded maximum size limit.") : reply->errorString();
+        reply->deleteLater();
+        if (!netOk)
+        {
+            m_busy = false;
+            emit finished(false, QStringLiteral("Download failed: %1").arg(errStr));
+            return;
+        }
         emit progressChanged(82, QStringLiteral("Verifying SHA-256 signature…"));
-        if (!SetupStateUtil::verifySha256(bytes, expectedSha256))
+        if (!SetupStateUtil::verifySha256(*buf, expectedSha256))
         {
             m_busy = false;
             emit finished(false, QStringLiteral("SHA-256 verification failed. Aborting MailCraft install."));
             return;
         }
-        extractAndConfigure(bytes);
+        extractAndConfigure(*buf);
     });
 }
 
@@ -212,9 +348,9 @@ void MailcraftInstaller::extractAndConfigure(const QByteArray& archiveBytes)
     }
     out.close();
 
-    // Validate every archive entry path before extracting.
+    // Validate every archive entry type (no symlinks/hardlinks/specials) and path before extracting.
     QProcess listProc;
-    listProc.start(QStringLiteral("tar"), {QStringLiteral("-tzf"), archivePath});
+    listProc.start(QStringLiteral("tar"), {QStringLiteral("-tvzf"), archivePath});
     if (!listProc.waitForFinished(30000) || listProc.exitCode() != 0)
     {
         m_busy = false;
@@ -222,6 +358,7 @@ void MailcraftInstaller::extractAndConfigure(const QByteArray& archiveBytes)
         return;
     }
     const QList<QByteArray> entries = listProc.readAllStandardOutput().split('\n');
+    int entryCount = 0;
     for (const QByteArray& rawEntry : entries)
     {
         const QString entry = QString::fromUtf8(rawEntry).trimmed();
@@ -229,12 +366,19 @@ void MailcraftInstaller::extractAndConfigure(const QByteArray& archiveBytes)
         {
             continue;
         }
-        if (!SetupStateUtil::isSafeTarEntryPath(entry))
+        ++entryCount;
+        if (!SetupStateUtil::isSafeTarListingLine(entry))
         {
             m_busy = false;
-            emit finished(false, QStringLiteral("Unsafe path detected in MailCraft archive. Aborting."));
+            emit finished(false, QStringLiteral("Unsafe entry detected in MailCraft archive. Aborting."));
             return;
         }
+    }
+    if (entryCount == 0)
+    {
+        m_busy = false;
+        emit finished(false, QStringLiteral("MailCraft archive is empty. Aborting."));
+        return;
     }
 
     emit progressChanged(88, QStringLiteral("Extracting MailCraft to ~/.local/opt/mailcraft…"));
@@ -244,6 +388,7 @@ void MailcraftInstaller::extractAndConfigure(const QByteArray& archiveBytes)
     QProcess extractProc;
     extractProc.start(QStringLiteral("tar"),
                       {QStringLiteral("-xzf"), archivePath, QStringLiteral("-C"), installDir,
+                       QStringLiteral("--no-same-owner"), QStringLiteral("--no-same-permissions"),
                        QStringLiteral("--strip-components=1")});
     if (!extractProc.waitForFinished(60000) || extractProc.exitCode() != 0)
     {
@@ -273,21 +418,11 @@ bool MailcraftInstaller::writeWrapperAndDesktop()
     QDir().mkpath(appsDir);
 
     const QString wrapperPath = binDir + QStringLiteral("/mailcraft");
-    QFile wrapper(wrapperPath);
-    if (!wrapper.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        return false;
-    }
     const QByteArray scriptBytes(kWrapperScript);
-    if (wrapper.write(scriptBytes) != scriptBytes.size())
+    if (!writeAtomicMode(wrapperPath, scriptBytes, 0755))
     {
         return false;
     }
-    wrapper.close();
-    QFile::setPermissions(wrapperPath,
-                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
-                              QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther |
-                              QFileDevice::ExeOther);
 
     const QString desktopPath = appsDir + QStringLiteral("/io.github.zidan44.MailCraft.desktop");
     const QByteArray desktopBytes =
@@ -308,13 +443,10 @@ bool MailcraftInstaller::writeWrapperAndDesktop()
             "MimeType=x-scheme-handler/mailto;message/rfc822;application/vnd.ms-outlook;text/calendar;text/vcard;text/x-vcard;text/directory;\n")
             .arg(wrapperPath)
             .toUtf8();
-    QFile desktop(desktopPath);
-    if (!desktop.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    if (!writeAtomicMode(desktopPath, desktopBytes, 0644))
     {
         return false;
     }
-    desktop.write(desktopBytes);
-    desktop.close();
 
     QProcess::execute(QStringLiteral("xdg-mime"),
                       {QStringLiteral("default"), QStringLiteral("io.github.zidan44.MailCraft.desktop"),

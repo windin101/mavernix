@@ -23,6 +23,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "network-ip-utils.hpp"
@@ -546,7 +547,8 @@ QWidget* NetworkDetailsDialog::buildHardwareTab()
 void NetworkDetailsDialog::loadHardwareSysfs()
 {
     hw_interface_label->setText(interface_name.isEmpty() ? QStringLiteral("—") : interface_name);
-    if (interface_name.isEmpty())
+    if (interface_name.isEmpty() || interface_name.contains(QLatin1Char('/')) ||
+        interface_name.contains(QStringLiteral("..")))
     {
         hw_mac_label->setText(QStringLiteral("—"));
         hw_speed_label->setText(QStringLiteral("Unavailable"));
@@ -600,7 +602,8 @@ void NetworkDetailsDialog::loadConnection()
 
     QProcess proc;
     proc.start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"), fields_arg,
-                                            QStringLiteral("connection"), QStringLiteral("show"), connection_uuid});
+                                            QStringLiteral("connection"), QStringLiteral("show"),
+                                            QStringLiteral("uuid"), connection_uuid});
     if (!proc.waitForFinished(3000) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
     {
         const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
@@ -1070,7 +1073,8 @@ void NetworkDetailsDialog::renewDhcpLease()
             }
             loadConnection();
         });
-    proc->start(QStringLiteral("nmcli"), {QStringLiteral("connection"), QStringLiteral("up"), connection_uuid});
+    proc->start(QStringLiteral("nmcli"),
+                {QStringLiteral("connection"), QStringLiteral("up"), QStringLiteral("uuid"), connection_uuid});
 }
 
 void NetworkDetailsDialog::deleteProfile()
@@ -1105,14 +1109,16 @@ void NetworkDetailsDialog::deleteProfile()
             }
             accept();
         });
-    proc->start(QStringLiteral("nmcli"), {QStringLiteral("connection"), QStringLiteral("delete"), connection_uuid});
+    proc->start(QStringLiteral("nmcli"),
+                {QStringLiteral("connection"), QStringLiteral("delete"), QStringLiteral("uuid"), connection_uuid});
 }
 
 void NetworkDetailsDialog::applyChanges()
 {
     clearError();
 
-    QStringList args{QStringLiteral("connection"), QStringLiteral("modify"), connection_uuid};
+    QStringList args{QStringLiteral("connection"), QStringLiteral("modify"), QStringLiteral("uuid"),
+                     connection_uuid};
 
     // Validate & collect IPv4 settings atomically.
     const QString v4_mode = ipv4_mode_combo->currentData().toString();
@@ -1230,9 +1236,12 @@ void NetworkDetailsDialog::applyChanges()
     if (proxy_method == QLatin1String("auto"))
     {
         const QString pac_url = pac_url_edit->text().trimmed();
-        if (pac_url.isEmpty())
+        const QUrl parsed_pac(pac_url);
+        const QString pac_scheme = parsed_pac.scheme().toLower();
+        if (pac_url.isEmpty() || !parsed_pac.isValid() || parsed_pac.host().isEmpty() ||
+            (pac_scheme != QLatin1String("http") && pac_scheme != QLatin1String("https")))
         {
-            showError(kTabProxies, QStringLiteral("Enter a PAC URL for automatic proxy configuration."), pac_url_edit);
+            showError(kTabProxies, QStringLiteral("Enter a valid http:// or https:// PAC URL."), pac_url_edit);
             return;
         }
         args << QStringLiteral("proxy.method") << QStringLiteral("auto") << QStringLiteral("proxy.pac-url") << pac_url
@@ -1295,7 +1304,8 @@ void NetworkDetailsDialog::applyChanges()
                     }
                     accept();
                 });
-            up->start(QStringLiteral("nmcli"), {QStringLiteral("connection"), QStringLiteral("up"), connection_uuid});
+            up->start(QStringLiteral("nmcli"),
+                      {QStringLiteral("connection"), QStringLiteral("up"), QStringLiteral("uuid"), connection_uuid});
         });
     proc->start(QStringLiteral("nmcli"), args);
 }

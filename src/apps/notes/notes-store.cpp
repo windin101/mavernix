@@ -7,10 +7,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
 
 #include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace
@@ -18,6 +22,7 @@ namespace
 
 const char* const kMetaFileName = ".notes-meta.json";
 const char* const kTrashDirName = ".Trash";
+constexpr qint64 kMaxNoteBytes = 5 * 1024 * 1024;
 
 QString unescapeProcMountPath(const QByteArray& raw)
 {
@@ -301,37 +306,95 @@ QString NotesStore::uniqueFileName(const QString& targetDir, const QString& base
 
 bool NotesStore::writeFileAtomically(const QString& path, const QByteArray& bytes) const
 {
-    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
-    QFile tmp(tmpPath);
-    if (tmp.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    const bool isMeta = QFileInfo(path).fileName() == QLatin1String(kMetaFileName);
+    const mode_t mode = isMeta ? 0600 : 0644;
+
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
     {
-        const qint64 written = tmp.write(bytes);
-        tmp.flush();
-        tmp.close();
-        if (written == bytes.size())
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+        if (fd >= 0 || errno != EEXIST)
         {
-            if (QFileInfo::exists(path))
-            {
-                QFile::remove(path);
-            }
-            if (QFile::rename(tmpPath, path))
-            {
-                return true;
-            }
+            break;
         }
-        QFile::remove(tmpPath);
     }
 
-    // Fallback direct write (for FUSE mounts that reject temp rename).
-    QFile direct(path);
-    if (!direct.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    if (fd >= 0)
+    {
+        if (isMeta)
+        {
+            ::fchmod(fd, 0600);
+        }
+        const char* ptr = bytes.constData();
+        qint64 remaining = bytes.size();
+        bool ok = true;
+        while (remaining > 0)
+        {
+            const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
+            if (written < 0)
+            {
+                if (errno == EINTR)
+                {
+                    continue;
+                }
+                ok = false;
+                break;
+            }
+            ptr += written;
+            remaining -= written;
+        }
+        ::fsync(fd);
+        if (::close(fd) != 0)
+        {
+            ok = false;
+        }
+        const QByteArray finalNative = QFile::encodeName(path);
+        if (ok && ::rename(tmpNative.constData(), finalNative.constData()) == 0)
+        {
+            return true;
+        }
+        ::unlink(tmpNative.constData());
+    }
+
+    // Fallback direct write (for FUSE mounts that reject temp rename or O_EXCL).
+    const QByteArray finalNative = QFile::encodeName(path);
+    const int directFd = ::open(finalNative.constData(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, mode);
+    if (directFd < 0)
     {
         return false;
     }
-    const qint64 written = direct.write(bytes);
-    direct.flush();
-    direct.close();
-    return written == bytes.size();
+    if (isMeta)
+    {
+        ::fchmod(directFd, 0600);
+    }
+    const char* ptr = bytes.constData();
+    qint64 remaining = bytes.size();
+    bool ok = true;
+    while (remaining > 0)
+    {
+        const ssize_t written = ::write(directFd, ptr, static_cast<size_t>(remaining));
+        if (written < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            ok = false;
+            break;
+        }
+        ptr += written;
+        remaining -= written;
+    }
+    ::fsync(directFd);
+    if (::close(directFd) != 0)
+    {
+        ok = false;
+    }
+    return ok;
 }
 
 bool NotesStore::moveFileSafe(const QString& srcPath, const QString& dstPath) const
@@ -401,6 +464,10 @@ void NotesStore::scanFolder(const QString& dirPath, const QString& folderName, b
     const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.md")}, QDir::Files | QDir::NoDotAndDotDot);
     for (const QFileInfo& info : files)
     {
+        if (info.isSymLink() || info.size() > kMaxNoteBytes)
+        {
+            continue;
+        }
         QFile file(info.absoluteFilePath());
         if (!file.open(QIODevice::ReadOnly))
         {

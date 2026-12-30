@@ -44,11 +44,16 @@ Item {
         if (previewMode) {
             return ""
         }
+        if (rawTokenPath.indexOf("..") >= 0) {
+            return ""
+        }
         if (rawTokenPath.startsWith("~/")) {
             return homeDir + rawTokenPath.slice(1)
         }
         return rawTokenPath
     }
+
+    readonly property bool hasValidBaseUrl: WidgetLayout.isSafeHttpUrl(baseUrl)
 
     FileView {
         id: tokenFile
@@ -80,7 +85,7 @@ Item {
     }
 
     readonly property bool isConfigured: previewMode || (
-        baseUrl !== "" && bearerToken !== "" && entityIds.length > 0
+        hasValidBaseUrl && bearerToken !== "" && entityIds.length > 0
     )
 
     readonly property int maxVisible: isSmall ? 3 : (isLarge ? (showMap ? 4 : 6) : 3)
@@ -491,13 +496,13 @@ Item {
                 + "&mlon=" + item.lon.toFixed(6) + "#map=16/"
                 + item.lat.toFixed(6) + "/" + item.lon.toFixed(6)
             Qt.openUrlExternally(url)
-        } else if (baseUrl !== "") {
+        } else if (hasValidBaseUrl) {
             Qt.openUrlExternally(baseUrl + "/map")
         }
     }
 
     function openHaMap() {
-        if (previewMode || baseUrl === "") {
+        if (previewMode || !hasValidBaseUrl) {
             return
         }
         Qt.openUrlExternally(baseUrl + "/map")

@@ -16,6 +16,7 @@ const QString LAUNCHER_SIGNAL = QStringLiteral("Update");
 const QString APPLICATION_SCHEME = QStringLiteral("application://");
 const QString DESKTOP_SUFFIX = QStringLiteral(".desktop");
 const qint64 MAX_BADGE_COUNT = 999999;
+constexpr int kMaxBadgeEntries = 256;
 
 QVariant unwrapDbusVariant(const QVariant& value)
 {
@@ -210,6 +211,10 @@ void LauncherBadges::applyLauncherUpdate(const QString& appUri, const QVariantMa
 {
     const QString key = LauncherBadgesUtil::normalizeAppKey(appUri);
     if (key.isEmpty())
+    {
+        return;
+    }
+    if (!m_entries.contains(key) && m_entries.size() >= kMaxBadgeEntries)
     {
         return;
     }

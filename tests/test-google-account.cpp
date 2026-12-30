@@ -34,6 +34,17 @@ class TestGoogleAccount : public QObject
 
         QVERIFY(!GoogleAccountUtil::parseClientSecretJson("{bad", creds, err));
         QVERIFY(!GoogleAccountUtil::parseClientSecretJson("{\"client_id\":\"only-id\"}", creds, err));
+
+        // Reject non-HTTPS OAuth endpoints and INI-injecting newlines.
+        const QByteArray httpToken =
+            "{\"client_id\":\"id1\",\"client_secret\":\"s1\",\"token_uri\":\"http://evil.example/token\"}";
+        QVERIFY(!GoogleAccountUtil::parseClientSecretJson(httpToken, creds, err));
+        const QByteArray fileAuth =
+            "{\"client_id\":\"id1\",\"client_secret\":\"s1\",\"auth_uri\":\"file:///etc/passwd\"}";
+        QVERIFY(!GoogleAccountUtil::parseClientSecretJson(fileAuth, creds, err));
+        const QByteArray newlineId =
+            "{\"client_id\":\"id1\\n[evil]\",\"client_secret\":\"s1\"}";
+        QVERIFY(!GoogleAccountUtil::parseClientSecretJson(newlineId, creds, err));
     }
 
     void testPkceAndAuthUrl()
@@ -102,6 +113,11 @@ class TestGoogleAccount : public QObject
             GoogleAccountUtil::removeRcloneSection(replaced, QStringLiteral("mavernix-gdrive"));
         QVERIFY(removed.contains(QStringLiteral("[other]")));
         QVERIFY(!removed.contains(QStringLiteral("[mavernix-gdrive]")));
+
+        // Defense-in-depth: newlines are stripped from formatted INI fields.
+        st.creds.clientId = QStringLiteral("id\r\ninjected");
+        const QString sanitized = GoogleAccountUtil::formatRcloneSection(QStringLiteral("mavernix-gdrive"), st);
+        QVERIFY(sanitized.contains(QStringLiteral("client_id = idinjected\n")));
     }
 
     void testUnitFile()

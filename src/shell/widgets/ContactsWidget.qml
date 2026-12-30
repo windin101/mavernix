@@ -271,7 +271,7 @@ Item {
                     cursorShape: ctRoot.previewMode ? Qt.ArrowCursor : Qt.PointingHandCursor
                     onClicked: {
                         const url = String(cRow.modelData.webUrl ?? "").trim()
-                        if (!ctRoot.previewMode && url !== "") {
+                        if (!ctRoot.previewMode && WidgetLayout.isSafeHttpUrl(url)) {
                             Qt.openUrlExternally(url)
                         }
                     }
@@ -381,7 +381,10 @@ Item {
                             cursorShape: ctRoot.previewMode ? Qt.ArrowCursor : Qt.PointingHandCursor
                             onClicked: {
                                 if (!ctRoot.previewMode) {
-                                    Qt.openUrlExternally("mailto:" + cRow.modelData.email)
+                                    const mail = WidgetLayout.safeMailtoUrl(cRow.modelData.email)
+                                    if (mail !== "") {
+                                        Qt.openUrlExternally(mail)
+                                    }
                                 }
                             }
                         }

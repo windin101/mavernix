@@ -11,9 +11,15 @@
 #include <functional>
 
 class QApplication;
+class QUrl;
 
 void applyMavernixInterfaceFont(QApplication& app);
 QString resolveMavernixAccentHex();
+
+bool isSafeHttpUrl(const QUrl& url);
+bool isSafeHttpsUrl(const QUrl& url);
+QUrl buildSafeMailtoUrl(const QString& email);
+bool writePrivateAtomicFile(const QString& path, const QByteArray& data, QString* errorOut = nullptr);
 
 class GoogleTokenStore : public QObject
 {

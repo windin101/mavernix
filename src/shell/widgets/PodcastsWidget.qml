@@ -154,7 +154,7 @@ Item {
                         const ep = podSmallCol.firstEp
                         if (!ep) return
                         const target = (ep.audioUrl ?? "") !== "" ? ep.audioUrl : (ep.link ?? "")
-                        if (target !== "") Qt.openUrlExternally(target)
+                        if (WidgetLayout.isSafeHttpUrl(target)) Qt.openUrlExternally(target)
                     }
                 }
             }
@@ -295,7 +295,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 const target = (modelData.audioUrl ?? "") !== "" ? modelData.audioUrl : (modelData.link ?? "")
-                                if (target !== "") {
+                                if (WidgetLayout.isSafeHttpUrl(target)) {
                                     Qt.openUrlExternally(target)
                                 }
                             }

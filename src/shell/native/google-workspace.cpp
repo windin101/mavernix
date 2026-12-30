@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRandomGenerator>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -27,6 +28,21 @@ const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
 constexpr int kTasksPollMs = 5 * 60 * 1000;
 constexpr int kContactsPollMs = 15 * 60 * 1000;
 constexpr int kMaxTaskLists = 6;
+
+bool isSafeHttpUrl(const QUrl& url)
+{
+    if (!url.isValid() || url.host().isEmpty())
+    {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
+
+bool isSafeHttpsUrl(const QUrl& url)
+{
+    return url.isValid() && !url.host().isEmpty() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0;
+}
 
 const char* const kAvatarColors[] = {
     "#0a84ff", "#30d158", "#ff9f0a", "#bf5af2", "#ff375f", "#64d2ff", "#5e5ce6", "#ffd60a",
@@ -64,11 +80,19 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
     {
         return false;
     }
-    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
-    const QByteArray tmpNative = QFile::encodeName(tmpPath);
-    const QByteArray finalNative = QFile::encodeName(path);
-
-    const int fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0 || errno != EEXIST)
+        {
+            break;
+        }
+    }
     if (fd < 0)
     {
         return false;
@@ -99,6 +123,7 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
         ::unlink(tmpNative.constData());
         return false;
     }
+    const QByteArray finalNative = QFile::encodeName(path);
     if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
     {
         ::unlink(tmpNative.constData());
@@ -181,7 +206,8 @@ QList<TaskItem> parseTasksJson(const QByteArray& raw, const QString& listId, con
         item.listTitle = listTitle;
         item.title = title;
         item.notes = obj.value(QStringLiteral("notes")).toString().trimmed();
-        item.webViewLink = obj.value(QStringLiteral("webViewLink")).toString().trimmed();
+        const QString rawLink = obj.value(QStringLiteral("webViewLink")).toString().trimmed();
+        item.webViewLink = isSafeHttpUrl(QUrl(rawLink)) ? rawLink : QString();
 
         const QString dueRaw = obj.value(QStringLiteral("due")).toString().left(10);
         if (!dueRaw.isEmpty())
@@ -303,7 +329,8 @@ QList<ContactItem> parseContactsJson(const QByteArray& raw)
         item.phone = phone;
         item.starred = starred;
         item.webUrl = idPart.isEmpty() ? QStringLiteral("https://contacts.google.com/")
-                                       : QStringLiteral("https://contacts.google.com/person/") + idPart;
+                                       : QStringLiteral("https://contacts.google.com/person/") +
+                                             QString::fromLatin1(QUrl::toPercentEncoding(idPart));
         out.append(item);
     }
 
@@ -512,9 +539,16 @@ void GoogleWorkspace::ensureValidToken(std::function<void(bool ok)> done)
         return;
     }
 
-    QNetworkRequest req{QUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri)};
+    const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
+    if (!isSafeHttpsUrl(tokenUrl))
+    {
+        done(false);
+        return;
+    }
+    QNetworkRequest req{tokenUrl};
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     req.setTransferTimeout(15000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 
     QUrlQuery body;
     body.addQueryItem(QStringLiteral("client_id"), m_clientId);

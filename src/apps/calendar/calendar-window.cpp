@@ -1,4 +1,5 @@
 #include "calendar-window.hpp"
+#include "google-token.hpp"
 
 #include <QCheckBox>
 #include <QColor>
@@ -962,7 +963,13 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
     {
         auto* openBtn = new QPushButton(QStringLiteral("Open in Google Calendar"), &dialog);
         const QString link = existing->htmlLink;
-        connect(openBtn, &QPushButton::clicked, &dialog, [link]() { QDesktopServices::openUrl(QUrl(link)); });
+        connect(openBtn, &QPushButton::clicked, &dialog, [link]() {
+            const QUrl u(link);
+            if (isSafeHttpUrl(u))
+            {
+                QDesktopServices::openUrl(u);
+            }
+        });
         btnRow->addWidget(openBtn);
     }
     btnRow->addStretch();

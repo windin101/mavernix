@@ -1,4 +1,5 @@
 #include "contacts-api.hpp"
+#include "google-token.hpp"
 
 #include <QDate>
 #include <QJsonArray>
@@ -8,8 +9,12 @@
 #include <QNetworkRequest>
 #include <QUrl>
 
+#include <memory>
+
 namespace
 {
+
+constexpr qint64 kMaxPhotoBytes = 4 * 1024 * 1024;
 
 const char* const kPeopleConnectionsUrl =
     "https://people.googleapis.com/v1/people/me/connections"
@@ -118,7 +123,8 @@ QList<ContactDetail> parseContactsJson(const QByteArray& raw)
             resourceName.startsWith(QLatin1String("people/")) ? resourceName.mid(7) : resourceName;
         if (!detail.resourceId.isEmpty())
         {
-            detail.webUrl = QStringLiteral("https://contacts.google.com/person/%1").arg(detail.resourceId);
+            detail.webUrl = QStringLiteral("https://contacts.google.com/person/%1")
+                                .arg(QString::fromLatin1(QUrl::toPercentEncoding(detail.resourceId)));
         }
 
         const QJsonArray names = person.value(QStringLiteral("names")).toArray();
@@ -306,7 +312,8 @@ void ContactsClient::refresh()
 
 void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPixmap& pixmap)> done)
 {
-    if (url.isEmpty())
+    const QUrl parsed(url);
+    if (url.isEmpty() || !isSafeHttpsUrl(parsed))
     {
         done(QPixmap());
         return;
@@ -316,14 +323,49 @@ void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPi
         done(m_photoCache.value(url));
         return;
     }
-    QNetworkRequest req{QUrl(url)};
+    QNetworkRequest req{parsed};
+    req.setTransferTimeout(10000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url, done = std::move(done)]() {
+    auto buf = std::make_shared<QByteArray>();
+    auto tooLarge = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+        if (*tooLarge)
+        {
+            return;
+        }
+        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (lenVar.isValid() && lenVar.toLongLong() > kMaxPhotoBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+            return;
+        }
+        buf->append(reply->readAll());
+        if (buf->size() > kMaxPhotoBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url, buf, tooLarge, done = std::move(done)]() {
+        if (!*tooLarge)
+        {
+            buf->append(reply->readAll());
+            if (buf->size() > kMaxPhotoBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+            }
+        }
+        const bool ok = !*tooLarge && reply->error() == QNetworkReply::NoError;
         reply->deleteLater();
         QPixmap pix;
-        if (reply->error() == QNetworkReply::NoError)
+        if (ok)
         {
-            pix.loadFromData(reply->readAll());
+            pix.loadFromData(*buf);
             if (!pix.isNull())
             {
                 m_photoCache.insert(url, pix);

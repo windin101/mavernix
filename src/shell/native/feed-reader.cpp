@@ -10,6 +10,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <memory>
 
 namespace
 {
@@ -17,6 +18,23 @@ namespace
 constexpr int kRefreshIntervalMs = 20 * 60 * 1000;
 constexpr int kRequestTimeoutMs = 15000;
 constexpr int kMaxCombinedItems = 24;
+constexpr qint64 kMaxFeedBytes = 2 * 1024 * 1024;
+
+bool isSafeHttpUrl(const QString& raw)
+{
+    const QString trimmed = raw.trimmed();
+    if (trimmed.isEmpty())
+    {
+        return false;
+    }
+    const QUrl url(trimmed);
+    if (!url.isValid() || url.host().isEmpty())
+    {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
 
 qint64 parseTimestamp(const QString& raw)
 {
@@ -98,6 +116,7 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
     }
 
     QXmlStreamReader reader(xml);
+    reader.setEntityExpansionLimit(1024);
     QString feedTitle;
     QString feedImage;
     bool inFeedImage = false;
@@ -130,7 +149,7 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
                 if (qtag == QLatin1String("itunes:image"))
                 {
                     const QString href = reader.attributes().value(QLatin1String("href")).toString().trimmed();
-                    if (!href.isEmpty())
+                    if (isSafeHttpUrl(href))
                     {
                         feedImage = href;
                     }
@@ -141,7 +160,8 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
                 }
                 else if (inFeedImage && tag == QLatin1String("url"))
                 {
-                    feedImage = reader.readElementText(QXmlStreamReader::IncludeChildElements).trimmed();
+                    const QString u = reader.readElementText(QXmlStreamReader::IncludeChildElements).trimmed();
+                    feedImage = isSafeHttpUrl(u) ? u : QString();
                 }
                 else if (tag == QLatin1String("title") && !inFeedImage && feedTitle.isEmpty())
                 {
@@ -160,11 +180,11 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
                     {
                         const QString rel = reader.attributes().value(QLatin1String("rel")).toString().toLower();
                         const QString href = reader.attributes().value(QLatin1String("href")).toString().trimmed();
-                        if (rel == QLatin1String("enclosure") && !href.isEmpty())
+                        if (rel == QLatin1String("enclosure") && isSafeHttpUrl(href))
                         {
                             current.audioUrl = href;
                         }
-                        else if (current.link.isEmpty() && !href.isEmpty() &&
+                        else if (current.link.isEmpty() && isSafeHttpUrl(href) &&
                                  (rel.isEmpty() || rel == QLatin1String("alternate")))
                         {
                             current.link = href;
@@ -173,7 +193,7 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
                     else
                     {
                         const QString text = reader.readElementText(QXmlStreamReader::IncludeChildElements).trimmed();
-                        if (!text.isEmpty() && current.link.isEmpty())
+                        if (isSafeHttpUrl(text) && current.link.isEmpty())
                         {
                             current.link = text;
                         }
@@ -182,7 +202,7 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
                 else if (tag == QLatin1String("enclosure"))
                 {
                     const QString url = reader.attributes().value(QLatin1String("url")).toString().trimmed();
-                    if (!url.isEmpty())
+                    if (isSafeHttpUrl(url))
                     {
                         current.audioUrl = url;
                     }
@@ -191,11 +211,11 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
                 {
                     const QString href = reader.attributes().value(QLatin1String("href")).toString().trimmed();
                     const QString url = reader.attributes().value(QLatin1String("url")).toString().trimmed();
-                    if (!href.isEmpty())
+                    if (isSafeHttpUrl(href))
                     {
                         current.imageUrl = href;
                     }
-                    else if (!url.isEmpty())
+                    else if (isSafeHttpUrl(url))
                     {
                         current.imageUrl = url;
                     }
@@ -276,7 +296,7 @@ void FeedReader::setUrls(const QStringList& newUrls)
     for (const QString& raw : newUrls)
     {
         const QString u = raw.trimmed();
-        if (!u.isEmpty() && !cleaned.contains(u))
+        if (isSafeHttpUrl(u) && !cleaned.contains(u))
         {
             cleaned.append(u);
         }
@@ -337,12 +357,52 @@ void FeedReader::refresh()
 
     for (const QString& urlStr : feedUrls)
     {
+        if (!isSafeHttpUrl(urlStr))
+        {
+            --pendingRequests;
+            if (pendingRequests <= 0)
+            {
+                finalizeBatch();
+            }
+            continue;
+        }
         QNetworkRequest req{QUrl(urlStr)};
         req.setRawHeader("User-Agent", "Mavernix-Shell/0.8");
         QNetworkReply* reply = manager.get(req);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, thisBatch, urlStr]() {
-            const QByteArray body = reply->readAll();
-            const bool ok = (reply->error() == QNetworkReply::NoError);
+        auto bodyBuf = std::make_shared<QByteArray>();
+        auto tooLarge = std::make_shared<bool>(false);
+        connect(reply, &QNetworkReply::readyRead, this, [reply, bodyBuf, tooLarge]() {
+            if (*tooLarge)
+            {
+                return;
+            }
+            const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+            if (lenVar.isValid() && lenVar.toLongLong() > kMaxFeedBytes)
+            {
+                *tooLarge = true;
+                bodyBuf->clear();
+                reply->abort();
+                return;
+            }
+            bodyBuf->append(reply->readAll());
+            if (bodyBuf->size() > kMaxFeedBytes)
+            {
+                *tooLarge = true;
+                bodyBuf->clear();
+                reply->abort();
+            }
+        });
+        connect(reply, &QNetworkReply::finished, this, [this, reply, thisBatch, urlStr, bodyBuf, tooLarge]() {
+            if (!*tooLarge)
+            {
+                bodyBuf->append(reply->readAll());
+                if (bodyBuf->size() > kMaxFeedBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                }
+            }
+            const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError);
             reply->deleteLater();
             if (thisBatch != batchId)
             {
@@ -351,7 +411,7 @@ void FeedReader::refresh()
             if (ok)
             {
                 ++succeededRequests;
-                const auto parsed = FeedReaderUtil::parseFeedXml(body, sourceFromUrl(urlStr), 12);
+                const auto parsed = FeedReaderUtil::parseFeedXml(*bodyBuf, sourceFromUrl(urlStr), 12);
                 batchEntries.append(parsed);
             }
             --pendingRequests;

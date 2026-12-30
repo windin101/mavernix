@@ -691,7 +691,7 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             const link = String(evItem.modelData.htmlLink ?? "").trim()
-                            if (link !== "") {
+                            if (link !== "" && !/[\x00-\x1f\x7f]/.test(link) && /^https?:\/\/[^\/\s]+/i.test(link)) {
                                 root.panel.closeMenu()
                                 Qt.openUrlExternally(link)
                             }

@@ -89,6 +89,38 @@ class TestFeedReader : public QObject
         QCOMPARE(FeedReaderUtil::formatAge(now - 172800, now), QStringLiteral("2d"));
         QCOMPARE(FeedReaderUtil::formatAge(0, now), QString());
     }
+
+    void rejectsUnsafeSchemes()
+    {
+        const QByteArray maliciousXml(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n"
+            "  <channel>\n"
+            "    <title>Bad Feed</title>\n"
+            "    <itunes:image href=\"file:///etc/shadow\"/>\n"
+            "    <item>\n"
+            "      <title>Bad Item</title>\n"
+            "      <link>file:///etc/passwd</link>\n"
+            "      <enclosure url=\"javascript:alert(1)\" type=\"audio/mpeg\"/>\n"
+            "      <itunes:image href=\"ftp://evil.example/a.png\"/>\n"
+            "    </item>\n"
+            "  </channel>\n"
+            "</rss>");
+
+        const auto items = FeedReaderUtil::parseFeedXml(maliciousXml, QStringLiteral("fallback"));
+        QCOMPARE(items.size(), 1);
+        QVERIFY(items[0].link.isEmpty());
+        QVERIFY(items[0].audioUrl.isEmpty());
+        QVERIFY(items[0].imageUrl.isEmpty());
+
+        FeedReader reader;
+        reader.setUrls({
+            QStringLiteral("file:///etc/passwd"),
+            QStringLiteral("javascript:alert(1)"),
+            QStringLiteral("https://example.com/feed.xml"),
+        });
+        QCOMPARE(reader.urls(), QStringList{QStringLiteral("https://example.com/feed.xml")});
+    }
 };
 
 QTEST_MAIN(TestFeedReader)

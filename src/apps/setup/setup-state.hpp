@@ -38,5 +38,6 @@ QJsonObject mergeSetupIntoPlainJson(const QJsonObject& existing, const SetupChoi
 bool verifySha256(const QByteArray& bytes, const QString& expectedHex);
 QString parseSha256ForFilename(const QByteArray& sha256SumsContent, const QString& filename);
 bool isSafeTarEntryPath(const QString& entryPath);
+bool isSafeTarListingLine(const QString& verboseLine);
 
 } // namespace SetupStateUtil

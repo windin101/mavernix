@@ -287,3 +287,29 @@ function toArray(val) {
     }
     return []
 }
+
+function isSafeHttpUrl(raw) {
+    if (typeof raw !== "string") {
+        return false
+    }
+    var trimmed = raw.trim()
+    if (trimmed === "" || /[\x00-\x1f\x7f]/.test(trimmed)) {
+        return false
+    }
+    return /^https?:\/\/[^\/\s]+/i.test(trimmed)
+}
+
+function safeMailtoUrl(email) {
+    if (typeof email !== "string") {
+        return ""
+    }
+    var trimmed = email.trim()
+    if (trimmed === "" || /[\s\x00-\x1f\x7f?&/#\\]/.test(trimmed)) {
+        return ""
+    }
+    var parts = trimmed.split("@")
+    if (parts.length !== 2 || parts[0] === "" || parts[1] === "") {
+        return ""
+    }
+    return "mailto:" + trimmed
+}

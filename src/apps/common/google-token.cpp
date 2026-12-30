@@ -11,10 +11,12 @@
 #include <QRegularExpression>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRandomGenerator>
 #include <QUrl>
 #include <QUrlQuery>
 
 #include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,21 +26,97 @@ namespace
 
 const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
 
-bool writePrivateAtomic(const QString& path, const QByteArray& data)
+} // namespace
+
+bool isSafeHttpUrl(const QUrl& url)
+{
+    if (!url.isValid() || url.host().isEmpty())
+    {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
+
+bool isSafeHttpsUrl(const QUrl& url)
+{
+    if (!url.isValid() || url.host().isEmpty())
+    {
+        return false;
+    }
+    return url.scheme().toLower() == QLatin1String("https");
+}
+
+QUrl buildSafeMailtoUrl(const QString& email)
+{
+    const QString trimmed = email.trimmed();
+    if (trimmed.isEmpty())
+    {
+        return QUrl();
+    }
+    int atCount = 0;
+    for (const QChar& ch : trimmed)
+    {
+        const ushort code = ch.unicode();
+        if (code < 0x20 || code == 0x7f || ch.isSpace())
+        {
+            return QUrl();
+        }
+        if (ch == QLatin1Char('?') || ch == QLatin1Char('&') || ch == QLatin1Char('#') ||
+            ch == QLatin1Char('/') || ch == QLatin1Char('\\'))
+        {
+            return QUrl();
+        }
+        if (ch == QLatin1Char('@'))
+        {
+            ++atCount;
+        }
+    }
+    if (atCount != 1 || trimmed.startsWith(QLatin1Char('@')) || trimmed.endsWith(QLatin1Char('@')))
+    {
+        return QUrl();
+    }
+    QUrl url;
+    url.setScheme(QStringLiteral("mailto"));
+    url.setPath(trimmed);
+    return url.isValid() ? url : QUrl();
+}
+
+bool writePrivateAtomicFile(const QString& path, const QByteArray& data, QString* errorOut)
 {
     const QFileInfo info(path);
     if (!QDir().mkpath(info.absolutePath()))
     {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not create directory %1").arg(info.absolutePath());
+        }
         return false;
     }
 
-    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
-    const QByteArray tmpNative = QFile::encodeName(tmpPath);
-    const QByteArray finalNative = QFile::encodeName(path);
-
-    const int fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0)
+        {
+            break;
+        }
+        if (errno != EEXIST)
+        {
+            break;
+        }
+    }
     if (fd < 0)
     {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not open %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+        }
         return false;
     }
     ::fchmod(fd, 0600);
@@ -54,6 +132,11 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
             {
                 continue;
             }
+            if (errorOut)
+            {
+                *errorOut =
+                    QStringLiteral("Could not write %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+            }
             ::close(fd);
             ::unlink(tmpNative.constData());
             return false;
@@ -64,18 +147,31 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
     ::fsync(fd);
     if (::close(fd) != 0)
     {
+        if (errorOut)
+        {
+            *errorOut =
+                QStringLiteral("Could not close %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+        }
         ::unlink(tmpNative.constData());
         return false;
     }
+
+    const QByteArray finalNative = QFile::encodeName(path);
     if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
     {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not save %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+        }
         ::unlink(tmpNative.constData());
         return false;
+    }
+    if (errorOut)
+    {
+        errorOut->clear();
     }
     return true;
 }
-
-} // namespace
 
 void applyMavernixInterfaceFont(QApplication& app)
 {
@@ -258,7 +354,7 @@ bool GoogleTokenStore::saveUpdatedToken(const QString& accessToken, const QStrin
         m_oauthJson.insert(QStringLiteral("refresh_token"), m_refreshToken);
     }
     m_oauthJson.insert(QStringLiteral("expiry_epoch"), m_expiryEpoch);
-    return writePrivateAtomic(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
+    return writePrivateAtomicFile(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
 }
 
 void GoogleTokenStore::ensureValidToken(QNetworkAccessManager& network, TokenCallback done)
@@ -297,8 +393,17 @@ void GoogleTokenStore::ensureValidToken(QNetworkAccessManager& network, TokenCal
         form.addQueryItem(QStringLiteral("client_secret"), m_clientSecret);
     }
 
-    QNetworkRequest req{QUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri)};
+    const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
+    if (!isSafeHttpsUrl(tokenUrl))
+    {
+        done(false, QString(), QStringLiteral("Invalid OAuth token URL (HTTPS required)."));
+        return;
+    }
+
+    QNetworkRequest req{tokenUrl};
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+    req.setTransferTimeout(15000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 
     QNetworkReply* reply = network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
     connect(reply, &QNetworkReply::finished, this, [this, reply, done = std::move(done)]() {

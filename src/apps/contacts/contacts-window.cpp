@@ -384,7 +384,11 @@ void ContactsWindow::showContactDetail(const ContactsApiUtil::ContactDetail& con
     auto* mailBtn = new QPushButton(QStringLiteral("Mail"), m_detailContainer);
     mailBtn->setEnabled(!primaryEmail.isEmpty());
     connect(mailBtn, &QPushButton::clicked, this, [primaryEmail]() {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("mailto:") + primaryEmail));
+        const QUrl mailUrl = buildSafeMailtoUrl(primaryEmail);
+        if (mailUrl.isValid())
+        {
+            QDesktopServices::openUrl(mailUrl);
+        }
     });
     actionsRow->addWidget(mailBtn);
 
@@ -405,7 +409,13 @@ void ContactsWindow::showContactDetail(const ContactsApiUtil::ContactDetail& con
     auto* editBtn = new QPushButton(QStringLiteral("Edit in Google"), m_detailContainer);
     editBtn->setEnabled(!contact.webUrl.isEmpty());
     const QString webUrl = contact.webUrl;
-    connect(editBtn, &QPushButton::clicked, this, [webUrl]() { QDesktopServices::openUrl(QUrl(webUrl)); });
+    connect(editBtn, &QPushButton::clicked, this, [webUrl]() {
+        const QUrl u(webUrl);
+        if (isSafeHttpUrl(u))
+        {
+            QDesktopServices::openUrl(u);
+        }
+    });
     actionsRow->addWidget(editBtn);
     actionsRow->addStretch();
     m_detailLayout->addLayout(actionsRow);
@@ -439,7 +449,11 @@ void ContactsWindow::showContactDetail(const ContactsApiUtil::ContactDetail& con
             {
                 auto* sendBtn = new QPushButton(QStringLiteral("Mail"), card);
                 connect(sendBtn, &QPushButton::clicked, this, [val]() {
-                    QDesktopServices::openUrl(QUrl(QStringLiteral("mailto:") + val));
+                    const QUrl mailUrl = buildSafeMailtoUrl(val);
+                    if (mailUrl.isValid())
+                    {
+                        QDesktopServices::openUrl(mailUrl);
+                    }
                 });
                 row->addWidget(sendBtn);
             }

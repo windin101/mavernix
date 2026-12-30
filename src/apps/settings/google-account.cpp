@@ -23,6 +23,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -33,6 +34,109 @@ const char* const kDefaultAuthUri = "https://accounts.google.com/o/oauth2/auth";
 const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
 const char* const kRemoteName = "mavernix-gdrive";
 const char* const kUnitName = "mavernix-gdrive.service";
+constexpr int kSignInTimeoutMs = 5 * 60 * 1000;
+constexpr int kLoopbackSocketTimeoutMs = 10 * 1000;
+constexpr int kMaxLoopbackRequestBytes = 16 * 1024;
+constexpr qint64 kMaxAvatarBytes = 4 * 1024 * 1024;
+
+bool isHttpsUrl(const QUrl& url)
+{
+    return url.isValid() && !url.host().isEmpty() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0;
+}
+
+QString stripNewlines(QString s)
+{
+    s.remove(QLatin1Char('\r'));
+    s.remove(QLatin1Char('\n'));
+    return s;
+}
+
+bool writeAtomicWithMode(const QString& path, const QByteArray& data, mode_t mode, QString* errorOut)
+{
+    const QFileInfo info(path);
+    if (!QDir().mkpath(info.absolutePath()))
+    {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not create directory %1").arg(info.absolutePath());
+        }
+        return false;
+    }
+
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+        if (fd >= 0 || errno != EEXIST)
+        {
+            break;
+        }
+    }
+    if (fd < 0)
+    {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not open %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+        }
+        return false;
+    }
+    ::fchmod(fd, mode);
+
+    const char* ptr = data.constData();
+    qint64 remaining = data.size();
+    while (remaining > 0)
+    {
+        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
+        if (written < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            if (errorOut)
+            {
+                *errorOut = QStringLiteral("Could not write %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+            }
+            ::close(fd);
+            ::unlink(tmpNative.constData());
+            return false;
+        }
+        ptr += written;
+        remaining -= written;
+    }
+
+    ::fsync(fd);
+    if (::close(fd) != 0)
+    {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not close %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+        }
+        ::unlink(tmpNative.constData());
+        return false;
+    }
+
+    const QByteArray finalNative = QFile::encodeName(path);
+    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
+    {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not save %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+        }
+        ::unlink(tmpNative.constData());
+        return false;
+    }
+
+    if (errorOut)
+    {
+        errorOut->clear();
+    }
+    return true;
+}
 
 QString normalizedLocalDir(const QString& path)
 {
@@ -119,6 +223,12 @@ bool parseClientSecretJson(const QByteArray& raw, ClientCredentials& out, QStrin
         error = QStringLiteral("JSON is missing client_id or client_secret.");
         return false;
     }
+    if (clientId.contains(QLatin1Char('\r')) || clientId.contains(QLatin1Char('\n')) ||
+        clientSecret.contains(QLatin1Char('\r')) || clientSecret.contains(QLatin1Char('\n')))
+    {
+        error = QStringLiteral("client_id and client_secret must not contain newline characters.");
+        return false;
+    }
 
     out.clientId = clientId;
     out.clientSecret = clientSecret;
@@ -127,10 +237,20 @@ bool parseClientSecretJson(const QByteArray& raw, ClientCredentials& out, QStrin
     {
         out.authUri = QLatin1String(kDefaultAuthUri);
     }
+    if (!isHttpsUrl(QUrl(out.authUri)))
+    {
+        error = QStringLiteral("auth_uri must be a valid HTTPS URL.");
+        return false;
+    }
     out.tokenUri = obj.value(QStringLiteral("token_uri")).toString().trimmed();
     if (out.tokenUri.isEmpty())
     {
         out.tokenUri = QLatin1String(kDefaultTokenUri);
+    }
+    if (!isHttpsUrl(QUrl(out.tokenUri)))
+    {
+        error = QStringLiteral("token_uri must be a valid HTTPS URL.");
+        return false;
     }
     error.clear();
     return true;
@@ -232,7 +352,8 @@ QString formatRcloneSection(const QString& remoteName, const AccountState& state
     const QString tokenJson = QString::fromUtf8(QJsonDocument(tokenObj).toJson(QJsonDocument::Compact));
 
     return QStringLiteral("[%1]\ntype = drive\nclient_id = %2\nclient_secret = %3\nscope = drive\ntoken = %4\n")
-        .arg(remoteName, state.creds.clientId, state.creds.clientSecret, tokenJson);
+        .arg(stripNewlines(remoteName), stripNewlines(state.creds.clientId), stripNewlines(state.creds.clientSecret),
+             tokenJson);
 }
 
 QString upsertRcloneSection(const QString& existingConfig, const QString& remoteName, const QString& newSection)
@@ -407,62 +528,7 @@ QString formatBytes(qint64 bytes)
 
 bool writePrivateFile(const QString& path, const QByteArray& data, QString& error)
 {
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
-    {
-        error = QStringLiteral("Could not create directory %1").arg(info.absolutePath());
-        return false;
-    }
-
-    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
-    const QByteArray tmpNative = QFile::encodeName(tmpPath);
-    const QByteArray finalNative = QFile::encodeName(path);
-
-    const int fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0)
-    {
-        error = QStringLiteral("Could not open %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        return false;
-    }
-    ::fchmod(fd, 0600);
-
-    const char* ptr = data.constData();
-    qint64 remaining = data.size();
-    while (remaining > 0)
-    {
-        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
-        if (written < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            error = QStringLiteral("Could not write %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-            ::close(fd);
-            ::unlink(tmpNative.constData());
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-
-    ::fsync(fd);
-    if (::close(fd) != 0)
-    {
-        error = QStringLiteral("Could not close %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-
-    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
-    {
-        error = QStringLiteral("Could not save %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-
-    error.clear();
-    return true;
+    return writeAtomicWithMode(path, data, 0600, &error);
 }
 
 } // namespace GoogleAccountUtil
@@ -472,6 +538,15 @@ GoogleAccountManager::GoogleAccountManager(QObject* parent) : QObject(parent)
     m_state.mountDir = QDir::homePath() + QStringLiteral("/Google Drive");
     m_drivePollTimer.setInterval(5000);
     connect(&m_drivePollTimer, &QTimer::timeout, this, &GoogleAccountManager::pollDriveStatus);
+    m_signInTimeoutTimer.setSingleShot(true);
+    m_signInTimeoutTimer.setInterval(kSignInTimeoutMs);
+    connect(&m_signInTimeoutTimer, &QTimer::timeout, this, [this]() {
+        if (m_signInInProgress)
+        {
+            cancelSignIn();
+            emit errorOccurred(QStringLiteral("Google sign-in timed out."));
+        }
+    });
     loadState();
     m_drivePollTimer.start();
 }
@@ -632,7 +707,14 @@ void GoogleAccountManager::startSignIn()
     const QString challenge = GoogleAccountUtil::computeCodeChallenge(m_pendingVerifier);
     const QUrl authUrl = GoogleAccountUtil::buildAuthUrl(m_state.creds, m_pendingRedirectUri, m_pendingState, challenge,
                                                          m_state.scopes);
+    if (!isHttpsUrl(authUrl))
+    {
+        cancelSignIn();
+        emit errorOccurred(QStringLiteral("OAuth authorization URL must use HTTPS."));
+        return;
+    }
 
+    m_signInTimeoutTimer.start();
     setSignInProgress(true, QStringLiteral("Waiting for Google sign-in in your browser…"));
     if (!QDesktopServices::openUrl(authUrl))
     {
@@ -643,6 +725,7 @@ void GoogleAccountManager::startSignIn()
 
 void GoogleAccountManager::cancelSignIn()
 {
+    m_signInTimeoutTimer.stop();
     if (m_server != nullptr)
     {
         m_server->close();
@@ -663,17 +746,43 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
     auto buffer = std::make_shared<QByteArray>();
     auto handled = std::make_shared<bool>(false);
     connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    QTimer::singleShot(kLoopbackSocketTimeoutMs, socket, [socket]() { socket->disconnectFromHost(); });
     connect(socket, &QTcpSocket::readyRead, this, [this, socket, buffer, handled]() {
         if (*handled)
         {
             return;
         }
         buffer->append(socket->readAll());
+        if (buffer->size() > kMaxLoopbackRequestBytes)
+        {
+            *handled = true;
+            socket->write(buildLoopbackHtmlResponse(false, QStringLiteral("Request too large.")));
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
         if (!buffer->contains("\r\n\r\n") && !buffer->contains("\n\n"))
         {
             return;
         }
         *handled = true;
+
+        // Ignore unrelated browser probes (e.g. /favicon.ico) without aborting sign-in.
+        const int lineEnd = buffer->indexOf('\n');
+        const QByteArray firstLine = (lineEnd >= 0 ? buffer->left(lineEnd) : *buffer).trimmed();
+        const QList<QByteArray> parts = firstLine.split(' ');
+        if (parts.size() >= 2 && parts[0] == "GET")
+        {
+            const QUrl reqUrl(QString::fromUtf8(parts[1]));
+            if (reqUrl.path() != QLatin1String("/callback"))
+            {
+                const QByteArray notFound("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->write(notFound);
+                socket->flush();
+                socket->disconnectFromHost();
+                return;
+            }
+        }
 
         QString code;
         QString state;
@@ -707,6 +816,7 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
 
         const QString redirectUri = m_pendingRedirectUri;
         const QString verifier = m_pendingVerifier;
+        m_signInTimeoutTimer.stop();
         if (m_server != nullptr)
         {
             m_server->close();
@@ -725,9 +835,16 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
 void GoogleAccountManager::exchangeAuthCode(const QString& code, const QString& redirectUri, const QString& verifier)
 {
     const QUrl tokenUrl(m_state.creds.tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_state.creds.tokenUri);
+    if (!isHttpsUrl(tokenUrl))
+    {
+        setSignInProgress(false, QString());
+        emit errorOccurred(QStringLiteral("OAuth token URL must use HTTPS."));
+        return;
+    }
     QNetworkRequest req{tokenUrl};
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     req.setTransferTimeout(15000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 
     QUrlQuery body;
     body.addQueryItem(QStringLiteral("code"), code);
@@ -806,9 +923,16 @@ void GoogleAccountManager::ensureValidAccessToken(std::function<void(bool ok)> d
     }
 
     const QUrl tokenUrl(m_state.creds.tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_state.creds.tokenUri);
+    if (!isHttpsUrl(tokenUrl))
+    {
+        emit errorOccurred(QStringLiteral("OAuth token URL must use HTTPS."));
+        done(false);
+        return;
+    }
     QNetworkRequest req{tokenUrl};
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     req.setTransferTimeout(15000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 
     QUrlQuery body;
     body.addQueryItem(QStringLiteral("client_id"), m_state.creds.clientId);
@@ -935,21 +1059,57 @@ void GoogleAccountManager::fetchDriveQuota()
 
 void GoogleAccountManager::fetchAvatar(const QString& urlStr)
 {
-    QNetworkRequest req{QUrl(urlStr)};
+    const QUrl parsed(urlStr);
+    if (!isHttpsUrl(parsed))
+    {
+        return;
+    }
+    QNetworkRequest req{parsed};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setTransferTimeout(10000);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        const QByteArray raw = reply->readAll();
-        const bool ok = (reply->error() == QNetworkReply::NoError) && !raw.isEmpty();
+    auto buf = std::make_shared<QByteArray>();
+    auto tooLarge = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+        if (*tooLarge)
+        {
+            return;
+        }
+        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (lenVar.isValid() && lenVar.toLongLong() > kMaxAvatarBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+            return;
+        }
+        buf->append(reply->readAll());
+        if (buf->size() > kMaxAvatarBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, buf, tooLarge]() {
+        if (!*tooLarge)
+        {
+            buf->append(reply->readAll());
+            if (buf->size() > kMaxAvatarBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+            }
+        }
+        const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError) && !buf->isEmpty();
         reply->deleteLater();
         if (!ok)
         {
             return;
         }
         QPixmap pm;
-        if (pm.loadFromData(raw))
+        if (pm.loadFromData(*buf))
         {
             emit avatarLoaded(pm);
         }
@@ -1000,13 +1160,7 @@ void GoogleAccountManager::syncDolphinPlace(bool addPlace)
                                                                         QStringLiteral("folder-gdrive"))
                                 : GoogleAccountUtil::removeDolphinPlace(existing, mountDir());
 
-    QDir().mkpath(QFileInfo(dolphinPlacesPath()).absolutePath());
-    QFile out(dolphinPlacesPath());
-    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        out.write(updated.toUtf8());
-        out.close();
-    }
+    writeAtomicWithMode(dolphinPlacesPath(), updated.toUtf8(), 0644, nullptr);
 }
 
 void GoogleAccountManager::runSystemctl(const QStringList& args,

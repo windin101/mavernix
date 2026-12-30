@@ -7,10 +7,14 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimeZone>
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace
@@ -24,27 +28,52 @@ bool writeBytesAtomic(const QString& path, const QByteArray& bytes)
         return false;
     }
 
-    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
-    QFile tmp(tmpPath);
-    if (!tmp.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+        if (fd >= 0 || errno != EEXIST)
+        {
+            break;
+        }
+    }
+    if (fd < 0)
     {
         return false;
     }
-    const qint64 written = tmp.write(bytes);
-    tmp.flush();
-    tmp.close();
-    if (written != bytes.size())
+
+    const char* ptr = bytes.constData();
+    qint64 remaining = bytes.size();
+    while (remaining > 0)
     {
-        QFile::remove(tmpPath);
+        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
+        if (written < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            ::close(fd);
+            ::unlink(tmpNative.constData());
+            return false;
+        }
+        ptr += written;
+        remaining -= written;
+    }
+    ::fsync(fd);
+    if (::close(fd) != 0)
+    {
+        ::unlink(tmpNative.constData());
         return false;
     }
-    if (QFileInfo::exists(path))
+    const QByteArray finalNative = QFile::encodeName(path);
+    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
     {
-        QFile::remove(path);
-    }
-    if (!QFile::rename(tmpPath, path))
-    {
-        QFile::remove(tmpPath);
+        ::unlink(tmpNative.constData());
         return false;
     }
     return true;
@@ -306,6 +335,35 @@ bool isSafeTarEntryPath(const QString& entryPath)
         }
     }
     return true;
+}
+
+bool isSafeTarListingLine(const QString& verboseLine)
+{
+    const QString line = verboseLine.trimmed();
+    if (line.isEmpty())
+    {
+        return false;
+    }
+    const QChar typeChar = line.at(0);
+    // Allow only regular files ('-') and directories ('d'). Reject symlinks ('l'),
+    // hardlinks ('h'), device nodes ('c'/'b'), FIFOs ('p'), etc.
+    if (typeChar != QLatin1Char('-') && typeChar != QLatin1Char('d'))
+    {
+        return false;
+    }
+    if (line.contains(QStringLiteral(" -> ")) || line.contains(QStringLiteral(" link to ")))
+    {
+        return false;
+    }
+    // GNU tar -tvzf format: <mode> <owner/group> <size> <YYYY-MM-DD> <HH:MM> <path...>
+    static const QRegularExpression kTarLineRe(
+        QStringLiteral("^[-d][rwxstST-]{9}\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+(.+)$"));
+    const QRegularExpressionMatch match = kTarLineRe.match(line);
+    if (!match.hasMatch())
+    {
+        return false;
+    }
+    return isSafeTarEntryPath(match.captured(1));
 }
 
 } // namespace SetupStateUtil

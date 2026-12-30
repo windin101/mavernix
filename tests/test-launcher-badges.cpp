@@ -137,6 +137,30 @@ class TestLauncherBadges : public QObject
         badges.clearSender(QStringLiteral(":1.999"));
         QCOMPARE(badges.revision(), afterClear);
     }
+
+    void entryCapPreventsUnboundedGrowth()
+    {
+        LauncherBadges badges;
+        QVariantMap props;
+        props.insert(QStringLiteral("count"), qint64(1));
+        props.insert(QStringLiteral("count-visible"), true);
+
+        for (int i = 0; i < 300; ++i)
+        {
+            badges.applyLauncherUpdate(QStringLiteral("application://app-%1.desktop").arg(i), props,
+                                       QStringLiteral(":1.500"));
+        }
+
+        QVERIFY(badges.hasEntry(QStringList{QStringLiteral("app-0")}, badges.revision()));
+        QVERIFY(badges.hasEntry(QStringList{QStringLiteral("app-255")}, badges.revision()));
+        QVERIFY(!badges.hasEntry(QStringList{QStringLiteral("app-256")}, badges.revision()));
+
+        // Existing entries remain updatable even when the table is full.
+        QVariantMap upd;
+        upd.insert(QStringLiteral("count"), qint64(42));
+        badges.applyLauncherUpdate(QStringLiteral("application://app-0.desktop"), upd, QStringLiteral(":1.500"));
+        QCOMPARE(badges.badgeCount(QStringList{QStringLiteral("app-0")}, badges.revision()), 42);
+    }
 };
 
 QTEST_MAIN(TestLauncherBadges)

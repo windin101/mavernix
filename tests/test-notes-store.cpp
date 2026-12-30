@@ -1,3 +1,4 @@
+#include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -116,6 +117,16 @@ class TestNotesStore : public QObject
 
         QVERIFY(store.moveToTrash(restored));
         QVERIFY(store.deletePermanently(store.notes()[0].relPath));
+        QVERIFY(store.notes().isEmpty());
+
+        // Symlinks inside the notes folder must be skipped.
+        const QString target = dir.filePath(QStringLiteral("outside.txt"));
+        QFile tf(target);
+        QVERIFY(tf.open(QIODevice::WriteOnly));
+        tf.write("# Secret\nshould not appear");
+        tf.close();
+        QVERIFY(QFile::link(target, dir.filePath(QStringLiteral("linked.md"))));
+        store.reload();
         QVERIFY(store.notes().isEmpty());
     }
 };

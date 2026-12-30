@@ -16,24 +16,46 @@ import os
 import pwd
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_GREETER_DIR = Path("/var/lib/mavernix-greeter")
 MODERN_PREFIXES = ("big-sur", "monterey", "sonoma", "sequoia")
+ALLOWED_WALLPAPER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".avif"}
+
+
+def sanitize_ini_value(value):
+    return str(value).replace("\r", "").replace("\n", "")
 
 
 def atomic_write_text(path, text, mode=0o644):
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    tmp.write_text(text)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.tmp.", dir=str(path.parent))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
 
 
 def atomic_copy(src, dst, mode=0o644):
-    tmp = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
-    shutil.copyfile(src, tmp)
-    os.chmod(tmp, mode)
-    os.replace(tmp, dst)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.tmp.", dir=str(dst.parent))
+    try:
+        os.fchmod(fd, mode)
+        with open(src, "rb") as src_f, os.fdopen(fd, "wb") as dst_f:
+            shutil.copyfileobj(src_f, dst_f)
+            dst_f.flush()
+            os.fsync(dst_f.fileno())
+        os.replace(tmp_name, dst)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
 
 
 def file_sig(path):
@@ -118,7 +140,8 @@ def sync(settings_path, greeter_dir):
     wp_src, bg_color = resolve_wallpaper(settings, choices)
     wp_dst_str = ""
     if wp_src is not None:
-        ext = wp_src.suffix.lower() or ".img"
+        raw_ext = wp_src.suffix.lower()
+        ext = raw_ext if raw_ext in ALLOWED_WALLPAPER_EXTS else ".img"
         wp_dst = greeter_dir / f"wallpaper{ext}"
         sig = file_sig(wp_src)
         if not wp_dst.is_file() or meta.get("wallpaper") != sig or meta.get("wallpaper_file") != wp_dst.name:
@@ -177,15 +200,15 @@ def sync(settings_path, greeter_dir):
 
     lines = [
         "[General]",
-        f"wallpaper={wp_dst_str}",
-        f"bgColor={bg_color}",
-        f"face={face_dst_str}",
-        f"desktop={desktop}",
-        f"era={era}",
+        f"wallpaper={sanitize_ini_value(wp_dst_str)}",
+        f"bgColor={sanitize_ini_value(bg_color)}",
+        f"face={sanitize_ini_value(face_dst_str)}",
+        f"desktop={sanitize_ini_value(desktop)}",
+        f"era={sanitize_ini_value(era)}",
         f"dark={'true' if dark else 'false'}",
-        f"accent={accent}",
-        f"font={font}",
-        f"clockFormat={clock_format}",
+        f"accent={sanitize_ini_value(accent)}",
+        f"font={sanitize_ini_value(font)}",
+        f"clockFormat={sanitize_ini_value(clock_format)}",
         "",
     ]
     atomic_write_text(greeter_dir / "theme.conf.user", "\n".join(lines), 0o644)

@@ -11,6 +11,7 @@
 #include <QMap>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRandomGenerator>
 #include <QTime>
 #include <QUrl>
 #include <QUrlQuery>
@@ -32,6 +33,21 @@ constexpr int kReminderIntervalMs = 60 * 1000;
 constexpr int kMaxCalendars = 8;
 constexpr int kMaxSpanDays = 60;
 
+bool isSafeHttpUrl(const QUrl& url)
+{
+    if (!url.isValid() || url.host().isEmpty())
+    {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
+
+bool isSafeHttpsUrl(const QUrl& url)
+{
+    return url.isValid() && !url.host().isEmpty() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0;
+}
+
 bool writePrivateAtomic(const QString& path, const QByteArray& data)
 {
     const QFileInfo info(path);
@@ -39,11 +55,19 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
     {
         return false;
     }
-    const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(::getpid());
-    const QByteArray tmpNative = QFile::encodeName(tmpPath);
-    const QByteArray finalNative = QFile::encodeName(path);
-
-    const int fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int fd = -1;
+    QByteArray tmpNative;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
+        tmpNative = QFile::encodeName(tmpPath);
+        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0 || errno != EEXIST)
+        {
+            break;
+        }
+    }
     if (fd < 0)
     {
         return false;
@@ -74,6 +98,7 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
         ::unlink(tmpNative.constData());
         return false;
     }
+    const QByteArray finalNative = QFile::encodeName(path);
     if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
     {
         ::unlink(tmpNative.constData());
@@ -123,7 +148,8 @@ QList<CalendarEvent> parseEventsJson(const QByteArray& raw, const QString& calen
             ev.title = QStringLiteral("(No title)");
         }
         ev.location = obj.value(QStringLiteral("location")).toString().trimmed();
-        ev.htmlLink = obj.value(QStringLiteral("htmlLink")).toString().trimmed();
+        const QString rawLink = obj.value(QStringLiteral("htmlLink")).toString().trimmed();
+        ev.htmlLink = isSafeHttpUrl(QUrl(rawLink)) ? rawLink : QString();
         ev.color = fallbackColor;
 
         const QString startDateStr = startObj.value(QStringLiteral("date")).toString();
@@ -451,9 +477,17 @@ void GoogleCalendar::ensureValidToken(std::function<void(bool ok)> done)
         return;
     }
 
-    QNetworkRequest req{QUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri)};
+    const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
+    if (!isSafeHttpsUrl(tokenUrl))
+    {
+        setError(QStringLiteral("Invalid OAuth token URL"));
+        done(false);
+        return;
+    }
+    QNetworkRequest req{tokenUrl};
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     req.setTransferTimeout(15000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 
     QUrlQuery body;
     body.addQueryItem(QStringLiteral("client_id"), m_clientId);

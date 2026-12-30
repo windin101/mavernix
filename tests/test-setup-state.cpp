@@ -97,6 +97,23 @@ class TestSetupState : public QObject
         QVERIFY(!SetupStateUtil::isSafeTarEntryPath(QStringLiteral("dir/../escape")));
         QVERIFY(!SetupStateUtil::isSafeTarEntryPath(QStringLiteral("dir\\backslash")));
         QVERIFY(!SetupStateUtil::isSafeTarEntryPath(QString()));
+
+        // Verbose tar -tvzf listing validation: allow only regular files and dirs.
+        QVERIFY(SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("-rwxr-xr-x 0/0 12345 2026-12-29 10:00 mailcraft-0.46.0/bin/mailcraft")));
+        QVERIFY(SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("drwxr-xr-x root/root 0 2026-12-29 10:00 mailcraft-0.46.0/bin/")));
+        QVERIFY(!SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("lrwxrwxrwx 0/0 0 2026-12-29 10:00 mailcraft-0.46.0/evil -> /etc/passwd")));
+        QVERIFY(!SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("hrw-r--r-- 0/0 0 2026-12-29 10:00 mailcraft-0.46.0/hard link to /etc/passwd")));
+        QVERIFY(!SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("crw-r--r-- 0/0 1,3 2026-12-29 10:00 mailcraft-0.46.0/null")));
+        QVERIFY(!SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("-rw-r--r-- 0/0 12 2026-12-29 10:00 mailcraft-0.46.0/../../escape")));
+        QVERIFY(!SetupStateUtil::isSafeTarListingLine(
+            QStringLiteral("-rw-r--r-- 0/0 12 2026-12-29 10:00 /etc/passwd")));
+        QVERIFY(!SetupStateUtil::isSafeTarListingLine(QString()));
     }
 };
 

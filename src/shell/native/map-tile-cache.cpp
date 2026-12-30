@@ -10,11 +10,14 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRectF>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 
 namespace
 {
@@ -25,6 +28,9 @@ constexpr double kMaxLat = 85.05112878;
 constexpr double kEarthRadiusKm = 6371.0;
 constexpr qint64 kCacheTtlSecs = 24 * 60 * 60;
 constexpr int kTransferTimeoutMs = 8000;
+constexpr int kMaxMapDimension = 2048;
+constexpr qint64 kMaxTileBytes = 1 * 1024 * 1024;
+std::atomic<quint64> g_nextInstanceId{1};
 
 int normalizeTileX(int x, int n)
 {
@@ -169,7 +175,7 @@ QString tileUrlForStyle(const QString& style, int z, int x, int y)
 
 } // namespace MapTileUtil
 
-MapTileCache::MapTileCache(QObject* parent) : QObject(parent)
+MapTileCache::MapTileCache(QObject* parent) : QObject(parent), m_instanceId(g_nextInstanceId.fetch_add(1))
 {
     m_debounceTimer.setSingleShot(true);
     m_debounceTimer.setInterval(120);
@@ -237,7 +243,7 @@ void MapTileCache::setActive(bool value)
 
 void MapTileCache::setMapWidth(int value)
 {
-    const int clamped = std::max(0, value);
+    const int clamped = std::clamp(value, 0, kMaxMapDimension);
     if (m_mapWidth == clamped)
     {
         return;
@@ -249,7 +255,7 @@ void MapTileCache::setMapWidth(int value)
 
 void MapTileCache::setMapHeight(int value)
 {
-    const int clamped = std::max(0, value);
+    const int clamped = std::clamp(value, 0, kMaxMapDimension);
     if (m_mapHeight == clamped)
     {
         return;
@@ -460,9 +466,40 @@ void MapTileCache::fetchTile(int reqBatchId, const QString& style, int z, int x,
     req.setTransferTimeout(kTransferTimeoutMs);
 
     QNetworkReply* reply = m_manager.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, reqBatchId, style, z, x, y, key]() {
-        const QByteArray body = reply->readAll();
-        const bool ok = (reply->error() == QNetworkReply::NoError) && !body.isEmpty();
+    auto buf = std::make_shared<QByteArray>();
+    auto tooLarge = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+        if (*tooLarge)
+        {
+            return;
+        }
+        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (lenVar.isValid() && lenVar.toLongLong() > kMaxTileBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+            return;
+        }
+        buf->append(reply->readAll());
+        if (buf->size() > kMaxTileBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, reqBatchId, style, z, x, y, key, buf, tooLarge]() {
+        if (!*tooLarge)
+        {
+            buf->append(reply->readAll());
+            if (buf->size() > kMaxTileBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+            }
+        }
+        const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError) && !buf->isEmpty();
         reply->deleteLater();
 
         if (reqBatchId != m_batchId)
@@ -471,15 +508,21 @@ void MapTileCache::fetchTile(int reqBatchId, const QString& style, int z, int x,
         }
 
         QImage img;
-        if (ok && img.loadFromData(body))
+        if (ok && img.loadFromData(*buf))
         {
             const QString savePath = tileCachePath(style, z, x, y);
             QDir().mkpath(QFileInfo(savePath).absolutePath());
-            QFile f(savePath);
+            QSaveFile f(savePath);
             if (f.open(QIODevice::WriteOnly))
             {
-                f.write(body);
-                f.close();
+                if (f.write(*buf) == buf->size())
+                {
+                    f.commit();
+                }
+                else
+                {
+                    f.cancelWriting();
+                }
             }
             m_batchImages.insert(key, img);
         }
@@ -570,7 +613,7 @@ void MapTileCache::finalizeBatch()
     m_toggleSlot = !m_toggleSlot;
     const QString slot = m_toggleSlot ? QStringLiteral("a") : QStringLiteral("b");
     const QString outPath =
-        QStringLiteral("%1/composed-%2-%3.png").arg(dir).arg(reinterpret_cast<quintptr>(this), 0, 16).arg(slot);
+        QStringLiteral("%1/composed-%2-%3.png").arg(dir).arg(m_instanceId).arg(slot);
 
     if (canvas.save(outPath, "PNG"))
     {
