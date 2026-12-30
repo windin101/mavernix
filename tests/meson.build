@@ -190,6 +190,13 @@ tests = {
         'include': test_sources / 'apps/notes',
         'dependencies': [qt_widgets],
     },
+    'setup-state': {
+        'sources': [
+            test_sources / 'apps/setup/setup-state.cpp',
+        ],
+        'include': test_sources / 'apps/setup',
+        'dependencies': [qt_widgets],
+    },
 }
 
 foreach name, test_parts : tests

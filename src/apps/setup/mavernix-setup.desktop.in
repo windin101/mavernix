@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Setup Assistant
+GenericName=First-Run Setup
+Comment=Configure your Mavernix desktop appearance, apps, and accounts
+Exec=@BINDIR@/mavernix-setup
+TryExec=@BINDIR@/mavernix-setup
+Icon=preferences-system
+Terminal=false
+StartupWMClass=mavernix-setup
+Categories=System;Settings;
+Keywords=setup;welcome;assistant;onboarding;mavernix;

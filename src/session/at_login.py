@@ -237,6 +237,20 @@ def place_launchers_once(config, settings_path):
         file.write("\n".join(sorted(placed)) + "\n")
 
 
+def setup_complete_path():
+    config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(config_home, "mavernix", "setup-complete")
+
+
+def launch_setup_assistant_if_needed():
+    if os.path.isfile(setup_complete_path()):
+        return
+    if shutil.which("mavernix-setup") is None:
+        say("setup assistant is not on the PATH; skipping first-login onboarding")
+        return
+    start(["mavernix-setup"])
+
+
 def offer_new_theme_imports():
     """Opens the Theme Installer's list of what a new import would bring,
     when an imported look is older than this version and the user has not
@@ -277,6 +291,7 @@ def main():
     start_listed_programs(config)
     if config.get("session", {}).get("users_autostart", True):
         start_users_programs()
+    launch_setup_assistant_if_needed()
     offer_new_theme_imports()
 
 
