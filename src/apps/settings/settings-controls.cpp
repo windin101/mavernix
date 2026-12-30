@@ -220,13 +220,21 @@ QString modernControlStyleSheet(const QPalette& pal)
                "  border-radius: 6px; padding: 4px 8px; }"
                "QWidget#settingsRightCanvas QListWidget::item:hover { background: %22; }"
                "QWidget#settingsRightCanvas QListWidget::item:selected {"
-               "  background: %5; color: %14; }")
+               "  background: %5; color: %14; }"
+               "QWidget#settingsRightCanvas QTableWidget {"
+               "  background: transparent; border: none; outline: none; }"
+               "QWidget#settingsRightCanvas QTableWidget::item { padding: 4px 6px; border: none; }"
+               "QWidget#settingsRightCanvas QTableWidget::item:selected {"
+               "  background: %5; color: %14; }"
+               "QWidget#settingsRightCanvas QHeaderView::section {"
+               "  background: transparent; color: %9; border: none;"
+               "  border-bottom: 1px solid %24; padding: 4px 6px; font-weight: bold; }")
                .arg(cssRgba(canvas), cssRgba(card), cssRgba(border), cssRgba(groove_bg), cssRgba(accent),
                    cssRgba(handle_border), cssRgba(dark ? QColor(120, 120, 124) : QColor(225, 225, 228)),
                    cssRgba(btn_bg), cssRgba(text), cssRgba(btn_hover), cssRgba(btn_pressed), cssRgba(btn_disabled),
                    cssRgba(disabled_text), cssRgba(accent_text), cssRgba(combo_hover), cssRgba(combo_badge),
                    cssRgba(combo_badge_hover), popup_hex, cssRgba(popup_border), cssRgba(spin_bg),
-                   cssRgba(spin_border), cssRgba(list_hover), suffix) +
+                   cssRgba(spin_border), cssRgba(list_hover), suffix, cssRgba(dividerColor(pal))) +
            modernScrollBarStyleSheet(pal);
 }
 

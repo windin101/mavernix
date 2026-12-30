@@ -17,7 +17,7 @@
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QSignalBlocker>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QTimeZone>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -25,6 +25,7 @@
 #include "choices.hpp"
 #include "clock-format.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 // Painted macOS-style analog clock face for the Date & Time tab.
 class AnalogClockWidget : public QWidget
@@ -124,60 +125,78 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
+    setFixedWidth(intro_width_px);
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    auto* tabs = new QTabWidget;
-    outer->addWidget(tabs);
+    outer->setSpacing(12);
 
-    // --- Tab 1: Date & Time -------------------------------------------------
-    auto* system_tab = new QWidget;
-    auto* system_layout = new QHBoxLayout(system_tab);
-    system_layout->setContentsMargins(20, 22, 20, 20);
-    system_layout->setSpacing(24);
+    outer->addWidget(SettingsUI::makeHeroBanner(QColor(0xff, 0x95, 0x00), QStringLiteral("preferences-system-time"),
+        word("datetime_title", "Date & Time"),
+        word("datetime_intro", "Configure automatic network time sync, time zone, and menu bar clock format."),
+        nullptr, this));
 
-    // Left column: painted analog clock face.
+    auto* seg = new SettingsUI::SegmentedControl(this);
+    seg->addSegment(word("datetime_tab_system", "Date & Time"));
+    seg->addSegment(word("datetime_tab_clock", "Clock"));
+    outer->addWidget(seg);
+
+    auto* stack = new QStackedWidget(this);
+    outer->addWidget(stack);
+
+    // --- Page 0: Date & Time ------------------------------------------------
+    auto* system_page = new QWidget;
+    auto* system_layout = new QVBoxLayout(system_page);
+    system_layout->setContentsMargins(0, 0, 0, 0);
+    system_layout->setSpacing(12);
+
+    auto* clock_card = new SettingsUI::SettingsCard(system_page);
+    auto* clock_host = new QWidget;
+    auto* clock_row = new QHBoxLayout(clock_host);
+    clock_row->setContentsMargins(0, 0, 0, 0);
+    clock_row->setSpacing(20);
+
     auto* clock_col = new QVBoxLayout;
-    clock_col->setSpacing(8);
-    analog_clock = new AnalogClockWidget(116);
+    clock_col->setSpacing(6);
+    analog_clock = new AnalogClockWidget(104);
     clock_col->addWidget(analog_clock, 0, Qt::AlignHCenter);
     current_time_label = new QLabel;
     current_time_label->setWordWrap(true);
     current_time_label->setAlignment(Qt::AlignCenter);
-    current_time_label->setMaximumWidth(160);
+    current_time_label->setMaximumWidth(150);
     QFont time_font = current_time_label->font();
     time_font.setBold(true);
     time_font = scaled_font(time_font, small_words_scale);
     current_time_label->setFont(time_font);
     clock_col->addWidget(current_time_label, 0, Qt::AlignHCenter);
-    clock_col->addStretch();
-    system_layout->addLayout(clock_col);
+    clock_row->addLayout(clock_col);
 
-    auto* vsep = new QFrame;
-    vsep->setFrameShape(QFrame::VLine);
-    vsep->setFrameShadow(QFrame::Sunken);
-    system_layout->addWidget(vsep);
+    auto* ntp_col = new QVBoxLayout;
+    ntp_col->setSpacing(6);
+    ntp_col->addStretch();
+    auto* ntp_header = new QHBoxLayout;
+    auto* ntp_title = new QLabel(word("datetime_auto", "Set date and time automatically"));
+    QFont ntf = ntp_title->font();
+    ntf.setBold(true);
+    ntp_title->setFont(ntf);
+    ntp_header->addWidget(ntp_title);
+    ntp_header->addStretch();
+    auto_time = new SettingsUI::ToggleSwitch(false);
+    ntp_header->addWidget(auto_time);
+    ntp_col->addLayout(ntp_header);
 
-    // Right column: NTP + time zone controls.
-    auto* system_form = new QFormLayout;
-    system_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    system_form->setVerticalSpacing(14);
-    system_form->setContentsMargins(0, 4, 0, 0);
-
-    auto_time = new QCheckBox(word("datetime_auto", "Set date and time automatically"));
     ntp_status_label = new QLabel;
+    ntp_status_label->setWordWrap(true);
     ntp_status_label->setFont(scaled_font(ntp_status_label->font(), small_words_scale));
-    ntp_status_label->setEnabled(false);
+    ntp_status_label->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+    ntp_col->addWidget(ntp_status_label);
+    ntp_col->addStretch();
+    clock_row->addLayout(ntp_col, 1);
 
-    auto* ntp_group = new QWidget;
-    auto* ntp_rows = new QVBoxLayout(ntp_group);
-    ntp_rows->setContentsMargins(0, 0, 0, 0);
-    ntp_rows->setSpacing(2);
-    ntp_rows->addWidget(auto_time, 0, Qt::AlignLeft);
-    ntp_status_label->setContentsMargins(22, 0, 0, 0);
-    ntp_rows->addWidget(ntp_status_label, 0, Qt::AlignLeft);
-    system_form->addRow(QString(), ntp_group);
+    clock_card->addCustomWidget(clock_host, 18, 16);
+    system_layout->addWidget(clock_card);
 
-    connect(auto_time, &QCheckBox::toggled, this, [this](bool on) {
+    connect(auto_time, &QAbstractButton::toggled, this, [this](bool on) {
         problem_label->clear();
         auto_time->setEnabled(false);
         auto* proc = new QProcess(this);
@@ -195,12 +214,15 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
         proc->start(QStringLiteral("timedatectl"), {QStringLiteral("set-ntp"), on ? QStringLiteral("true") : QStringLiteral("false")});
     });
 
+    system_layout->addWidget(SettingsUI::makeSectionHeading(word("datetime_timezone", "Time Zone")));
+    auto* zone_card = new SettingsUI::SettingsCard(system_page);
+
     zone_filter = new QLineEdit;
     zone_filter->setPlaceholderText(word("datetime_zone_filter", "Filter time zones…"));
     zone_filter->setClearButtonEnabled(true);
-    zone_filter->setMinimumWidth(240);
+    zone_filter->setFixedWidth(250);
     connect(zone_filter, &QLineEdit::textChanged, this, &DateTimePane::filterTimeZones);
-    system_form->addRow(word("datetime_timezone", "Time zone:"), zone_filter);
+    zone_card->addRow(word("datetime_zone_filter_label", "Search"), zone_filter);
 
     zone_combo = new QComboBox;
     zone_combo->setMinimumWidth(210);
@@ -229,57 +251,59 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
         proc->start(QStringLiteral("timedatectl"), {QStringLiteral("set-timezone"), tz});
     });
 
-    auto* zone_row = new QHBoxLayout;
-    zone_row->addWidget(zone_combo, 1);
+    auto* zone_host = new QWidget;
+    auto* zone_row = new QHBoxLayout(zone_host);
+    zone_row->setContentsMargins(0, 0, 0, 0);
+    zone_row->setSpacing(8);
+    zone_row->addWidget(zone_combo);
     zone_row->addWidget(set_zone_button);
-    system_form->addRow(QString(), zone_row);
+    zone_card->addRow(word("datetime_timezone", "Time zone"), zone_host);
 
     problem_label = new QLabel;
     problem_label->setWordWrap(true);
     problem_label->setFont(scaled_font(problem_label->font(), small_words_scale));
-    system_form->addRow(QString(), problem_label);
+    system_layout->addWidget(zone_card);
+    system_layout->addWidget(problem_label);
+    stack->addWidget(system_page);
 
-    system_layout->addLayout(system_form, 1);
-    tabs->addTab(system_tab, word("datetime_tab_system", "Date & Time"));
+    // --- Page 1: Clock ------------------------------------------------------
+    auto* clock_page = new QWidget;
+    auto* clock_tab_layout = new QVBoxLayout(clock_page);
+    clock_tab_layout->setContentsMargins(0, 0, 0, 0);
+    clock_tab_layout->setSpacing(12);
 
-    // --- Tab 2: Clock -------------------------------------------------------
-    auto* clock_tab = new QWidget;
-    auto* clock_tab_layout = new QVBoxLayout(clock_tab);
-    clock_tab_layout->setContentsMargins(20, 20, 20, 20);
-    clock_tab_layout->setSpacing(16);
-
-    // Mojave-style menu-bar strip preview.
+    const bool isDark = SettingsUI::isDarkPalette(palette());
+    auto* preview_card = new SettingsUI::SettingsCard(clock_page);
     auto* bar_strip = new QFrame;
     bar_strip->setFixedHeight(32);
-    bar_strip->setStyleSheet(QStringLiteral(
-        "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,220), stop:1 rgba(232,232,236,220)); "
-        "border: 1px solid rgba(0,0,0,48); border-radius: 5px; }"));
+    bar_strip->setStyleSheet(
+        isDark ? QStringLiteral("QFrame { background: rgba(44,44,46,230); border: 1px solid rgba(255,255,255,34); border-radius: 6px; }")
+               : QStringLiteral("QFrame { background: rgba(255,255,255,230); border: 1px solid rgba(0,0,0,28); border-radius: 6px; }"));
     auto* bar_layout = new QHBoxLayout(bar_strip);
     bar_layout->setContentsMargins(12, 0, 12, 0);
     bar_layout->setSpacing(10);
 
     auto* apple_dot = new QLabel(QStringLiteral("Menu Bar Preview"));
-    apple_dot->setStyleSheet(QStringLiteral("QLabel { color: rgba(0,0,0,120); background: transparent; border: none; }"));
+    apple_dot->setStyleSheet(QStringLiteral("color: %1; background: transparent; border: none;")
+                                 .arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     apple_dot->setFont(scaled_font(apple_dot->font(), small_words_scale));
     bar_layout->addWidget(apple_dot);
     bar_layout->addStretch();
 
     clock_preview = new QLabel;
-    clock_preview->setStyleSheet(QStringLiteral("QLabel { color: #1c1c1e; background: transparent; border: none; }"));
+    clock_preview->setStyleSheet(QStringLiteral("color: %1; background: transparent; border: none;")
+                                     .arg(SettingsUI::cssRgba(palette().color(QPalette::Text))));
     QFont preview_font = clock_preview->font();
     preview_font.setBold(true);
     clock_preview->setFont(preview_font);
     bar_layout->addWidget(clock_preview);
 
-    clock_tab_layout->addWidget(bar_strip);
+    preview_card->addCustomWidget(bar_strip, 14, 14);
+    clock_tab_layout->addWidget(preview_card);
 
-    auto* clock_form = new QFormLayout;
-    clock_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
-    clock_form->setFormAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    clock_form->setVerticalSpacing(12);
-
-    show_in_bar = new QCheckBox(word("datetime_show_clock", "Show date and time in menu bar"));
-    connect(show_in_bar, &QCheckBox::toggled, this, [this](bool on) {
+    auto* fmt_card = new SettingsUI::SettingsCard(clock_page);
+    show_in_bar = fmt_card->addToggleRow(word("datetime_show_clock", "Show date and time in menu bar"), true);
+    connect(show_in_bar, &QAbstractButton::toggled, this, [this](bool on) {
         QStringList hidden = this->choices.value(QStringLiteral("panel"), QStringLiteral("hidden")).toStringList();
         hidden.removeAll(QStringLiteral("clock"));
         if (!on)
@@ -288,22 +312,30 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
         }
         this->choices.set(QStringLiteral("panel"), QStringLiteral("hidden"), hidden);
     });
-    clock_form->addRow(QString(), show_in_bar);
 
-    use_24_hour = new QCheckBox(word("datetime_24_hour", "Use a 24-hour clock"));
-    show_seconds = new QCheckBox(word("datetime_seconds", "Show the time with seconds"));
-    show_day = new QCheckBox(word("datetime_day_of_week", "Show the day of the week"));
-    show_date = new QCheckBox(word("datetime_date", "Show date"));
+    use_24_hour = fmt_card->addToggleRow(word("datetime_24_hour", "Use a 24-hour clock"), false);
+    show_seconds = fmt_card->addToggleRow(word("datetime_seconds", "Show the time with seconds"), false);
+    show_day = fmt_card->addToggleRow(word("datetime_day_of_week", "Show the day of the week"), false);
+    show_date = fmt_card->addToggleRow(word("datetime_date", "Show date"), false);
 
-    for (QCheckBox* box : {use_24_hour, show_seconds, show_day, show_date})
+    for (SettingsUI::ToggleSwitch* sw : {use_24_hour, show_seconds, show_day, show_date})
     {
-        connect(box, &QCheckBox::toggled, this, [this]() { writeClockFormat(); });
-        clock_form->addRow(QString(), box);
+        connect(sw, &QAbstractButton::toggled, this, [this]() { writeClockFormat(); });
     }
+    clock_tab_layout->addWidget(fmt_card);
+    stack->addWidget(clock_page);
 
-    clock_tab_layout->addLayout(clock_form);
-    clock_tab_layout->addStretch();
-    tabs->addTab(clock_tab, word("datetime_tab_clock", "Clock"));
+    const auto syncStackPolicy = [stack](int index) {
+        stack->setCurrentIndex(index);
+        for (int i = 0; i < stack->count(); ++i)
+        {
+            stack->widget(i)->setSizePolicy(
+                QSizePolicy::Preferred, i == index ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
+        stack->updateGeometry();
+    };
+    connect(seg, &SettingsUI::SegmentedControl::currentChanged, this, syncStackPolicy);
+    syncStackPolicy(0);
 
     loadTimeZones();
     readSystemState();

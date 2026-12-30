@@ -17,6 +17,7 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 static QIcon printer_dot(const QColor& colour)
 {
@@ -52,50 +53,58 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    const int list_width_px = 210;
-    const int box_width_px = intro_width_px - list_width_px - list_to_box_px;
-    const int pane_height_px = 350;
+    setFixedWidth(intro_width_px);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
 
-    auto* row = new QHBoxLayout(this);
+    auto* trailing_host = new QWidget;
+    auto* trailing_row = new QHBoxLayout(trailing_host);
+    trailing_row->setContentsMargins(0, 0, 0, 0);
+    trailing_row->setSpacing(6);
+    auto* refresh_btn = new QPushButton(word("printers_refresh", "Refresh"));
+    auto* manage_btn = new QPushButton(word("printers_manage", "Add / Manage…"));
+    connect(refresh_btn, &QPushButton::clicked, this, &PrintersPane::refreshPrinters);
+    connect(manage_btn, &QPushButton::clicked, this, &PrintersPane::openManageDialog);
+    trailing_row->addWidget(refresh_btn);
+    trailing_row->addWidget(manage_btn);
+
+    root->addWidget(SettingsUI::makeHeroBanner(QColor(0x8e, 0x8e, 0x93), QStringLiteral("printer"),
+        word("printers_title", "Printers & Scanners"),
+        word("printers_intro", "Manage CUPS printers, default destination, test pages, and active print queues."),
+        trailing_host, this));
+
+    // Main split card: printer list | detail & queue.
+    auto* main_card = new SettingsUI::SettingsCard(this);
+    auto* split_host = new QWidget;
+    auto* row = new QHBoxLayout(split_host);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(list_to_box_px);
-
-    // Left column: printer list + toolbar buttons.
-    auto* left_col = new QVBoxLayout;
-    left_col->setContentsMargins(0, 0, 0, 0);
-    left_col->setSpacing(6);
+    row->setSpacing(0);
 
     printer_list = new QListWidget;
-    printer_list->setFixedSize(list_width_px, pane_height_px - 34);
+    printer_list->setFixedSize(210, 310);
     printer_list->setUniformItemSizes(true);
     connect(printer_list, &QListWidget::currentRowChanged, this, [this](int idx) {
         selected_name = (idx >= 0 && idx < printers.size()) ? printers[idx].name : QString();
         updateDetail();
     });
-    left_col->addWidget(printer_list);
+    row->addWidget(printer_list);
 
-    auto* left_buttons = new QHBoxLayout;
-    left_buttons->setSpacing(6);
-    auto* refresh_btn = new QPushButton(word("printers_refresh", "Refresh"));
-    auto* manage_btn = new QPushButton(word("printers_manage", "Add / Manage…"));
-    connect(refresh_btn, &QPushButton::clicked, this, &PrintersPane::refreshPrinters);
-    connect(manage_btn, &QPushButton::clicked, this, &PrintersPane::openManageDialog);
-    left_buttons->addWidget(refresh_btn);
-    left_buttons->addWidget(manage_btn);
-    left_buttons->addStretch();
-    left_col->addLayout(left_buttons);
-    row->addLayout(left_col);
+    auto* vdiv = new QFrame;
+    vdiv->setFixedWidth(1);
+    vdiv->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                            .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+    row->addWidget(vdiv);
 
-    // Right column: macOS detail box.
-    auto* box = new QFrame;
-    box->setFrameShape(QFrame::StyledPanel);
-    box->setFixedSize(box_width_px, pane_height_px);
+    auto* box = new QWidget;
     auto* box_layout = new QVBoxLayout(box);
-    box_layout->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
+    box_layout->setContentsMargins(18, 16, 18, 16);
 
     empty_label = new QLabel(word("printers_none", "No printers configured."));
     empty_label->setAlignment(Qt::AlignCenter);
-    empty_label->setEnabled(false);
+    empty_label->setFont(scaled_font(empty_label->font(), small_words_scale));
+    empty_label->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     empty_label->setWordWrap(true);
     box_layout->addWidget(empty_label);
 
@@ -116,14 +125,14 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
     auto* meta = new QVBoxLayout;
     meta->setSpacing(2);
     name_label = new QLabel;
-    QFont name_font = name_label->font();
+    QFont name_font = SettingsUI::adjustedFont(name_label->font(), 2);
     name_font.setBold(true);
-    name_font.setPixelSize(name_font.pixelSize() > 0 ? name_font.pixelSize() + 2 : 15);
     name_label->setFont(name_font);
     status_label = new QLabel;
     uri_label = new QLabel;
-    uri_label->setFont(scaled_font(uri_label->font(), 0.85));
-    uri_label->setEnabled(false);
+    uri_label->setFont(scaled_font(uri_label->font(), small_words_scale));
+    uri_label->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     uri_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     meta->addWidget(name_label);
     meta->addWidget(status_label);
@@ -176,11 +185,14 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
     detail_col->addLayout(actions);
 
     // Print queue section.
-    auto* queue_label = new QLabel(word("printers_queue", "Active Jobs:"));
+    auto* queue_label = new QLabel(word("printers_queue", "Active Jobs"));
+    QFont qlf = queue_label->font();
+    qlf.setBold(true);
+    queue_label->setFont(qlf);
     detail_col->addWidget(queue_label);
 
     jobs_list = new QListWidget;
-    jobs_list->setFixedHeight(110);
+    jobs_list->setFixedHeight(104);
     detail_col->addWidget(jobs_list);
 
     auto* job_actions = new QHBoxLayout;
@@ -208,7 +220,10 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
     detail_col->addStretch();
 
     box_layout->addWidget(detail_content);
-    row->addWidget(box);
+    row->addWidget(box, 1);
+
+    main_card->addCustomWidget(split_host, 0, 0);
+    root->addWidget(main_card);
 
     refreshPrinters();
 }

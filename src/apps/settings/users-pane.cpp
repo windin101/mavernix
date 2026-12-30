@@ -88,11 +88,16 @@ class AvatarButton : public QPushButton
     explicit AvatarButton(int diameter, QWidget* parent = nullptr) : QPushButton(parent), size_px(diameter)
     {
         setFixedSize(diameter, diameter);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         setFlat(true);
+        setProperty("modernCustom", true);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         setToolTip(QStringLiteral("Click to change picture"));
     }
+
+    QSize sizeHint() const override { return QSize(size_px, size_px); }
+    QSize minimumSizeHint() const override { return QSize(size_px, size_px); }
 
     void setAvatarPixmap(const QPixmap& pixmap)
     {
@@ -172,39 +177,18 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
 
     loadAccounts();
 
-    const int sidebar_width = 190;
-    const int box_width = intro_width_px - sidebar_width - list_to_box_px;
-    const int pane_height = 360;
+    setFixedWidth(intro_width_px);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
 
-    auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(list_to_box_px);
-
-    // Left column: user accounts sidebar.
-    user_list = new QListWidget;
-    user_list->setFixedSize(sidebar_width, pane_height);
-    user_list->setIconSize(QSize(32, 32));
-    user_list->setSpacing(2);
-    for (const AccountInfo& acc : accounts)
-    {
-        const QString title = acc.full_name.isEmpty() ? acc.username : acc.full_name;
-        const QString label = title + QLatin1Char('\n') + acc.account_type;
-        auto* item = new QListWidgetItem(QIcon(avatarForAccount(acc, 32)), label, user_list);
-        item->setSizeHint(QSize(sidebar_width - 10, 44));
-    }
-    row->addWidget(user_list);
-
-    // Right column: detail card.
-    auto* box = new QFrame;
-    box->setFrameShape(QFrame::StyledPanel);
-    box->setFixedSize(box_width, pane_height);
-    auto* box_layout = new QVBoxLayout(box);
-    box_layout->setContentsMargins(box_margin_px, box_margin_px, box_margin_px, box_margin_px);
-    box_layout->setSpacing(14);
-
-    // Header: clickable 80×80 avatar + display name + account type.
-    auto* header = new QHBoxLayout;
+    // --- Top Profile Hero Card ----------------------------------------------
+    auto* hero_card = new SettingsUI::SettingsCard(this);
+    auto* hero_host = new QWidget;
+    auto* header = new QHBoxLayout(hero_host);
+    header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(14);
+
     avatar_button = new AvatarButton(80);
     connect(avatar_button, &QPushButton::clicked, this, &UsersPane::openAvatarPicker);
     header->addWidget(avatar_button);
@@ -219,44 +203,44 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     header_text->addWidget(display_name_label);
 
     account_subtitle = new QLabel;
-    account_subtitle->setEnabled(false);
+    account_subtitle->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     header_text->addWidget(account_subtitle);
 
     avatar_note = new QLabel;
     avatar_note->setFont(scaled_font(avatar_note->font(), small_words_scale));
-    avatar_note->setEnabled(false);
+    avatar_note->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
     avatar_note->setWordWrap(true);
     header_text->addWidget(avatar_note);
     header_text->addStretch();
-
     header->addLayout(header_text, 1);
-    box_layout->addLayout(header);
 
-    auto* sep = new QFrame;
-    sep->setFrameShape(QFrame::HLine);
-    sep->setFrameShadow(QFrame::Sunken);
-    box_layout->addWidget(sep);
+    login_items_btn = new QPushButton(word("users_login_items", "Login Items…"));
+    connect(login_items_btn, &QPushButton::clicked, this, [this]() { emit openPaneRequested(QStringLiteral("startup")); });
+    header->addWidget(login_items_btn, 0, Qt::AlignVCenter);
 
-    // Details form.
-    auto* form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    form->setVerticalSpacing(10);
-    form->setHorizontalSpacing(10);
+    hero_card->addCustomWidget(hero_host, 18, 16);
+    root->addWidget(hero_card);
+
+    // --- Section: Account Details -------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("users_details_heading", "Account Details")));
+    auto* details_card = new SettingsUI::SettingsCard(this);
 
     full_name_edit = new QLineEdit;
-    full_name_edit->setMinimumWidth(190);
+    full_name_edit->setFixedWidth(210);
     apply_name_btn = new QPushButton(word("users_apply", "Apply"));
     apply_name_btn->setEnabled(false);
     connect(full_name_edit, &QLineEdit::textChanged, this, &UsersPane::updateNameButton);
     connect(apply_name_btn, &QPushButton::clicked, this, &UsersPane::applyFullName);
 
-    auto* name_row = new QHBoxLayout;
-    name_row->setSpacing(6);
-    name_row->addWidget(full_name_edit, 1);
-    name_row->addWidget(apply_name_btn);
     auto* name_wrap = new QWidget;
-    name_wrap->setLayout(name_row);
-    form->addRow(word("users_full_name", "Full name:"), name_wrap);
+    auto* name_row = new QHBoxLayout(name_wrap);
+    name_row->setContentsMargins(0, 0, 0, 0);
+    name_row->setSpacing(6);
+    name_row->addWidget(full_name_edit);
+    name_row->addWidget(apply_name_btn);
+    details_card->addRow(word("users_full_name", "Full name"), name_wrap);
 
     username_value = new QLabel;
     account_type_value = new QLabel;
@@ -264,27 +248,33 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     home_value->setTextInteractionFlags(Qt::TextSelectableByMouse);
     shell_value = new QLabel;
 
-    form->addRow(word("users_username", "User name:"), username_value);
-    form->addRow(word("users_account_type", "Account type:"), account_type_value);
-    form->addRow(word("users_home", "Home folder:"), home_value);
-    form->addRow(word("users_shell", "Login shell:"), shell_value);
-    box_layout->addLayout(form);
+    details_card->addRow(word("users_username", "User name"), username_value);
+    details_card->addRow(word("users_account_type", "Account type"), account_type_value);
+    details_card->addRow(word("users_home", "Home folder"), home_value);
+    details_card->addRow(word("users_shell", "Login shell"), shell_value);
+    root->addWidget(details_card);
 
     problem_label = new QLabel;
     problem_label->setWordWrap(true);
     problem_label->setFont(scaled_font(problem_label->font(), small_words_scale));
-    box_layout->addWidget(problem_label);
+    root->addWidget(problem_label);
 
-    box_layout->addStretch();
-
-    auto* bottom_row = new QHBoxLayout;
-    login_items_btn = new QPushButton(word("users_login_items", "Login Items…"));
-    connect(login_items_btn, &QPushButton::clicked, this, [this]() { emit openPaneRequested(QStringLiteral("startup")); });
-    bottom_row->addWidget(login_items_btn);
-    bottom_row->addStretch();
-    box_layout->addLayout(bottom_row);
-
-    row->addWidget(box);
+    // --- Section: Users -----------------------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("users_list_heading", "Users")));
+    auto* users_card = new SettingsUI::SettingsCard(this);
+    user_list = new QListWidget;
+    user_list->setFixedHeight(accounts.size() > 1 ? 112 : 56);
+    user_list->setIconSize(QSize(32, 32));
+    user_list->setSpacing(2);
+    for (const AccountInfo& acc : accounts)
+    {
+        const QString title = acc.full_name.isEmpty() ? acc.username : acc.full_name;
+        const QString label = title + QLatin1Char('\n') + acc.account_type;
+        auto* item = new QListWidgetItem(QIcon(avatarForAccount(acc, 32)), label, user_list);
+        item->setSizeHint(QSize(intro_width_px - 40, 44));
+    }
+    users_card->addCustomWidget(user_list, 10, 8);
+    root->addWidget(users_card);
 
     connect(user_list, &QListWidget::currentRowChanged, this, &UsersPane::showAccount);
     if (!accounts.isEmpty())

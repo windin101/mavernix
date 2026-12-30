@@ -12,6 +12,8 @@
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "pane-parts.hpp"
+#include "settings-controls.hpp"
 
 // The session's command that writes the compositor's settings anew from
 // the config and the user's choices; the compositor takes the new keyboard
@@ -112,9 +114,7 @@ InputSourcesPane::InputSourcesPane(Choices& choices, QWidget* parent) : QWidget(
     sources = currentSources();
 
     list = new QListWidget;
-    const int list_width_px = 340;
-    const int list_height_px = 200;
-    list->setFixedSize(list_width_px, list_height_px);
+    list->setFixedHeight(190);
 
     add_button = new QPushButton(word(words, "keyboard_source_add", "Add…"));
     remove_button = new QPushButton(word(words, "keyboard_source_remove", "Remove"));
@@ -122,17 +122,20 @@ InputSourcesPane::InputSourcesPane(Choices& choices, QWidget* parent) : QWidget(
     down_button = new QPushButton(word(words, "keyboard_source_down", "Move Down"));
 
     auto* buttons = new QVBoxLayout;
+    buttons->setSpacing(6);
     buttons->addWidget(add_button);
     buttons->addWidget(remove_button);
-    buttons->addSpacing(10);
+    buttons->addSpacing(8);
     buttons->addWidget(up_button);
     buttons->addWidget(down_button);
     buttons->addStretch();
 
-    auto* list_row = new QHBoxLayout;
-    list_row->addWidget(list, 0, Qt::AlignTop);
+    auto* list_host = new QWidget;
+    auto* list_row = new QHBoxLayout(list_host);
+    list_row->setContentsMargins(0, 0, 0, 0);
+    list_row->setSpacing(12);
+    list_row->addWidget(list, 1);
     list_row->addLayout(buttons);
-    list_row->addStretch();
 
     switch_key_box = new QComboBox;
     for (const SwitchKey& key : switch_keys())
@@ -146,20 +149,25 @@ InputSourcesPane::InputSourcesPane(Choices& choices, QWidget* parent) : QWidget(
     const QString held_key = choices.value(QStringLiteral("input"), QStringLiteral("keyboard_switch_key")).toString();
     switch_key_box->setCurrentIndex(qMax(0, switch_key_box->findData(held_key)));
 
-    auto* switch_row = new QHBoxLayout;
-    switch_row->addWidget(new QLabel(word(words, "keyboard_switch_label", "Switch to the next source with:")));
-    switch_row->addWidget(switch_key_box);
-    switch_row->addStretch();
-
     // What went wrong, or that the first source is the one that starts.
     note_label = new QLabel;
     note_label->setWordWrap(true);
-    note_label->setMinimumHeight(note_label->fontMetrics().lineSpacing() * 2);
+    note_label->setFont(scaled_font(note_label->font(), small_words_scale));
+    note_label->setStyleSheet(
+        QStringLiteral("color: %1;").arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
 
     auto* rows = new QVBoxLayout(this);
-    rows->addLayout(list_row);
-    rows->addLayout(switch_row);
-    rows->addWidget(note_label);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(12);
+
+    auto* list_card = new SettingsUI::SettingsCard(this);
+    list_card->addCustomWidget(list_host, 14, 12);
+    rows->addWidget(list_card);
+
+    auto* switch_card = new SettingsUI::SettingsCard(this);
+    switch_card->addRow(word(words, "keyboard_switch_label", "Switch to the next source with"), switch_key_box);
+    switch_card->addCustomWidget(note_label, 16, 10);
+    rows->addWidget(switch_card);
 
     connect(list, &QListWidget::currentRowChanged, this, &InputSourcesPane::updateButtons);
     connect(add_button, &QPushButton::clicked, this, &InputSourcesPane::addSource);

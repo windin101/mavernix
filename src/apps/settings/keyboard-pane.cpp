@@ -11,7 +11,9 @@
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "pane-parts.hpp"
 #include "program-shortcut-dialog.hpp"
+#include "settings-controls.hpp"
 #include "shortcut-editor.hpp"
 
 // The desktop's actions by group. Names are the config's [shortcuts]
@@ -167,22 +169,45 @@ KeyboardPane::KeyboardPane(Choices& choices, QWidget* parent) : QWidget(parent),
 
     // Function keys that are shortcuts go to games instead (src/compositor/game-keys):
     // to full-screen windows and Steam's games always, to every X11 program with this.
-    auto* all_x11 = new QCheckBox(word(words, QStringLiteral("keyboard_game_keys_all_x11"),
-        QStringLiteral("Function keys go to every X11 program, as to games")));
-    all_x11->setChecked(choices.value(QStringLiteral("game_keys"), QStringLiteral("all_x11")).toBool());
-    connect(all_x11, &QCheckBox::toggled, this,
-        [this](bool on) { this->choices.set(QStringLiteral("game_keys"), QStringLiteral("all_x11"), on); });
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
 
-    auto* right = new QVBoxLayout;
+    auto* split_card = new SettingsUI::SettingsCard(this);
+    auto* split_host = new QWidget;
+    auto* columns = new QHBoxLayout(split_host);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(0);
+
+    category_list->setFixedHeight(table_height_px + 68);
+    columns->addWidget(category_list);
+
+    auto* vdiv = new QFrame;
+    vdiv->setFixedWidth(1);
+    vdiv->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                            .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+    columns->addWidget(vdiv);
+
+    auto* right_host = new QWidget;
+    auto* right = new QVBoxLayout(right_host);
+    right->setContentsMargins(12, 10, 12, 12);
+    right->setSpacing(8);
     right->addWidget(table);
     right->addLayout(buttons);
     right->addWidget(note_label);
-    right->addWidget(all_x11);
+    columns->addWidget(right_host, 1);
 
-    auto* columns = new QHBoxLayout(this);
-    columns->addWidget(category_list, 0, Qt::AlignTop);
-    columns->addLayout(right);
-    category_list->setFixedHeight(table_height_px);
+    split_card->addCustomWidget(split_host, 0, 0);
+    root->addWidget(split_card);
+
+    auto* game_card = new SettingsUI::SettingsCard(this);
+    auto* all_x11 = game_card->addToggleRow(
+        word(words, QStringLiteral("keyboard_game_keys_all_x11"),
+            QStringLiteral("Function keys go to every X11 program, as to games")),
+        choices.value(QStringLiteral("game_keys"), QStringLiteral("all_x11")).toBool());
+    connect(all_x11, &QAbstractButton::toggled, this,
+        [this](bool on) { this->choices.set(QStringLiteral("game_keys"), QStringLiteral("all_x11"), on); });
+    root->addWidget(game_card);
 
     connect(category_list, &QListWidget::currentRowChanged, this, &KeyboardPane::showCategory);
     connect(table, &QTableWidget::itemSelectionChanged, this, &KeyboardPane::updateButtons);

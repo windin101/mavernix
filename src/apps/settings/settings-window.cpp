@@ -50,6 +50,7 @@
 #include "display-pane.hpp"
 #include "energy-pane.hpp"
 #include "overview.hpp"
+#include "pane-parts.hpp"
 #include "pane-resets.hpp"
 #include "settings-controls.hpp"
 #include "settings-sidebar.hpp"
@@ -799,7 +800,7 @@ QWidget* SettingsWindow::makePane(const QString& name)
     return nullptr;
 }
 
-// The keyboard's page: tabs for the shortcuts and the input sources.
+// The keyboard's page: SegmentedControl in sidebar mode, tabs in classic mode.
 QWidget* SettingsWindow::makeKeyboardPane()
 {
     const QVariantMap words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
@@ -807,10 +808,46 @@ QWidget* SettingsWindow::makeKeyboardPane()
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    auto* tabs = new QTabWidget;
-    tabs->addTab(new KeyboardPane(choices), word("keyboard_tab_shortcuts", "Shortcuts"));
-    tabs->addTab(new InputSourcesPane(choices), word("keyboard_tab_input_sources", "Input Sources"));
-    return tabs;
+    if (!sidebar_mode)
+    {
+        auto* tabs = new QTabWidget;
+        tabs->addTab(new KeyboardPane(choices), word("keyboard_tab_shortcuts", "Shortcuts"));
+        tabs->addTab(new InputSourcesPane(choices), word("keyboard_tab_input_sources", "Input Sources"));
+        return tabs;
+    }
+
+    auto* host = new QWidget;
+    host->setFixedWidth(intro_width_px);
+    auto* layout = new QVBoxLayout(host);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+
+    layout->addWidget(SettingsUI::makeHeroBanner(QColor(0x63, 0x63, 0x66), QStringLiteral("input-keyboard"),
+        word("keyboard_title", "Keyboard"),
+        word("keyboard_intro", "Customize keyboard shortcuts, function keys, and input sources."), nullptr, host));
+
+    auto* seg = new SettingsUI::SegmentedControl(host);
+    seg->addSegment(word("keyboard_tab_shortcuts", "Shortcuts"));
+    seg->addSegment(word("keyboard_tab_input_sources", "Input Sources"));
+    layout->addWidget(seg);
+
+    auto* stack = new QStackedWidget(host);
+    stack->addWidget(new KeyboardPane(choices));
+    stack->addWidget(new InputSourcesPane(choices));
+    layout->addWidget(stack);
+
+    const auto syncPolicy = [stack](int index) {
+        stack->setCurrentIndex(index);
+        for (int i = 0; i < stack->count(); ++i)
+        {
+            stack->widget(i)->setSizePolicy(
+                QSizePolicy::Preferred, i == index ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
+        stack->updateGeometry();
+    };
+    connect(seg, &SettingsUI::SegmentedControl::currentChanged, host, syncPolicy);
+    syncPolicy(0);
+    return host;
 }
 
 void SettingsWindow::showPane(const QString& name)
