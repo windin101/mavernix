@@ -161,6 +161,7 @@ Item {
         }
 
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             wrapMode: Text.WordWrap
             maximumLineCount: 2
@@ -172,6 +173,7 @@ Item {
             font.bold: true
         }
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             elide: Text.ElideRight
             text: podSmallCol.firstEp
@@ -254,6 +256,7 @@ Item {
                         spacing: 1
 
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             elide: Text.ElideRight
                             maximumLineCount: podRoot.isSmall ? 2 : 1
@@ -264,6 +267,7 @@ Item {
                             font.bold: true
                         }
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             elide: Text.ElideRight
                             text: (modelData.source ?? "")

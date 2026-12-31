@@ -15,6 +15,7 @@ import json
 import os
 import pwd
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 DEFAULT_GREETER_DIR = Path("/var/lib/mavernix-greeter")
 MODERN_PREFIXES = ("big-sur", "monterey", "sonoma", "sequoia", "tahoe", "golden-gate")
 ALLOWED_WALLPAPER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".avif"}
+MAX_ASSET_BYTES = 64 * 1024 * 1024
 
 
 def sanitize_ini_value(value):
@@ -44,18 +46,27 @@ def atomic_write_text(path, text, mode=0o644):
 
 
 def atomic_copy(src, dst, mode=0o644):
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.tmp.", dir=str(dst.parent))
+    src_fd = os.open(str(src), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
-        os.fchmod(fd, mode)
-        with open(src, "rb") as src_f, os.fdopen(fd, "wb") as dst_f:
-            shutil.copyfileobj(src_f, dst_f)
-            dst_f.flush()
-            os.fsync(dst_f.fileno())
-        os.replace(tmp_name, dst)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+        st = os.fstat(src_fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_ASSET_BYTES:
+            raise OSError(f"Refusing to copy unsafe or oversized asset: {src}")
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.tmp.", dir=str(dst.parent))
+        try:
+            os.fchmod(fd, mode)
+            with os.fdopen(src_fd, "rb") as src_f, os.fdopen(fd, "wb") as dst_f:
+                src_fd = -1
+                shutil.copyfileobj(src_f, dst_f)
+                dst_f.flush()
+                os.fsync(dst_f.fileno())
+            os.replace(tmp_name, dst)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+    finally:
+        if src_fd >= 0:
+            os.close(src_fd)
 
 
 def file_sig(path):
@@ -89,8 +100,13 @@ def resolve_wallpaper(settings, choices):
         candidate = Path(raw_path)
         if not candidate.is_absolute() and theme_dir:
             candidate = Path(theme_dir) / candidate
-        if candidate.is_file():
-            resolved = candidate
+        try:
+            if (not candidate.is_symlink() and candidate.is_file()
+                    and candidate.suffix.lower() in ALLOWED_WALLPAPER_EXTS
+                    and candidate.stat().st_size <= MAX_ASSET_BYTES):
+                resolved = candidate
+        except OSError:
+            resolved = None
 
     bg_color = theme_bg.get("color")
     if not bg_color:
@@ -115,8 +131,12 @@ def resolve_face(settings):
     if configured:
         candidates.insert(0, Path(configured))
     for candidate in candidates:
-        if candidate.is_file():
-            return candidate
+        try:
+            if (not candidate.is_symlink() and candidate.is_file()
+                    and candidate.stat().st_size <= MAX_ASSET_BYTES):
+                return candidate
+        except OSError:
+            continue
     return None
 
 
@@ -141,21 +161,24 @@ def sync(settings_path, greeter_dir):
     wp_dst_str = ""
     if wp_src is not None:
         raw_ext = wp_src.suffix.lower()
-        ext = raw_ext if raw_ext in ALLOWED_WALLPAPER_EXTS else ".img"
-        wp_dst = greeter_dir / f"wallpaper{ext}"
-        sig = file_sig(wp_src)
-        if not wp_dst.is_file() or meta.get("wallpaper") != sig or meta.get("wallpaper_file") != wp_dst.name:
-            atomic_copy(wp_src, wp_dst, 0o644)
-        for old in greeter_dir.glob("wallpaper.*"):
-            if old.name != wp_dst.name and old.is_file():
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-        wp_dst_str = str(wp_dst)
-        new_meta["wallpaper"] = sig
-        new_meta["wallpaper_file"] = wp_dst.name
-    else:
+        if raw_ext in ALLOWED_WALLPAPER_EXTS:
+            ext = raw_ext
+            wp_dst = greeter_dir / f"wallpaper{ext}"
+            sig = file_sig(wp_src)
+            if not wp_dst.is_file() or meta.get("wallpaper") != sig or meta.get("wallpaper_file") != wp_dst.name:
+                atomic_copy(wp_src, wp_dst, 0o644)
+            for old in greeter_dir.glob("wallpaper.*"):
+                if old.name != wp_dst.name and old.is_file():
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+            wp_dst_str = str(wp_dst)
+            new_meta["wallpaper"] = sig
+            new_meta["wallpaper_file"] = wp_dst.name
+        else:
+            wp_src = None
+    if wp_src is None:
         for old in greeter_dir.glob("wallpaper.*"):
             if old.is_file():
                 try:

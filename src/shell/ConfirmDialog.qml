@@ -245,6 +245,7 @@ PanelWindow {
 
                 Text {
                     id: title
+                    textFormat: Text.PlainText
                     x: (overlay.looks.text_left ?? 90) + content.textInkInset
                     y: overlay.looks.title_top ?? 16
                     width: (overlay.looks.text_width ?? 300) - 2 * content.textInkInset
@@ -260,6 +261,7 @@ PanelWindow {
 
                 Text {
                     id: explanation
+                    textFormat: Text.PlainText
                     x: title.x
                     y: title.y + title.height + (overlay.looks.text_gap ?? 8)
                     width: title.width
@@ -316,6 +318,9 @@ PanelWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         clip: true
                         echoMode: (overlay.request?.field?.secret ?? false) ? TextInput.Password : TextInput.Normal
+                        inputMethodHints: (overlay.request?.field?.secret ?? false)
+                            ? (Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhNoAutoUppercase)
+                            : Qt.ImhNone
                         passwordMaskDelay: 0
                         color: ThemeValues.color(overlay.looks.text_color ?? "#000000")
                         font.family: overlay.theme.fonts.interface.family

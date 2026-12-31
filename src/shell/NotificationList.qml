@@ -175,6 +175,7 @@ PanelWindow {
     }
 
     component ListText: Text {
+        textFormat: Text.PlainText
         color: ThemeValues.color(list.looks.text_color ?? "#ffffff")
         font.family: list.theme.fonts.notification_list.family
         font.pixelSize: list.theme.fonts.notification_list.size

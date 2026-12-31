@@ -23,7 +23,7 @@ free_path() {
 # FILE's name split into base and extension, so the extension stays last
 # ("letter copy.txt"); folders and dotfiles have none.
 split_name() {
-    name=$(basename "$1")
+    name=$(basename -- "$1")
     base=$name
     extension=""
     stem=${name%.*}
@@ -38,7 +38,7 @@ action=${1:-}
 case "$action" in
 new-folder)
     [ $# -eq 2 ] || { echo "usage: mavernix-file-action new-folder FOLDER NAME" >&2; exit 2; }
-    gio mkdir "$(free_path "$1" "$2" "")"
+    gio mkdir -- "$(free_path "$1" "$2" "")"
     ;;
 move-into)
     [ $# -ge 2 ] || { echo "usage: mavernix-file-action move-into FOLDER FILE..." >&2; exit 2; }
@@ -46,19 +46,19 @@ move-into)
     shift
     for file in "$@"; do
         # Already in FOLDER: nothing to move.
-        [ "$file" -ef "$folder/$(basename "$file")" ] && continue
+        [ "$file" -ef "$folder/$(basename -- "$file")" ] && continue
         # A free name, as gio move would replace a file of the same name.
         split_name "$file"
-        gio move "$file" "$(free_path "$folder" "$base" "$extension")"
+        gio move -- "$file" "$(free_path "$folder" "$base" "$extension")"
     done
     ;;
 duplicate)
     [ $# -ge 1 ] || { echo "usage: mavernix-file-action duplicate FILE..." >&2; exit 2; }
     for file in "$@"; do
-        folder=$(dirname "$file")
+        folder=$(dirname -- "$file")
         split_name "$file"
         # cp, not gio copy: gio cannot copy a folder.
-        cp -a "$file" "$(free_path "$folder" "$base copy" "$extension")"
+        cp -a -- "$file" "$(free_path "$folder" "$base copy" "$extension")"
     done
     ;;
 *)

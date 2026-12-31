@@ -18,6 +18,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -25,6 +26,12 @@ from pathlib import Path
 
 from paths import DATA_DIR, THEMES_DIR
 from toml_text import toml_text
+
+SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def is_safe_name(name):
+    return isinstance(name, str) and bool(SAFE_NAME_RE.fullmatch(name)) and name not in (".", "..")
 
 ACCENT_COLORS = {
     "blue": ("#007aff", "#0a84ff"),
@@ -180,6 +187,8 @@ def joined_themes_dir():
 
 def theme_directory(name):
     """The folder of the theme called `name` as installed, or None if there is none."""
+    if not is_safe_name(name):
+        return None
     for parent in theme_folders():
         candidate = parent / name
         if (candidate / THEME_FILE).is_file():
@@ -466,6 +475,8 @@ def link_files(layers, target):
 def find_theme(name):
     """The folder to read the theme called `name` from; ends the program if
     the theme, or one it is based on, is missing."""
+    if not is_safe_name(name):
+        fail(f'theme name "{name}" contains invalid characters')
     chain = theme_chain(name)
     if len(chain) == 1:
         return chain[0]

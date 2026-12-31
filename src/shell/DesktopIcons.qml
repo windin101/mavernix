@@ -433,6 +433,7 @@ Item {
                 }
                 Text {
                     id: label
+                    textFormat: Text.PlainText
                     visible: icons.renamingPath !== fileItem.modelData.path
                     anchors.centerIn: parent
                     width: Math.min(implicitWidth, fileItem.name.most_width ?? 110)

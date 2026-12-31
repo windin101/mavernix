@@ -2379,6 +2379,53 @@ class TestRetroOsxThemes(SessionTestCase):
         self.assertIn("dynamic_source", user_choices.VISUAL_OVERRIDE_KEYS["desktop"])
         self.assertIn("dynamic_mode", user_choices.VISUAL_OVERRIDE_KEYS["desktop"])
 
+    def test_security_phase39b_guards(self):
+        import themes
+        import user_choices
+        self.assertIsNone(themes.theme_directory("../etc"))
+        self.assertIsNone(themes.theme_directory("/etc"))
+        self.assertIsNone(themes.theme_directory("a/b"))
+        self.assertIsNone(user_choices.find_desktop_config("../plain"))
+        self.assertIsNone(user_choices.find_desktop_config("/etc/passwd"))
+
+        # make_wayfire_config rejects newline injection in cursors.theme
+        import make_wayfire_config
+        with self.assertRaises(SystemExit):
+            make_wayfire_config.input_section({}, {"cursors": {"theme": "x\n[autostart]\nevil = id"}})
+
+        # make_wayfire_config rejects newline injection in command run args
+        with self.assertRaises(SystemExit):
+            make_wayfire_config.command_lines(
+                {"commands": {"a": {"key": "<super> x", "run": ["echo", "ok\n[autostart]\nevil = id"]}}})
+
+        # sync_greeter rejects non-image extensions and symlinks
+        self.home.mkdir(parents=True, exist_ok=True)
+        bad = self.home / "secret.txt"
+        bad.write_text("not an image")
+        greeter = self.home / "greeter-sec"
+        greeter.mkdir()
+        shell_file = self.home / "shell-sec.json"
+        shell_file.write_text(json.dumps({
+            "desktop": "plain",
+            "theme_directory": str(self.home),
+            "config": {"desktop": {"picture": str(bad)}},
+            "theme": {"controls": {}, "fonts": {"interface": {"family": "Sans"}}, "desktop": {}},
+        }))
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
+        self.assertFalse((greeter / "wallpaper.img").exists())
+        self.assertEqual(list(greeter.glob("wallpaper.*")), [])
+
+        link = self.home / "link.png"
+        link.symlink_to(bad)
+        shell_file.write_text(json.dumps({
+            "desktop": "plain",
+            "theme_directory": str(self.home),
+            "config": {"desktop": {"picture": str(link)}},
+            "theme": {"controls": {}, "fonts": {"interface": {"family": "Sans"}}, "desktop": {}},
+        }))
+        self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
+        self.assertEqual(list(greeter.glob("wallpaper.*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

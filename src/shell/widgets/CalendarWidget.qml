@@ -164,6 +164,7 @@ Item {
                 }
 
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 10
                     elide: Text.ElideRight
@@ -588,6 +589,7 @@ Item {
                         }
 
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 66
                             elide: Text.ElideRight

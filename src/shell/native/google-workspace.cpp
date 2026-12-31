@@ -577,7 +577,10 @@ void GoogleWorkspace::ensureValidToken(std::function<void(bool ok)> done)
     }
 
     const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
-    if (!isSafeHttpsUrl(tokenUrl))
+    const QString tokenHost = tokenUrl.host().toLower();
+    if (!isSafeHttpsUrl(tokenUrl) ||
+        (tokenHost != QLatin1String("oauth2.googleapis.com") &&
+         tokenHost != QLatin1String("accounts.google.com")))
     {
         done(false);
         return;

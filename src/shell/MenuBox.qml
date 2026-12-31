@@ -454,6 +454,7 @@ Item {
                     }
 
                     component RowText: Text {
+                        textFormat: Text.PlainText
                         visible: !row.isSeparator
                         color: row.textColor
                         font.family: menu.font.family

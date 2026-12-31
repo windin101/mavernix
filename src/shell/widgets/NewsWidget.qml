@@ -100,6 +100,7 @@ Item {
                         spacing: 2
 
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             wrapMode: Text.WordWrap
                             maximumLineCount: newsRoot.isSmall ? 4 : 2
@@ -112,6 +113,7 @@ Item {
                         }
 
                         Text {
+                            textFormat: Text.PlainText
                             visible: newsRoot.isLarge && (modelData.summary ?? "") !== ""
                             width: parent.width
                             elide: Text.ElideRight
@@ -122,6 +124,7 @@ Item {
                         }
 
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             elide: Text.ElideRight
                             text: (modelData.source ?? "") + (modelData.ageLabel ? (" · " + modelData.ageLabel) : "")

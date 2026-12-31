@@ -34,10 +34,26 @@ function paths(drop) {
     for (const format of formats) {
         const found = []
         for (const line of drop.getDataAsString(format).split(/\r?\n/)) {
-            if (line.startsWith("file://")) {
-                found.push(decodeURIComponent(line.substring("file://".length)))
+            let decoded = ""
+            if (line.startsWith("file:///")) {
+                try {
+                    decoded = decodeURIComponent(line.substring("file://".length))
+                } catch (e) {
+                    continue
+                }
+            } else if (line.startsWith("file://localhost/")) {
+                try {
+                    decoded = decodeURIComponent(line.substring("file://localhost".length))
+                } catch (e) {
+                    continue
+                }
             } else if (line.startsWith("/")) {
-                found.push(line)
+                decoded = line
+            } else {
+                continue
+            }
+            if (decoded.startsWith("/") && decoded.indexOf("\0") === -1) {
+                found.push(decoded)
             }
         }
         if (found.length > 0) {

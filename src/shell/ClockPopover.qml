@@ -674,6 +674,7 @@ Item {
                         }
 
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 70
                             elide: Text.ElideRight

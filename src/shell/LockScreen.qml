@@ -271,6 +271,7 @@ Item {
                         clip: true
                         focus: true
                         echoMode: TextInput.Password
+                        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhNoAutoUppercase
                         // Never show the last typed character.
                         passwordMaskDelay: 0
                         enabled: !pam.active

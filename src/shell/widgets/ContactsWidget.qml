@@ -306,6 +306,7 @@ Item {
                     spacing: 1
 
                     Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         elide: Text.ElideRight
                         text: cRow.modelData.name ?? ""
@@ -315,6 +316,7 @@ Item {
                         font.bold: true
                     }
                     Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         elide: Text.ElideRight
                         text: cRow.modelData.phone || cRow.modelData.email || ""

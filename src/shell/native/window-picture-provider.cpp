@@ -1,6 +1,7 @@
 #include "window-picture-provider.hpp"
 
 #include <QFile>
+#include <QFileInfo>
 
 namespace
 {
@@ -16,7 +17,23 @@ WindowPictureProvider::WindowPictureProvider() : QQuickImageProvider(QQuickImage
 QImage WindowPictureProvider::requestImage(const QString& id, QSize* size, const QSize& requestedSize)
 {
     const QString path = id.section(QLatin1Char('?'), 0, 0);
-    QFile file(path);
+    const QString xdgRuntime = QString::fromLocal8Bit(qgetenv("XDG_RUNTIME_DIR"));
+    if (xdgRuntime.isEmpty())
+    {
+        return {};
+    }
+    const QString runtimeCanon = QFileInfo(xdgRuntime + QStringLiteral("/mavernix")).canonicalFilePath();
+    const QFileInfo fi(path);
+    if (runtimeCanon.isEmpty() || fi.isSymLink() || !fi.isFile())
+    {
+        return {};
+    }
+    const QString canonPath = fi.canonicalFilePath();
+    if (canonPath.isEmpty() || !canonPath.startsWith(runtimeCanon + QLatin1Char('/')))
+    {
+        return {};
+    }
+    QFile file(canonPath);
     if (!file.open(QIODevice::ReadOnly))
     {
         qWarning().noquote() << "Shell.Native: no window picture at" << path;

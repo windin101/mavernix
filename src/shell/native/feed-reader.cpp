@@ -72,16 +72,27 @@ namespace FeedReaderUtil
 
 QString stripHtml(const QString& raw)
 {
-    QString text = raw;
+    auto decodeEntities = [](QString s) {
+        s.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+        s.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+        s.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+        s.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+        s.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
+        s.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+        s.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+        return s;
+    };
+
     static const QRegularExpression tagRe(QStringLiteral("<[^>]*>"));
-    text.remove(tagRe);
-    text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
-    text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
-    text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
-    text.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
-    text.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
-    text.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
-    text.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+    QString text = raw;
+    // Decode entities before stripping tags (twice) so double-encoded markup cannot survive.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        text = decodeEntities(text);
+        text.remove(tagRe);
+    }
+    text.remove(QLatin1Char('<'));
+    text.remove(QLatin1Char('>'));
     return text.simplified();
 }
 

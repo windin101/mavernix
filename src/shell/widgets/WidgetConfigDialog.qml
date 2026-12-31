@@ -1087,6 +1087,7 @@ PanelWindow {
                             anchors.rightMargin: 10
                             verticalAlignment: TextInput.AlignVCenter
                             echoMode: TextInput.Password
+                            inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhNoAutoUppercase
                             text: cfgDialog.haTokenInput
                             onTextChanged: cfgDialog.haTokenInput = text
                             color: cfgDialog.fgPrimary

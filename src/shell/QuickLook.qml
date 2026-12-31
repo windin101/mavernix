@@ -119,8 +119,12 @@ PanelWindow {
         if (isText) {
             textReader.running = true
         } else if (isPdf) {
+            const runtimeDir = Quickshell.env("XDG_RUNTIME_DIR")
+            if (!runtimeDir) {
+                pdfFailed = true
+                return
+            }
             renderGen += 1
-            const runtimeDir = Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
             const prefix = runtimeDir + "/mavernix-ql-" + renderGen
             pdfRenderer.targetPrefix = prefix
             pdfRenderer.targetPng = prefix + ".png"
@@ -141,7 +145,7 @@ PanelWindow {
 
     Process {
         id: textReader
-        command: ["head", "-c", "32768", preview.currentPath]
+        command: ["head", "-c", "32768", "--", preview.currentPath]
         stdout: StdioCollector {
             onStreamFinished: preview.textContent = text
         }
@@ -152,7 +156,7 @@ PanelWindow {
         property string targetPrefix: ""
         property string targetPng: ""
         command: ["pdftocairo", "-png", "-singlefile", "-f", "1", "-l", "1", "-scale-to", "900",
-                  preview.currentPath, targetPrefix]
+                  "--", preview.currentPath, targetPrefix]
         onExited: (exitCode, _exitStatus) => {
             if (exitCode === 0 && targetPng !== "") {
                 preview.lastPdfPath = targetPng
@@ -165,7 +169,7 @@ PanelWindow {
 
     Process {
         id: statReader
-        command: ["stat", "-c", "%s|%Y|%F", preview.currentPath]
+        command: ["stat", "-c", "%s|%Y|%F", "--", preview.currentPath]
         stdout: StdioCollector {
             onStreamFinished: {
                 const parts = text.trim().split("|")
@@ -271,6 +275,7 @@ PanelWindow {
             }
 
             Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: parent.width - 170
                 horizontalAlignment: Text.AlignHCenter
@@ -394,6 +399,7 @@ PanelWindow {
                         : ""
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: preview.currentName
                     color: ThemeValues.color(preview.looks.text_color)
@@ -402,6 +408,7 @@ PanelWindow {
                     font.bold: true
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: preview.metaKind
                     color: ThemeValues.color(preview.looks.disabled_text_color)

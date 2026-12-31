@@ -187,6 +187,7 @@ Rectangle {
 
         function onLoginSucceeded() {
             root.authenticating = false
+            passwordInput.text = ""
             root.statusIsError = false
             root.statusMessage = ""
         }
@@ -202,7 +203,9 @@ Rectangle {
         root.authenticating = true
         root.statusIsError = false
         root.statusMessage = ""
-        sddm.login(user, passwordInput.text, root.sessionIndex)
+        const pw = passwordInput.text
+        passwordInput.text = ""
+        sddm.login(user, pw, root.sessionIndex)
     }
 
     // --- Reusable Vector Icon Component (24x24 grid) ---
@@ -733,6 +736,7 @@ Rectangle {
 
             // PAM / Howdy face-recognition message
             Text {
+                textFormat: Text.PlainText
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: root.statusMessage !== "" || root.authenticating
                 width: Math.min(360, stage.width - 48)

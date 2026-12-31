@@ -453,6 +453,7 @@ Item {
                             spacing: 1
 
                             Text {
+                                textFormat: Text.PlainText
                                 width: parent.width
                                 elide: Text.ElideRight
                                 text: tile.title
@@ -462,6 +463,7 @@ Item {
                                 font.bold: true
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 width: parent.width
                                 elide: Text.ElideRight
                                 text: haRoot.formatState(tile.info)

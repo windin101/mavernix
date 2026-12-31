@@ -838,8 +838,13 @@ def input_section(config, theme):
     lines = ["[input]"]
     lines += keyboard_lines(config)
     cursors = theme.get("cursors", {})
-    lines.append(f"cursor_theme = {cursors.get('theme', 'default')}")
+    cursor_theme = str(cursors.get("theme", "default"))
+    if any(ch in cursor_theme for ch in ("\r", "\n", "\0")):
+        fail(f"[cursors] theme contains invalid control characters: {cursor_theme!r}")
+    lines.append(f"cursor_theme = {cursor_theme}")
     cursor_size = wishes.get("cursor_size") or cursors.get("size", DEFAULT_CURSOR_SIZE)
+    if isinstance(cursor_size, bool) or not isinstance(cursor_size, int) or cursor_size <= 0:
+        fail(f"cursor_size is {cursor_size!r}; it must be a positive integer")
     lines.append(f"cursor_size = {cursor_size}")
     if "key_repeat_delay_ms" in wishes:
         lines.append(f"kb_repeat_delay = {wishes['key_repeat_delay_ms']}")
@@ -899,6 +904,10 @@ def command_lines(config):
             continue
         if "run" not in entry:
             fail(f'[commands] {name} needs a `key` and a `run` list')
+        if any(ch in str(entry["key"]) for ch in ("\r", "\n", "\0")):
+            fail(f"[commands] {name} key contains invalid control characters")
+        if not isinstance(entry["run"], list) or any(any(ch in str(arg) for ch in ("\r", "\n", "\0")) for arg in entry["run"]):
+            fail(f"[commands] {name} run list contains invalid control characters")
         binding = "repeatable_binding" if entry.get("repeat", False) else "binding"
         lines += [
             f"{binding}_run_{name} = {entry['key']}",
@@ -1367,6 +1376,10 @@ def main():
         lines.append(f"{name} = {command}")
     for section in sections:
         lines += [""] + section
+
+    for line in lines:
+        if "\n" in line or "\r" in line or "\0" in line:
+            fail(f"Refusing to write unsafe INI line with control character: {line!r}")
 
     text = "\n".join(lines) + "\n"
     if arguments.extra is not None:

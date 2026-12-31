@@ -451,14 +451,19 @@ QList<DynamicWallpaperSet> scanDirectoryForDynamicSets(const QString& dirPath, Q
 DynamicWallpaperSet loadDynamicPack(const QString& manifestPath)
 {
     DynamicWallpaperSet set;
+    static constexpr qint64 kMaxManifestBytes = 1024 * 1024;
     QFile file(manifestPath);
     if (manifestPath.isEmpty() || !file.open(QIODevice::ReadOnly))
     {
         return set;
     }
+    if (file.size() <= 0 || file.size() > kMaxManifestBytes)
+    {
+        return set;
+    }
 
     QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+    const QJsonDocument doc = QJsonDocument::fromJson(file.read(kMaxManifestBytes), &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject())
     {
         return set;
@@ -467,6 +472,17 @@ DynamicWallpaperSet loadDynamicPack(const QString& manifestPath)
     const QJsonObject obj = doc.object();
     const QFileInfo manifestInfo(manifestPath);
     const QDir baseDir = manifestInfo.absoluteDir();
+    const QString baseCanon = QFileInfo(baseDir.absolutePath()).canonicalFilePath();
+    if (baseCanon.isEmpty())
+    {
+        return set;
+    }
+
+    static const QStringList kAllowedExts = {
+        QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg"),
+        QStringLiteral(".webp"), QStringLiteral(".heic"), QStringLiteral(".avif"),
+        QStringLiteral(".bmp"),
+    };
 
     const QJsonArray framesArr = obj.value(QStringLiteral("frames")).toArray();
     if (framesArr.isEmpty())
@@ -479,18 +495,37 @@ DynamicWallpaperSet loadDynamicPack(const QString& manifestPath)
     {
         const QJsonObject fObj = framesArr[origIdx].toObject();
         const QString relFile = fObj.value(QStringLiteral("file")).toString().trimmed();
-        if (relFile.isEmpty())
+        if (relFile.isEmpty() || relFile.contains(QLatin1Char('\0')) || QFileInfo(relFile).isAbsolute())
         {
             continue;
         }
-        const QString fullPath = QFileInfo(relFile).isAbsolute() ? relFile : baseDir.absoluteFilePath(relFile);
-        if (!QFileInfo::exists(fullPath))
+        const QFileInfo candInfo(baseDir.absoluteFilePath(relFile));
+        const QString targetCanon = candInfo.canonicalFilePath();
+        if (targetCanon.isEmpty() || !targetCanon.startsWith(baseCanon + QLatin1Char('/')))
+        {
+            continue;
+        }
+        if (!QFileInfo(targetCanon).isFile())
+        {
+            continue;
+        }
+        const QString lowerTarget = targetCanon.toLower();
+        bool allowedExt = false;
+        for (const QString& ext : kAllowedExts)
+        {
+            if (lowerTarget.endsWith(ext))
+            {
+                allowedExt = true;
+                break;
+            }
+        }
+        if (!allowedExt)
         {
             continue;
         }
 
         DynamicFrame frame;
-        frame.filePath = fullPath;
+        frame.filePath = targetCanon;
         if (fObj.contains(QStringLiteral("altitude")) && fObj.contains(QStringLiteral("azimuth")))
         {
             frame.altitude = fObj.value(QStringLiteral("altitude")).toDouble();

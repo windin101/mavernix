@@ -2,6 +2,7 @@
 #include "live-calendar-icon.hpp"
 
 #include <QDate>
+#include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
@@ -10,10 +11,12 @@
 #include <QList>
 #include <QMutex>
 #include <QPointer>
+#include <QStandardPaths>
 #include <QtMath>
 #include <QPainter>
 #include <QtGui/private/qiconloader_p.h>
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 
@@ -30,38 +33,98 @@ static bool is_drawing(const QString& file)
            file.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive);
 }
 
+static bool is_allowed_svg_path(const QString& rawPath)
+{
+    const QFileInfo fi(rawPath);
+    const QString canon = fi.canonicalFilePath();
+    if (canon.isEmpty() || !fi.isFile())
+    {
+        return false;
+    }
+    QStringList roots = {
+        QStringLiteral("/usr/share"),
+        QStringLiteral("/usr/local/share"),
+        QDir::homePath() + QStringLiteral("/.local/share"),
+        QDir::homePath() + QStringLiteral("/.cache/mavernix"),
+    };
+    const QString xdgRuntime = QString::fromLocal8Bit(qgetenv("XDG_RUNTIME_DIR"));
+    if (!xdgRuntime.isEmpty())
+    {
+        roots << (xdgRuntime + QStringLiteral("/mavernix"));
+    }
+    const QString xdgCache = QString::fromLocal8Bit(qgetenv("XDG_CACHE_HOME"));
+    if (!xdgCache.isEmpty())
+    {
+        roots << (xdgCache + QStringLiteral("/mavernix"));
+    }
+    const QString xdgData = QString::fromLocal8Bit(qgetenv("XDG_DATA_HOME"));
+    if (!xdgData.isEmpty())
+    {
+        roots << xdgData;
+    }
+    for (const QString& r : roots)
+    {
+        const QString rc = QFileInfo(r).canonicalFilePath();
+        if (!rc.isEmpty() && (canon == rc || canon.startsWith(rc + QLatin1Char('/'))))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A file that cannot be drawn gives a transparent image and a warning.
 static QImage draw_with_librsvg(const QString& file, int side)
 {
-    QImage drawn(side, side, QImage::Format_ARGB32_Premultiplied);
+    const int safeSide = std::clamp(side, 1, 1024);
+    QImage drawn(safeSide, safeSide, QImage::Format_ARGB32_Premultiplied);
+    if (drawn.isNull())
+    {
+        return {};
+    }
     drawn.fill(Qt::transparent);
 
     GError* error = nullptr;
     RsvgHandle* drawing = rsvg_handle_new_from_file(file.toLocal8Bit().constData(), &error);
     if (drawing == nullptr)
     {
-        qWarning("svg-icon: cannot read %s: %s", qPrintable(file), error->message);
-        g_error_free(error);
+        qWarning("svg-icon: cannot read %s: %s", qPrintable(file), error != nullptr ? error->message : "unknown error");
+        if (error != nullptr)
+        {
+            g_error_free(error);
+        }
         return drawn;
     }
 
     // cairo's ARGB32 has the same layout as Qt's premultiplied ARGB.
-    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, side, side);
+    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, safeSide, safeSide);
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS)
+    {
+        cairo_surface_destroy(surface);
+        g_object_unref(drawing);
+        return drawn;
+    }
     cairo_t* painter = cairo_create(surface);
-    const RsvgRectangle whole{0, 0, double(side), double(side)};
+    const RsvgRectangle whole{0, 0, double(safeSide), double(safeSide)};
     if (!rsvg_handle_render_document(drawing, painter, &whole, &error))
     {
-        qWarning("svg-icon: cannot draw %s: %s", qPrintable(file), error->message);
-        g_error_free(error);
+        qWarning("svg-icon: cannot draw %s: %s", qPrintable(file), error != nullptr ? error->message : "unknown error");
+        if (error != nullptr)
+        {
+            g_error_free(error);
+        }
     }
     cairo_destroy(painter);
     cairo_surface_flush(surface);
 
     const unsigned char* rows = cairo_image_surface_get_data(surface);
     const int row_bytes = cairo_image_surface_get_stride(surface);
-    for (int row = 0; row < side; row++)
+    if (rows != nullptr && row_bytes >= safeSide * 4)
     {
-        std::memcpy(drawn.scanLine(row), rows + row * row_bytes, size_t(side) * 4);
+        for (int row = 0; row < safeSide; row++)
+        {
+            std::memcpy(drawn.scanLine(row), rows + size_t(row) * size_t(row_bytes), size_t(safeSide) * 4);
+        }
     }
     cairo_surface_destroy(surface);
     g_object_unref(drawing);
@@ -417,8 +480,13 @@ QImage SvgIconProvider::requestImage(const QString& path, QSize* size, const QSi
 {
     // Qt passes the path without its leading slash.
     const QString file = path.startsWith(QLatin1Char('/')) ? path : QLatin1Char('/') + path;
+    if (!is_allowed_svg_path(file))
+    {
+        return {};
+    }
     const int asked = qMax(requested_size.width(), requested_size.height());
-    const QImage drawn = draw_with_librsvg(file, asked > 0 ? asked : default_side);
+    const int side = asked > 0 ? std::clamp(asked, 1, 1024) : default_side;
+    const QImage drawn = draw_with_librsvg(file, side);
     if (size != nullptr)
     {
         *size = drawn.size();

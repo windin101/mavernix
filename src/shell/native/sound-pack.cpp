@@ -38,8 +38,12 @@ void SoundPack::look()
     packFolder.clear();
     found.clear();
 
-    // A name with a slash would lead out of the folders packs are kept in.
-    if (!packName.isEmpty() && !packName.contains(QLatin1Char('/')))
+    // A name with a slash, backslash, or dot-segment would lead out of the folders packs are kept in.
+    if (!packName.isEmpty() &&
+        packName != QLatin1String(".") &&
+        packName != QLatin1String("..") &&
+        !packName.contains(QLatin1Char('/')) &&
+        !packName.contains(QLatin1Char('\\')))
     {
         const QStringList data_folders = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
         for (const QString& data_folder : data_folders)

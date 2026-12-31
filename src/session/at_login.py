@@ -214,6 +214,9 @@ def place_launchers_once(config, settings_path):
     for program in wished:
         if program in placed:
             continue
+        if not isinstance(program, str) or "/" in program or "\\" in program or ".." in program or not program:
+            say(f"refusing unsafe launcher program name {program!r}")
+            continue
         entry = os.path.join(entries, f"{program}.desktop")
         if not os.path.isfile(entry):
             say(f"no desktop entry for {program}, so no launcher is put on the desktop")
@@ -224,8 +227,14 @@ def place_launchers_once(config, settings_path):
                 if line.startswith("Name="):
                     name = line[len("Name="):].strip()
                     break
+        name = name.replace("/", "-").replace("\\", "-").replace("\0", "").strip()
+        if not name or name in (".", ".."):
+            name = program
         os.makedirs(desktop, exist_ok=True)
         launcher = os.path.join(desktop, f"{name}.desktop")
+        if os.path.islink(launcher) or os.path.realpath(os.path.dirname(launcher)) != os.path.realpath(desktop):
+            say(f"refusing unsafe desktop launcher destination {launcher!r}")
+            continue
         shutil.copyfile(entry, launcher)
         # Executable, so the desktop treats it as a trusted launcher.
         os.chmod(launcher, 0o755)

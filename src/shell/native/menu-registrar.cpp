@@ -10,6 +10,8 @@ namespace
 {
 const QString REGISTRAR_NAME = QStringLiteral("com.canonical.AppMenu.Registrar");
 const QString REGISTRAR_PATH = QStringLiteral("/com/canonical/AppMenu/Registrar");
+constexpr int kMaxTotalWindows = 512;
+constexpr int kMaxPerService = 64;
 } // namespace
 
 X11Menus& X11Menus::instance()
@@ -80,9 +82,40 @@ RegistrarObject::RegistrarObject(QObject* parent)
     });
 }
 
+int X11Menus::totalCount() const
+{
+    return windows.size();
+}
+
+int X11Menus::countForService(const QString& service) const
+{
+    int count = 0;
+    for (const Entry& entry : windows)
+    {
+        if (entry.menu.service == service)
+        {
+            ++count;
+        }
+    }
+    return count;
+}
+
 void RegistrarObject::RegisterWindow(uint windowId, const QDBusObjectPath& menuObjectPath)
 {
     const QString service = message().service();
+    const X11Menu existing = X11Menus::instance().forWindow(windowId);
+    if (!existing.service.isEmpty() && existing.service != service)
+    {
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Window is owned by another service."));
+        return;
+    }
+    if (existing.service.isEmpty() &&
+        (X11Menus::instance().totalCount() >= kMaxTotalWindows ||
+         X11Menus::instance().countForService(service) >= kMaxPerService))
+    {
+        sendErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Too many registered menu windows."));
+        return;
+    }
     const uint pid = connection().interface()->servicePid(service).value();
     X11Menus::instance().add(windowId, pid, {service, menuObjectPath.path()});
     leaving.addWatchedService(service);
@@ -91,6 +124,12 @@ void RegistrarObject::RegisterWindow(uint windowId, const QDBusObjectPath& menuO
 
 void RegistrarObject::UnregisterWindow(uint windowId)
 {
+    const QString service = message().service();
+    const X11Menu existing = X11Menus::instance().forWindow(windowId);
+    if (existing.service.isEmpty() || existing.service != service)
+    {
+        return;
+    }
     X11Menus::instance().remove(windowId);
     emit WindowUnregistered(windowId);
 }

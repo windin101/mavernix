@@ -49,6 +49,9 @@ def user_config_dir():
 def find_desktop_config(name, beside=None):
     """The config file of the desktop called `name`, or None: next to
     `beside` if given, then the user's own, then the installed ones."""
+    if (not isinstance(name, str) or not name or "/" in name or "\\" in name
+            or name in (".", "..") or ".." in name):
+        return None
     folders = [user_config_dir(), CONFIG_DIR]
     if beside is not None:
         folders.insert(0, Path(beside).parent)

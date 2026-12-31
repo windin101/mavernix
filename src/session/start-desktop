@@ -55,6 +55,9 @@ show_notice() {
     if [[ -n "${DESKTOP_EXTRA_PLUGINS:-}" ]]; then
         test_plugins="ipc $DESKTOP_EXTRA_PLUGINS"
     fi
+    local q_session_dir q_pid_file
+    printf -v q_session_dir '%q' "$session_dir/notice"
+    printf -v q_pid_file '%q' "$compositor_pid_file"
     cat > "$notice_settings" <<NOTICE
 # Written by start-desktop: a compositor that shows only a notice,
 # and is ended when the notice has ended.
@@ -63,7 +66,7 @@ plugins = autostart $test_plugins
 
 [autostart]
 autostart_wf_shell = false
-notice = sh -c 'qs -p "$session_dir/notice"; kill "\$(cat "$compositor_pid_file")"'
+notice = sh -c 'qs -p "\$1"; kill "\$(cat "\$2")"' _ $q_session_dir $q_pid_file
 NOTICE
 
     # One environment variable per word of the command.
@@ -105,7 +108,7 @@ if ! at_a_terminal; then
     trap 'status=$?
           if (( status != 0 )); then
               show_notice "" "The desktop could not start" "" \
-                  sh -c "cat \"$start_messages\"; exit 1"
+                  sh -c 'cat "$1"; exit 1' _ "$start_messages"
           fi' EXIT
 fi
 

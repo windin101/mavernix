@@ -79,11 +79,19 @@ write_shell_settings() {
 }
 
 write_compositor_settings() {
+    local q_keep q_shell q_guard q_login q_pid q_at_login q_settings
+    printf -v q_keep '%q' "$session_dir/keep-running"
+    printf -v q_shell '%q' "$session_dir/run-shell"
+    printf -v q_guard '%q' "$session_dir/log_guard.py"
+    printf -v q_login '%q' "$login_log"
+    printf -v q_pid '%q' "$state_dir/shell.pid"
+    printf -v q_at_login '%q' "$session_dir/at_login.py"
+    printf -v q_settings '%q' "$shell_settings"
     local -a arguments=(
         "$config" "$compositor_settings"
         # The shell, restarted if it dies or gets stuck (log_guard.py).
-        --autostart "shell=$session_dir/keep-running $session_dir/run-shell 2>&1 | python3 $session_dir/log_guard.py $login_log $state_dir/shell.pid"
-        --autostart "at_login=python3 $session_dir/at_login.py $shell_settings >> $login_log 2>&1"
+        --autostart "shell=$q_keep $q_shell 2>&1 | python3 $q_guard $q_login $q_pid"
+        --autostart "at_login=python3 $q_at_login $q_settings >> $q_login 2>&1"
     )
     if [[ -n "$extra_ini" ]]; then
         arguments+=(--extra "$extra_ini")
@@ -152,12 +160,15 @@ write_program_entry() {
         return 0
     fi
     mkdir -p "$(dirname "$entry")"
+    local d_name d_icon
+    d_name=$(setting config "$table" name "$default_name" | tr -d '\r\n')
+    d_icon=$(setting config "$table" icon "$default_icon" | tr -d '\r\n')
     {
         echo "[Desktop Entry]"
         echo "Type=Application"
-        echo "Name=$(setting config "$table" name "$default_name")"
+        echo "Name=$d_name"
         echo "Exec=$program${argument:+ $argument}"
-        echo "Icon=$(setting config "$table" icon "$default_icon")"
+        echo "Icon=$d_icon"
         echo "Categories=$categories"
         # An `if`, not `&&`: a false test as the last command trips `set -e`.
         if [[ -n "$mime_types" ]]; then
@@ -193,12 +204,15 @@ own = config.get('app_grid', {})
 print(own.get('name') or tile.get('name') or 'App Grid')
 print(own.get('icon') or tile.get('icon') or 'view-app-grid')" "$shell_settings")
     mkdir -p "$(dirname "$entry")"
+    local g_name g_icon
+    g_name=$(sed -n 1p <<< "$tile" | tr -d '\r\n')
+    g_icon=$(sed -n 2p <<< "$tile" | tr -d '\r\n')
     {
         echo "[Desktop Entry]"
         echo "Type=Application"
-        echo "Name=$(sed -n 1p <<< "$tile")"
+        echo "Name=$g_name"
         echo "Exec=qs -p $shell_dir ipc call shell run app_grid"
-        echo "Icon=$(sed -n 2p <<< "$tile")"
+        echo "Icon=$g_icon"
         echo "Categories=System;"
     } > "$entry"
 }
@@ -209,12 +223,15 @@ print(own.get('icon') or tile.get('icon') or 'view-app-grid')" "$shell_settings"
 # to no program and xdg-open to the web browser.
 write_mime_cache() {
     local folder=$1 entry line type
+    local -a types=()
     local -A programs=()
     for entry in "$folder"/*.desktop; do
         [[ -e "$entry" ]] || continue
         line=$(grep -m1 '^MimeType=' "$entry" || true)
-        for type in $(tr ';' ' ' <<< "${line#MimeType=}"); do
-            programs[$type]+="$(basename "$entry");"
+        IFS=';' read -ra types <<< "${line#MimeType=}"
+        for type in "${types[@]}"; do
+            [[ -n "$type" ]] || continue
+            programs[$type]+="$(basename -- "$entry");"
         done
     done
     {

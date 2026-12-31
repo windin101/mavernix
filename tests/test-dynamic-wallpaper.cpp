@@ -240,6 +240,51 @@ class TestDynamicWallpaper : public QObject
         QCOMPARE(loaded.lightImagePath(), d + QStringLiteral("/frame-00.jpg"));
         QCOMPARE(loaded.darkImagePath(), d + QStringLiteral("/frame-01.jpg"));
     }
+
+    void loadDynamicPackRejectsTraversalAbsolutePathsAndNonImages()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString d = dir.path();
+
+        QFile secret(d + QStringLiteral("/../secret.png"));
+        QFile txt(d + QStringLiteral("/notes.txt"));
+        QVERIFY(txt.open(QIODevice::WriteOnly));
+        txt.write("hello");
+        txt.close();
+        QFile good(d + QStringLiteral("/valid.jpg"));
+        QVERIFY(good.open(QIODevice::WriteOnly));
+        good.write("jpg");
+        good.close();
+
+        QJsonArray frames;
+        for (const QString& candidate : {
+                 QStringLiteral("/etc/passwd"),
+                 QStringLiteral("../etc/passwd"),
+                 QStringLiteral("notes.txt"),
+                 QStringLiteral("valid.jpg"),
+             })
+        {
+            QJsonObject f;
+            f.insert(QStringLiteral("file"), candidate);
+            f.insert(QStringLiteral("t"), 0.5);
+            frames.append(f);
+        }
+        QJsonObject manifest;
+        manifest.insert(QStringLiteral("name"), QStringLiteral("Evil Pack"));
+        manifest.insert(QStringLiteral("frames"), frames);
+
+        const QString manifestPath = d + QStringLiteral("/dynamic.json");
+        QFile out(manifestPath);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(QJsonDocument(manifest).toJson());
+        out.close();
+
+        const DynamicWallpaperSet loaded = loadDynamicPack(manifestPath);
+        QVERIFY(loaded.isValid());
+        QCOMPARE(loaded.frames.size(), 1);
+        QCOMPARE(loaded.frames[0].filePath, QFileInfo(d + QStringLiteral("/valid.jpg")).canonicalFilePath());
+    }
 };
 
 QTEST_MAIN(TestDynamicWallpaper)

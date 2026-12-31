@@ -319,12 +319,29 @@ def use_stretching_picture(section, element, slice_edges):
     section["frame.expansion"] = "0"
 
 
+def safe_theme_asset(theme_directory, rel_path):
+    """Resolves a relative asset path strictly inside `theme_directory`, or None."""
+    if not isinstance(rel_path, str) or not rel_path or "\0" in rel_path:
+        return None
+    rel = Path(rel_path)
+    if rel.is_absolute() or ".." in rel.parts:
+        return None
+    base = theme_directory.resolve()
+    candidate = (base / rel).resolve()
+    if not candidate.is_relative_to(base):
+        return None
+    return candidate
+
+
 def write_kvantum_theme(theme, theme_directory, output_directory):
     """Writes the theme for Qt applications; returns whether it could."""
     controls = theme["controls"]
     base_name = controls.get("kvantum_base")
     if base_name is None:
         fail("the theme's [controls] table needs kvantum_base, the stock Kvantum theme to start from")
+    if (not isinstance(base_name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", base_name)
+            or base_name in (".", "..")):
+        fail(f"invalid kvantum_base {base_name!r} in the theme's [controls] table")
     if not KVANTUM_STOCK_DIRECTORY.is_dir():
         # Skip Qt alone; GTK can still be themed.
         print(f"make_app_theme: Kvantum is not installed ({KVANTUM_STOCK_DIRECTORY} is missing), "
@@ -1457,8 +1474,9 @@ def write_gtk_themes(theme, theme_directory, output_directory):
         if window_texture:
             rel = Path(window_texture)
             for suffix in ("", "@2x"):
-                src = theme_directory / rel.parent / f"{rel.stem}{suffix}{rel.suffix}"
-                if src.is_file():
+                rel_variant = (rel.parent / f"{rel.stem}{suffix}{rel.suffix}").as_posix()
+                src = safe_theme_asset(theme_directory, rel_variant)
+                if src is not None and src.is_file():
                     shutil.copyfile(src, assets_directory / src.name)
 
         # Copy [window.buttons] traffic-light images (1x and @2x) for CSD apps.
@@ -1472,8 +1490,9 @@ def write_gtk_themes(theme, theme_directory, output_directory):
                     continue
                 rel = Path(state_spec["image"])
                 for suffix in ("", "@2x"):
-                    src = theme_directory / rel.parent / f"{rel.stem}{suffix}{rel.suffix}"
-                    if src.is_file():
+                    rel_variant = (rel.parent / f"{rel.stem}{suffix}{rel.suffix}").as_posix()
+                    src = safe_theme_asset(theme_directory, rel_variant)
+                    if src is not None and src.is_file():
                         shutil.copyfile(src, assets_directory / src.name)
 
         text, middles = gtk_css(theme, theme_directory, version)

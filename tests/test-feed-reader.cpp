@@ -121,6 +121,17 @@ class TestFeedReader : public QObject
         });
         QCOMPARE(reader.urls(), QStringList{QStringLiteral("https://example.com/feed.xml")});
     }
+
+    void stripHtmlDecodesBeforeStrippingAndNeutralizesDoubleEncoding()
+    {
+        const QString out = FeedReaderUtil::stripHtml(
+            QStringLiteral("&lt;img src=x onerror=alert(1)&gt;Hello &amp;lt;b&amp;gt;world&amp;lt;/b&amp;gt;"));
+        QVERIFY(!out.contains(QStringLiteral("<img")));
+        QVERIFY(!out.contains(QStringLiteral("<b>")));
+        QVERIFY(!out.contains(QLatin1Char('<')));
+        QVERIFY(!out.contains(QLatin1Char('>')));
+        QCOMPARE(out, QStringLiteral("Hello world"));
+    }
 };
 
 QTEST_MAIN(TestFeedReader)

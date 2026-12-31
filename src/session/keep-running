@@ -29,7 +29,9 @@ tell_on_screen() {
     NOTICE_FAILED_HEADING="The desktop's panel and dock could not start" \
     NOTICE_FAILED_EXPLANATION="\"$program\" ended with an error $times times in a row and is not being started again. Its last messages are below. Press any key to close this; then Super+Enter opens a terminal and Control+Alt+Backspace ends the session." \
     NOTICE_COMMAND=sh NOTICE_ARGUMENT_1=-c \
-    NOTICE_ARGUMENT_2="tail -n 12 '${newest_log:-/dev/null}' | cut -c 1-160; exit 1" \
+    NOTICE_ARGUMENT_2='tail -n 12 "$1" | cut -c 1-160; exit 1' \
+    NOTICE_ARGUMENT_3=_ \
+    NOTICE_ARGUMENT_4="${newest_log:-/dev/null}" \
         qs -p "$notice_dir" > /dev/null 2>&1 &
 }
 

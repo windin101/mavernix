@@ -38,6 +38,8 @@ class X11Menus : public QObject
     void remove(uint window);
     // The application left the bus.
     void removeService(const QString& service);
+    int totalCount() const;
+    int countForService(const QString& service) const;
 
   signals:
     void changed();
