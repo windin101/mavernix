@@ -135,6 +135,8 @@ tests = {
             test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/reminders/reminders-api.cpp',
+            test_sources / 'apps/reminders/reminders-store.cpp',
+            test_sources / 'apps/reminders/reminders-alerts.cpp',
             qt.compile_moc(
                 headers: [
                     test_sources / 'apps/common/google-token.hpp',

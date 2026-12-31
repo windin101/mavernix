@@ -8,8 +8,13 @@
 #include <QJsonValue>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QSet>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QVariantMap>
+
+#include <algorithm>
 
 namespace
 {
@@ -137,6 +142,10 @@ QList<Task> parseTasksJson(const QByteArray& raw, const QString& listId, const Q
         task.notes = obj.value(QStringLiteral("notes")).toString().trimmed();
         task.completed = completed;
         task.webViewLink = obj.value(QStringLiteral("webViewLink")).toString().trimmed();
+        task.parentId = obj.value(QStringLiteral("parent")).toString().trimmed();
+        task.position = obj.value(QStringLiteral("position")).toString().trimmed();
+        task.completedAt = obj.value(QStringLiteral("completed")).toString().trimmed();
+        task.inlineTags = extractInlineTags(task.notes);
 
         const QString dueRaw = obj.value(QStringLiteral("due")).toString().left(10);
         if (!dueRaw.isEmpty())
@@ -196,6 +205,70 @@ int countDueTodayOrOverdue(const QList<Task>& tasks)
         }
     }
     return count;
+}
+
+QStringList extractInlineTags(const QString& text)
+{
+    static const QRegularExpression kTagRe(QStringLiteral("(?:^|[\\s,(])#([A-Za-z0-9_-]{1,40})"));
+    QSet<QString> seen;
+    QStringList out;
+    auto it = kTagRe.globalMatch(text);
+    while (it.hasNext())
+    {
+        const QString tag = it.next().captured(1).toLower();
+        if (!tag.isEmpty() && !seen.contains(tag))
+        {
+            seen.insert(tag);
+            out.append(tag);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+QString setInlineTagsInNotes(const QString& notes, const QStringList& tags)
+{
+    static const QRegularExpression kTagLineRe(QStringLiteral("^\\s*(#[A-Za-z0-9_-]{1,40}(\\s+#[A-Za-z0-9_-]{1,40})*)\\s*$"));
+    QStringList proseLines;
+    for (const QString& line : notes.split(QLatin1Char('\n')))
+    {
+        if (!kTagLineRe.match(line).hasMatch())
+        {
+            proseLines.append(line);
+        }
+    }
+    while (!proseLines.isEmpty() && proseLines.last().trimmed().isEmpty())
+    {
+        proseLines.removeLast();
+    }
+
+    QStringList cleanTags;
+    QSet<QString> seen;
+    for (const QString& raw : tags)
+    {
+        QString t = raw.trimmed().toLower();
+        if (t.startsWith(QLatin1Char('#')))
+        {
+            t = t.mid(1);
+        }
+        static const QRegularExpression kValidTag(QStringLiteral("^[A-Za-z0-9_-]{1,40}$"));
+        if (kValidTag.match(t).hasMatch() && !seen.contains(t))
+        {
+            seen.insert(t);
+            cleanTags.append(QLatin1Char('#') + t);
+        }
+    }
+    std::sort(cleanTags.begin(), cleanTags.end());
+
+    if (cleanTags.isEmpty())
+    {
+        return proseLines.join(QLatin1Char('\n')).trimmed();
+    }
+    if (proseLines.isEmpty())
+    {
+        return cleanTags.join(QLatin1Char(' '));
+    }
+    return proseLines.join(QLatin1Char('\n')) + QStringLiteral("\n") + cleanTags.join(QLatin1Char(' '));
 }
 
 } // namespace RemindersApiUtil
@@ -331,36 +404,61 @@ void RemindersClient::finalizeBatch()
 }
 
 void RemindersClient::createTask(const QString& listId, const QString& title, const QString& notes,
-                                 const QString& dueDateIso)
+                                 const QString& dueDateIso, const QString& parentId, const QString& previousId,
+                                 std::function<void(const QString& newTaskId)> onCreated, bool refreshAfter)
 {
     if (listId.isEmpty() || title.trimmed().isEmpty())
     {
         return;
     }
-    m_tokenStore.ensureValidToken(m_network, [this, listId, title, notes, dueDateIso](
-                                                 bool ok, const QString& accessToken, const QString& error) {
-        if (!ok)
-        {
-            emit errorOccurred(error);
-            return;
-        }
-        const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(listId));
-        const QUrl url(QStringLiteral("%1/lists/%2/tasks").arg(QLatin1String(kTasksBaseUrl), encodedList));
-        QNetworkRequest req = authorizedJsonRequest(url, accessToken);
-        const QByteArray payload = RemindersApiUtil::buildTaskPayload(
-            title, notes.trimmed().isEmpty() ? QString() : notes.trimmed(), dueDateIso);
-        QNetworkReply* reply = m_network.post(req, payload);
-        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-            reply->deleteLater();
-            if (reply->error() != QNetworkReply::NoError)
+    m_tokenStore.ensureValidToken(
+        m_network, [this, listId, title, notes, dueDateIso, parentId, previousId,
+                    onCreated = std::move(onCreated), refreshAfter](
+                       bool ok, const QString& accessToken, const QString& error) {
+            if (!ok)
             {
-                emit errorOccurred(QStringLiteral("Could not create reminder: %1").arg(reply->errorString()));
+                emit errorOccurred(error);
                 return;
             }
-            emit statusChanged(QStringLiteral("Reminder added."));
-            refreshAll();
+            const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(listId));
+            QUrl url(QStringLiteral("%1/lists/%2/tasks").arg(QLatin1String(kTasksBaseUrl), encodedList));
+            QUrlQuery query;
+            if (!parentId.isEmpty())
+            {
+                query.addQueryItem(QStringLiteral("parent"), parentId);
+            }
+            if (!previousId.isEmpty())
+            {
+                query.addQueryItem(QStringLiteral("previous"), previousId);
+            }
+            if (!query.isEmpty())
+            {
+                url.setQuery(query);
+            }
+            QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+            const QByteArray payload = RemindersApiUtil::buildTaskPayload(
+                title, notes.trimmed().isEmpty() ? QString() : notes.trimmed(), dueDateIso);
+            QNetworkReply* reply = m_network.post(req, payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, onCreated, refreshAfter]() {
+                reply->deleteLater();
+                if (reply->error() != QNetworkReply::NoError)
+                {
+                    emit errorOccurred(QStringLiteral("Could not create reminder: %1").arg(reply->errorString()));
+                    return;
+                }
+                const QString newId =
+                    QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("id")).toString();
+                if (onCreated && !newId.isEmpty())
+                {
+                    onCreated(newId);
+                }
+                emit statusChanged(QStringLiteral("Reminder added."));
+                if (refreshAfter)
+                {
+                    refreshAll();
+                }
+            });
         });
-    });
 }
 
 void RemindersClient::updateTask(const QString& listId, const QString& taskId, const QString& title,
@@ -513,6 +611,210 @@ void RemindersClient::createList(const QString& title)
             {
                 emit listCreated(newId);
             }
+            refreshAll();
+        });
+    });
+}
+
+void RemindersClient::moveTask(const QString& listId, const QString& taskId, const QString& parentId,
+                               const QString& previousId)
+{
+    if (listId.isEmpty() || taskId.isEmpty())
+    {
+        return;
+    }
+    m_tokenStore.ensureValidToken(
+        m_network, [this, listId, taskId, parentId, previousId](
+                       bool ok, const QString& accessToken, const QString& error) {
+            if (!ok)
+            {
+                emit errorOccurred(error);
+                return;
+            }
+            const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(listId));
+            const QString encodedTask = QString::fromUtf8(QUrl::toPercentEncoding(taskId));
+            QUrl url(QStringLiteral("%1/lists/%2/tasks/%3/move")
+                         .arg(QLatin1String(kTasksBaseUrl), encodedList, encodedTask));
+            QUrlQuery query;
+            if (!parentId.isEmpty())
+            {
+                query.addQueryItem(QStringLiteral("parent"), parentId);
+            }
+            if (!previousId.isEmpty())
+            {
+                query.addQueryItem(QStringLiteral("previous"), previousId);
+            }
+            if (!query.isEmpty())
+            {
+                url.setQuery(query);
+            }
+            QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+            QNetworkReply* reply = m_network.post(req, QByteArray());
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                reply->deleteLater();
+                if (reply->error() != QNetworkReply::NoError)
+                {
+                    emit errorOccurred(QStringLiteral("Could not move reminder: %1").arg(reply->errorString()));
+                    return;
+                }
+                emit statusChanged(QStringLiteral("Reminder moved."));
+                refreshAll();
+            });
+        });
+}
+
+void RemindersClient::moveTaskToList(const QString& sourceListId, const QString& taskId, const QString& targetListId)
+{
+    if (sourceListId.isEmpty() || taskId.isEmpty() || targetListId.isEmpty() || sourceListId == targetListId)
+    {
+        return;
+    }
+    RemindersApiUtil::Task copy;
+    bool found = false;
+    for (const auto& t : m_tasks)
+    {
+        if (t.listId == sourceListId && t.id == taskId)
+        {
+            copy = t;
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+    {
+        return;
+    }
+
+    m_tokenStore.ensureValidToken(
+        m_network, [this, copy, targetListId](bool ok, const QString& accessToken, const QString& error) {
+            if (!ok)
+            {
+                emit errorOccurred(error);
+                return;
+            }
+            const QString encodedTarget = QString::fromUtf8(QUrl::toPercentEncoding(targetListId));
+            const QUrl createUrl(
+                QStringLiteral("%1/lists/%2/tasks").arg(QLatin1String(kTasksBaseUrl), encodedTarget));
+            const QByteArray payload = RemindersApiUtil::buildTaskPayload(
+                copy.title, copy.notes, copy.dueDate,
+                copy.completed ? QStringLiteral("completed") : QStringLiteral("needsAction"));
+            QNetworkRequest req = authorizedJsonRequest(createUrl, accessToken);
+            QNetworkReply* reply = m_network.post(req, payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, copy, targetListId, accessToken]() {
+                reply->deleteLater();
+                if (reply->error() != QNetworkReply::NoError)
+                {
+                    emit errorOccurred(QStringLiteral("Could not move reminder: %1").arg(reply->errorString()));
+                    return;
+                }
+                const QString newTaskId =
+                    QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("id")).toString();
+                if (!newTaskId.isEmpty())
+                {
+                    emit taskMovedAcrossLists(copy.listId, copy.id, targetListId, newTaskId);
+                }
+                const QString encodedSrc = QString::fromUtf8(QUrl::toPercentEncoding(copy.listId));
+                const QString encodedTask = QString::fromUtf8(QUrl::toPercentEncoding(copy.id));
+                const QUrl delUrl(QStringLiteral("%1/lists/%2/tasks/%3")
+                                      .arg(QLatin1String(kTasksBaseUrl), encodedSrc, encodedTask));
+                QNetworkRequest delReq = authorizedJsonRequest(delUrl, accessToken);
+                QNetworkReply* delReply = m_network.deleteResource(delReq);
+                connect(delReply, &QNetworkReply::finished, this, [this, delReply]() {
+                    delReply->deleteLater();
+                    emit statusChanged(QStringLiteral("Reminder moved to list."));
+                    refreshAll();
+                });
+            });
+        });
+}
+
+void RemindersClient::renameList(const QString& listId, const QString& newTitle)
+{
+    const QString trimmed = newTitle.trimmed();
+    if (listId.isEmpty() || trimmed.isEmpty())
+    {
+        return;
+    }
+    m_tokenStore.ensureValidToken(
+        m_network, [this, listId, trimmed](bool ok, const QString& accessToken, const QString& error) {
+            if (!ok)
+            {
+                emit errorOccurred(error);
+                return;
+            }
+            const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(listId));
+            const QUrl url(QStringLiteral("%1/users/@me/lists/%2").arg(QLatin1String(kTasksBaseUrl), encodedList));
+            QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+            QJsonObject body;
+            body.insert(QStringLiteral("title"), trimmed);
+            QNetworkReply* reply =
+                m_network.sendCustomRequest(req, "PATCH", QJsonDocument(body).toJson(QJsonDocument::Compact));
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                reply->deleteLater();
+                if (reply->error() != QNetworkReply::NoError)
+                {
+                    emit errorOccurred(QStringLiteral("Could not rename list: %1").arg(reply->errorString()));
+                    return;
+                }
+                emit statusChanged(QStringLiteral("List renamed."));
+                refreshAll();
+            });
+        });
+}
+
+void RemindersClient::deleteList(const QString& listId)
+{
+    if (listId.isEmpty())
+    {
+        return;
+    }
+    m_tokenStore.ensureValidToken(m_network, [this, listId](bool ok, const QString& accessToken, const QString& error) {
+        if (!ok)
+        {
+            emit errorOccurred(error);
+            return;
+        }
+        const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(listId));
+        const QUrl url(QStringLiteral("%1/users/@me/lists/%2").arg(QLatin1String(kTasksBaseUrl), encodedList));
+        QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+        QNetworkReply* reply = m_network.deleteResource(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError)
+            {
+                emit errorOccurred(QStringLiteral("Could not delete list: %1").arg(reply->errorString()));
+                return;
+            }
+            emit statusChanged(QStringLiteral("List deleted."));
+            refreshAll();
+        });
+    });
+}
+
+void RemindersClient::clearCompleted(const QString& listId)
+{
+    if (listId.isEmpty())
+    {
+        return;
+    }
+    m_tokenStore.ensureValidToken(m_network, [this, listId](bool ok, const QString& accessToken, const QString& error) {
+        if (!ok)
+        {
+            emit errorOccurred(error);
+            return;
+        }
+        const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(listId));
+        const QUrl url(QStringLiteral("%1/lists/%2/clear").arg(QLatin1String(kTasksBaseUrl), encodedList));
+        QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+        QNetworkReply* reply = m_network.post(req, QByteArray());
+        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError)
+            {
+                emit errorOccurred(QStringLiteral("Could not clear completed reminders: %1").arg(reply->errorString()));
+                return;
+            }
+            emit statusChanged(QStringLiteral("Cleared completed reminders."));
             refreshAll();
         });
     });
