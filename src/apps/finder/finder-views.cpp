@@ -1,4 +1,5 @@
 #include "finder-views.hpp"
+#include "finder-tags.hpp"
 #include "finder-thumbs.hpp"
 
 #include <QAbstractItemView>
@@ -10,6 +11,7 @@
 #include <QImageReader>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -57,6 +59,84 @@ QVector<FinderEntry> entriesForSelection(QAbstractItemView* view)
     return out;
 }
 
+void selectStemInEditor(QWidget* editor, const QModelIndex& index)
+{
+    auto* edit = qobject_cast<QLineEdit*>(editor);
+    if (!edit)
+    {
+        return;
+    }
+    const QString name = index.data(Qt::EditRole).toString();
+    const bool isDir = index.data(FinderDirModel::RoleIsDir).toBool();
+    edit->setText(name);
+    const int dot = name.lastIndexOf(QLatin1Char('.'));
+    if (!isDir && dot > 0)
+    {
+        edit->setSelection(0, dot);
+    }
+    else
+    {
+        edit->selectAll();
+    }
+}
+
+class FinderRenameDelegate : public QStyledItemDelegate
+{
+  public:
+    explicit FinderRenameDelegate(QObject* parent = nullptr)
+        : QStyledItemDelegate(parent) {}
+
+    void setEditorData(QWidget* editor, const QModelIndex& index) const override
+    {
+        selectStemInEditor(editor, index);
+    }
+
+    void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::paint(p, option, index);
+        if (index.column() != FinderDirModel::ColName)
+        {
+            return;
+        }
+        const QStringList tags = index.data(FinderDirModel::RoleTags).toStringList();
+        if (tags.isEmpty())
+        {
+            return;
+        }
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing, true);
+        const int shown = qMin(3, static_cast<int>(tags.size()));
+        const qreal d = 7.0;
+        if (option.rect.height() > 40)
+        {
+            // Icon view: draw stacked tag dots top-right of icon area.
+            const qreal cy = option.rect.top() + 12.0;
+            for (int i = 0; i < shown; ++i)
+            {
+                const QColor c = finderTagColor(tags[i]);
+                const qreal cx = option.rect.right() - 12.0 - (shown - 1 - i) * 5.0;
+                p->setPen(QPen(c.darker(125), 0.7));
+                p->setBrush(c);
+                p->drawEllipse(QPointF(cx, cy), d / 2.0, d / 2.0);
+            }
+        }
+        else
+        {
+            // List view: draw tag dots at right edge of Name column.
+            const qreal cy = option.rect.center().y();
+            for (int i = 0; i < shown; ++i)
+            {
+                const QColor c = finderTagColor(tags[i]);
+                const qreal cx = option.rect.right() - 10.0 - (shown - 1 - i) * 6.0;
+                p->setPen(QPen(c.darker(125), 0.7));
+                p->setBrush(c);
+                p->drawEllipse(QPointF(cx, cy), d / 2.0, d / 2.0);
+            }
+        }
+        p->restore();
+    }
+};
+
 class MillerRowDelegate : public QStyledItemDelegate
 {
   public:
@@ -64,6 +144,16 @@ class MillerRowDelegate : public QStyledItemDelegate
         : QStyledItemDelegate(parent) {}
 
     void setTheme(const FinderThemeSpec& spec) { m_theme = spec; }
+
+    void setEditorData(QWidget* editor, const QModelIndex& index) const override
+    {
+        selectStemInEditor(editor, index);
+    }
+
+    void updateEditorGeometry(QWidget* editor, const QStyleOptionViewItem& option, const QModelIndex&) const override
+    {
+        editor->setGeometry(option.rect.adjusted(28, 1, -6, -1));
+    }
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
     {
@@ -101,13 +191,30 @@ class MillerRowDelegate : public QStyledItemDelegate
         icon.paint(p, iconRect);
 
         const QColor fg = selected ? m_theme.highlightText : m_theme.textColor;
-        const int rightReserve = isDir ? 22 : 8;
+        const QStringList tags = index.data(FinderDirModel::RoleTags).toStringList();
+        const int tagReserve = tags.isEmpty() ? 0 : (qMin(3, static_cast<int>(tags.size())) * 6 + 10);
+        const int rightReserve = (isDir ? 22 : 8) + tagReserve;
         const QRect textRect(iconRect.right() + 6, option.rect.top(),
                              option.rect.right() - iconRect.right() - rightReserve, option.rect.height());
         p->setPen(fg);
         p->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
                     p->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(),
                                                 Qt::ElideRight, textRect.width()));
+
+        if (!tags.isEmpty())
+        {
+            const int shown = qMin(3, static_cast<int>(tags.size()));
+            const qreal cy = option.rect.center().y();
+            const qreal baseRight = option.rect.right() - (isDir ? 22.0 : 10.0);
+            for (int i = 0; i < shown; ++i)
+            {
+                const QColor c = finderTagColor(tags[i]);
+                const qreal cx = baseRight - (shown - 1 - i) * 6.0;
+                p->setPen(QPen(c.darker(125), 0.7));
+                p->setBrush(c);
+                p->drawEllipse(QPointF(cx, cy), 3.5, 3.5);
+            }
+        }
 
         if (isDir)
         {
@@ -227,6 +334,8 @@ FinderIconView::FinderIconView(QWidget* parent)
     setFrameShape(QFrame::NoFrame);
     setSpacing(10);
     setContextMenuPolicy(Qt::CustomContextMenu);
+    setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
+    setItemDelegate(new FinderRenameDelegate(this));
     setGridIconSize(64);
 
     connect(this, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& idx) {
@@ -279,6 +388,25 @@ void FinderIconView::applyTheme(const FinderThemeSpec& spec)
     setStyleSheet(qssViewColors(spec, QStringLiteral("QListView")));
 }
 
+bool FinderIconView::editSelected()
+{
+    if (!selectionModel())
+    {
+        return false;
+    }
+    const QModelIndexList idxs = selectionModel()->selectedIndexes();
+    for (const QModelIndex& idx : idxs)
+    {
+        if (idx.isValid() && idx.column() == FinderDirModel::ColName)
+        {
+            setCurrentIndex(idx);
+            edit(idx);
+            return true;
+        }
+    }
+    return false;
+}
+
 FinderListView::FinderListView(QWidget* parent)
     : QTreeView(parent)
 {
@@ -297,6 +425,8 @@ FinderListView::FinderListView(QWidget* parent)
     setDefaultDropAction(Qt::MoveAction);
     setFrameShape(QFrame::NoFrame);
     setContextMenuPolicy(Qt::CustomContextMenu);
+    setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
+    setItemDelegateForColumn(FinderDirModel::ColName, new FinderRenameDelegate(this));
 
     header()->setStretchLastSection(true);
     header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -366,6 +496,29 @@ void FinderListView::applyTheme(const FinderThemeSpec& spec)
     header()->resizeSection(FinderDirModel::ColName, 300);
     header()->resizeSection(FinderDirModel::ColModified, 160);
     header()->resizeSection(FinderDirModel::ColSize, 90);
+}
+
+bool FinderListView::editSelected()
+{
+    if (!selectionModel())
+    {
+        return false;
+    }
+    const QModelIndexList rows = selectionModel()->selectedRows(FinderDirModel::ColName);
+    if (!rows.isEmpty())
+    {
+        setCurrentIndex(rows.first());
+        edit(rows.first());
+        return true;
+    }
+    const QModelIndex cur = currentIndex();
+    if (cur.isValid())
+    {
+        const QModelIndex nameIdx = cur.siblingAtColumn(FinderDirModel::ColName);
+        edit(nameIdx);
+        return true;
+    }
+    return false;
 }
 
 FinderColumnView::FinderColumnView(QWidget* parent)
@@ -530,6 +683,8 @@ void FinderColumnView::appendColumn(const QString& path, const QString& selectCh
     auto* view = new QListView(container);
     auto* model = new FinderDirModel(this);
     model->setSort(m_sortColumn, m_sortOrder, m_foldersFirst);
+    model->setShowExtensions(m_showExtensions);
+    model->setWarnExtensionChange(m_warnExtensionChange);
     model->setFilterText(m_filterText);
     view->setModel(model);
     view->setModelColumn(FinderDirModel::ColName);
@@ -542,6 +697,7 @@ void FinderColumnView::appendColumn(const QString& path, const QString& selectCh
     view->setDragDropMode(QAbstractItemView::DragDrop);
     view->setDefaultDropAction(Qt::MoveAction);
     view->setContextMenuPolicy(Qt::CustomContextMenu);
+    view->setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
     auto* delegate = new MillerRowDelegate(view);
     delegate->setTheme(m_theme);
     view->setItemDelegate(delegate);
@@ -621,6 +777,7 @@ void FinderColumnView::appendColumn(const QString& path, const QString& selectCh
         emit contextMenuForEntries(view->viewport()->mapToGlobal(pos), entriesForSelection(view));
     });
     connect(model, &FinderDirModel::filesDropped, this, &FinderColumnView::filesDropped);
+    connect(model, &FinderDirModel::renameFailed, this, &FinderColumnView::renameFailed);
 
     model->loadDirectory(path, m_showHidden);
 }
@@ -777,6 +934,24 @@ void FinderColumnView::setShowHidden(bool showHidden)
     }
 }
 
+void FinderColumnView::setShowExtensions(bool showExtensions)
+{
+    m_showExtensions = showExtensions;
+    for (ColumnPane& col : m_columns)
+    {
+        col.model->setShowExtensions(showExtensions);
+    }
+}
+
+void FinderColumnView::setWarnExtensionChange(bool warn)
+{
+    m_warnExtensionChange = warn;
+    for (ColumnPane& col : m_columns)
+    {
+        col.model->setWarnExtensionChange(warn);
+    }
+}
+
 void FinderColumnView::setSort(int column, Qt::SortOrder order, bool foldersFirst)
 {
     m_sortColumn = column;
@@ -827,6 +1002,30 @@ QVector<FinderEntry> FinderColumnView::currentColumnEntries() const
         }
     }
     return out;
+}
+
+bool FinderColumnView::editSelected()
+{
+    if (m_activeColumnIndex < 0 || m_activeColumnIndex >= m_columns.size())
+    {
+        return false;
+    }
+    QListView* view = m_columns[m_activeColumnIndex].view;
+    if (!view || !view->selectionModel())
+    {
+        return false;
+    }
+    const QModelIndexList idxs = view->selectionModel()->selectedIndexes();
+    for (const QModelIndex& idx : idxs)
+    {
+        if (idx.isValid() && idx.column() == FinderDirModel::ColName)
+        {
+            view->setCurrentIndex(idx);
+            view->edit(idx);
+            return true;
+        }
+    }
+    return false;
 }
 
 void FinderColumnView::scrollToRight()

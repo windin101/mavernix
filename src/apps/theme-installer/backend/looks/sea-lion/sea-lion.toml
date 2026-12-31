@@ -9,7 +9,7 @@ theme = "sea-lion"
 [window]
 button_side = "left"
 button_order = ["close", "minimize", "maximize"]
-joined_tool_bar_apps = ["mavernix-settings", "mavernix-app-store", "bandstand", "org.kde.dolphin", "org.kde.konsole"]
+joined_tool_bar_apps = ["mavernix-settings", "mavernix-app-store", "bandstand", "mavernix-finder", "org.kde.dolphin", "org.kde.konsole"]
 quick_open_close_ms = 120
 
 # GTK header bars draw the same traffic lights, so they go where the
@@ -140,6 +140,7 @@ window_reflection_compression = 0.22
 rear_outline = false
 groups = [
     [
+        "mavernix-finder",
         { name = "Home", icon = "user-home", folder = "~", view = "list", order = "name" },
         { name = "App Grid", icon = "view-app-grid", shell = "app_grid" },
         "foot",

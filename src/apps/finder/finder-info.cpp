@@ -1,7 +1,11 @@
 #include "finder-info.hpp"
 #include "finder-model.hpp"
+#include "finder-ops.hpp"
+#include "finder-sidebar.hpp"
+#include "finder-tags.hpp"
 #include "finder-thumbs.hpp"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -14,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMetaObject>
 #include <QMimeDatabase>
 #include <QPointer>
@@ -21,6 +26,7 @@
 #include <QRunnable>
 #include <QScrollArea>
 #include <QSet>
+#include <QStorageInfo>
 #include <QTextStream>
 #include <QThreadPool>
 #include <QVBoxLayout>
@@ -166,7 +172,7 @@ QVector<AppHandler> findDesktopHandlersForMime(const QString& mimeType)
             if (matches && !noDisplay && !name.isEmpty())
             {
                 seen.insert(id);
-                out.push_back({sanitizeDisplayName(name), id});
+                out.push_back({sanitizeDisplayName(name), id, fi.absoluteFilePath()});
             }
         }
     }
@@ -203,6 +209,34 @@ bool applyPermissionsSafe(const QString& path, mode_t modeBits, QString* errorOu
         return false;
     }
     return true;
+}
+
+bool isFinderDisplayAliasTarget(const QString& path)
+{
+    const QString cleaned = QDir::cleanPath(path);
+    if (cleaned.isEmpty())
+    {
+        return false;
+    }
+    if (cleaned == QLatin1String("/"))
+    {
+        return true;
+    }
+    if (cleaned == QDir::cleanPath(QDir::homePath()) || cleaned == trashFilesDir())
+    {
+        return true;
+    }
+    if (cleaned.startsWith(QLatin1String("/mnt/")))
+    {
+        const QString rest = cleaned.mid(5);
+        return !rest.isEmpty() && !rest.contains(QLatin1Char('/'));
+    }
+    if (cleaned.startsWith(QLatin1String("/run/media/")))
+    {
+        const QStringList parts = cleaned.mid(11).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        return parts.size() == 2;
+    }
+    return false;
 }
 
 FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
@@ -289,6 +323,10 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     m_whereVal->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_createdVal = new QLabel(m_generalCard);
     m_modifiedVal = new QLabel(m_generalCard);
+    m_capacityTitle = new QLabel(QStringLiteral("Capacity:"), m_generalCard);
+    m_capacityVal = new QLabel(m_generalCard);
+    m_availableTitle = new QLabel(QStringLiteral("Available:"), m_generalCard);
+    m_availableVal = new QLabel(m_generalCard);
     m_origTitle = new QLabel(QStringLiteral("Original:"), m_generalCard);
     m_origVal = new QLabel(m_generalCard);
     m_origVal->setWordWrap(true);
@@ -299,11 +337,34 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     form->addRow(QStringLiteral("Where:"), m_whereVal);
     form->addRow(QStringLiteral("Created:"), m_createdVal);
     form->addRow(QStringLiteral("Modified:"), m_modifiedVal);
+    form->addRow(m_capacityTitle, m_capacityVal);
+    form->addRow(m_availableTitle, m_availableVal);
     form->addRow(m_origTitle, m_origVal);
+    m_capacityTitle->hide();
+    m_capacityVal->hide();
+    m_availableTitle->hide();
+    m_availableVal->hide();
     m_origTitle->hide();
     m_origVal->hide();
     gLay->addLayout(form);
     lay->addWidget(m_generalCard);
+
+    // Name & Extension card
+    m_nameCard = new QWidget(body);
+    auto* nLay = new QVBoxLayout(m_nameCard);
+    nLay->setContentsMargins(10, 8, 10, 10);
+    nLay->setSpacing(6);
+    auto* nTitle = new QLabel(QStringLiteral("Name & Extension:"), m_nameCard);
+    nTitle->setFont(secFont);
+    nLay->addWidget(nTitle);
+    m_nameEdit = new QLineEdit(m_nameCard);
+    m_nameStatus = new QLabel(m_nameCard);
+    m_nameStatus->setWordWrap(true);
+    nLay->addWidget(m_nameEdit);
+    nLay->addWidget(m_nameStatus);
+    connect(m_nameEdit, &QLineEdit::returnPressed, this, &FinderInfoDialog::applyNameChange);
+    connect(m_nameEdit, &QLineEdit::editingFinished, this, &FinderInfoDialog::applyNameChange);
+    lay->addWidget(m_nameCard);
 
     // Open With card
     m_openWithCard = new QWidget(body);
@@ -398,16 +459,99 @@ void FinderInfoDialog::applyTheme(const FinderThemeSpec& spec)
                                 .arg(spec.contentBg.name(QColor::HexArgb),
                                      spec.divider.name(QColor::HexArgb))
                                 .arg(qMax(4, spec.controlRadius));
-    for (QWidget* card : {m_generalCard, m_openWithCard, m_permCard})
+    for (QWidget* card : {m_generalCard, m_nameCard, m_openWithCard, m_permCard})
     {
         card->setObjectName(QStringLiteral("infoCard"));
         card->setStyleSheet(cardCss);
     }
     const QString mutedCss = QStringLiteral("color: %1; font-size: 11px;").arg(spec.mutedText.name(QColor::HexArgb));
     m_headerModLabel->setStyleSheet(mutedCss);
+    m_nameStatus->setStyleSheet(mutedCss);
     m_openWithStatus->setStyleSheet(mutedCss);
     m_permNote->setStyleSheet(mutedCss);
     m_permStatus->setStyleSheet(mutedCss);
+    m_nameEdit->setStyleSheet(QStringLiteral(
+                                  "QLineEdit { background: %1; color: %2; border: 1px solid %3; "
+                                  "border-radius: %4px; padding: 3px 6px; } "
+                                  "QLineEdit:focus { border-color: %5; }")
+                                  .arg(spec.searchBg.name(QColor::HexArgb),
+                                       spec.textColor.name(QColor::HexArgb),
+                                       spec.searchBorder.name(QColor::HexArgb))
+                                  .arg(qMin(spec.controlRadius, 6))
+                                  .arg(spec.accent.name(QColor::HexArgb)));
+
+    const QColor opaqueMenuBg = spec.menuBg.isValid()
+                                    ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
+                                    : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
+    const QColor opaqueMenuText = spec.menuText.isValid()
+                                      ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
+                                      : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
+    const QColor menuBorder = spec.menuBorder.isValid() ? spec.menuBorder : spec.divider;
+    const QColor opaqueHiBg = spec.menuHighlightBg.isValid()
+                                  ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
+                                  : (spec.accent.isValid() ? QColor(spec.accent.red(), spec.accent.green(), spec.accent.blue(), 255)
+                                                           : (spec.dark ? QColor(10, 132, 255) : QColor(0, 122, 255)));
+    const QColor opaqueHiText = spec.menuHighlightText.isValid()
+                                    ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
+                                    : QColor(255, 255, 255);
+    const QString popupHex = opaqueMenuBg.name(QColor::HexRgb);
+    const QString popupTextHex = opaqueMenuText.name(QColor::HexRgb);
+    const QString hiBgHex = opaqueHiBg.name(QColor::HexRgb);
+    const QString hiTextHex = opaqueHiText.name(QColor::HexRgb);
+
+    const QString btnCss = QStringLiteral(
+                               "QPushButton { background: %1; color: %2; border: 1px solid %3; "
+                               "border-radius: %4px; padding: 4px 10px; } "
+                               "QPushButton:hover { background: %5; } "
+                               "QPushButton:disabled { opacity: 0.45; }")
+                               .arg(spec.buttonBg.name(QColor::HexArgb),
+                                    spec.textColor.name(QColor::HexArgb),
+                                    spec.buttonBorder.name(QColor::HexArgb))
+                               .arg(qMin(spec.controlRadius, 8))
+                               .arg(spec.buttonHover.name(QColor::HexArgb));
+    const QString comboCss = QStringLiteral(
+                                 "QComboBox { combobox-popup: 0; background: %1; color: %2; border: 1px solid %3; "
+                                 "border-radius: %4px; padding: 3px 8px; } "
+                                 "QComboBox:hover { background: %5; } "
+                                 "QComboBox QAbstractItemView { background-color: %6; color: %7; "
+                                 "border: 1px solid %8; border-radius: %9px; padding: 3px; outline: none; "
+                                 "selection-background-color: %10; selection-color: %11; } "
+                                 "QComboBox QAbstractItemView::item { background-color: %6; color: %7; "
+                                 "border-radius: 4px; padding: 4px 8px; min-height: 20px; } "
+                                 "QComboBox QAbstractItemView::item:selected, "
+                                 "QComboBox QAbstractItemView::item:hover { background-color: %10; color: %11; }")
+                                 .arg(spec.buttonBg.name(QColor::HexArgb),
+                                      spec.textColor.name(QColor::HexArgb),
+                                      spec.buttonBorder.name(QColor::HexArgb))
+                                 .arg(qMin(spec.controlRadius, 8))
+                                 .arg(spec.buttonHover.name(QColor::HexArgb),
+                                      popupHex,
+                                      popupTextHex,
+                                      menuBorder.name(QColor::HexArgb))
+                                 .arg(spec.menuRadius)
+                                 .arg(hiBgHex, hiTextHex);
+    m_setDefaultBtn->setStyleSheet(btnCss);
+    m_applyPermBtn->setStyleSheet(btnCss);
+    for (QComboBox* combo : {m_appCombo, m_ownerCombo, m_groupCombo, m_otherCombo})
+    {
+        if (!combo)
+        {
+            continue;
+        }
+        combo->setStyleSheet(comboCss);
+        if (combo->view())
+        {
+            QPalette vp = combo->view()->palette();
+            vp.setColor(QPalette::Base, opaqueMenuBg);
+            vp.setColor(QPalette::Window, opaqueMenuBg);
+            vp.setColor(QPalette::Text, opaqueMenuText);
+            vp.setColor(QPalette::WindowText, opaqueMenuText);
+            vp.setColor(QPalette::Highlight, opaqueHiBg);
+            vp.setColor(QPalette::HighlightedText, opaqueHiText);
+            combo->view()->setPalette(vp);
+            combo->view()->setAutoFillBackground(true);
+        }
+    }
 }
 
 void FinderInfoDialog::loadGeneralInfo()
@@ -416,11 +560,20 @@ void FinderInfoDialog::loadGeneralInfo()
     m_isSymlink = fi.isSymLink();
     m_isDir = !m_isSymlink && fi.isDir();
 
-    const QString displayName = fi.fileName().isEmpty()
+    const bool isAliasTarget = isFinderDisplayAliasTarget(m_path);
+    const QString fallbackName = (m_path == QLatin1String("/"))
         ? QStringLiteral("Macintosh HD")
-        : sanitizeDisplayName(fi.fileName());
+        : (m_path == trashFilesDir()
+               ? QStringLiteral("Trash")
+               : (fi.fileName().isEmpty() ? m_path : sanitizeDisplayName(fi.fileName())));
+    const QString displayName = isAliasTarget
+        ? displayLabelForPath(m_path, fallbackName, loadCustomLabels(finderConfigJsonPath()))
+        : fallbackName;
+    m_lastShownName = isAliasTarget ? displayName : fi.fileName();
     m_nameLabel->setText(m_nameLabel->fontMetrics().elidedText(displayName, Qt::ElideMiddle, 200));
     m_nameLabel->setToolTip(displayName);
+    m_nameEdit->setText(m_lastShownName);
+    setWindowTitle(QStringLiteral("%1 Info").arg(displayName));
 
     QString iconName;
     if (m_isDir)
@@ -472,17 +625,29 @@ void FinderInfoDialog::loadGeneralInfo()
         m_cancel = cancel;
         QPointer<FinderInfoDialog> self(this);
         const QString dirPath = m_path;
+        const bool showVol = isAliasTarget;
 
         class StatsTask : public QRunnable
         {
           public:
-            StatsTask(QPointer<FinderInfoDialog> dlg, std::shared_ptr<std::atomic_bool> c, QString p)
-                : m_dlg(std::move(dlg)), m_cancel(std::move(c)), m_path(std::move(p))
+            StatsTask(QPointer<FinderInfoDialog> dlg, std::shared_ptr<std::atomic_bool> c, QString p, bool vol)
+                : m_dlg(std::move(dlg)), m_cancel(std::move(c)), m_path(std::move(p)), m_showVol(vol)
             {
                 setAutoDelete(true);
             }
             void run() override
             {
+                qint64 capBytes = -1;
+                qint64 availBytes = -1;
+                if (m_showVol)
+                {
+                    const QStorageInfo storage(m_path);
+                    if (storage.isValid() && storage.isReady())
+                    {
+                        capBytes = storage.bytesTotal();
+                        availBytes = storage.bytesAvailable();
+                    }
+                }
                 const FolderStats st = calculateFolderStatsSafe(m_path, m_cancel.get());
                 if (m_cancel->load(std::memory_order_relaxed) || !m_dlg)
                 {
@@ -490,7 +655,7 @@ void FinderInfoDialog::loadGeneralInfo()
                 }
                 QMetaObject::invokeMethod(
                     m_dlg.data(),
-                    [dlg = m_dlg, st]() {
+                    [dlg = m_dlg, st, capBytes, availBytes]() {
                         if (!dlg) return;
                         const QString prefix = st.truncated ? QStringLiteral("≥ ") : QString();
                         const QString human = prefix + formatByteSize(st.totalBytes);
@@ -500,6 +665,15 @@ void FinderInfoDialog::loadGeneralInfo()
                                                     .arg(st.totalBytes)
                                                     .arg(prefix)
                                                     .arg(st.fileCount + st.dirCount));
+                        if (capBytes > 0)
+                        {
+                            dlg->m_capacityTitle->show();
+                            dlg->m_capacityVal->show();
+                            dlg->m_capacityVal->setText(formatByteSize(capBytes));
+                            dlg->m_availableTitle->show();
+                            dlg->m_availableVal->show();
+                            dlg->m_availableVal->setText(formatByteSize(availBytes));
+                        }
                     },
                     Qt::QueuedConnection);
             }
@@ -508,8 +682,9 @@ void FinderInfoDialog::loadGeneralInfo()
             QPointer<FinderInfoDialog> m_dlg;
             std::shared_ptr<std::atomic_bool> m_cancel;
             QString m_path;
+            bool m_showVol = false;
         };
-        QThreadPool::globalInstance()->start(new StatsTask(self, cancel, dirPath));
+        QThreadPool::globalInstance()->start(new StatsTask(self, cancel, dirPath, showVol));
     }
     else
     {
@@ -685,6 +860,56 @@ void FinderInfoDialog::applyEditedPermissions()
     m_origMode = nextMode;
     m_applyPermBtn->setEnabled(false);
     m_permStatus->setText(QStringLiteral("Permissions updated (%1).").arg(QString::number(nextMode, 8)));
+}
+
+void FinderInfoDialog::applyNameChange()
+{
+    const QString nextName = m_nameEdit->text().trimmed();
+    if (nextName.isEmpty())
+    {
+        m_nameEdit->setText(m_lastShownName);
+        return;
+    }
+    if (nextName == m_lastShownName)
+    {
+        return;
+    }
+
+    if (isFinderDisplayAliasTarget(m_path))
+    {
+        if (!saveCustomLabel(finderConfigJsonPath(), m_path, nextName))
+        {
+            m_nameStatus->setText(QStringLiteral("Could not save display name."));
+            m_nameEdit->setText(m_lastShownName);
+            return;
+        }
+        m_lastShownName = nextName;
+        m_nameLabel->setText(m_nameLabel->fontMetrics().elidedText(nextName, Qt::ElideMiddle, 200));
+        m_nameLabel->setToolTip(nextName);
+        setWindowTitle(QStringLiteral("%1 Info").arg(nextName));
+        m_nameStatus->setText(QStringLiteral("Display name updated."));
+        emit labelChanged(m_path, nextName);
+        return;
+    }
+
+    QString newPath;
+    QString err;
+    const QString oldPath = m_path;
+    if (!renameEntrySafe(oldPath, nextName, &newPath, &err))
+    {
+        m_nameStatus->setText(QStringLiteral("Rename failed: %1").arg(err));
+        m_nameEdit->setText(m_lastShownName);
+        return;
+    }
+    m_path = newPath;
+    m_lastShownName = nextName;
+    updateTagPathOnRename(finderTagsJsonPath(), oldPath, newPath);
+    const QString disp = sanitizeDisplayName(nextName);
+    m_nameLabel->setText(m_nameLabel->fontMetrics().elidedText(disp, Qt::ElideMiddle, 200));
+    m_nameLabel->setToolTip(disp);
+    setWindowTitle(QStringLiteral("%1 Info").arg(disp));
+    m_nameStatus->setText(QStringLiteral("Renamed."));
+    emit entryRenamed(oldPath, newPath);
 }
 
 void FinderInfoDialog::closeEvent(QCloseEvent* event)

@@ -4,15 +4,18 @@
 #include <QPointer>
 #include <QStringList>
 #include <QVector>
+#include <functional>
 
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
 #include "finder-theme.hpp"
 
+class FinderChecksumDialog;
 class FinderColumnView;
 class FinderIconView;
 class FinderInfoDialog;
 class FinderListView;
+class FinderPrefsDialog;
 class FinderQuickLookDialog;
 class FinderSidebar;
 class FinderToolbar;
@@ -41,10 +44,15 @@ class FinderWindow : public QMainWindow
 
     explicit FinderWindow(FinderThemeEngine* themeEngine,
                           const QString& initialPath = QString(),
-                          QWidget* parent = nullptr);
+                          QWidget* parent = nullptr,
+                          const QString& configPath = QString());
 
     void openLocation(const QString& path, bool recordHistory = true);
     void openNewTab(const QString& path);
+    ViewMode activeViewMode() const;
+
+  protected:
+    void closeEvent(QCloseEvent* event) override;
 
   private:
     struct TabState
@@ -83,6 +91,8 @@ class FinderWindow : public QMainWindow
     void createNewFolder();
     void renameSelected();
     void duplicateSelected();
+    void makeAliasSelected();
+    void openWithDesktopFile(const QString& desktopPath, const QString& filePath);
     void moveSelectedToTrash();
     void putBackSelected();
     void deleteImmediatelySelected();
@@ -94,8 +104,19 @@ class FinderWindow : public QMainWindow
     void runFileOp(FinderOpKind kind, const QStringList& sources, const QString& destDir);
     void toggleQuickLook();
     void showGetInfo();
+    void showGetInfoForPath(const QString& path);
+    void openTagView(const QString& tagName);
+    void moveSelectedToDialog();
+    void createFileFromClipboard();
+    void toggleTagOnSelected(const QString& tagName);
+    void editTagsDialog();
+    void runQuickAction(const QString& label, std::function<bool(QString* errOut)> work);
+    void showChecksumsForFile(const QString& path);
+    void showPreferences();
+    void applyPreferencesFromDisk();
     void setSearchRecursive(bool recursive);
     void runActiveSearch();
+    void saveWindowPrefs();
     bool isInTrash() const;
     QStringList selectedPaths() const;
     QVector<FinderEntry> currentSelection() const;
@@ -138,7 +159,9 @@ class FinderWindow : public QMainWindow
     QTimer* m_searchDebounce = nullptr;
     bool m_searchRecursive = false;
     FinderQuickLookDialog* m_quickLook = nullptr;
+    QPointer<FinderPrefsDialog> m_prefsDialog;
     QVector<QPointer<FinderInfoDialog>> m_infoDialogs;
+    QVector<QPointer<FinderChecksumDialog>> m_checksumDialogs;
 
     QAction* m_actShowHidden = nullptr;
     QAction* m_actPathBar = nullptr;
@@ -150,10 +173,19 @@ class FinderWindow : public QMainWindow
 
     QVector<TabState> m_tabs;
     int m_currentTabIndex = -1;
+    ViewMode m_defaultViewMode = ViewColumns;
+    QString m_configPath;
+    bool m_readyToSave = false;
     bool m_showHidden = false;
     bool m_showPathBar = true;
     bool m_showStatusBar = true;
     bool m_showSidebar = true;
+    bool m_showThumbnails = true;
+    bool m_showExtensions = true;
+    bool m_warnExtensionChange = true;
+    bool m_openFoldersInNewWindow = false;
+    bool m_confirmEmptyTrash = true;
+    bool m_confirmDeleteImmediately = true;
     int m_sortColumn = FinderDirModel::ColName;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
     bool m_foldersFirst = true;

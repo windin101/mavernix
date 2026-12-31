@@ -8,6 +8,13 @@ TryExec=@BINDIR@/mavernix-finder
 Icon=system-file-manager
 Terminal=false
 StartupWMClass=mavernix-finder
+StartupNotify=true
 X-Mavernix-JoinedToolBar=true
+MimeType=inode/directory;x-scheme-handler/trash;
 Categories=System;FileTools;FileManager;
 Keywords=files;finder;folder;browse;columns;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=@BINDIR@/mavernix-finder

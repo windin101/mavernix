@@ -58,6 +58,15 @@ struct FinderThemeSpec
     QColor searchBg;
     QColor searchBorder;
 
+    QColor menuBg;
+    QColor menuBorder;
+    QColor menuText;
+    QColor menuDisabledText;
+    QColor menuSeparator;
+    QColor menuHighlightBg;
+    QColor menuHighlightText;
+    int menuRadius = 6;
+
     SidebarIconMode sidebarIconMode = SidebarIconMode::FlatGrey;
     int sidebarIconSize = 16;
     bool hasSidebar = true;
@@ -84,6 +93,8 @@ struct FinderThemeSpec
 FinderEra eraForDesktop(const QString& desktop, bool hasWindowTexture);
 QString finderEraLabel(FinderEra era);
 void applyFinderIconTheme(const QString& iconThemeName);
+QColor parseCssHexColor(const QString& raw, const QColor& fallback);
+QString finderMenuStylesheet(const FinderThemeSpec& spec);
 
 class FinderThemeEngine : public QObject
 {

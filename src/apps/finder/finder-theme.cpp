@@ -238,6 +238,7 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
     QString desktop = QStringLiteral("plain");
     QString themeDir;
     QJsonObject controls;
+    QJsonObject menu;
     QJsonObject fonts;
     QJsonObject appearance;
 
@@ -251,6 +252,7 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
             themeDir = root.value(QStringLiteral("theme_directory")).toString();
             const QJsonObject theme = root.value(QStringLiteral("theme")).toObject();
             controls = theme.value(QStringLiteral("controls")).toObject();
+            menu = theme.value(QStringLiteral("menu")).toObject();
             fonts = theme.value(QStringLiteral("fonts")).toObject();
             const QJsonObject icons = theme.value(QStringLiteral("icons")).toObject();
             spec.iconTheme = icons.value(QStringLiteral("theme")).toString();
@@ -626,5 +628,112 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
         break;
     }
 
+    const QColor defaultMenuBg = spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248);
+    spec.menuBg = parseCssHexColor(menu.value(QStringLiteral("background")).toString(), defaultMenuBg);
+    spec.menuBg.setAlpha(255); // Keep opaque so Kvantum/Wayfire never turn menus translucent black.
+    spec.menuBorder = parseCssHexColor(menu.value(QStringLiteral("rim")).toString(), spec.divider);
+    spec.menuText = parseCssHexColor(menu.value(QStringLiteral("text_color")).toString(), spec.textColor);
+    spec.menuDisabledText = parseCssHexColor(menu.value(QStringLiteral("disabled_text_color")).toString(), spec.mutedText);
+    spec.menuSeparator = parseCssHexColor(menu.value(QStringLiteral("separator_color")).toString(), spec.divider);
+    spec.menuHighlightBg = spec.accent;
+    spec.menuHighlightText = parseCssHexColor(menu.value(QStringLiteral("highlight_text_color")).toString(), spec.highlightText);
+    spec.menuRadius = qBound(3, menu.value(QStringLiteral("corner_radius")).toInt(spec.era == FinderEra::LiquidGlass ? 10 : 6), 12);
+
     return spec;
+}
+
+QColor parseCssHexColor(const QString& raw, const QColor& fallback)
+{
+    QString s = raw.trimmed();
+    if (!s.startsWith(QLatin1Char('#')))
+    {
+        return fallback;
+    }
+    s = s.mid(1);
+    bool ok = false;
+    if (s.size() == 3)
+    {
+        const int r = QString(s[0]).repeated(2).toInt(&ok, 16);
+        if (!ok) return fallback;
+        const int g = QString(s[1]).repeated(2).toInt(&ok, 16);
+        if (!ok) return fallback;
+        const int b = QString(s[2]).repeated(2).toInt(&ok, 16);
+        if (!ok) return fallback;
+        return QColor(r, g, b, 255);
+    }
+    if (s.size() == 6 || s.size() == 8)
+    {
+        const int r = s.mid(0, 2).toInt(&ok, 16);
+        if (!ok) return fallback;
+        const int g = s.mid(2, 2).toInt(&ok, 16);
+        if (!ok) return fallback;
+        const int b = s.mid(4, 2).toInt(&ok, 16);
+        if (!ok) return fallback;
+        int a = 255;
+        if (s.size() == 8)
+        {
+            a = s.mid(6, 2).toInt(&ok, 16);
+            if (!ok) return fallback;
+        }
+        return QColor(r, g, b, a);
+    }
+    return fallback;
+}
+
+QString finderMenuStylesheet(const FinderThemeSpec& spec)
+{
+    auto rgbaCss = [](const QColor& c) {
+        return QStringLiteral("rgba(%1,%2,%3,%4)")
+            .arg(c.red())
+            .arg(c.green())
+            .arg(c.blue())
+            .arg(QString::number(c.alphaF(), 'f', 2));
+    };
+    const QColor opaqueBg = spec.menuBg.isValid()
+                                ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
+                                : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
+    const QColor opaqueText = spec.menuText.isValid()
+                                  ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
+                                  : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
+    const QColor opaqueHiBg = spec.menuHighlightBg.isValid()
+                                  ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
+                                  : (spec.dark ? QColor(10, 132, 255) : QColor(0, 122, 255));
+    const QColor opaqueHiText = spec.menuHighlightText.isValid()
+                                    ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
+                                    : QColor(255, 255, 255);
+    const QString bgCss = QStringLiteral("rgb(%1,%2,%3)").arg(opaqueBg.red()).arg(opaqueBg.green()).arg(opaqueBg.blue());
+    const QString bgHex = opaqueBg.name(QColor::HexRgb);
+    const QString textHex = opaqueText.name(QColor::HexRgb);
+    const QString hiBgHex = opaqueHiBg.name(QColor::HexRgb);
+    const QString hiTextHex = opaqueHiText.name(QColor::HexRgb);
+    const QString textCss = rgbaCss(spec.menuText);
+    const QString disCss = rgbaCss(spec.menuDisabledText);
+    const QString borderCss = rgbaCss(spec.menuBorder);
+    const QString sepCss = rgbaCss(spec.menuSeparator);
+    const QString hiBgCss = rgbaCss(spec.menuHighlightBg);
+    const QString hiTextCss = rgbaCss(spec.menuHighlightText);
+
+    return QStringLiteral(
+               "QMenu { background-color: %1; color: %2; border: 1px solid %3; "
+               "border-radius: %4px; padding: 4px 0px; } "
+               "QMenu::item { background-color: transparent; color: %2; "
+               "padding: 4px 22px 4px 12px; margin: 0px 4px; border-radius: 4px; } "
+               "QMenu::item:selected { background-color: %5; color: %6; } "
+               "QMenu::item:disabled { color: %7; background-color: transparent; } "
+               "QMenu::separator { height: 1px; background-color: %8; margin: 4px 10px; } "
+               "QMenu::right-arrow { margin-right: 6px; } "
+               "QMenuBar { background-color: transparent; color: %2; border: none; } "
+               "QMenuBar::item { background: transparent; color: %2; padding: 3px 8px; border-radius: 4px; } "
+               "QMenuBar::item:selected { background-color: %5; color: %6; } "
+               "QComboBox { combobox-popup: 0; } "
+               "QComboBox QAbstractItemView { background-color: %9; color: %10; border: 1px solid %3; "
+               "border-radius: %4px; padding: 3px; outline: none; "
+               "selection-background-color: %11; selection-color: %12; } "
+               "QComboBox QAbstractItemView::item { background-color: %9; color: %10; "
+               "border-radius: 4px; padding: 4px 8px; min-height: 20px; } "
+               "QComboBox QAbstractItemView::item:selected, "
+               "QComboBox QAbstractItemView::item:hover { background-color: %11; color: %12; }")
+        .arg(bgCss, textCss, borderCss)
+        .arg(spec.menuRadius)
+        .arg(hiBgCss, hiTextCss, disCss, sepCss, bgHex, textHex, hiBgHex, hiTextHex);
 }

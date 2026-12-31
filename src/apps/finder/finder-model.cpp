@@ -1,5 +1,6 @@
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
+#include "finder-tags.hpp"
 #include "finder-thumbs.hpp"
 
 #include <QApplication>
@@ -117,6 +118,7 @@ class DirectoryLoadTask : public QRunnable
             const QFileInfoList list = dir.entryInfoList(filters, QDir::NoSort);
             results.reserve(list.size());
             QMimeDatabase mimeDb;
+            const QMap<QString, QStringList> tagMap = loadAllTags(finderTagsJsonPath());
 
             for (const QFileInfo& fi : list)
             {
@@ -156,6 +158,7 @@ class DirectoryLoadTask : public QRunnable
                     e.kind = mime.comment().isEmpty() ? QStringLiteral("Document") : mime.comment();
                     e.iconName = iconNameForMime(mime, false);
                 }
+                e.tags = tagsForPath(e.fullPath, tagMap);
                 results.push_back(std::move(e));
             }
 
@@ -211,6 +214,53 @@ QString sanitizeDisplayName(const QString& raw)
         out += ch;
     }
     return out;
+}
+
+namespace
+{
+
+QString extractTrailingExtension(const QString& name)
+{
+    const int dot = name.lastIndexOf(QLatin1Char('.'));
+    if (dot <= 0 || dot >= name.size() - 1)
+    {
+        return {};
+    }
+    const QString ext = name.mid(dot + 1);
+    if (ext.size() > 10 || ext.contains(QLatin1Char(' ')))
+    {
+        return {};
+    }
+    return ext;
+}
+
+} // namespace
+
+QString formatDisplayFileName(const QString& rawName, bool isDir, bool showExtensions)
+{
+    const QString clean = sanitizeDisplayName(rawName);
+    if (showExtensions || isDir)
+    {
+        return clean;
+    }
+    const QString ext = extractTrailingExtension(clean);
+    if (ext.isEmpty())
+    {
+        return clean;
+    }
+    return clean.left(clean.size() - ext.size() - 1);
+}
+
+bool isExtensionChange(const QString& oldName,
+                       const QString& newName,
+                       QString* oldExtOut,
+                       QString* newExtOut)
+{
+    const QString oldExt = extractTrailingExtension(oldName);
+    const QString newExt = extractTrailingExtension(newName);
+    if (oldExtOut) *oldExtOut = oldExt;
+    if (newExtOut) *newExtOut = newExt;
+    return !oldExt.isEmpty() && oldExt.compare(newExt, Qt::CaseInsensitive) != 0;
 }
 
 QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QString& homeDir)
@@ -469,12 +519,16 @@ QVariant FinderDirModel::data(const QModelIndex& index, int role) const
     {
         switch (index.column())
         {
-          case ColName:     return e.displayName;
+          case ColName:     return formatDisplayFileName(e.name, e.isDir, m_showExtensions);
           case ColModified: return e.modified.isValid() ? e.modified.toString(QStringLiteral("d MMM yyyy, HH:mm")) : QStringLiteral("--");
           case ColSize:     return e.isDir ? QStringLiteral("--") : formatByteSize(e.size);
           case ColKind:     return e.kind;
           default:          return {};
         }
+    }
+    if (role == Qt::EditRole && index.column() == ColName)
+    {
+        return e.name;
     }
     if (role == Qt::DecorationRole && index.column() == ColName)
     {
@@ -501,6 +555,10 @@ QVariant FinderDirModel::data(const QModelIndex& index, int role) const
     }
     if (role == Qt::ToolTipRole && index.column() == ColName)
     {
+        if (!m_activeTag.isEmpty())
+        {
+            return sanitizeDisplayName(QFileInfo(e.fullPath).absolutePath());
+        }
         if (m_recursiveSearchActive && !m_currentPath.isEmpty())
         {
             return sanitizeDisplayName(QDir(m_currentPath).relativeFilePath(e.fullPath));
@@ -518,6 +576,7 @@ QVariant FinderDirModel::data(const QModelIndex& index, int role) const
       case RoleRawName:   return e.name;
       case RoleModified:  return e.modified;
       case RoleIconName:  return e.iconName;
+      case RoleTags:      return e.tags;
       default:            return {};
     }
 }
@@ -549,7 +608,72 @@ Qt::ItemFlags FinderDirModel::flags(const QModelIndex& index) const
     {
         f |= Qt::ItemIsDropEnabled;
     }
+    if (index.column() == ColName && QDir::cleanPath(m_currentPath) != trashFilesDir())
+    {
+        f |= Qt::ItemIsEditable;
+    }
     return f;
+}
+
+bool FinderDirModel::setData(const QModelIndex& index, const QVariant& value, int role)
+{
+    if (role != Qt::EditRole || !index.isValid() || index.column() != ColName ||
+        index.row() < 0 || index.row() >= m_entries.size())
+    {
+        return false;
+    }
+    if (QDir::cleanPath(m_currentPath) == trashFilesDir())
+    {
+        return false;
+    }
+    const QString newName = value.toString().trimmed();
+    FinderEntry& e = m_entries[index.row()];
+    if (newName.isEmpty() || newName == e.name)
+    {
+        return false;
+    }
+    if (!e.isDir && !e.isSymlink && m_warnExtensionChange)
+    {
+        QString oldExt;
+        QString newExt;
+        if (isExtensionChange(e.name, newName, &oldExt, &newExt))
+        {
+            QMessageBox box;
+            box.setIcon(QMessageBox::Warning);
+            box.setWindowTitle(QStringLiteral("Change Extension"));
+            const QString msg = newExt.isEmpty()
+                ? QStringLiteral("Are you sure you want to remove the extension “.%1”?").arg(oldExt)
+                : QStringLiteral("Are you sure you want to change the extension from “.%1” to “.%2”?").arg(oldExt, newExt);
+            box.setText(msg);
+            box.setInformativeText(QStringLiteral("If you make this change, your file may open in a different application."));
+            auto* keepBtn = box.addButton(QStringLiteral("Keep .%1").arg(oldExt), QMessageBox::RejectRole);
+            auto* useBtn = box.addButton(newExt.isEmpty()
+                                             ? QStringLiteral("Remove")
+                                             : QStringLiteral("Use .%1").arg(newExt),
+                                         QMessageBox::AcceptRole);
+            box.setDefaultButton(keepBtn);
+            box.exec();
+            if (box.clickedButton() != useBtn)
+            {
+                return false;
+            }
+        }
+    }
+    QString newPath;
+    QString err;
+    if (!renameEntrySafe(e.fullPath, newName, &newPath, &err))
+    {
+        emit renameFailed(err);
+        return false;
+    }
+    const QString oldPath = e.fullPath;
+    e.name = newName;
+    e.displayName = sanitizeDisplayName(newName);
+    e.fullPath = newPath;
+    updateTagPathOnRename(finderTagsJsonPath(), oldPath, newPath);
+    emit dataChanged(index, index, {Qt::DisplayRole, Qt::EditRole, RolePath, RoleRawName});
+    refresh();
+    return true;
 }
 
 QStringList FinderDirModel::mimeTypes() const
@@ -693,6 +817,7 @@ void FinderDirModel::loadDirectory(const QString& path, bool showHidden)
         m_searchCancel.reset();
     }
     m_recursiveSearchActive = false;
+    m_activeTag.clear();
 
     const QString cleaned = QDir::cleanPath(path);
     m_currentPath = cleaned;
@@ -733,6 +858,24 @@ void FinderDirModel::setThumbnailsEnabled(bool enabled)
     {
         emit dataChanged(index(0, ColName), index(rowCount() - 1, ColName), {Qt::DecorationRole});
     }
+}
+
+void FinderDirModel::setShowExtensions(bool show)
+{
+    if (m_showExtensions == show)
+    {
+        return;
+    }
+    m_showExtensions = show;
+    if (!m_entries.isEmpty())
+    {
+        emit dataChanged(index(0, ColName), index(rowCount() - 1, ColName), {Qt::DisplayRole});
+    }
+}
+
+void FinderDirModel::setWarnExtensionChange(bool warn)
+{
+    m_warnExtensionChange = warn;
 }
 
 void FinderDirModel::startRecursiveSearch(const QString& rootPath, const QString& query, bool showHidden)
@@ -876,9 +1019,113 @@ void FinderDirModel::setFilterText(const QString& filter)
     rebuildView();
 }
 
+void FinderDirModel::loadTaggedEntries(const QString& tagName, const QStringList& paths)
+{
+    stopRecursiveSearch();
+    m_currentPath.clear();
+    m_activeTag = tagName;
+    m_loading = true;
+    m_freeBytes = -1;
+    updateWatcher({});
+    const quint64 gen = ++m_generation;
+
+    QPointer<FinderDirModel> self(this);
+    class TaggedLoadTask : public QRunnable
+    {
+      public:
+        TaggedLoadTask(QPointer<FinderDirModel> target,
+                       QStringList paths,
+                       std::function<void(QVector<FinderEntry>)> onDone)
+            : m_target(std::move(target)), m_paths(std::move(paths)), m_onDone(std::move(onDone))
+        {
+            setAutoDelete(true);
+        }
+        void run() override
+        {
+            QVector<FinderEntry> results;
+            QMimeDatabase mimeDb;
+            const QMap<QString, QStringList> tagMap = loadAllTags(finderTagsJsonPath());
+            const QString homeDir = QDir::homePath();
+            for (const QString& p : m_paths)
+            {
+                const QFileInfo fi(p);
+                if (!fi.exists()) continue;
+                FinderEntry e;
+                e.name = fi.fileName();
+                e.displayName = sanitizeDisplayName(e.name);
+                e.fullPath = fi.absoluteFilePath();
+                e.isSymlink = fi.isSymLink();
+                e.isDir = !e.isSymlink && fi.isDir();
+                e.isHidden = e.name.startsWith(QLatin1Char('.'));
+                e.isExecutable = !e.isDir && fi.isExecutable();
+                e.size = e.isDir ? -1 : fi.size();
+                e.modified = fi.lastModified();
+                if (e.isDir)
+                {
+                    e.kind = QStringLiteral("Folder");
+                    e.iconName = folderIconNameForPath(e.fullPath, homeDir);
+                }
+                else if (e.isSymlink)
+                {
+                    e.kind = QStringLiteral("Alias");
+                    e.iconName = QStringLiteral("emblem-symbolic-link");
+                }
+                else
+                {
+                    const QMimeType mime = mimeDb.mimeTypeForFile(fi.fileName(), QMimeDatabase::MatchExtension);
+                    e.kind = mime.comment().isEmpty() ? QStringLiteral("Document") : mime.comment();
+                    e.iconName = iconNameForMime(mime, false);
+                }
+                e.tags = tagsForPath(e.fullPath, tagMap);
+                results.push_back(std::move(e));
+            }
+            if (!m_target) return;
+            auto cb = std::move(m_onDone);
+            QMetaObject::invokeMethod(
+                m_target.data(),
+                [cb = std::move(cb), results = std::move(results)]() mutable {
+                    cb(std::move(results));
+                },
+                Qt::QueuedConnection);
+        }
+
+      private:
+        QPointer<FinderDirModel> m_target;
+        QStringList m_paths;
+        std::function<void(QVector<FinderEntry>)> m_onDone;
+    };
+
+    QThreadPool::globalInstance()->start(new TaggedLoadTask(
+        self, paths, [this, gen](QVector<FinderEntry> results) {
+            if (gen != m_generation) return;
+            m_loading = false;
+            m_allEntries = std::move(results);
+            rebuildView();
+            emit loadFinished(static_cast<int>(m_entries.size()), -1, QString());
+        }));
+}
+
+void FinderDirModel::reloadTags()
+{
+    const QMap<QString, QStringList> tagMap = loadAllTags(finderTagsJsonPath());
+    for (FinderEntry& e : m_allEntries)
+    {
+        e.tags = tagsForPath(e.fullPath, tagMap);
+    }
+    for (FinderEntry& e : m_entries)
+    {
+        e.tags = tagsForPath(e.fullPath, tagMap);
+    }
+    if (!m_entries.isEmpty())
+    {
+        emit dataChanged(index(0, ColName), index(rowCount() - 1, ColName), {RoleTags});
+    }
+}
+
 void FinderDirModel::clear()
 {
     stopRecursiveSearch();
+    m_activeTag.clear();
     ++m_generation;
     m_loading = false;
     m_currentPath.clear();

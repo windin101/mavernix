@@ -38,6 +38,7 @@ enum class FinderConflictChoice
 };
 
 // --- Pure testable utilities --------------------------------------------------
+QString resolveFinderLaunchPath(const QString& rawArg);
 QString uniqueAvailableName(const QString& destDir, const QString& baseName);
 bool isSameFilesystem(const QString& pathA, const QString& pathB);
 bool isDescendantOrSamePath(const QString& candidateChild, const QString& ancestor);
@@ -85,6 +86,9 @@ bool renameEntrySafe(const QString& srcPath,
 bool createNewFolderSafe(const QString& parentDir,
                          QString* createdPathOut = nullptr,
                          QString* errorOut = nullptr);
+bool createAliasSafe(const QString& srcPath,
+                     QString* createdPathOut = nullptr,
+                     QString* errorOut = nullptr);
 
 // --- Dialogs & Async Runner ---------------------------------------------------
 class FinderConflictDialog : public QDialog

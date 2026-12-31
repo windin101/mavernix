@@ -45,9 +45,15 @@ struct FinderEntry
     QDateTime modified;
     QString kind;
     QString iconName;
+    QStringList tags;
 };
 
 QString sanitizeDisplayName(const QString& raw);
+QString formatDisplayFileName(const QString& rawName, bool isDir, bool showExtensions);
+bool isExtensionChange(const QString& oldName,
+                       const QString& newName,
+                       QString* oldExtOut = nullptr,
+                       QString* newExtOut = nullptr);
 QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QString& homeDir);
 bool isUntrustedDesktopFile(const QString& filePath);
 QString formatByteSize(qint64 bytes);
@@ -79,6 +85,7 @@ class FinderDirModel : public QAbstractTableModel
         RoleRawName = Qt::UserRole + 6,
         RoleModified = Qt::UserRole + 7,
         RoleIconName = Qt::UserRole + 8,
+        RoleTags = Qt::UserRole + 9,
     };
 
     explicit FinderDirModel(QObject* parent = nullptr);
@@ -88,6 +95,7 @@ class FinderDirModel : public QAbstractTableModel
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
     Qt::ItemFlags flags(const QModelIndex& index) const override;
+    bool setData(const QModelIndex& index, const QVariant& value, int role = Qt::EditRole) override;
     QStringList mimeTypes() const override;
     QMimeData* mimeData(const QModelIndexList& indexes) const override;
     Qt::DropActions supportedDragActions() const override;
@@ -96,13 +104,18 @@ class FinderDirModel : public QAbstractTableModel
     bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column, const QModelIndex& parent) override;
 
     void loadDirectory(const QString& path, bool showHidden);
+    void loadTaggedEntries(const QString& tagName, const QStringList& paths);
+    void reloadTags();
     void refresh();
     void setSort(int column, Qt::SortOrder order, bool foldersFirst);
     void setFilterText(const QString& filter);
     void setThumbnailsEnabled(bool enabled);
+    void setShowExtensions(bool show);
+    void setWarnExtensionChange(bool warn);
     void startRecursiveSearch(const QString& rootPath, const QString& query, bool showHidden);
     void stopRecursiveSearch();
     bool isRecursiveSearchActive() const { return m_recursiveSearchActive; }
+    QString activeTag() const { return m_activeTag; }
     void clear();
 
     QString currentPath() const { return m_currentPath; }
@@ -122,6 +135,7 @@ class FinderDirModel : public QAbstractTableModel
     void loadFinished(int itemCount, qint64 freeBytes, const QString& errorMessage);
     void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
     void recursiveSearchFinished(int matchCount, bool truncated);
+    void renameFailed(const QString& errorMessage);
 
   private:
     void rebuildView();
@@ -129,8 +143,11 @@ class FinderDirModel : public QAbstractTableModel
     static QIcon iconForEntry(const FinderEntry& entry);
 
     QString m_currentPath;
+    QString m_activeTag;
     bool m_showHidden = false;
     bool m_thumbnailsEnabled = false;
+    bool m_showExtensions = true;
+    bool m_warnExtensionChange = false;
     bool m_recursiveSearchActive = false;
     std::shared_ptr<std::atomic_bool> m_searchCancel;
     int m_sortColumn = ColName;

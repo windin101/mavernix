@@ -81,6 +81,10 @@ QString friendlyAppName(const QString& appId)
     {
         return QStringLiteral("Konsole");
     }
+    if (lower == QLatin1String("mavernix-finder"))
+    {
+        return QStringLiteral("Finder");
+    }
     if (lower == QLatin1String("org.kde.dolphin") || lower == QLatin1String("dolphin"))
     {
         return QStringLiteral("Dolphin");

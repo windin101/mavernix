@@ -1426,3 +1426,93 @@ void FinderOpRunner::executeWorker()
         },
         Qt::QueuedConnection);
 }
+
+QString resolveFinderLaunchPath(const QString& rawArg)
+{
+    const QString trimmed = rawArg.trimmed();
+    if (trimmed.isEmpty())
+    {
+        return {};
+    }
+    if (trimmed.startsWith(QLatin1String("trash:///"), Qt::CaseInsensitive) ||
+        trimmed.compare(QLatin1String("trash:/"), Qt::CaseInsensitive) == 0)
+    {
+        const QString trashDir = trashFilesDir();
+        QDir().mkpath(trashDir);
+        return trashDir;
+    }
+
+    QString path;
+    if (trimmed.startsWith(QLatin1String("file://"), Qt::CaseInsensitive))
+    {
+        const QUrl url(trimmed);
+        if (!url.isLocalFile())
+        {
+            return {};
+        }
+        path = url.toLocalFile();
+    }
+    else if (trimmed == QLatin1String("~"))
+    {
+        path = QDir::homePath();
+    }
+    else if (trimmed.startsWith(QLatin1String("~/")))
+    {
+        path = QDir::homePath() + trimmed.mid(1);
+    }
+    else
+    {
+        path = trimmed;
+    }
+
+    const QString cleaned = QDir::cleanPath(path);
+    const QFileInfo fi(cleaned);
+    if (fi.exists() && !fi.isDir())
+    {
+        return QDir::cleanPath(fi.absolutePath());
+    }
+    return cleaned;
+}
+
+bool createAliasSafe(const QString& srcPath,
+                     QString* createdPathOut,
+                     QString* errorOut)
+{
+    const QString cleanedSrc = QDir::cleanPath(srcPath);
+    if (cleanedSrc.isEmpty())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Invalid source path.");
+        return false;
+    }
+    struct stat st{};
+    if (::lstat(QFile::encodeName(cleanedSrc).constData(), &st) != 0)
+    {
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Cannot access item"), errno);
+        return false;
+    }
+    const QFileInfo fi(cleanedSrc);
+    const QString parentDir = fi.absolutePath();
+    const QString baseName = fi.fileName();
+    const bool isDir = S_ISDIR(st.st_mode);
+    QString aliasBase;
+    const int dotIdx = baseName.lastIndexOf(QLatin1Char('.'));
+    if (!isDir && dotIdx > 0)
+    {
+        aliasBase = baseName.left(dotIdx) + QStringLiteral(" alias") + baseName.mid(dotIdx);
+    }
+    else
+    {
+        aliasBase = baseName + QStringLiteral(" alias");
+    }
+
+    const QString aliasName = uniqueAvailableName(parentDir, aliasBase);
+    const QString destPath = QDir::cleanPath(parentDir + QLatin1Char('/') + aliasName);
+    if (::symlink(QFile::encodeName(cleanedSrc).constData(),
+                  QFile::encodeName(destPath).constData()) != 0)
+    {
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Could not create alias"), errno);
+        return false;
+    }
+    if (createdPathOut) *createdPathOut = destPath;
+    return true;
+}

@@ -1,15 +1,23 @@
 #include "finder-window.hpp"
 
+#include "finder-actions.hpp"
 #include "finder-info.hpp"
+#include "finder-prefs.hpp"
 #include "finder-quicklook.hpp"
 #include "finder-sidebar.hpp"
+#include "finder-tags.hpp"
+#include "finder-thumbs.hpp"
 #include "finder-views.hpp"
 
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
+#include <QCloseEvent>
+#include <QDialogButtonBox>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -23,18 +31,22 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
+#include <QRunnable>
 #include <QSlider>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTabBar>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 #include <functional>
 
 namespace
@@ -664,17 +676,62 @@ class FinderToolbar : public QWidget
     QVector<QToolButton*> m_cheetahButtons;
 };
 
-FinderWindow::FinderWindow(FinderThemeEngine* themeEngine, const QString& initialPath, QWidget* parent)
+FinderWindow::FinderWindow(FinderThemeEngine* themeEngine,
+                           const QString& initialPath,
+                           QWidget* parent,
+                           const QString& configPath)
     : QMainWindow(parent),
-      m_themeEngine(themeEngine)
+      m_themeEngine(themeEngine),
+      m_configPath(configPath.isEmpty() ? finderConfigJsonPath() : configPath)
 {
-    resize(1080, 680);
+    const FinderWindowPrefs prefs = loadFinderWindowPrefs(m_configPath);
+    m_defaultViewMode = static_cast<ViewMode>(qBound(0, prefs.viewMode, 2));
+    m_showHidden = prefs.showHidden;
+    m_showPathBar = prefs.showPathBar;
+    m_showStatusBar = prefs.showStatusBar;
+    m_showSidebar = prefs.showSidebar;
+    m_foldersFirst = prefs.foldersFirst;
+    m_showThumbnails = prefs.showThumbnails;
+    m_showExtensions = prefs.showExtensions;
+    m_warnExtensionChange = prefs.warnExtensionChange;
+    m_openFoldersInNewWindow = prefs.openFoldersInNewWindow;
+    m_searchRecursive = prefs.defaultSearchRecursive;
+    m_confirmEmptyTrash = prefs.confirmEmptyTrash;
+    m_confirmDeleteImmediately = prefs.confirmDeleteImmediately;
+
+    resize(prefs.width, prefs.height);
     setMinimumSize(700, 440);
     setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
 
     m_model = new FinderDirModel(this);
     buildMenuBar();
     buildUi();
+
+    m_actShowHidden->blockSignals(true);
+    m_actShowHidden->setChecked(m_showHidden);
+    m_actShowHidden->blockSignals(false);
+    m_actPathBar->blockSignals(true);
+    m_actPathBar->setChecked(m_showPathBar);
+    m_actPathBar->blockSignals(false);
+    m_actStatusBar->blockSignals(true);
+    m_actStatusBar->setChecked(m_showStatusBar);
+    m_actStatusBar->blockSignals(false);
+    m_actSidebar->blockSignals(true);
+    m_actSidebar->setChecked(m_showSidebar);
+    m_actSidebar->blockSignals(false);
+    m_pathBar->setVisible(m_showPathBar);
+    m_statusBar->setVisible(m_showStatusBar);
+    m_sidebar->setVisible(m_showSidebar);
+    m_iconSizeSlider->setValue(prefs.iconSize);
+    m_iconView->setGridIconSize(prefs.iconSize);
+    m_scopeHereBtn->setChecked(!m_searchRecursive);
+    m_scopeSubBtn->setChecked(m_searchRecursive);
+    m_model->setSort(m_sortColumn, m_sortOrder, m_foldersFirst);
+    m_columnView->setSort(m_sortColumn, m_sortOrder, m_foldersFirst);
+    m_model->setShowExtensions(m_showExtensions);
+    m_model->setWarnExtensionChange(m_warnExtensionChange);
+    m_columnView->setShowExtensions(m_showExtensions);
+    m_columnView->setWarnExtensionChange(m_warnExtensionChange);
 
     connect(m_model, &FinderDirModel::loadFinished, this,
             [this](int itemCount, qint64 freeBytes, const QString& error) {
@@ -697,6 +754,9 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine, const QString& initia
                 }
             });
     connect(m_model, &FinderDirModel::filesDropped, this, &FinderWindow::handleFilesDropped);
+    connect(m_model, &FinderDirModel::renameFailed, this, [this](const QString& err) {
+        QMessageBox::warning(this, QStringLiteral("Rename"), err);
+    });
 
     if (m_themeEngine)
     {
@@ -704,10 +764,14 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine, const QString& initia
         connect(m_themeEngine, &FinderThemeEngine::themeChanged, this, &FinderWindow::applyTheme);
     }
 
+    const QString fallbackStart = (!prefs.newWindowPath.isEmpty() && QDir(prefs.newWindowPath).exists())
+        ? QDir::cleanPath(prefs.newWindowPath)
+        : QDir::homePath();
     const QString startPath = (!initialPath.isEmpty() && QDir(initialPath).exists())
         ? QDir::cleanPath(initialPath)
-        : QDir::homePath();
+        : fallbackStart;
     openNewTab(startPath);
+    m_readyToSave = true;
 }
 
 void FinderWindow::buildMenuBar()
@@ -742,6 +806,9 @@ void FinderWindow::buildMenuBar()
     connect(infoAct, &QAction::triggered, this, &FinderWindow::showGetInfo);
     auto* qlAct = fileMenu->addAction(QStringLiteral("Quick Look"));
     connect(qlAct, &QAction::triggered, this, &FinderWindow::toggleQuickLook);
+    auto* prefsAct = fileMenu->addAction(QStringLiteral("Preferences…"));
+    prefsAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
+    connect(prefsAct, &QAction::triggered, this, &FinderWindow::showPreferences);
     fileMenu->addSeparator();
     auto* renameAct = fileMenu->addAction(QStringLiteral("Rename..."));
     renameAct->setShortcut(QKeySequence(Qt::Key_F2));
@@ -837,6 +904,7 @@ void FinderWindow::buildMenuBar()
     connect(m_actPathBar, &QAction::toggled, this, [this](bool on) {
         m_showPathBar = on;
         m_pathBar->setVisible(on);
+        saveWindowPrefs();
     });
 
     m_actStatusBar = viewMenu->addAction(QStringLiteral("Show Status Bar"));
@@ -845,6 +913,7 @@ void FinderWindow::buildMenuBar()
     connect(m_actStatusBar, &QAction::toggled, this, [this](bool on) {
         m_showStatusBar = on;
         m_statusBar->setVisible(on);
+        saveWindowPrefs();
     });
 
     m_actSidebar = viewMenu->addAction(QStringLiteral("Show Sidebar"));
@@ -854,6 +923,7 @@ void FinderWindow::buildMenuBar()
     connect(m_actSidebar, &QAction::toggled, this, [this](bool on) {
         m_showSidebar = on;
         m_sidebar->setVisible(on);
+        saveWindowPrefs();
     });
 
     viewMenu->addSeparator();
@@ -979,6 +1049,8 @@ void FinderWindow::buildUi()
     connect(actMenu->addAction(QStringLiteral("Open in Dolphin")), &QAction::triggered, this, [this]() {
         if (auto* t = currentTab()) openInDolphin(t->path);
     });
+    actMenu->addSeparator();
+    connect(actMenu->addAction(QStringLiteral("Preferences…")), &QAction::triggered, this, &FinderWindow::showPreferences);
     m_toolbar->actionsBtn->setMenu(actMenu);
 
     // Toolbar signals
@@ -1078,6 +1150,12 @@ void FinderWindow::buildUi()
     connect(m_sidebar, &FinderSidebar::openInNewTabRequested, this, &FinderWindow::openNewTab);
     connect(m_sidebar, &FinderSidebar::filesDropped, this, &FinderWindow::handleFilesDropped);
     connect(m_sidebar, &FinderSidebar::filesDroppedToTrash, this, &FinderWindow::handleMoveToTrash);
+    connect(m_sidebar, &FinderSidebar::getInfoRequested, this, &FinderWindow::showGetInfoForPath);
+    connect(m_sidebar, &FinderSidebar::customLabelChanged, this, [this](const QString&, const QString&) {
+        updateToolbarState();
+        if (const auto* t = currentTab()) updatePathBar(t->path);
+    });
+    connect(m_sidebar, &FinderSidebar::tagActivated, this, &FinderWindow::openTagView);
 
     auto* contentFrame = new FinderContentFrame(m_body);
     m_contentFrame = contentFrame;
@@ -1156,6 +1234,9 @@ void FinderWindow::buildUi()
     connect(m_listView, &FinderListView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
     connect(m_columnView, &FinderColumnView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
     connect(m_columnView, &FinderColumnView::filesDropped, this, &FinderWindow::handleFilesDropped);
+    connect(m_columnView, &FinderColumnView::renameFailed, this, [this](const QString& err) {
+        QMessageBox::warning(this, QStringLiteral("Rename"), err);
+    });
     connect(m_columnView, &FinderColumnView::pathChanged, this,
             [this](const QString& path, int itemCount, qint64 freeBytes, const QString& err) {
                 if (auto* t = currentTab(); t && t->viewMode == ViewColumns)
@@ -1204,6 +1285,7 @@ void FinderWindow::buildUi()
     m_iconSizeSlider->setValue(64);
     m_iconSizeSlider->setFixedWidth(96);
     connect(m_iconSizeSlider, &QSlider::valueChanged, m_iconView, &FinderIconView::setGridIconSize);
+    connect(m_iconSizeSlider, &QSlider::sliderReleased, this, &FinderWindow::saveWindowPrefs);
     statusLay->addStretch(1);
     statusLay->addWidget(m_statusLabel);
     statusLay->addStretch(1);
@@ -1273,6 +1355,7 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
         QApplication::setFont(font);
     }
     setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
+    qApp->setStyleSheet(finderMenuStylesheet(spec));
 
     rebuildEraLayout(spec.fullHeightSidebar);
 
@@ -1288,7 +1371,7 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
     static_cast<FinderFrameWidget*>(m_frameWidget)->setTheme(spec);
     static_cast<FinderContentFrame*>(m_contentFrame)->setTheme(spec);
     m_toolbar->applyTheme(spec);
-    m_toolbar->setActiveViewMode(currentTab() ? currentTab()->viewMode : ViewColumns);
+    m_toolbar->setActiveViewMode(currentTab() ? currentTab()->viewMode : m_defaultViewMode);
     m_sidebar->applyTheme(spec);
     m_iconView->applyTheme(spec);
     m_listView->applyTheme(spec);
@@ -1361,6 +1444,10 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
     {
         m_quickLook->applyTheme(spec);
     }
+    if (m_prefsDialog)
+    {
+        m_prefsDialog->applyTheme(spec);
+    }
     for (int i = m_infoDialogs.size() - 1; i >= 0; --i)
     {
         if (m_infoDialogs[i])
@@ -1370,6 +1457,17 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
         else
         {
             m_infoDialogs.removeAt(i);
+        }
+    }
+    for (int i = m_checksumDialogs.size() - 1; i >= 0; --i)
+    {
+        if (m_checksumDialogs[i])
+        {
+            m_checksumDialogs[i]->applyTheme(spec);
+        }
+        else
+        {
+            m_checksumDialogs.removeAt(i);
         }
     }
 
@@ -1386,7 +1484,7 @@ void FinderWindow::openNewTab(const QString& path)
     state.path = QDir::cleanPath(path);
     state.history = {state.path};
     state.historyIndex = 0;
-    state.viewMode = currentTab() ? currentTab()->viewMode : ViewColumns;
+    state.viewMode = currentTab() ? currentTab()->viewMode : m_defaultViewMode;
     m_tabs.append(state);
 
     const int idx = m_tabBar->addTab(QFileInfo(state.path).fileName().isEmpty()
@@ -1454,6 +1552,11 @@ void FinderWindow::openLocation(const QString& path, bool recordHistory)
             m_viewStack->setCurrentWidget(m_columnView);
         }
     }
+    if (!m_model->activeTag().isEmpty() && t->viewMode == ViewColumns)
+    {
+        m_viewStack->setCurrentWidget(m_columnView);
+    }
+    m_sidebar->setActiveTag(QString());
     if (m_searchScopeBar)
     {
         m_searchScopeBar->setVisible(false);
@@ -1561,6 +1664,7 @@ void FinderWindow::goToFolderDialog()
 
 void FinderWindow::setViewMode(ViewMode mode)
 {
+    m_defaultViewMode = mode;
     if (auto* t = currentTab())
     {
         t->viewMode = mode;
@@ -1574,7 +1678,7 @@ void FinderWindow::setViewMode(ViewMode mode)
     m_actViewList->setChecked(mode == ViewList);
     m_actViewColumns->setChecked(mode == ViewColumns);
     m_iconSizeSlider->setVisible(mode == ViewIcons);
-    m_model->setThumbnailsEnabled(mode == ViewIcons);
+    m_model->setThumbnailsEnabled(mode == ViewIcons && m_showThumbnails);
 
     if (auto* t = currentTab())
     {
@@ -1587,6 +1691,7 @@ void FinderWindow::setViewMode(ViewMode mode)
             m_model->loadDirectory(t->path, m_showHidden);
         }
     }
+    saveWindowPrefs();
 }
 
 void FinderWindow::setShowHidden(bool show)
@@ -1607,6 +1712,7 @@ void FinderWindow::setShowHidden(bool show)
             m_model->loadDirectory(t->path, show);
         }
     }
+    saveWindowPrefs();
 }
 
 void FinderWindow::setSort(int column, Qt::SortOrder order, bool foldersFirst)
@@ -1634,13 +1740,17 @@ void FinderWindow::updateToolbarState()
     {
         label = QStringLiteral("Macintosh HD");
     }
-    else if (t->path == QDir::cleanPath(QDir::homePath() + QStringLiteral("/.local/share/Trash/files")))
+    else if (t->path == trashFilesDir())
     {
         label = QStringLiteral("Trash");
     }
     else if (label.isEmpty())
     {
         label = t->path;
+    }
+    if (m_sidebar)
+    {
+        label = displayLabelForPath(t->path, label, m_sidebar->customLabels());
     }
     m_toolbar->titleLabel->setText(label);
     setWindowTitle(label);
@@ -1686,7 +1796,10 @@ void FinderWindow::updatePathBar(const QString& path)
 
     const int maxVisible = 6;
     const int startIdx = qMax(0, static_cast<int>(parts.size()) - maxVisible);
-    addSeg(QStringLiteral("Macintosh HD"), QStringLiteral("/"), parts.isEmpty());
+    const QString rootLabel = m_sidebar
+        ? displayLabelForPath(QStringLiteral("/"), QStringLiteral("Macintosh HD"), m_sidebar->customLabels())
+        : QStringLiteral("Macintosh HD");
+    addSeg(rootLabel, QStringLiteral("/"), parts.isEmpty());
     if (startIdx > 0)
     {
         auto* sep = new QLabel(QStringLiteral("› …"), m_pathBar);
@@ -1703,7 +1816,10 @@ void FinderWindow::updatePathBar(const QString& path)
         sep->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(m_theme.mutedText.name(QColor::HexArgb)));
         m_pathLayout->addWidget(sep);
         running = QDir::cleanPath(running + QLatin1Char('/') + parts[i]);
-        addSeg(parts[i], running, i == parts.size() - 1);
+        const QString segLabel = m_sidebar
+            ? displayLabelForPath(running, parts[i], m_sidebar->customLabels())
+            : parts[i];
+        addSeg(segLabel, running, i == parts.size() - 1);
     }
     m_pathLayout->addStretch(1);
 }
@@ -1744,11 +1860,41 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
     if (!entries.isEmpty())
     {
         const FinderEntry& first = entries.first();
+        const QString singleLabel = first.displayName;
+        const QString countLabel = (entries.size() == 1)
+            ? QStringLiteral("“%1”").arg(singleLabel)
+            : QStringLiteral("%1 Items").arg(entries.size());
+
         connect(menu.addAction(QStringLiteral("Open")), &QAction::triggered, this, [this, first]() {
             handleEntryActivated(first);
         });
-        connect(menu.addAction(QStringLiteral("Quick Look")), &QAction::triggered, this, &FinderWindow::toggleQuickLook);
-        connect(menu.addAction(QStringLiteral("Get Info")), &QAction::triggered, this, &FinderWindow::showGetInfo);
+        if (entries.size() == 1 && !first.isDir && !isUntrustedDesktopFile(first.fullPath))
+        {
+            QMenu* openWithMenu = menu.addMenu(QStringLiteral("Open With"));
+            const QString filePath = first.fullPath;
+            connect(openWithMenu, &QMenu::aboutToShow, openWithMenu, [this, openWithMenu, filePath]() {
+                if (!openWithMenu->isEmpty())
+                {
+                    return;
+                }
+                QMimeDatabase db;
+                const QString mime = db.mimeTypeForFile(QFileInfo(filePath).fileName(), QMimeDatabase::MatchExtension).name();
+                const QVector<AppHandler> handlers = findDesktopHandlersForMime(mime);
+                if (handlers.isEmpty())
+                {
+                    QAction* none = openWithMenu->addAction(QStringLiteral("No applications found"));
+                    none->setEnabled(false);
+                    return;
+                }
+                for (const AppHandler& h : handlers)
+                {
+                    connect(openWithMenu->addAction(h.name), &QAction::triggered, this,
+                            [this, dp = h.desktopPath, filePath]() {
+                                openWithDesktopFile(dp, filePath);
+                            });
+                }
+            });
+        }
         if (first.isDir)
         {
             connect(menu.addAction(QStringLiteral("Open in New Tab")), &QAction::triggered, this, [this, p = first.fullPath]() {
@@ -1760,25 +1906,123 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
         {
             connect(menu.addAction(QStringLiteral("Put Back")), &QAction::triggered, this, &FinderWindow::putBackSelected);
             connect(menu.addAction(QStringLiteral("Delete Immediately...")), &QAction::triggered, this, &FinderWindow::deleteImmediatelySelected);
+            menu.addSeparator();
+            connect(menu.addAction(QStringLiteral("Get Info")), &QAction::triggered, this, &FinderWindow::showGetInfo);
+            connect(menu.addAction(QStringLiteral("Quick Look")), &QAction::triggered, this, &FinderWindow::toggleQuickLook);
         }
         else
         {
             connect(menu.addAction(QStringLiteral("Move to Trash")), &QAction::triggered, this, &FinderWindow::moveSelectedToTrash);
+            connect(menu.addAction(QStringLiteral("Move to…")), &QAction::triggered, this, &FinderWindow::moveSelectedToDialog);
             menu.addSeparator();
+            connect(menu.addAction(QStringLiteral("Get Info")), &QAction::triggered, this, &FinderWindow::showGetInfo);
             if (entries.size() == 1)
             {
-                connect(menu.addAction(QStringLiteral("Rename...")), &QAction::triggered, this, &FinderWindow::renameSelected);
+                connect(menu.addAction(QStringLiteral("Rename")), &QAction::triggered, this, &FinderWindow::renameSelected);
             }
-            connect(menu.addAction(QStringLiteral("Duplicate")), &QAction::triggered, this, &FinderWindow::duplicateSelected);
-            connect(menu.addAction(QStringLiteral("Copy")), &QAction::triggered, this, &FinderWindow::copySelectedFiles);
-            connect(menu.addAction(QStringLiteral("Compress")), &QAction::triggered, this, &FinderWindow::compressSelected);
+            connect(menu.addAction(QStringLiteral("Compress %1").arg(countLabel)), &QAction::triggered, this, &FinderWindow::compressSelected);
             if (entries.size() == 1 && isSupportedArchivePath(first.fullPath))
             {
                 connect(menu.addAction(QStringLiteral("Extract Here")), &QAction::triggered, this, &FinderWindow::extractSelected);
             }
+            connect(menu.addAction(QStringLiteral("Duplicate")), &QAction::triggered, this, &FinderWindow::duplicateSelected);
+            connect(menu.addAction(QStringLiteral("Make Alias")), &QAction::triggered, this, &FinderWindow::makeAliasSelected);
+            connect(menu.addAction(entries.size() == 1
+                                       ? QStringLiteral("Quick Look “%1”").arg(singleLabel)
+                                       : QStringLiteral("Quick Look")),
+                    &QAction::triggered, this, &FinderWindow::toggleQuickLook);
+            menu.addSeparator();
+            connect(menu.addAction(QStringLiteral("Copy %1").arg(countLabel)), &QAction::triggered, this, &FinderWindow::copySelectedFiles);
+            connect(menu.addAction(QStringLiteral("Copy Path")), &QAction::triggered, this, &FinderWindow::copySelectedPaths);
+            menu.addSeparator();
+
+            // Color tag dot row
+            const QMap<QString, QStringList> allTags = loadAllTags(finderTagsJsonPath());
+            QStringList activeTags;
+            if (!entries.isEmpty())
+            {
+                activeTags = tagsForPath(entries.first().fullPath, allTags);
+                for (int i = 1; i < entries.size(); ++i)
+                {
+                    const QStringList other = tagsForPath(entries[i].fullPath, allTags);
+                    for (int j = activeTags.size() - 1; j >= 0; --j)
+                    {
+                        if (!other.contains(activeTags[j], Qt::CaseInsensitive))
+                        {
+                            activeTags.removeAt(j);
+                        }
+                    }
+                }
+            }
+            auto* tagRowAct = new QWidgetAction(&menu);
+            auto* tagRow = new FinderTagRowWidget(activeTags, m_theme, resolveFavoriteTagDefs(finderTagsJsonPath()), &menu);
+            tagRowAct->setDefaultWidget(tagRow);
+            connect(tagRow, &FinderTagRowWidget::tagClicked, this, [this, &menu](const QString& tagName) {
+                menu.close();
+                toggleTagOnSelected(tagName);
+            });
+            menu.addAction(tagRowAct);
+            connect(menu.addAction(QStringLiteral("Tags…")), &QAction::triggered, this, &FinderWindow::editTagsDialog);
+
+            if (entries.size() == 1 && !first.isDir && !first.isSymlink)
+            {
+                menu.addSeparator();
+                QMenu* qaMenu = menu.addMenu(QStringLiteral("Quick Actions"));
+                const PreviewKind pk = classifyPreviewPath(first.fullPath, false, false);
+                const QString fp = first.fullPath;
+                if (pk == PreviewKind::Image)
+                {
+                    connect(qaMenu->addAction(QStringLiteral("Rotate Left")), &QAction::triggered, this, [this, fp]() {
+                        runQuickAction(QStringLiteral("Rotating image…"), [fp](QString* err) {
+                            return rotateImageFileSafe(fp, -90, err);
+                        });
+                    });
+                    connect(qaMenu->addAction(QStringLiteral("Rotate Right")), &QAction::triggered, this, [this, fp]() {
+                        runQuickAction(QStringLiteral("Rotating image…"), [fp](QString* err) {
+                            return rotateImageFileSafe(fp, 90, err);
+                        });
+                    });
+                    qaMenu->addSeparator();
+                    for (const QPair<QString, QString>& fmt : QVector<QPair<QString, QString>>{
+                             {QStringLiteral("Convert to PNG"), QStringLiteral("png")},
+                             {QStringLiteral("Convert to JPEG"), QStringLiteral("jpg")},
+                             {QStringLiteral("Convert to WebP"), QStringLiteral("webp")},
+                         })
+                    {
+                        connect(qaMenu->addAction(fmt.first), &QAction::triggered, this, [this, fp, ext = fmt.second]() {
+                            runQuickAction(QStringLiteral("Converting image…"), [fp, ext](QString* err) {
+                                QString created;
+                                return convertImageFileSafe(fp, ext, &created, err);
+                            });
+                        });
+                    }
+                    qaMenu->addSeparator();
+                }
+                else if (pk == PreviewKind::Video)
+                {
+                    connect(qaMenu->addAction(QStringLiteral("Duplicate as MP4")), &QAction::triggered, this, [this, fp]() {
+                        runQuickAction(QStringLiteral("Converting video to MP4…"), [fp](QString* err) {
+                            QString created;
+                            return convertVideoToMp4Safe(fp, &created, err);
+                        });
+                    });
+                    connect(qaMenu->addAction(QStringLiteral("Extract Audio (MP3)")), &QAction::triggered, this, [this, fp]() {
+                        runQuickAction(QStringLiteral("Extracting audio…"), [fp](QString* err) {
+                            QString created;
+                            return extractAudioMp3Safe(fp, &created, err);
+                        });
+                    });
+                    qaMenu->addSeparator();
+                }
+                connect(qaMenu->addAction(QStringLiteral("Show Checksums (SHA-256 / MD5)")), &QAction::triggered,
+                        this, [this, fp]() { showChecksumsForFile(fp); });
+            }
+        }
+        if (inTrash)
+        {
+            connect(menu.addAction(QStringLiteral("Copy Path")), &QAction::triggered, this, &FinderWindow::copySelectedPaths);
         }
         menu.addSeparator();
-        connect(menu.addAction(QStringLiteral("Copy Path")), &QAction::triggered, this, &FinderWindow::copySelectedPaths);
         const QString termDir = first.isDir ? first.fullPath : QFileInfo(first.fullPath).absolutePath();
         connect(menu.addAction(QStringLiteral("Open in Terminal")), &QAction::triggered, this, [this, termDir]() {
             openInTerminal(termDir);
@@ -1798,6 +2042,10 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
         {
             connect(menu.addAction(QStringLiteral("New Folder")), &QAction::triggered, this, &FinderWindow::createNewFolder);
             const QMimeData* clip = QApplication::clipboard()->mimeData();
+            if (clip && (clip->hasImage() || (clip->hasText() && !clip->text().isEmpty())))
+            {
+                connect(menu.addAction(QStringLiteral("New File from Clipboard")), &QAction::triggered, this, &FinderWindow::createFileFromClipboard);
+            }
             if (clip && clip->hasUrls())
             {
                 connect(menu.addAction(QStringLiteral("Paste Item")), &QAction::triggered, this, [this]() { pasteFiles(false); });
@@ -1826,6 +2074,13 @@ void FinderWindow::handleEntryActivated(const FinderEntry& entry)
 {
     if (entry.isDir)
     {
+        if (m_openFoldersInNewWindow)
+        {
+            auto* win = new FinderWindow(m_themeEngine, entry.fullPath, nullptr, m_configPath);
+            win->setAttribute(Qt::WA_DeleteOnClose);
+            win->show();
+            return;
+        }
         openLocation(entry.fullPath);
     }
     else
@@ -1986,6 +2241,23 @@ void FinderWindow::renameSelected()
     {
         return;
     }
+    bool started = false;
+    if (m_viewStack->currentWidget() == m_iconView)
+    {
+        started = m_iconView->editSelected();
+    }
+    else if (m_viewStack->currentWidget() == m_listView)
+    {
+        started = m_listView->editSelected();
+    }
+    else if (m_viewStack->currentWidget() == m_columnView)
+    {
+        started = m_columnView->editSelected();
+    }
+    if (started)
+    {
+        return;
+    }
     const FinderEntry& entry = sel.first();
     bool ok = false;
     const QString newName = QInputDialog::getText(
@@ -2007,6 +2279,41 @@ void FinderWindow::renameSelected()
         return;
     }
     refreshCurrent();
+}
+
+void FinderWindow::makeAliasSelected()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || isInTrash())
+    {
+        return;
+    }
+    for (const QString& p : paths)
+    {
+        QString created;
+        QString err;
+        if (!createAliasSafe(p, &created, &err))
+        {
+            QMessageBox::warning(this, QStringLiteral("Make Alias"), err);
+            break;
+        }
+    }
+    refreshCurrent();
+}
+
+void FinderWindow::openWithDesktopFile(const QString& desktopPath, const QString& filePath)
+{
+    if (desktopPath.isEmpty() || filePath.isEmpty() || isUntrustedDesktopFile(filePath))
+    {
+        return;
+    }
+    QProcess proc;
+    proc.setProgram(QStringLiteral("gio"));
+    proc.setArguments({QStringLiteral("launch"), desktopPath, filePath});
+    proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setStandardOutputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
+    proc.startDetached();
 }
 
 void FinderWindow::duplicateSelected()
@@ -2055,24 +2362,30 @@ void FinderWindow::deleteImmediatelySelected()
     {
         return;
     }
-    const QString prompt = (paths.size() == 1)
-        ? QStringLiteral("Delete “%1” permanently? This cannot be undone.").arg(QFileInfo(paths.first()).fileName())
-        : QStringLiteral("Delete %1 items permanently? This cannot be undone.").arg(paths.size());
-    if (QMessageBox::warning(this, QStringLiteral("Delete Immediately"), prompt,
-                             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    if (m_confirmDeleteImmediately)
     {
-        return;
+        const QString prompt = (paths.size() == 1)
+            ? QStringLiteral("Delete “%1” permanently? This cannot be undone.").arg(QFileInfo(paths.first()).fileName())
+            : QStringLiteral("Delete %1 items permanently? This cannot be undone.").arg(paths.size());
+        if (QMessageBox::warning(this, QStringLiteral("Delete Immediately"), prompt,
+                                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+        {
+            return;
+        }
     }
     runFileOp(FinderOpKind::DeleteImmediately, paths, QString());
 }
 
 void FinderWindow::emptyTrash()
 {
-    if (QMessageBox::warning(this, QStringLiteral("Empty Trash"),
-                             QStringLiteral("Permanently erase the items in the Trash? This cannot be undone."),
-                             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    if (m_confirmEmptyTrash)
     {
-        return;
+        if (QMessageBox::warning(this, QStringLiteral("Empty Trash"),
+                                 QStringLiteral("Permanently erase the items in the Trash? This cannot be undone."),
+                                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+        {
+            return;
+        }
     }
     runFileOp(FinderOpKind::EmptyTrash, {}, QString());
 }
@@ -2210,16 +2523,301 @@ void FinderWindow::showGetInfo()
     {
         targetPath = t->path;
     }
-    if (targetPath.isEmpty())
+    if (!targetPath.isEmpty())
+    {
+        showGetInfoForPath(targetPath);
+    }
+}
+
+void FinderWindow::showGetInfoForPath(const QString& path)
+{
+    if (path.isEmpty())
     {
         return;
     }
-    auto* dlg = new FinderInfoDialog(targetPath, this);
+    auto* dlg = new FinderInfoDialog(path, this);
     dlg->applyTheme(m_theme);
+    connect(dlg, &FinderInfoDialog::entryRenamed, this, [this](const QString&, const QString&) {
+        refreshCurrent();
+    });
+    connect(dlg, &FinderInfoDialog::labelChanged, this, [this](const QString&, const QString&) {
+        if (m_sidebar) m_sidebar->reloadCustomLabels();
+        updateToolbarState();
+        if (const auto* t = currentTab()) updatePathBar(t->path);
+    });
     m_infoDialogs.append(dlg);
     dlg->show();
     dlg->raise();
     dlg->activateWindow();
+}
+
+void FinderWindow::openTagView(const QString& tagName)
+{
+    if (tagName.isEmpty())
+    {
+        return;
+    }
+    const bool isAll = (tagName == QLatin1String("__ALL__"));
+    const QString label = isAll ? QStringLiteral("All Tags") : tagName;
+    m_sidebar->setActiveTag(tagName);
+    if (const auto* t = currentTab(); t && t->viewMode == ViewColumns)
+    {
+        m_viewStack->setCurrentWidget(m_listView);
+    }
+    m_toolbar->titleLabel->setText(label);
+    setWindowTitle(label);
+    if (m_currentTabIndex >= 0 && m_currentTabIndex < m_tabBar->count())
+    {
+        m_tabBar->setTabText(m_currentTabIndex, label);
+    }
+    const QStringList paths = isAll
+        ? allTaggedPaths(finderTagsJsonPath())
+        : pathsForTag(finderTagsJsonPath(), tagName);
+    m_model->loadTaggedEntries(label, paths);
+}
+
+void FinderWindow::moveSelectedToDialog()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || isInTrash())
+    {
+        return;
+    }
+    const QString startDir = currentTab() ? currentTab()->path : QDir::homePath();
+    const QString dest = QFileDialog::getExistingDirectory(this, QStringLiteral("Move to…"), startDir);
+    if (dest.isEmpty())
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::Move, paths, dest);
+}
+
+void FinderWindow::createFileFromClipboard()
+{
+    const auto* t = currentTab();
+    if (!t || isInTrash())
+    {
+        return;
+    }
+    QString created;
+    QString err;
+    if (!createFileFromClipboardSafe(t->path, QApplication::clipboard()->mimeData(), &created, &err))
+    {
+        QMessageBox::warning(this, QStringLiteral("New File from Clipboard"), err);
+        return;
+    }
+    refreshCurrent();
+}
+
+void FinderWindow::toggleTagOnSelected(const QString& tagName)
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+    {
+        return;
+    }
+    toggleTagForPaths(finderTagsJsonPath(), paths, tagName);
+    if (m_sidebar)
+    {
+        m_sidebar->reloadFromPrefs();
+    }
+    if (!m_model->activeTag().isEmpty())
+    {
+        openTagView(m_model->activeTag() == QLatin1String("All Tags") ? QStringLiteral("__ALL__") : m_model->activeTag());
+    }
+    else if (m_viewStack->currentWidget() == m_columnView)
+    {
+        m_columnView->refreshAll();
+    }
+    else
+    {
+        m_model->reloadTags();
+    }
+}
+
+void FinderWindow::editTagsDialog()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+    {
+        return;
+    }
+    const QMap<QString, QStringList> allTags = loadAllTags(finderTagsJsonPath());
+    const QStringList firstTags = tagsForPath(paths.first(), allTags);
+    const QVector<FinderTagDef> defs = loadTagDefinitions(finderTagsJsonPath());
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Tags"));
+    dlg.setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; }")
+                          .arg(m_theme.windowBg.name(QColor::HexArgb),
+                               m_theme.textColor.name(QColor::HexArgb)));
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(16, 14, 16, 14);
+    lay->setSpacing(6);
+
+    QVector<QPair<QString, QCheckBox*>> boxes;
+    for (const FinderTagDef& def : defs)
+    {
+        auto* cb = new QCheckBox(def.name, &dlg);
+        cb->setChecked(firstTags.contains(def.name, Qt::CaseInsensitive));
+        const QColor labelCol = def.hasColor ? def.color : m_theme.textColor;
+        cb->setStyleSheet(QStringLiteral("QCheckBox { color: %1; font-weight: 600; }")
+                              .arg(labelCol.name(QColor::HexRgb)));
+        lay->addWidget(cb);
+        boxes.append({def.name, cb});
+    }
+    auto* btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(btns);
+
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    QStringList chosen;
+    for (const auto& pair : boxes)
+    {
+        if (pair.second->isChecked())
+        {
+            chosen.append(pair.first);
+        }
+    }
+    for (const QString& p : paths)
+    {
+        setTagsForPath(finderTagsJsonPath(), p, chosen);
+    }
+    if (m_sidebar)
+    {
+        m_sidebar->reloadFromPrefs();
+    }
+    if (!m_model->activeTag().isEmpty())
+    {
+        openTagView(m_model->activeTag() == QLatin1String("All Tags") ? QStringLiteral("__ALL__") : m_model->activeTag());
+    }
+    else if (m_viewStack->currentWidget() == m_columnView)
+    {
+        m_columnView->refreshAll();
+    }
+    else
+    {
+        m_model->reloadTags();
+    }
+}
+
+void FinderWindow::runQuickAction(const QString& label, std::function<bool(QString* errOut)> work)
+{
+    m_statusLabel->setText(label);
+    QPointer<FinderWindow> self(this);
+    class QuickActionTask : public QRunnable
+    {
+      public:
+        QuickActionTask(QPointer<FinderWindow> w, std::function<bool(QString*)> fn)
+            : m_win(std::move(w)), m_fn(std::move(fn))
+        {
+            setAutoDelete(true);
+        }
+        void run() override
+        {
+            QString err;
+            const bool ok = m_fn(&err);
+            if (!m_win) return;
+            QMetaObject::invokeMethod(
+                m_win.data(),
+                [w = m_win, ok, err]() {
+                    if (!w) return;
+                    if (!ok && !err.isEmpty())
+                    {
+                        QMessageBox::warning(w.data(), QStringLiteral("Quick Action"), err);
+                    }
+                    w->refreshCurrent();
+                },
+                Qt::QueuedConnection);
+        }
+
+      private:
+        QPointer<FinderWindow> m_win;
+        std::function<bool(QString*)> m_fn;
+    };
+    QThreadPool::globalInstance()->start(new QuickActionTask(self, std::move(work)));
+}
+
+void FinderWindow::showChecksumsForFile(const QString& path)
+{
+    auto* dlg = new FinderChecksumDialog(path, this);
+    dlg->applyTheme(m_theme);
+    m_checksumDialogs.append(dlg);
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+void FinderWindow::showPreferences()
+{
+    if (m_prefsDialog)
+    {
+        m_prefsDialog->show();
+        m_prefsDialog->raise();
+        m_prefsDialog->activateWindow();
+        return;
+    }
+    auto* dlg = new FinderPrefsDialog(this, m_configPath, finderTagsJsonPath());
+    dlg->applyTheme(m_theme);
+    connect(dlg, &FinderPrefsDialog::preferencesChanged, this, &FinderWindow::applyPreferencesFromDisk);
+    m_prefsDialog = dlg;
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+void FinderWindow::applyPreferencesFromDisk()
+{
+    const FinderWindowPrefs prefs = loadFinderWindowPrefs(m_configPath);
+    const bool hiddenChanged = (m_showHidden != prefs.showHidden);
+    m_foldersFirst = prefs.foldersFirst;
+    m_showThumbnails = prefs.showThumbnails;
+    m_showExtensions = prefs.showExtensions;
+    m_warnExtensionChange = prefs.warnExtensionChange;
+    m_openFoldersInNewWindow = prefs.openFoldersInNewWindow;
+    m_searchRecursive = prefs.defaultSearchRecursive;
+    m_confirmEmptyTrash = prefs.confirmEmptyTrash;
+    m_confirmDeleteImmediately = prefs.confirmDeleteImmediately;
+    m_defaultViewMode = static_cast<ViewMode>(qBound(0, prefs.viewMode, 2));
+
+    m_scopeHereBtn->setChecked(!m_searchRecursive);
+    m_scopeSubBtn->setChecked(m_searchRecursive);
+    m_model->setThumbnailsEnabled(activeViewMode() == ViewIcons && m_showThumbnails);
+    m_model->setShowExtensions(m_showExtensions);
+    m_model->setWarnExtensionChange(m_warnExtensionChange);
+    m_columnView->setShowExtensions(m_showExtensions);
+    m_columnView->setWarnExtensionChange(m_warnExtensionChange);
+    m_model->setSort(m_sortColumn, m_sortOrder, m_foldersFirst);
+    m_columnView->setSort(m_sortColumn, m_sortOrder, m_foldersFirst);
+
+    if (m_sidebar)
+    {
+        m_sidebar->reloadFromPrefs();
+    }
+    if (hiddenChanged)
+    {
+        m_showHidden = prefs.showHidden;
+        m_actShowHidden->blockSignals(true);
+        m_actShowHidden->setChecked(m_showHidden);
+        m_actShowHidden->blockSignals(false);
+        if (const auto* t = currentTab())
+        {
+            if (t->viewMode == ViewColumns) m_columnView->setShowHidden(m_showHidden);
+            else m_model->loadDirectory(t->path, m_showHidden);
+        }
+    }
+    else if (!m_model->activeTag().isEmpty())
+    {
+        openTagView(m_model->activeTag() == QLatin1String("All Tags") ? QStringLiteral("__ALL__") : m_model->activeTag());
+    }
+    else
+    {
+        m_model->reloadTags();
+    }
 }
 
 void FinderWindow::setSearchRecursive(bool recursive)
@@ -2286,7 +2884,7 @@ QVector<FinderEntry> FinderWindow::currentSelection() const
     {
         return {};
     }
-    if (t->viewMode == ViewColumns && !m_model->isRecursiveSearchActive())
+    if (t->viewMode == ViewColumns && !m_model->isRecursiveSearchActive() && m_model->activeTag().isEmpty())
     {
         return m_columnView->selectedEntries();
     }
@@ -2324,4 +2922,34 @@ const FinderWindow::TabState* FinderWindow::currentTab() const
         return nullptr;
     }
     return &m_tabs[m_currentTabIndex];
+}
+
+FinderWindow::ViewMode FinderWindow::activeViewMode() const
+{
+    return currentTab() ? currentTab()->viewMode : m_defaultViewMode;
+}
+
+void FinderWindow::saveWindowPrefs()
+{
+    if (!m_readyToSave)
+    {
+        return;
+    }
+    // Re-read first so sidebar section-collapsed states stay intact.
+    FinderWindowPrefs prefs = loadFinderWindowPrefs(m_configPath);
+    prefs.width = width();
+    prefs.height = height();
+    prefs.viewMode = static_cast<int>(activeViewMode());
+    prefs.iconSize = m_iconView ? m_iconView->gridIconSize() : 64;
+    prefs.showPathBar = m_showPathBar;
+    prefs.showStatusBar = m_showStatusBar;
+    prefs.showSidebar = m_showSidebar;
+    prefs.showHidden = m_showHidden;
+    saveFinderWindowPrefs(m_configPath, prefs);
+}
+
+void FinderWindow::closeEvent(QCloseEvent* event)
+{
+    saveWindowPrefs();
+    QMainWindow::closeEvent(event);
 }

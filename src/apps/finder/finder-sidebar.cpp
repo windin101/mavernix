@@ -1,8 +1,10 @@
 #include "finder-sidebar.hpp"
 #include "finder-ops.hpp"
+#include "finder-tags.hpp"
 
 #include <QApplication>
 #include <QDir>
+#include <QDrag>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
@@ -12,7 +14,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QLinearGradient>
+#include <QMap>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -26,6 +31,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <functional>
+#include <memory>
 
 namespace
 {
@@ -40,11 +46,18 @@ enum SidebarItemRole
     RoleNetwork = Qt::UserRole + 5,
     RoleGlyphKey = Qt::UserRole + 6,
     RoleIsPinned = Qt::UserRole + 7,
-    RoleSection = Qt::UserRole + 8, // 1 = Favorites, 2 = Devices
+    RoleSection = Qt::UserRole + 8, // 1 = Favorites, 2 = Devices, 3 = Tags
+    RoleCollapsed = Qt::UserRole + 9,
+    RoleTagName = Qt::UserRole + 10,
+    RoleTagColor = Qt::UserRole + 11,
+    RoleTagHasColor = Qt::UserRole + 12,
 };
+
+constexpr const char* kSidebarReorderMime = "application/x-mavernix-finder-sidebar-item";
 
 constexpr int kSectionFavorites = 1;
 constexpr int kSectionDevices = 2;
+constexpr int kSectionTags = 3;
 
 constexpr int kKindHeader = 1;
 constexpr int kKindLocation = 2;
@@ -260,17 +273,42 @@ class FinderSidebarDelegate : public QStyledItemDelegate
         const QString text = index.data(Qt::DisplayRole).toString();
         if (kind == kKindHeader)
         {
+            const bool collapsed = index.data(RoleCollapsed).toBool();
+            const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
             QFont f = option.font;
             f.setPixelSize(11);
             f.setBold(true);
             p->setFont(f);
-            p->setPen(m_theme.sidebarMuted);
+            QColor hdrCol = m_theme.sidebarMuted;
+            if (hovered)
+            {
+                hdrCol = m_theme.sidebarText;
+                hdrCol.setAlpha(190);
+            }
+            p->setPen(hdrCol);
             QString label = m_theme.uppercaseSidebarHeaders ? text.toUpper() : text;
             if (m_theme.sidebarDisclosureTriangles)
             {
-                label = QStringLiteral("▾ ") + label;
+                label = (collapsed ? QStringLiteral("▸ ") : QStringLiteral("▾ ")) + label;
+                p->drawText(option.rect.adjusted(10, 4, -8, 0), Qt::AlignLeft | Qt::AlignVCenter, label);
             }
-            p->drawText(option.rect.adjusted(10, 4, -8, 0), Qt::AlignLeft | Qt::AlignVCenter, label);
+            else
+            {
+                p->drawText(option.rect.adjusted(10, 4, -24, 0), Qt::AlignLeft | Qt::AlignVCenter, label);
+                const qreal cx = option.rect.right() - 14.0;
+                const qreal cy = option.rect.center().y() + 2.0;
+                p->setPen(QPen(hdrCol, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                if (collapsed)
+                {
+                    p->drawLine(QPointF(cx - 1.5, cy - 3.5), QPointF(cx + 2.0, cy));
+                    p->drawLine(QPointF(cx + 2.0, cy), QPointF(cx - 1.5, cy + 3.5));
+                }
+                else
+                {
+                    p->drawLine(QPointF(cx - 3.5, cy - 1.5), QPointF(cx, cy + 2.0));
+                    p->drawLine(QPointF(cx, cy + 2.0), QPointF(cx + 3.5, cy - 1.5));
+                }
+            }
             p->restore();
             return;
         }
@@ -377,7 +415,35 @@ class FinderSidebarDelegate : public QStyledItemDelegate
         const int leftPad = fullWidthSel ? 12 : 14;
         const QRect iconRect(option.rect.left() + leftPad, option.rect.center().y() - iconSz / 2, iconSz, iconSz);
 
-        if (m_theme.sidebarIconMode == SidebarIconMode::ColorTheme)
+        const QString tagName = index.data(RoleTagName).toString();
+        const QVariant tagColorVar = index.data(RoleTagColor);
+        if (tagName == QLatin1String("__ALL__"))
+        {
+            p->setPen(QPen(m_theme.sidebarMuted, 1.3));
+            p->setBrush(Qt::NoBrush);
+            const qreal cx = iconRect.center().x();
+            const qreal cy = iconRect.center().y();
+            p->drawEllipse(QPointF(cx - 2.2, cy), 4.0, 4.0);
+            p->drawEllipse(QPointF(cx + 2.2, cy), 4.0, 4.0);
+        }
+        else if (!tagName.isEmpty())
+        {
+            const bool hasColor = index.data(RoleTagHasColor).toBool();
+            if (hasColor && tagColorVar.isValid())
+            {
+                const QColor tc = tagColorVar.value<QColor>();
+                p->setPen(QPen(tc.darker(120), 0.9));
+                p->setBrush(tc);
+                p->drawEllipse(QRectF(iconRect.center().x() - 5.0, iconRect.center().y() - 5.0, 10.0, 10.0));
+            }
+            else
+            {
+                p->setPen(QPen(m_theme.sidebarMuted, 1.4));
+                p->setBrush(Qt::NoBrush);
+                p->drawEllipse(QRectF(iconRect.center().x() - 4.8, iconRect.center().y() - 4.8, 9.6, 9.6));
+            }
+        }
+        else if (m_theme.sidebarIconMode == SidebarIconMode::ColorTheme)
         {
             const QString iconName = index.data(RoleIconName).toString();
             QIcon icon = QIcon::fromTheme(iconName);
@@ -464,6 +530,7 @@ class SidebarListWidget : public QListWidget
     std::function<void(const QString& device, const QString& name)> onEject;
     std::function<void(const QStringList& sources, const QString& targetPath, bool forceCopy)> onDropToLocation;
     std::function<void(const QStringList& folderPaths, int insertIndex)> onPinFavorites;
+    std::function<void(const QString& movingPath, int targetIndex)> onReorderFavorite;
 
     explicit SidebarListWidget(QWidget* parent = nullptr)
         : QListWidget(parent)
@@ -480,6 +547,8 @@ class SidebarListWidget : public QListWidget
     }
 
   protected:
+    QPoint m_dragStartPos;
+    int m_dragRow = -1;
     void clearDropIndicators()
     {
         if (auto* del = static_cast<FinderSidebarDelegate*>(itemDelegate()))
@@ -547,13 +616,12 @@ class SidebarListWidget : public QListWidget
         return true;
     }
 
-    // Returns true if position maps to a Favorites insertion gap.
-    bool computeFavoriteInsert(const QPoint& pos, int* visualRow, bool* below, int* pinnedIdx) const
+    // Returns true if position maps to an internal Favorites reorder target (0..favCount).
+    bool computeInternalReorderTarget(const QPoint& pos, int* visualRow, bool* below, int* favInsertIndex) const
     {
         int firstFav = -1;
         int lastFav = -1;
-        int lastPinnedRow = -1;
-        int pinnedCount = 0;
+        int favCount = 0;
         for (int i = 0; i < count(); ++i)
         {
             const QListWidgetItem* it = item(i);
@@ -562,11 +630,7 @@ class SidebarListWidget : public QListWidget
             {
                 if (firstFav < 0) firstFav = i;
                 lastFav = i;
-                if (it->data(RoleIsPinned).toBool())
-                {
-                    lastPinnedRow = i;
-                    pinnedCount++;
-                }
+                favCount++;
             }
         }
         if (firstFav < 0)
@@ -577,10 +641,63 @@ class SidebarListWidget : public QListWidget
         const QModelIndex idx = indexAt(pos);
         if (!idx.isValid())
         {
-            // Empty space below the list: allow pinning at end of Favorites.
             if (visualRow) *visualRow = lastFav;
             if (below) *below = true;
-            if (pinnedIdx) *pinnedIdx = pinnedCount;
+            if (favInsertIndex) *favInsertIndex = favCount;
+            return true;
+        }
+        if (idx.data(RoleKind).toInt() != kKindLocation ||
+            idx.data(RoleSection).toInt() != kSectionFavorites)
+        {
+            return false;
+        }
+
+        int ordinal = 0;
+        for (int i = firstFav; i < idx.row(); ++i)
+        {
+            const QListWidgetItem* it = item(i);
+            if (it->data(RoleKind).toInt() == kKindLocation &&
+                it->data(RoleSection).toInt() == kSectionFavorites)
+            {
+                ordinal++;
+            }
+        }
+        const QRect r = visualRect(idx);
+        const bool isBelow = pos.y() >= r.center().y();
+        if (visualRow) *visualRow = idx.row();
+        if (below) *below = isBelow;
+        if (favInsertIndex) *favInsertIndex = isBelow ? ordinal + 1 : ordinal;
+        return true;
+    }
+
+    // Returns true if position maps to a Favorites insertion gap (for external folder pinning).
+    bool computeFavoriteInsert(const QPoint& pos, int* visualRow, bool* below, int* favInsertIndex) const
+    {
+        int firstFav = -1;
+        int lastFav = -1;
+        int favCount = 0;
+        for (int i = 0; i < count(); ++i)
+        {
+            const QListWidgetItem* it = item(i);
+            if (it->data(RoleKind).toInt() == kKindLocation &&
+                it->data(RoleSection).toInt() == kSectionFavorites)
+            {
+                if (firstFav < 0) firstFav = i;
+                lastFav = i;
+                favCount++;
+            }
+        }
+        if (firstFav < 0)
+        {
+            return false;
+        }
+
+        const QModelIndex idx = indexAt(pos);
+        if (!idx.isValid())
+        {
+            if (visualRow) *visualRow = lastFav;
+            if (below) *below = true;
+            if (favInsertIndex) *favInsertIndex = favCount;
             return true;
         }
         if (idx.data(RoleKind).toInt() != kKindLocation ||
@@ -595,38 +712,31 @@ class SidebarListWidget : public QListWidget
         {
             return false; // middle 50%: drop INTO the folder
         }
+        int ordinal = 0;
+        for (int i = firstFav; i < idx.row(); ++i)
+        {
+            const QListWidgetItem* it = item(i);
+            if (it->data(RoleKind).toInt() == kKindLocation &&
+                it->data(RoleSection).toInt() == kSectionFavorites)
+            {
+                ordinal++;
+            }
+        }
         const bool isBelow = (frac >= 0.75);
         if (visualRow) *visualRow = idx.row();
         if (below) *below = isBelow;
-
-        // Compute insertion index within custom pinned favorites.
-        int insertAt = pinnedCount;
-        if (idx.data(RoleIsPinned).toBool())
-        {
-            int seen = 0;
-            for (int i = firstFav; i <= lastFav; ++i)
-            {
-                if (item(i)->data(RoleIsPinned).toBool())
-                {
-                    if (i == idx.row())
-                    {
-                        insertAt = isBelow ? seen + 1 : seen;
-                        break;
-                    }
-                    seen++;
-                }
-            }
-        }
-        else if (lastPinnedRow < 0)
-        {
-            insertAt = 0;
-        }
-        if (pinnedIdx) *pinnedIdx = insertAt;
+        if (favInsertIndex) *favInsertIndex = isBelow ? ordinal + 1 : ordinal;
         return true;
     }
 
     void dragEnterEvent(QDragEnterEvent* event) override
     {
+        if (event->mimeData() && event->mimeData()->hasFormat(kSidebarReorderMime))
+        {
+            event->setDropAction(Qt::MoveAction);
+            event->accept();
+            return;
+        }
         if (!extractLocalSources(event->mimeData()).isEmpty())
         {
             event->acceptProposedAction();
@@ -637,6 +747,24 @@ class SidebarListWidget : public QListWidget
 
     void dragMoveEvent(QDragMoveEvent* event) override
     {
+        const QPoint pos = event->position().toPoint();
+        if (event->mimeData() && event->mimeData()->hasFormat(kSidebarReorderMime))
+        {
+            int vRow = -1;
+            bool below = false;
+            int favIdx = 0;
+            if (computeInternalReorderTarget(pos, &vRow, &below, &favIdx))
+            {
+                setInsertGap(vRow, below);
+                event->setDropAction(Qt::MoveAction);
+                event->accept();
+                return;
+            }
+            clearDropIndicators();
+            event->ignore();
+            return;
+        }
+
         const QStringList sources = extractLocalSources(event->mimeData());
         if (sources.isEmpty())
         {
@@ -644,11 +772,10 @@ class SidebarListWidget : public QListWidget
             event->ignore();
             return;
         }
-        const QPoint pos = event->position().toPoint();
         int vRow = -1;
         bool below = false;
-        int pinIdx = 0;
-        if (allAreDirectories(sources) && computeFavoriteInsert(pos, &vRow, &below, &pinIdx))
+        int favIdx = 0;
+        if (allAreDirectories(sources) && computeFavoriteInsert(pos, &vRow, &below, &favIdx))
         {
             setInsertGap(vRow, below);
             event->acceptProposedAction();
@@ -673,21 +800,41 @@ class SidebarListWidget : public QListWidget
     void dropEvent(QDropEvent* event) override
     {
         clearDropIndicators();
+        const QPoint pos = event->position().toPoint();
+        if (event->mimeData() && event->mimeData()->hasFormat(kSidebarReorderMime))
+        {
+            int vRow = -1;
+            bool below = false;
+            int favIdx = 0;
+            if (computeInternalReorderTarget(pos, &vRow, &below, &favIdx))
+            {
+                const QString movingPath = QString::fromUtf8(event->mimeData()->data(kSidebarReorderMime));
+                if (!movingPath.isEmpty() && onReorderFavorite)
+                {
+                    onReorderFavorite(movingPath, favIdx);
+                }
+                event->setDropAction(Qt::MoveAction);
+                event->accept();
+                return;
+            }
+            event->ignore();
+            return;
+        }
+
         const QStringList sources = extractLocalSources(event->mimeData());
         if (sources.isEmpty())
         {
             event->ignore();
             return;
         }
-        const QPoint pos = event->position().toPoint();
         int vRow = -1;
         bool below = false;
-        int pinIdx = 0;
-        if (allAreDirectories(sources) && computeFavoriteInsert(pos, &vRow, &below, &pinIdx))
+        int favIdx = 0;
+        if (allAreDirectories(sources) && computeFavoriteInsert(pos, &vRow, &below, &favIdx))
         {
             if (onPinFavorites)
             {
-                onPinFavorites(sources, pinIdx);
+                onPinFavorites(sources, favIdx);
             }
             event->acceptProposedAction();
             return;
@@ -710,20 +857,77 @@ class SidebarListWidget : public QListWidget
 
     void mousePressEvent(QMouseEvent* event) override
     {
+        m_dragRow = -1;
         if (event->button() == Qt::LeftButton)
         {
             const QModelIndex idx = indexAt(event->pos());
-            if (idx.isValid() && idx.data(RoleKind).toInt() == kKindLocation && idx.data(RoleRemovable).toBool())
+            if (idx.isValid() && idx.data(RoleKind).toInt() == kKindLocation)
             {
-                const QRect rowRect = visualRect(idx);
-                if (ejectButtonRect(rowRect).contains(event->pos()) && onEject)
+                if (idx.data(RoleRemovable).toBool())
                 {
-                    onEject(idx.data(RoleDevice).toString(), idx.data(Qt::DisplayRole).toString());
-                    return;
+                    const QRect rowRect = visualRect(idx);
+                    if (ejectButtonRect(rowRect).contains(event->pos()) && onEject)
+                    {
+                        onEject(idx.data(RoleDevice).toString(), idx.data(Qt::DisplayRole).toString());
+                        return;
+                    }
+                }
+                if (idx.data(RoleSection).toInt() == kSectionFavorites)
+                {
+                    m_dragStartPos = event->pos();
+                    m_dragRow = idx.row();
                 }
             }
         }
         QListWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (m_dragRow >= 0 && (event->buttons() & Qt::LeftButton) &&
+            (event->pos() - m_dragStartPos).manhattanLength() >= QApplication::startDragDistance())
+        {
+            const int row = m_dragRow;
+            m_dragRow = -1;
+            QListWidgetItem* it = item(row);
+            if (it && it->data(RoleKind).toInt() == kKindLocation &&
+                it->data(RoleSection).toInt() == kSectionFavorites)
+            {
+                const QString path = it->data(RolePath).toString();
+                if (!path.isEmpty())
+                {
+                    auto* mime = new QMimeData();
+                    mime->setData(kSidebarReorderMime, path.toUtf8());
+                    auto* drag = new QDrag(this);
+                    drag->setMimeData(mime);
+                    const QRect r = visualRect(indexFromItem(it));
+                    if (r.isValid() && r.width() > 0 && r.height() > 0)
+                    {
+                        QPixmap pm = viewport()->grab(r);
+                        if (!pm.isNull())
+                        {
+                            QPixmap faded(pm.size());
+                            faded.setDevicePixelRatio(pm.devicePixelRatio());
+                            faded.fill(Qt::transparent);
+                            QPainter p(&faded);
+                            p.setOpacity(0.82);
+                            p.drawPixmap(0, 0, pm);
+                            drag->setPixmap(faded);
+                            drag->setHotSpot(QPoint(event->pos().x() - r.left(), event->pos().y() - r.top()));
+                        }
+                    }
+                    drag->exec(Qt::MoveAction);
+                    return;
+                }
+            }
+        }
+        QListWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        m_dragRow = -1;
+        QListWidget::mouseReleaseEvent(event);
     }
 };
 
@@ -760,6 +964,18 @@ QStringList loadPinnedFavorites(const QString& jsonPath)
 bool savePinnedFavorites(const QString& jsonPath, const QStringList& paths)
 {
     QDir().mkpath(QFileInfo(jsonPath).absolutePath());
+    QJsonObject root;
+    {
+        QFile existing(jsonPath);
+        if (existing.open(QIODevice::ReadOnly))
+        {
+            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+            if (doc.isObject())
+            {
+                root = doc.object();
+            }
+        }
+    }
     QJsonArray arr;
     QStringList seen;
     for (const QString& p : paths)
@@ -771,7 +987,6 @@ bool savePinnedFavorites(const QString& jsonPath, const QStringList& paths)
             arr.append(cleaned);
         }
     }
-    QJsonObject root;
     root.insert(QStringLiteral("pinned_favorites"), arr);
 
     QSaveFile file(jsonPath);
@@ -781,6 +996,324 @@ bool savePinnedFavorites(const QString& jsonPath, const QStringList& paths)
     }
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
     return file.commit();
+}
+
+QStringList loadFavoritesOrder(const QString& jsonPath)
+{
+    QFile file(jsonPath);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return {};
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonArray arr = root.value(QStringLiteral("favorites_order")).toArray();
+    QStringList out;
+    for (const QJsonValue& v : arr)
+    {
+        const QString cleaned = QDir::cleanPath(v.toString());
+        if (!cleaned.isEmpty() && !out.contains(cleaned))
+        {
+            out.append(cleaned);
+        }
+    }
+    return out;
+}
+
+bool saveFavoritesOrder(const QString& jsonPath, const QStringList& orderedPaths)
+{
+    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
+    QJsonObject root;
+    {
+        QFile existing(jsonPath);
+        if (existing.open(QIODevice::ReadOnly))
+        {
+            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+            if (doc.isObject())
+            {
+                root = doc.object();
+            }
+        }
+    }
+    QJsonArray arr;
+    QStringList seen;
+    for (const QString& p : orderedPaths)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!cleaned.isEmpty() && !seen.contains(cleaned))
+        {
+            seen.append(cleaned);
+            arr.append(cleaned);
+        }
+    }
+    root.insert(QStringLiteral("favorites_order"), arr);
+
+    QSaveFile file(jsonPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        return false;
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    return file.commit();
+}
+
+QStringList buildOrderedFavorites(const QStringList& defaultPaths,
+                                  const QStringList& pinnedPaths,
+                                  const QStringList& savedOrder)
+{
+    QStringList eligible;
+    for (const QString& p : defaultPaths)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!cleaned.isEmpty() && !eligible.contains(cleaned))
+        {
+            eligible.append(cleaned);
+        }
+    }
+    for (const QString& p : pinnedPaths)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!cleaned.isEmpty() && !eligible.contains(cleaned))
+        {
+            eligible.append(cleaned);
+        }
+    }
+
+    QStringList out;
+    for (const QString& p : savedOrder)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!cleaned.isEmpty() && eligible.contains(cleaned) && !out.contains(cleaned))
+        {
+            out.append(cleaned);
+        }
+    }
+    for (const QString& p : eligible)
+    {
+        if (!out.contains(p))
+        {
+            out.append(p);
+        }
+    }
+    return out;
+}
+
+QStringList reorderFavoritePath(const QStringList& currentOrder,
+                                const QString& movingPath,
+                                int targetIndex)
+{
+    QStringList list;
+    for (const QString& p : currentOrder)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!cleaned.isEmpty() && !list.contains(cleaned))
+        {
+            list.append(cleaned);
+        }
+    }
+    const QString cleanedMoving = QDir::cleanPath(movingPath);
+    const int fromIdx = list.indexOf(cleanedMoving);
+    if (fromIdx < 0)
+    {
+        return list;
+    }
+    int dest = qBound(0, targetIndex, static_cast<int>(list.size()));
+    list.removeAt(fromIdx);
+    if (fromIdx < dest)
+    {
+        dest--;
+    }
+    dest = qBound(0, dest, static_cast<int>(list.size()));
+    list.insert(dest, cleanedMoving);
+    return list;
+}
+
+FinderWindowPrefs loadFinderWindowPrefs(const QString& jsonPath)
+{
+    FinderWindowPrefs prefs;
+    QFile file(jsonPath);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return prefs;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+    {
+        return prefs;
+    }
+    const QJsonObject win = doc.object().value(QStringLiteral("window")).toObject();
+    if (win.isEmpty())
+    {
+        return prefs;
+    }
+    prefs.width = qBound(700, win.value(QStringLiteral("width")).toInt(prefs.width), 3840);
+    prefs.height = qBound(440, win.value(QStringLiteral("height")).toInt(prefs.height), 2160);
+    prefs.viewMode = qBound(0, win.value(QStringLiteral("view_mode")).toInt(prefs.viewMode), 2);
+    prefs.iconSize = qBound(32, win.value(QStringLiteral("icon_size")).toInt(prefs.iconSize), 128);
+    prefs.showPathBar = win.value(QStringLiteral("show_path_bar")).toBool(prefs.showPathBar);
+    prefs.showStatusBar = win.value(QStringLiteral("show_status_bar")).toBool(prefs.showStatusBar);
+    prefs.showSidebar = win.value(QStringLiteral("show_sidebar")).toBool(prefs.showSidebar);
+    prefs.showHidden = win.value(QStringLiteral("show_hidden")).toBool(prefs.showHidden);
+    prefs.favoritesCollapsed = win.value(QStringLiteral("favorites_collapsed")).toBool(prefs.favoritesCollapsed);
+    prefs.devicesCollapsed = win.value(QStringLiteral("devices_collapsed")).toBool(prefs.devicesCollapsed);
+    prefs.tagsCollapsed = win.value(QStringLiteral("tags_collapsed")).toBool(prefs.tagsCollapsed);
+    prefs.newWindowPath = win.value(QStringLiteral("new_window_path")).toString();
+    prefs.foldersFirst = win.value(QStringLiteral("folders_first")).toBool(prefs.foldersFirst);
+    prefs.confirmEmptyTrash = win.value(QStringLiteral("confirm_empty_trash")).toBool(prefs.confirmEmptyTrash);
+    prefs.confirmDeleteImmediately = win.value(QStringLiteral("confirm_delete_immediately")).toBool(prefs.confirmDeleteImmediately);
+    prefs.defaultSearchRecursive = win.value(QStringLiteral("default_search_recursive")).toBool(prefs.defaultSearchRecursive);
+    prefs.showThumbnails = win.value(QStringLiteral("show_thumbnails")).toBool(prefs.showThumbnails);
+    prefs.showExtensions = win.value(QStringLiteral("show_extensions")).toBool(prefs.showExtensions);
+    prefs.warnExtensionChange = win.value(QStringLiteral("warn_extension_change")).toBool(prefs.warnExtensionChange);
+    prefs.openFoldersInNewWindow = win.value(QStringLiteral("open_folders_in_new_window")).toBool(prefs.openFoldersInNewWindow);
+    prefs.showMacintoshHd = win.value(QStringLiteral("show_macintosh_hd")).toBool(prefs.showMacintoshHd);
+    prefs.showMountedDevices = win.value(QStringLiteral("show_mounted_devices")).toBool(prefs.showMountedDevices);
+    prefs.showExternalDisks = win.value(QStringLiteral("show_external_disks")).toBool(prefs.showMountedDevices);
+    prefs.showNetworkServers = win.value(QStringLiteral("show_network_servers")).toBool(prefs.showMountedDevices);
+    prefs.showSidebarTags = win.value(QStringLiteral("show_sidebar_tags")).toBool(prefs.showSidebarTags);
+    const QJsonArray hiddenArr = win.value(QStringLiteral("hidden_sidebar_keys")).toArray();
+    for (const QJsonValue& v : hiddenArr)
+    {
+        const QString k = v.toString().trimmed();
+        if (!k.isEmpty() && !prefs.hiddenSidebarKeys.contains(k))
+        {
+            prefs.hiddenSidebarKeys.append(k);
+        }
+    }
+    return prefs;
+}
+
+bool saveFinderWindowPrefs(const QString& jsonPath, const FinderWindowPrefs& prefs)
+{
+    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
+    QJsonObject root;
+    {
+        QFile existing(jsonPath);
+        if (existing.open(QIODevice::ReadOnly))
+        {
+            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+            if (doc.isObject())
+            {
+                root = doc.object();
+            }
+        }
+    }
+    QJsonObject win;
+    win.insert(QStringLiteral("width"), qBound(700, prefs.width, 3840));
+    win.insert(QStringLiteral("height"), qBound(440, prefs.height, 2160));
+    win.insert(QStringLiteral("view_mode"), qBound(0, prefs.viewMode, 2));
+    win.insert(QStringLiteral("icon_size"), qBound(32, prefs.iconSize, 128));
+    win.insert(QStringLiteral("show_path_bar"), prefs.showPathBar);
+    win.insert(QStringLiteral("show_status_bar"), prefs.showStatusBar);
+    win.insert(QStringLiteral("show_sidebar"), prefs.showSidebar);
+    win.insert(QStringLiteral("show_hidden"), prefs.showHidden);
+    win.insert(QStringLiteral("favorites_collapsed"), prefs.favoritesCollapsed);
+    win.insert(QStringLiteral("devices_collapsed"), prefs.devicesCollapsed);
+    win.insert(QStringLiteral("tags_collapsed"), prefs.tagsCollapsed);
+    win.insert(QStringLiteral("new_window_path"), prefs.newWindowPath);
+    win.insert(QStringLiteral("folders_first"), prefs.foldersFirst);
+    win.insert(QStringLiteral("confirm_empty_trash"), prefs.confirmEmptyTrash);
+    win.insert(QStringLiteral("confirm_delete_immediately"), prefs.confirmDeleteImmediately);
+    win.insert(QStringLiteral("default_search_recursive"), prefs.defaultSearchRecursive);
+    win.insert(QStringLiteral("show_thumbnails"), prefs.showThumbnails);
+    win.insert(QStringLiteral("show_extensions"), prefs.showExtensions);
+    win.insert(QStringLiteral("warn_extension_change"), prefs.warnExtensionChange);
+    win.insert(QStringLiteral("open_folders_in_new_window"), prefs.openFoldersInNewWindow);
+    win.insert(QStringLiteral("show_macintosh_hd"), prefs.showMacintoshHd);
+    win.insert(QStringLiteral("show_external_disks"), prefs.showExternalDisks);
+    win.insert(QStringLiteral("show_network_servers"), prefs.showNetworkServers);
+    win.insert(QStringLiteral("show_mounted_devices"), prefs.showExternalDisks || prefs.showNetworkServers);
+    win.insert(QStringLiteral("show_sidebar_tags"), prefs.showSidebarTags);
+    QJsonArray hiddenArr;
+    for (const QString& k : prefs.hiddenSidebarKeys)
+    {
+        hiddenArr.append(k);
+    }
+    win.insert(QStringLiteral("hidden_sidebar_keys"), hiddenArr);
+    root.insert(QStringLiteral("window"), win);
+
+    QSaveFile file(jsonPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        return false;
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    return file.commit();
+}
+
+QMap<QString, QString> loadCustomLabels(const QString& jsonPath)
+{
+    QMap<QString, QString> out;
+    QFile file(jsonPath);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return out;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject obj = root.value(QStringLiteral("custom_labels")).toObject();
+    for (auto it = obj.cbegin(); it != obj.cend(); ++it)
+    {
+        const QString key = QDir::cleanPath(it.key());
+        const QString val = it.value().toString().trimmed();
+        if (!key.isEmpty() && !val.isEmpty())
+        {
+            out.insert(key, val);
+        }
+    }
+    return out;
+}
+
+bool saveCustomLabel(const QString& jsonPath, const QString& path, const QString& label)
+{
+    const QString key = QDir::cleanPath(path);
+    if (key.isEmpty())
+    {
+        return false;
+    }
+    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
+    QJsonObject root;
+    {
+        QFile existing(jsonPath);
+        if (existing.open(QIODevice::ReadOnly))
+        {
+            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+            if (doc.isObject())
+            {
+                root = doc.object();
+            }
+        }
+    }
+    QJsonObject labels = root.value(QStringLiteral("custom_labels")).toObject();
+    const QString trimmed = label.trimmed();
+    if (trimmed.isEmpty())
+    {
+        labels.remove(key);
+    }
+    else
+    {
+        labels.insert(key, trimmed);
+    }
+    root.insert(QStringLiteral("custom_labels"), labels);
+
+    QSaveFile file(jsonPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        return false;
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    return file.commit();
+}
+
+QString displayLabelForPath(const QString& path,
+                            const QString& fallback,
+                            const QMap<QString, QString>& labels)
+{
+    const QString cleaned = QDir::cleanPath(path);
+    auto it = labels.find(cleaned);
+    if (it != labels.end() && !it.value().trimmed().isEmpty())
+    {
+        return sanitizeDisplayName(it.value().trimmed());
+    }
+    return fallback;
 }
 
 FinderSidebar::FinderSidebar(QWidget* parent)
@@ -809,12 +1342,31 @@ FinderSidebar::FinderSidebar(QWidget* parent)
     list->onPinFavorites = [this](const QStringList& folderPaths, int insertIndex) {
         pinFavorites(folderPaths, insertIndex);
     };
+    list->onReorderFavorite = [this](const QString& movingPath, int targetIndex) {
+        reorderFavorite(movingPath, targetIndex);
+    };
     m_list = list;
     layout->addWidget(m_list);
 
     connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        if (!item || item->data(RoleKind).toInt() != kKindLocation)
+        if (!item)
         {
+            return;
+        }
+        const int kind = item->data(RoleKind).toInt();
+        if (kind == kKindHeader)
+        {
+            toggleSectionCollapsed(item->data(RoleSection).toInt());
+            return;
+        }
+        if (kind != kKindLocation)
+        {
+            return;
+        }
+        const QString tagName = item->data(RoleTagName).toString();
+        if (!tagName.isEmpty())
+        {
+            emit tagActivated(tagName);
             return;
         }
         const QString path = item->data(RolePath).toString();
@@ -823,9 +1375,23 @@ FinderSidebar::FinderSidebar(QWidget* parent)
             emit locationActivated(path);
         }
     });
+    connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (item && item->data(RoleKind).toInt() == kKindLocation &&
+            item->data(RoleTagName).toString().isEmpty())
+        {
+            startInlineRename(item);
+        }
+    });
     connect(m_list, &QWidget::customContextMenuRequested, this, &FinderSidebar::showItemContextMenu);
 
-    m_pinnedFavorites = loadPinnedFavorites(finderConfigJsonPath());
+    const QString cfgPath = finderConfigJsonPath();
+    m_prefs = loadFinderWindowPrefs(cfgPath);
+    m_favoritesCollapsed = m_prefs.favoritesCollapsed;
+    m_devicesCollapsed = m_prefs.devicesCollapsed;
+    m_tagsCollapsed = m_prefs.tagsCollapsed;
+    m_pinnedFavorites = loadPinnedFavorites(cfgPath);
+    m_favoritesOrder = loadFavoritesOrder(cfgPath);
+    m_customLabels = loadCustomLabels(cfgPath);
     m_mounts = readSystemMounts();
     rebuildItems();
 
@@ -877,7 +1443,18 @@ void FinderSidebar::applyTheme(const FinderThemeSpec& spec)
 
 void FinderSidebar::setCurrentPath(const QString& path)
 {
+    m_activeTag.clear();
     m_currentPath = QDir::cleanPath(path);
+    updateSelectionForPath();
+}
+
+void FinderSidebar::setActiveTag(const QString& tagName)
+{
+    m_activeTag = tagName;
+    if (!tagName.isEmpty())
+    {
+        m_currentPath.clear();
+    }
     updateSelectionForPath();
 }
 
@@ -906,10 +1483,12 @@ void FinderSidebar::rebuildItems()
 {
     m_list->clear();
 
-    auto addHeader = [this](const QString& title) {
+    auto addHeader = [this](const QString& title, int section, bool collapsed) {
         auto* item = new QListWidgetItem(title, m_list);
-        item->setFlags(Qt::NoItemFlags);
+        item->setFlags(Qt::ItemIsEnabled);
         item->setData(RoleKind, kKindHeader);
+        item->setData(RoleSection, section);
+        item->setData(RoleCollapsed, collapsed);
     };
     auto addDivider = [this]() {
         auto* item = new QListWidgetItem(m_list);
@@ -919,10 +1498,12 @@ void FinderSidebar::rebuildItems()
     auto addLoc = [this](const QString& title, const QString& path, const QString& icon, const QString& glyph,
                          int section, bool removable = false, const QString& device = QString(),
                          bool network = false, bool isPinned = false) {
-        auto* item = new QListWidgetItem(title, m_list);
+        const QString cleaned = QDir::cleanPath(path);
+        const QString shown = displayLabelForPath(cleaned, title, m_customLabels);
+        auto* item = new QListWidgetItem(shown, m_list);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         item->setData(RoleKind, kKindLocation);
-        item->setData(RolePath, QDir::cleanPath(path));
+        item->setData(RolePath, cleaned);
         item->setData(RoleIconName, icon);
         item->setData(RoleGlyphKey, glyph);
         item->setData(RoleRemovable, removable);
@@ -932,55 +1513,84 @@ void FinderSidebar::rebuildItems()
         item->setData(RoleSection, section);
     };
 
-    const QString home = QDir::homePath();
-    auto addFavorites = [&]() {
-        const QStringList builtins = {
-            QDir::cleanPath(home),
-            QDir::cleanPath(home + QStringLiteral("/Desktop")),
-            QDir::cleanPath(home + QStringLiteral("/Documents")),
-            QDir::cleanPath(home + QStringLiteral("/Downloads")),
-            QDir::cleanPath(home + QStringLiteral("/Pictures")),
-            QDir::cleanPath(home + QStringLiteral("/Music")),
-            QDir::cleanPath(home + QStringLiteral("/Videos")),
-            QDir::cleanPath(home + QStringLiteral("/Google Drive")),
-            trashFilesDir(),
-        };
-        addLoc(QStringLiteral("Home"), home, QStringLiteral("user-home"), QStringLiteral("home"), kSectionFavorites);
-        addLoc(QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("user-desktop"), QStringLiteral("desktop"), kSectionFavorites);
-        addLoc(QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("folder-documents"), QStringLiteral("documents"), kSectionFavorites);
-        addLoc(QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("folder-download"), QStringLiteral("downloads"), kSectionFavorites);
-        addLoc(QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("folder-pictures"), QStringLiteral("pictures"), kSectionFavorites);
-        addLoc(QStringLiteral("Music"), home + QStringLiteral("/Music"), QStringLiteral("folder-music"), QStringLiteral("music"), kSectionFavorites);
-        addLoc(QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("folder-videos"), QStringLiteral("videos"), kSectionFavorites);
+    struct FavMeta
+    {
+        QString title;
+        QString icon;
+        QString glyph;
+        bool network = false;
+    };
 
+    const QString home = QDir::cleanPath(QDir::homePath());
+    auto addFavorites = [&]() {
+        QMap<QString, FavMeta> meta;
+        QStringList defaultPaths;
+        auto reg = [&](const QString& title, const QString& rawPath, const QString& icon,
+                       const QString& glyph, bool network = false) {
+            if (m_prefs.hiddenSidebarKeys.contains(glyph))
+            {
+                return;
+            }
+            const QString cleaned = QDir::cleanPath(rawPath);
+            meta.insert(cleaned, {title, icon, glyph, network});
+            defaultPaths.append(cleaned);
+        };
+        reg(QStringLiteral("Home"), home, QStringLiteral("user-home"), QStringLiteral("home"));
+        reg(QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("user-desktop"), QStringLiteral("desktop"));
+        reg(QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("folder-documents"), QStringLiteral("documents"));
+        reg(QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("folder-download"), QStringLiteral("downloads"));
+        reg(QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("folder-pictures"), QStringLiteral("pictures"));
+        reg(QStringLiteral("Music"), home + QStringLiteral("/Music"), QStringLiteral("folder-music"), QStringLiteral("music"));
+        reg(QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("folder-videos"), QStringLiteral("videos"));
         const QString gdrive = home + QStringLiteral("/Google Drive");
         if (QDir(gdrive).exists())
         {
-            addLoc(QStringLiteral("Google Drive"), gdrive, QStringLiteral("folder-cloud"), QStringLiteral("cloud"),
-                   kSectionFavorites, false, QString(), true);
+            reg(QStringLiteral("Google Drive"), gdrive, QStringLiteral("folder-cloud"), QStringLiteral("cloud"), true);
         }
+        reg(QStringLiteral("Trash"), trashFilesDir(), QStringLiteral("user-trash"), QStringLiteral("trash"));
 
-        // User-pinned Favorite shortcuts persisted in ~/.config/mavernix/finder.json.
+        QStringList validPinned;
         for (const QString& pinned : m_pinnedFavorites)
         {
             const QString cleaned = QDir::cleanPath(pinned);
-            if (builtins.contains(cleaned) || !QDir(cleaned).exists())
+            if (!meta.contains(cleaned) && QDir(cleaned).exists())
             {
-                continue;
+                validPinned.append(cleaned);
             }
-            const QString label = sanitizeDisplayName(QFileInfo(cleaned).fileName());
-            addLoc(label.isEmpty() ? cleaned : label, cleaned, QStringLiteral("folder"), QStringLiteral("folder"),
-                   kSectionFavorites, false, QString(), false, true);
         }
 
-        const QString trash = trashFilesDir();
-        addLoc(QStringLiteral("Trash"), trash, QStringLiteral("user-trash"), QStringLiteral("trash"), kSectionFavorites);
+        const QStringList ordered = buildOrderedFavorites(defaultPaths, validPinned, m_favoritesOrder);
+        for (const QString& cleaned : ordered)
+        {
+            auto it = meta.find(cleaned);
+            if (it != meta.end())
+            {
+                addLoc(it->title, cleaned, it->icon, it->glyph, kSectionFavorites,
+                       false, QString(), it->network, false);
+            }
+            else
+            {
+                const QString label = sanitizeDisplayName(QFileInfo(cleaned).fileName());
+                addLoc(label.isEmpty() ? cleaned : label, cleaned, QStringLiteral("folder"),
+                       QStringLiteral("folder"), kSectionFavorites, false, QString(), false, true);
+            }
+        }
     };
 
     auto addDevices = [&]() {
-        addLoc(QStringLiteral("Macintosh HD"), QStringLiteral("/"), QStringLiteral("drive-harddisk"), QStringLiteral("disk"), kSectionDevices);
+        if (m_prefs.showMacintoshHd)
+        {
+            addLoc(QStringLiteral("Macintosh HD"), QStringLiteral("/"), QStringLiteral("drive-harddisk"), QStringLiteral("disk"), kSectionDevices);
+        }
         for (const MountLocation& m : m_mounts)
         {
+            const bool show = m.isRemovable
+                ? m_prefs.showExternalDisks
+                : (m.isNetwork ? m_prefs.showNetworkServers : m_prefs.showMacintoshHd);
+            if (!show)
+            {
+                continue;
+            }
             const QString icon = m.isRemovable
                 ? QStringLiteral("drive-removable-media")
                 : (m.isNetwork ? QStringLiteral("folder-remote") : QStringLiteral("drive-harddisk"));
@@ -991,30 +1601,87 @@ void FinderSidebar::rebuildItems()
         }
     };
 
+    auto addTags = [&]() {
+        const QVector<FinderTagDef> defs = loadTagDefinitions(finderTagsJsonPath());
+        for (const FinderTagDef& def : defs)
+        {
+            if (!def.visibleInSidebar)
+            {
+                continue;
+            }
+            auto* item = new QListWidgetItem(def.name, m_list);
+            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            item->setData(RoleKind, kKindLocation);
+            item->setData(RoleSection, kSectionTags);
+            item->setData(RoleTagName, def.name);
+            item->setData(RoleTagColor, def.color);
+            item->setData(RoleTagHasColor, def.hasColor);
+        }
+        auto* allItem = new QListWidgetItem(QStringLiteral("All Tags…"), m_list);
+        allItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        allItem->setData(RoleKind, kKindLocation);
+        allItem->setData(RoleSection, kSectionTags);
+        allItem->setData(RoleTagName, QStringLiteral("__ALL__"));
+    };
+
     if (!m_theme.showSidebarHeaders)
     {
         // Classic Tiger: Devices, thin hairline divider, then Places (no section headers).
         addDevices();
         addDivider();
         addFavorites();
+        if (m_prefs.showSidebarTags)
+        {
+            addDivider();
+            addTags();
+        }
     }
     else if (m_theme.sidebarDevicesFirst)
     {
-        // Snow Leopard: DEVICES first, then PLACES.
-        addHeader(QStringLiteral("Devices"));
-        addDevices();
-        addHeader(QStringLiteral("Places"));
-        addFavorites();
+        // Snow Leopard: DEVICES first, then PLACES, then TAGS.
+        addHeader(QStringLiteral("Devices"), kSectionDevices, m_devicesCollapsed);
+        if (!m_devicesCollapsed)
+        {
+            addDevices();
+        }
+        addHeader(QStringLiteral("Places"), kSectionFavorites, m_favoritesCollapsed);
+        if (!m_favoritesCollapsed)
+        {
+            addFavorites();
+        }
+        if (m_prefs.showSidebarTags)
+        {
+            addHeader(QStringLiteral("Tags"), kSectionTags, m_tagsCollapsed);
+            if (!m_tagsCollapsed)
+            {
+                addTags();
+            }
+        }
     }
     else
     {
-        // Mountain Lion+: Favorites first, then Devices / Locations.
-        addHeader(QStringLiteral("Favorites"));
-        addFavorites();
+        // Mountain Lion+: Favorites first, then Devices / Locations, then Tags.
+        addHeader(QStringLiteral("Favorites"), kSectionFavorites, m_favoritesCollapsed);
+        if (!m_favoritesCollapsed)
+        {
+            addFavorites();
+        }
         addHeader(m_theme.era == FinderEra::MountainLion
                       ? QStringLiteral("Devices")
-                      : QStringLiteral("Locations"));
-        addDevices();
+                      : QStringLiteral("Locations"),
+                  kSectionDevices, m_devicesCollapsed);
+        if (!m_devicesCollapsed)
+        {
+            addDevices();
+        }
+        if (m_prefs.showSidebarTags)
+        {
+            addHeader(QStringLiteral("Tags"), kSectionTags, m_tagsCollapsed);
+            if (!m_tagsCollapsed)
+            {
+                addTags();
+            }
+        }
     }
 }
 
@@ -1028,7 +1695,17 @@ void FinderSidebar::updateSelectionForPath()
         {
             continue;
         }
-        if (QDir::cleanPath(item->data(RolePath).toString()) == m_currentPath)
+        if (!m_activeTag.isEmpty())
+        {
+            if (item->data(RoleTagName).toString().compare(m_activeTag, Qt::CaseInsensitive) == 0)
+            {
+                item->setSelected(true);
+                return;
+            }
+            continue;
+        }
+        if (!m_currentPath.isEmpty() && item->data(RoleTagName).toString().isEmpty() &&
+            QDir::cleanPath(item->data(RolePath).toString()) == m_currentPath)
         {
             item->setSelected(true);
             return;
@@ -1036,17 +1713,117 @@ void FinderSidebar::updateSelectionForPath()
     }
 }
 
-void FinderSidebar::showItemContextMenu(const QPoint& pos)
+void FinderSidebar::reloadCustomLabels()
 {
-    QListWidgetItem* item = m_list->itemAt(pos);
+    m_customLabels = loadCustomLabels(finderConfigJsonPath());
+    rebuildItems();
+    updateSelectionForPath();
+}
+
+void FinderSidebar::reloadFromPrefs()
+{
+    const QString cfgPath = finderConfigJsonPath();
+    m_prefs = loadFinderWindowPrefs(cfgPath);
+    m_favoritesCollapsed = m_prefs.favoritesCollapsed;
+    m_devicesCollapsed = m_prefs.devicesCollapsed;
+    m_tagsCollapsed = m_prefs.tagsCollapsed;
+    m_customLabels = loadCustomLabels(cfgPath);
+    rebuildItems();
+    updateSelectionForPath();
+}
+
+void FinderSidebar::startInlineRename(QListWidgetItem* item)
+{
     if (!item || item->data(RoleKind).toInt() != kKindLocation)
     {
         return;
     }
-    const QString path = item->data(RolePath).toString();
+    const QString path = QDir::cleanPath(item->data(RolePath).toString());
+    const QModelIndex idx = m_list->indexFromItem(item);
+    if (!idx.isValid() || path.isEmpty())
+    {
+        return;
+    }
+    const QRect rowRect = m_list->visualRect(idx);
+    const int leftOffset = m_theme.sidebarIconSize + 20;
+    const QRect editRect(rowRect.left() + leftOffset, rowRect.top() + 2,
+                         qMax(80, rowRect.width() - leftOffset - 6),
+                         qMax(20, rowRect.height() - 4));
+
+    auto* editor = new QLineEdit(m_list->viewport());
+    editor->setGeometry(editRect);
+    editor->setText(item->text());
+    editor->setStyleSheet(QStringLiteral(
+                              "QLineEdit { background: %1; color: %2; border: 1.5px solid %3; "
+                              "border-radius: 4px; padding: 0 4px; font-size: 13px; }")
+                              .arg(m_theme.contentBg.name(QColor::HexArgb),
+                                   m_theme.textColor.name(QColor::HexArgb),
+                                   m_theme.accent.name(QColor::HexArgb)));
+    editor->selectAll();
+    editor->show();
+    editor->setFocus();
+
+    auto finished = std::make_shared<bool>(false);
+    auto commit = [this, editor, path, finished](bool save) {
+        if (*finished)
+        {
+            return;
+        }
+        *finished = true;
+        const QString nextText = editor->text().trimmed();
+        editor->deleteLater();
+        if (!save || nextText.isEmpty())
+        {
+            return;
+        }
+        saveCustomLabel(finderConfigJsonPath(), path, nextText);
+        reloadCustomLabels();
+        emit customLabelChanged(path, nextText);
+    };
+
+    connect(editor, &QLineEdit::returnPressed, this, [commit]() { commit(true); });
+    connect(editor, &QLineEdit::editingFinished, this, [commit]() { commit(true); });
+    class EscFilter : public QObject
+    {
+      public:
+        std::function<void()> onCancel;
+        explicit EscFilter(QObject* p) : QObject(p) {}
+      protected:
+        bool eventFilter(QObject*, QEvent* ev) override
+        {
+            if (ev->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(ev)->key() == Qt::Key_Escape)
+            {
+                if (onCancel) onCancel();
+                return true;
+            }
+            return false;
+        }
+    };
+    auto* esc = new EscFilter(editor);
+    esc->onCancel = [commit]() { commit(false); };
+    editor->installEventFilter(esc);
+}
+
+void FinderSidebar::showItemContextMenu(const QPoint& pos)
+{
+    QListWidgetItem* item = m_list->itemAt(pos);
+    if (!item || item->data(RoleKind).toInt() != kKindLocation ||
+        !item->data(RoleTagName).toString().isEmpty())
+    {
+        return;
+    }
+    const QString path = QDir::cleanPath(item->data(RolePath).toString());
     QMenu menu(this);
     QAction* openAct = menu.addAction(QStringLiteral("Open"));
     QAction* tabAct = menu.addAction(QStringLiteral("Open in New Tab"));
+    menu.addSeparator();
+    QAction* infoAct = menu.addAction(QStringLiteral("Get Info"));
+    QAction* renameAct = menu.addAction(QStringLiteral("Rename"));
+    QAction* resetAct = nullptr;
+    if (m_customLabels.contains(path))
+    {
+        resetAct = menu.addAction(QStringLiteral("Reset Name"));
+    }
     QAction* removePinAct = nullptr;
     if (item->data(RoleIsPinned).toBool())
     {
@@ -1068,6 +1845,20 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
     {
         emit openInNewTabRequested(path);
     }
+    else if (picked == infoAct)
+    {
+        emit getInfoRequested(path);
+    }
+    else if (picked == renameAct)
+    {
+        startInlineRename(item);
+    }
+    else if (resetAct && picked == resetAct)
+    {
+        saveCustomLabel(finderConfigJsonPath(), path, QString());
+        reloadCustomLabels();
+        emit customLabelChanged(path, QString());
+    }
     else if (removePinAct && picked == removePinAct)
     {
         removePinnedFavorite(path);
@@ -1078,9 +1869,82 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
     }
 }
 
+QStringList FinderSidebar::currentFavoritesOrder() const
+{
+    const QString home = QDir::cleanPath(QDir::homePath());
+    QStringList defaultPaths = {
+        home,
+        home + QStringLiteral("/Desktop"),
+        home + QStringLiteral("/Documents"),
+        home + QStringLiteral("/Downloads"),
+        home + QStringLiteral("/Pictures"),
+        home + QStringLiteral("/Music"),
+        home + QStringLiteral("/Videos"),
+    };
+    const QString gdrive = home + QStringLiteral("/Google Drive");
+    if (QDir(gdrive).exists())
+    {
+        defaultPaths.append(gdrive);
+    }
+    defaultPaths.append(trashFilesDir());
+
+    QStringList validPinned;
+    for (const QString& p : m_pinnedFavorites)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!defaultPaths.contains(cleaned) && QDir(cleaned).exists())
+        {
+            validPinned.append(cleaned);
+        }
+    }
+    return buildOrderedFavorites(defaultPaths, validPinned, m_favoritesOrder);
+}
+
+void FinderSidebar::toggleSectionCollapsed(int section)
+{
+    if (section == kSectionFavorites)
+    {
+        m_favoritesCollapsed = !m_favoritesCollapsed;
+    }
+    else if (section == kSectionDevices)
+    {
+        m_devicesCollapsed = !m_devicesCollapsed;
+    }
+    else if (section == kSectionTags)
+    {
+        m_tagsCollapsed = !m_tagsCollapsed;
+    }
+    else
+    {
+        return;
+    }
+    const QString cfgPath = finderConfigJsonPath();
+    FinderWindowPrefs prefs = loadFinderWindowPrefs(cfgPath);
+    prefs.favoritesCollapsed = m_favoritesCollapsed;
+    prefs.devicesCollapsed = m_devicesCollapsed;
+    prefs.tagsCollapsed = m_tagsCollapsed;
+    saveFinderWindowPrefs(cfgPath, prefs);
+    rebuildItems();
+    updateSelectionForPath();
+}
+
+void FinderSidebar::reorderFavorite(const QString& path, int targetIndex)
+{
+    const QStringList next = reorderFavoritePath(currentFavoritesOrder(), path, targetIndex);
+    if (next == m_favoritesOrder)
+    {
+        return;
+    }
+    m_favoritesOrder = next;
+    saveFavoritesOrder(finderConfigJsonPath(), m_favoritesOrder);
+    rebuildItems();
+    updateSelectionForPath();
+}
+
 void FinderSidebar::pinFavorites(const QStringList& folderPaths, int insertIndex)
 {
-    int idx = qBound(0, insertIndex, static_cast<int>(m_pinnedFavorites.size()));
+    QStringList order = currentFavoritesOrder();
+    int insertPos = qBound(0, insertIndex, static_cast<int>(order.size()));
     bool changed = false;
     for (const QString& raw : folderPaths)
     {
@@ -1089,12 +1953,20 @@ void FinderSidebar::pinFavorites(const QStringList& folderPaths, int insertIndex
         {
             continue;
         }
-        m_pinnedFavorites.insert(idx++, cleaned);
+        if (order.contains(cleaned))
+        {
+            continue;
+        }
+        m_pinnedFavorites.append(cleaned);
+        order.insert(insertPos++, cleaned);
         changed = true;
     }
     if (changed)
     {
-        savePinnedFavorites(finderConfigJsonPath(), m_pinnedFavorites);
+        m_favoritesOrder = order;
+        const QString cfgPath = finderConfigJsonPath();
+        savePinnedFavorites(cfgPath, m_pinnedFavorites);
+        saveFavoritesOrder(cfgPath, m_favoritesOrder);
         rebuildItems();
         updateSelectionForPath();
     }
@@ -1103,9 +1975,13 @@ void FinderSidebar::pinFavorites(const QStringList& folderPaths, int insertIndex
 void FinderSidebar::removePinnedFavorite(const QString& path)
 {
     const QString cleaned = QDir::cleanPath(path);
-    if (m_pinnedFavorites.removeAll(cleaned) > 0)
+    const bool pinRemoved = m_pinnedFavorites.removeAll(cleaned) > 0;
+    const bool ordRemoved = m_favoritesOrder.removeAll(cleaned) > 0;
+    if (pinRemoved || ordRemoved)
     {
-        savePinnedFavorites(finderConfigJsonPath(), m_pinnedFavorites);
+        const QString cfgPath = finderConfigJsonPath();
+        savePinnedFavorites(cfgPath, m_pinnedFavorites);
+        saveFavoritesOrder(cfgPath, m_favoritesOrder);
         rebuildItems();
         updateSelectionForPath();
     }

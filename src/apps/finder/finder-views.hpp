@@ -23,6 +23,7 @@ class FinderIconView : public QListView
     void applyTheme(const FinderThemeSpec& spec);
     void setGridIconSize(int px);
     int gridIconSize() const { return m_iconPx; }
+    bool editSelected();
 
   signals:
     void entryActivated(const FinderEntry& entry);
@@ -44,6 +45,7 @@ class FinderListView : public QTreeView
     explicit FinderListView(QWidget* parent = nullptr);
 
     void applyTheme(const FinderThemeSpec& spec);
+    bool editSelected();
 
   signals:
     void entryActivated(const FinderEntry& entry);
@@ -66,11 +68,14 @@ class FinderColumnView : public QWidget
     void refreshAll();
     void setFilterText(const QString& filter);
     void setShowHidden(bool showHidden);
+    void setShowExtensions(bool showExtensions);
+    void setWarnExtensionChange(bool warn);
     void setSort(int column, Qt::SortOrder order, bool foldersFirst);
     void notifyIconsChanged();
     QString currentPath() const { return m_currentPath; }
     QVector<FinderEntry> selectedEntries() const;
     QVector<FinderEntry> currentColumnEntries() const;
+    bool editSelected();
 
   signals:
     void pathChanged(const QString& path, int itemCount, qint64 freeBytes, const QString& errorMessage);
@@ -78,6 +83,7 @@ class FinderColumnView : public QWidget
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
     void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
     void quickLookRequested();
+    void renameFailed(const QString& errorMessage);
 
   private:
     struct ColumnPane
@@ -100,6 +106,8 @@ class FinderColumnView : public QWidget
     FinderThemeSpec m_theme;
     QString m_currentPath;
     bool m_showHidden = false;
+    bool m_showExtensions = true;
+    bool m_warnExtensionChange = false;
     QString m_filterText;
     int m_sortColumn = FinderDirModel::ColName;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;

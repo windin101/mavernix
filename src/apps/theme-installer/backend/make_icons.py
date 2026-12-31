@@ -224,6 +224,7 @@ ICONS = {
     "application-x-apple-diskimage": ("mimetypes", "System/Library/CoreServices/DiskImageMounter.app/Contents/Resources/diskcopy-doc.icns"),
 
     # Single applications, by the Icon= name in their desktop entry.
+    "mavernix-finder": ("apps", "System/Library/CoreServices/Finder.app"),
     "org.kde.dolphin": ("apps", "System/Library/CoreServices/Finder.app"),
     "system-file-manager-symbolic": ("apps", "System/Library/CoreServices/Finder.app"),
     "org.gnome.Nautilus": ("apps", "System/Library/CoreServices/Finder.app"),

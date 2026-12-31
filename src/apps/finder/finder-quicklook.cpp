@@ -186,6 +186,20 @@ void FinderQuickLookDialog::applyTheme(const FinderThemeSpec& spec)
     m_header->setStyleSheet(QStringLiteral("background: %1; border-bottom: 1px solid %2;")
                                 .arg(spec.toolbarTop.name(QColor::HexArgb),
                                      spec.divider.name(QColor::HexArgb)));
+    const QString btnCss = QStringLiteral(
+                               "QPushButton, QToolButton { background: %1; color: %2; border: 1px solid %3; "
+                               "border-radius: %4px; padding: 3px 8px; } "
+                               "QPushButton:hover, QToolButton:hover { background: %5; } "
+                               "QPushButton:disabled, QToolButton:disabled { opacity: 0.45; }")
+                               .arg(spec.buttonBg.name(QColor::HexArgb),
+                                    spec.textColor.name(QColor::HexArgb),
+                                    spec.buttonBorder.name(QColor::HexArgb))
+                               .arg(qMin(spec.controlRadius, 8))
+                               .arg(spec.buttonHover.name(QColor::HexArgb));
+    m_prevBtn->setStyleSheet(btnCss);
+    m_nextBtn->setStyleSheet(btnCss);
+    m_openBtn->setStyleSheet(btnCss);
+    m_closeBtn->setStyleSheet(btnCss);
     m_titleLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent; border: none;")
                                     .arg(spec.textColor.name(QColor::HexArgb)));
     m_indexLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; background: transparent; border: none;")

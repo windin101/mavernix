@@ -12,6 +12,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QWidget;
 
@@ -19,10 +20,12 @@ struct AppHandler
 {
     QString name;
     QString desktopId;
+    QString desktopPath;
 };
 
 QVector<AppHandler> findDesktopHandlersForMime(const QString& mimeType);
 bool applyPermissionsSafe(const QString& path, mode_t modeBits, QString* errorOut = nullptr);
+bool isFinderDisplayAliasTarget(const QString& path);
 
 class FinderInfoDialog : public QDialog
 {
@@ -34,6 +37,10 @@ class FinderInfoDialog : public QDialog
     void applyTheme(const FinderThemeSpec& spec);
     QString targetPath() const { return m_path; }
 
+  signals:
+    void entryRenamed(const QString& oldPath, const QString& newPath);
+    void labelChanged(const QString& path, const QString& newLabel);
+
   protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -42,6 +49,7 @@ class FinderInfoDialog : public QDialog
     void loadOpenWith();
     void loadPermissions();
     void applyEditedPermissions();
+    void applyNameChange();
     void onPermControlChanged();
     mode_t computeSelectedMode() const;
 
@@ -65,8 +73,17 @@ class FinderInfoDialog : public QDialog
     QLabel* m_whereVal = nullptr;
     QLabel* m_createdVal = nullptr;
     QLabel* m_modifiedVal = nullptr;
+    QLabel* m_capacityTitle = nullptr;
+    QLabel* m_capacityVal = nullptr;
+    QLabel* m_availableTitle = nullptr;
+    QLabel* m_availableVal = nullptr;
     QLabel* m_origTitle = nullptr;
     QLabel* m_origVal = nullptr;
+
+    QWidget* m_nameCard = nullptr;
+    QLineEdit* m_nameEdit = nullptr;
+    QLabel* m_nameStatus = nullptr;
+    QString m_lastShownName;
 
     QWidget* m_openWithCard = nullptr;
     QComboBox* m_appCombo = nullptr;

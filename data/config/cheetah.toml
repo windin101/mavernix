@@ -7,7 +7,7 @@ theme = "cheetah"
 [window]
 button_side = "left"
 button_order = ["close", "minimize", "maximize"]
-joined_tool_bar_apps = ["mavernix-settings", "mavernix-app-store", "bandstand", "org.kde.dolphin", "org.kde.konsole"]
+joined_tool_bar_apps = ["mavernix-settings", "mavernix-app-store", "bandstand", "mavernix-finder", "org.kde.dolphin", "org.kde.konsole"]
 
 [gtk]
 button_side = "left"

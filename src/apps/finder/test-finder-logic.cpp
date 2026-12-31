@@ -5,14 +5,21 @@
 #include <QUrl>
 #include <QtTest>
 
+#include "finder-actions.hpp"
 #include "finder-info.hpp"
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
+#include "finder-prefs.hpp"
 #include "finder-sidebar.hpp"
+#include "finder-tags.hpp"
 #include "finder-theme.hpp"
 #include "finder-thumbs.hpp"
 #include "finder-views.hpp"
+#include "finder-window.hpp"
+#include <QAction>
 #include <QCryptographicHash>
+#include <QImage>
+#include <QMenuBar>
 #include <sys/stat.h>
 
 class TestFinderLogic : public QObject
@@ -596,6 +603,534 @@ class TestFinderLogic : public QObject
         const auto withHidden = searchDirectoryRecursiveSafe(
             dir.path(), QStringLiteral("target"), true, nullptr, 6, 50, 1000, &truncated);
         QCOMPARE(withHidden.size(), 2);
+    }
+
+    void resolveFinderLaunchPathHandlesUrlsTrashTildeAndFiles()
+    {
+        const QString expectedTrash = trashFilesDir();
+        QCOMPARE(resolveFinderLaunchPath(QStringLiteral("trash:///")), expectedTrash);
+        QCOMPARE(resolveFinderLaunchPath(QStringLiteral("trash:/")), expectedTrash);
+        QCOMPARE(resolveFinderLaunchPath(QStringLiteral("file:///tmp/some%20dir")),
+                 QStringLiteral("/tmp/some dir"));
+        QCOMPARE(resolveFinderLaunchPath(QStringLiteral("~")), QDir::cleanPath(QDir::homePath()));
+        QCOMPARE(resolveFinderLaunchPath(QStringLiteral("~/Desktop")),
+                 QDir::cleanPath(QDir::homePath() + QStringLiteral("/Desktop")));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString fpath = dir.filePath(QStringLiteral("doc.txt"));
+        QFile f(fpath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("ok");
+        f.close();
+        QCOMPARE(resolveFinderLaunchPath(fpath), QDir::cleanPath(dir.path()));
+    }
+
+    void windowPrefsAndPinnedFavoritesCoexistInJson()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+
+        const QStringList favs = {QStringLiteral("/home/leeo/Code"), QStringLiteral("/home/leeo/Docs")};
+        QVERIFY(savePinnedFavorites(cfgPath, favs));
+
+        FinderWindowPrefs prefs;
+        prefs.width = 1280;
+        prefs.height = 800;
+        prefs.viewMode = 1;
+        prefs.iconSize = 96;
+        prefs.showPathBar = false;
+        prefs.showStatusBar = true;
+        prefs.showSidebar = false;
+        prefs.showHidden = true;
+        QVERIFY(saveFinderWindowPrefs(cfgPath, prefs));
+
+        const QStringList favs2 = {QStringLiteral("/home/leeo/Projects")};
+        QVERIFY(savePinnedFavorites(cfgPath, favs2));
+
+        const QStringList loadedFavs = loadPinnedFavorites(cfgPath);
+        QCOMPARE(loadedFavs, favs2);
+
+        const FinderWindowPrefs loadedPrefs = loadFinderWindowPrefs(cfgPath);
+        QCOMPARE(loadedPrefs.width, 1280);
+        QCOMPARE(loadedPrefs.height, 800);
+        QCOMPARE(loadedPrefs.viewMode, 1);
+        QCOMPARE(loadedPrefs.iconSize, 96);
+        QCOMPARE(loadedPrefs.showPathBar, false);
+        QCOMPARE(loadedPrefs.showStatusBar, true);
+        QCOMPARE(loadedPrefs.showSidebar, false);
+        QCOMPARE(loadedPrefs.showHidden, true);
+    }
+
+    void favoritesOrderingAndReorderPreservesAllItems()
+    {
+        const QStringList defaults = {
+            QStringLiteral("/home/leeo"),
+            QStringLiteral("/home/leeo/Desktop"),
+            QStringLiteral("/home/leeo/Documents"),
+        };
+        const QStringList pinned = {QStringLiteral("/home/leeo/Code")};
+        const QStringList saved = {
+            QStringLiteral("/home/leeo/Code"),
+            QStringLiteral("/home/leeo/Removed"),
+            QStringLiteral("/home/leeo/Documents"),
+        };
+        const QStringList ordered = buildOrderedFavorites(defaults, pinned, saved);
+        QCOMPARE(ordered, (QStringList{
+            QStringLiteral("/home/leeo/Code"),
+            QStringLiteral("/home/leeo/Documents"),
+            QStringLiteral("/home/leeo"),
+            QStringLiteral("/home/leeo/Desktop"),
+        }));
+
+        // Move item down: index 0 -> target 3 (after index 2)
+        const QStringList movedDown = reorderFavoritePath(ordered, QStringLiteral("/home/leeo/Code"), 3);
+        QCOMPARE(movedDown, (QStringList{
+            QStringLiteral("/home/leeo/Documents"),
+            QStringLiteral("/home/leeo"),
+            QStringLiteral("/home/leeo/Code"),
+            QStringLiteral("/home/leeo/Desktop"),
+        }));
+
+        // Move item up: index 3 -> target 0
+        const QStringList movedUp = reorderFavoritePath(movedDown, QStringLiteral("/home/leeo/Desktop"), 0);
+        QCOMPARE(movedUp, (QStringList{
+            QStringLiteral("/home/leeo/Desktop"),
+            QStringLiteral("/home/leeo/Documents"),
+            QStringLiteral("/home/leeo"),
+            QStringLiteral("/home/leeo/Code"),
+        }));
+
+        // Unknown item leaves list untouched
+        QCOMPARE(reorderFavoritePath(movedUp, QStringLiteral("/nonexistent"), 0), movedUp);
+    }
+
+    void sidebarCollapsedAndOrderCoexistWithWindowPrefs()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+
+        FinderWindowPrefs prefs;
+        prefs.viewMode = 1;
+        prefs.favoritesCollapsed = true;
+        prefs.devicesCollapsed = false;
+        QVERIFY(saveFinderWindowPrefs(cfgPath, prefs));
+        QVERIFY(savePinnedFavorites(cfgPath, {QStringLiteral("/home/leeo/Work")}));
+        QVERIFY(saveFavoritesOrder(cfgPath, {QStringLiteral("/home/leeo/Work"), QStringLiteral("/home/leeo")}));
+
+        const FinderWindowPrefs loadedPrefs = loadFinderWindowPrefs(cfgPath);
+        QCOMPARE(loadedPrefs.viewMode, 1);
+        QCOMPARE(loadedPrefs.favoritesCollapsed, true);
+        QCOMPARE(loadedPrefs.devicesCollapsed, false);
+        QCOMPARE(loadPinnedFavorites(cfgPath), (QStringList{QStringLiteral("/home/leeo/Work")}));
+        QCOMPARE(loadFavoritesOrder(cfgPath), (QStringList{QStringLiteral("/home/leeo/Work"), QStringLiteral("/home/leeo")}));
+    }
+
+    void finderWindowRestoresSavedViewModeOnStartup()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+
+        FinderWindowPrefs prefs;
+        prefs.viewMode = static_cast<int>(FinderWindow::ViewIcons);
+        QVERIFY(saveFinderWindowPrefs(cfgPath, prefs));
+        {
+            FinderWindow win(nullptr, dir.path(), nullptr, cfgPath);
+            QCOMPARE(win.activeViewMode(), FinderWindow::ViewIcons);
+        }
+
+        prefs.viewMode = static_cast<int>(FinderWindow::ViewList);
+        QVERIFY(saveFinderWindowPrefs(cfgPath, prefs));
+        {
+            FinderWindow win(nullptr, dir.path(), nullptr, cfgPath);
+            QCOMPARE(win.activeViewMode(), FinderWindow::ViewList);
+
+            QAction* iconsAct = nullptr;
+            for (QAction* m : win.menuBar()->actions())
+            {
+                if (m->menu())
+                {
+                    for (QAction* a : m->menu()->actions())
+                    {
+                        if (a->text() == QLatin1String("as Icons"))
+                        {
+                            iconsAct = a;
+                        }
+                    }
+                }
+            }
+            QVERIFY(iconsAct != nullptr);
+            iconsAct->trigger();
+            QCOMPARE(win.activeViewMode(), FinderWindow::ViewIcons);
+            QCOMPARE(loadFinderWindowPrefs(cfgPath).viewMode, static_cast<int>(FinderWindow::ViewIcons));
+        }
+    }
+
+    void customLabelsPersistResetAndCoexistInJson()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+
+        FinderWindowPrefs prefs;
+        prefs.viewMode = 1;
+        QVERIFY(saveFinderWindowPrefs(cfgPath, prefs));
+        QVERIFY(savePinnedFavorites(cfgPath, {QStringLiteral("/home/leeo/Code")}));
+        QVERIFY(saveFavoritesOrder(cfgPath, {QStringLiteral("/home/leeo/Code"), QStringLiteral("/home/leeo")}));
+        QVERIFY(saveCustomLabel(cfgPath, QStringLiteral("/"), QStringLiteral("Mac SSD")));
+        QVERIFY(saveCustomLabel(cfgPath, QStringLiteral("/mnt/storage/"), QStringLiteral("NAS")));
+
+        const auto labels = loadCustomLabels(cfgPath);
+        QCOMPARE(displayLabelForPath(QStringLiteral("/"), QStringLiteral("Macintosh HD"), labels),
+                 QStringLiteral("Mac SSD"));
+        QCOMPARE(displayLabelForPath(QStringLiteral("/mnt/storage"), QStringLiteral("storage"), labels),
+                 QStringLiteral("NAS"));
+        QCOMPARE(displayLabelForPath(QStringLiteral("/mnt/other"), QStringLiteral("other"), labels),
+                 QStringLiteral("other"));
+
+        QVERIFY(saveCustomLabel(cfgPath, QStringLiteral("/"), QString()));
+        const auto afterReset = loadCustomLabels(cfgPath);
+        QCOMPARE(displayLabelForPath(QStringLiteral("/"), QStringLiteral("Macintosh HD"), afterReset),
+                 QStringLiteral("Macintosh HD"));
+        QCOMPARE(loadFinderWindowPrefs(cfgPath).viewMode, 1);
+        QCOMPARE(loadPinnedFavorites(cfgPath), (QStringList{QStringLiteral("/home/leeo/Code")}));
+        QCOMPARE(loadFavoritesOrder(cfgPath), (QStringList{QStringLiteral("/home/leeo/Code"), QStringLiteral("/home/leeo")}));
+    }
+
+    void createAliasSafeCreatesUniqueSymlinkWithoutTouchingTarget()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString srcFile = dir.filePath(QStringLiteral("notes.txt"));
+        QFile f(srcFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("content");
+        f.close();
+
+        QString alias1, alias2, err;
+        QVERIFY(createAliasSafe(srcFile, &alias1, &err));
+        QCOMPARE(QFileInfo(alias1).fileName(), QStringLiteral("notes alias.txt"));
+        QVERIFY(QFileInfo(alias1).isSymLink());
+        QCOMPARE(QFileInfo(alias1).symLinkTarget(), QDir::cleanPath(srcFile));
+
+        QVERIFY(createAliasSafe(srcFile, &alias2, &err));
+        QCOMPARE(QFileInfo(alias2).fileName(), QStringLiteral("notes alias copy.txt"));
+        QVERIFY(QFileInfo(srcFile).exists());
+
+        const QString subDir = dir.filePath(QStringLiteral("sub"));
+        QVERIFY(QDir().mkpath(subDir));
+        QString dirAlias;
+        QVERIFY(createAliasSafe(subDir, &dirAlias, &err));
+        QCOMPARE(QFileInfo(dirAlias).fileName(), QStringLiteral("sub alias"));
+        QVERIFY(QFileInfo(dirAlias).isSymLink());
+    }
+
+    void modelSetDataRenamesFileOnDisk()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString orig = dir.filePath(QStringLiteral("old.txt"));
+        QFile f(orig);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+        f.close();
+
+        FinderDirModel model;
+        QSignalSpy loaded(&model, &FinderDirModel::loadFinished);
+        model.loadDirectory(dir.path(), false);
+        QVERIFY(loaded.wait(3000));
+        QCOMPARE(model.rowCount(), 1);
+
+        const QModelIndex idx = model.index(0, FinderDirModel::ColName);
+        QVERIFY(model.flags(idx).testFlag(Qt::ItemIsEditable));
+        QCOMPARE(model.data(idx, Qt::EditRole).toString(), QStringLiteral("old.txt"));
+
+        QVERIFY(model.setData(idx, QStringLiteral("new.txt"), Qt::EditRole));
+        QVERIFY(!QFileInfo::exists(orig));
+        QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("new.txt"))));
+    }
+
+    void themeMenuStylesheetUsesOpaqueGlobalColors()
+    {
+        const QColor bg = parseCssHexColor(QStringLiteral("#fffffff2"), Qt::black);
+        QCOMPARE(bg.red(), 255);
+        QCOMPARE(bg.green(), 255);
+        QCOMPARE(bg.blue(), 255);
+        QCOMPARE(bg.alpha(), 0xf2);
+
+        const QColor rim = parseCssHexColor(QStringLiteral("#00000030"), Qt::white);
+        QCOMPARE(rim.red(), 0);
+        QCOMPARE(rim.alpha(), 0x30);
+
+        FinderThemeSpec spec;
+        spec.menuBg = QColor(250, 250, 252, 255);
+        spec.menuText = QColor(20, 20, 24, 255);
+        spec.menuDisabledText = QColor(120, 120, 128, 255);
+        spec.menuBorder = QColor(0, 0, 0, 48);
+        spec.menuSeparator = QColor(0, 0, 0, 36);
+        spec.menuHighlightBg = QColor(50, 118, 220, 255);
+        spec.menuHighlightText = Qt::white;
+        spec.menuRadius = 6;
+        const QString qss = finderMenuStylesheet(spec);
+        QVERIFY(qss.contains(QStringLiteral("background-color: rgb(250,250,252)")));
+        QVERIFY(qss.contains(QStringLiteral("rgba(50,118,220,1.00)")));
+        QVERIFY(qss.contains(QStringLiteral("combobox-popup: 0;")));
+        QVERIFY(qss.contains(QStringLiteral("QComboBox QAbstractItemView::item")));
+        QVERIFY(qss.contains(QStringLiteral("background-color: #fafafc;")));
+    }
+
+    void tagsTogglePersistQueryAndRename()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString tagsJson = dir.filePath(QStringLiteral("finder-tags.json"));
+        const QString f1 = dir.filePath(QStringLiteral("a.txt"));
+        const QString f2 = dir.filePath(QStringLiteral("b.txt"));
+        for (const QString& p : {f1, f2})
+        {
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+            f.close();
+        }
+
+        bool added = false;
+        QVERIFY(toggleTagForPaths(tagsJson, {f1}, QStringLiteral("Red"), &added));
+        QVERIFY(added);
+        QCOMPARE(pathsForTag(tagsJson, QStringLiteral("Red")), (QStringList{QDir::cleanPath(f1)}));
+
+        // Toggling across {f1, f2} adds Red to both since not all have it
+        QVERIFY(toggleTagForPaths(tagsJson, {f1, f2}, QStringLiteral("Red"), &added));
+        QVERIFY(added);
+        QCOMPARE(pathsForTag(tagsJson, QStringLiteral("Red")).size(), 2);
+
+        // Toggling again removes Red from both
+        QVERIFY(toggleTagForPaths(tagsJson, {f1, f2}, QStringLiteral("Red"), &added));
+        QVERIFY(!added);
+        QVERIFY(pathsForTag(tagsJson, QStringLiteral("Red")).isEmpty());
+
+        QVERIFY(setTagsForPath(tagsJson, f1, {QStringLiteral("Blue")}));
+        const QString f1Renamed = dir.filePath(QStringLiteral("a-renamed.txt"));
+        QVERIFY(QFile::rename(f1, f1Renamed));
+        updateTagPathOnRename(tagsJson, f1, f1Renamed);
+        QCOMPARE(pathsForTag(tagsJson, QStringLiteral("Blue")), (QStringList{QDir::cleanPath(f1Renamed)}));
+
+        const QString cfgJson = dir.filePath(QStringLiteral("finder.json"));
+        FinderWindowPrefs prefs;
+        prefs.tagsCollapsed = true;
+        QVERIFY(saveFinderWindowPrefs(cfgJson, prefs));
+        QCOMPARE(loadFinderWindowPrefs(cfgJson).tagsCollapsed, true);
+    }
+
+    void imageRotateAndConvertSafe()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pngPath = dir.filePath(QStringLiteral("sample.png"));
+        QImage img(40, 20, QImage::Format_ARGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(pngPath, "PNG"));
+
+        QString err;
+        QVERIFY(rotateImageFileSafe(pngPath, 90, &err));
+        const QImage rotated(pngPath);
+        QCOMPARE(rotated.size(), QSize(20, 40));
+
+        QString jpgPath;
+        QVERIFY(convertImageFileSafe(pngPath, QStringLiteral("jpg"), &jpgPath, &err));
+        QVERIFY(QFileInfo::exists(jpgPath));
+        QVERIFY(QFileInfo::exists(pngPath));
+        QCOMPARE(QImage(jpgPath).size(), QSize(20, 40));
+
+        QString webpPath;
+        QVERIFY(convertImageFileSafe(pngPath, QStringLiteral("webp"), &webpPath, &err));
+        QVERIFY(QFileInfo::exists(webpPath));
+    }
+
+    void computeFileChecksumsSafeMatchesKnownHashAndRejectsSymlink()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString fp = dir.filePath(QStringLiteral("hello.txt"));
+        QFile f(fp);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello\n");
+        f.close();
+
+        const FileChecksums r = computeFileChecksumsSafe(fp);
+        QVERIFY(r.ok);
+        QCOMPARE(r.bytes, 6);
+        QCOMPARE(r.sha256, QStringLiteral("5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"));
+        QCOMPARE(r.md5, QStringLiteral("b1946ac92492d2347c6235b4d2611184"));
+
+        const QString lp = dir.filePath(QStringLiteral("hello-link"));
+        QVERIFY(QFile::link(fp, lp));
+        const FileChecksums lr = computeFileChecksumsSafe(lp);
+        QVERIFY(!lr.ok);
+    }
+
+    void createFileFromClipboardSafeWritesTextAndImage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        QMimeData textMime;
+        textMime.setText(QStringLiteral("copied note"));
+        QString txtPath;
+        QString err;
+        QVERIFY(createFileFromClipboardSafe(dir.path(), &textMime, &txtPath, &err));
+        QCOMPARE(QFileInfo(txtPath).fileName(), QStringLiteral("Clipboard.txt"));
+
+        QMimeData imgMime;
+        QImage img(16, 16, QImage::Format_ARGB32);
+        img.fill(Qt::blue);
+        imgMime.setImageData(img);
+        QString imgPath;
+        QVERIFY(createFileFromClipboardSafe(dir.path(), &imgMime, &imgPath, &err));
+        QCOMPARE(QFileInfo(imgPath).fileName(), QStringLiteral("Clipboard.png"));
+        QCOMPARE(QImage(imgPath).size(), QSize(16, 16));
+    }
+
+    void tagDefinitionsCustomTagsAndAllTaggedPaths()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString tagsJson = dir.filePath(QStringLiteral("finder-tags.json"));
+        const QString fp = dir.filePath(QStringLiteral("work.txt"));
+        QFile f(fp);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("data");
+        f.close();
+
+        QVector<FinderTagDef> defs = loadTagDefinitions(tagsJson);
+        QCOMPARE(defs.size(), 7);
+        defs[0].visibleInSidebar = false; // hide Red
+        FinderTagDef work;
+        work.name = QStringLiteral("Work");
+        work.color = QColor(142, 142, 147);
+        work.hasColor = false;
+        work.visibleInSidebar = true;
+        defs.append(work);
+        QVERIFY(saveTagDefinitions(tagsJson, defs));
+
+        const auto loadedDefs = loadTagDefinitions(tagsJson);
+        QCOMPARE(loadedDefs.size(), 8);
+        QCOMPARE(loadedDefs.last().name, QStringLiteral("Work"));
+        QCOMPARE(loadedDefs.last().hasColor, false);
+        QCOMPARE(loadedDefs[0].visibleInSidebar, false);
+
+        // Tagging a file with Red re-enables visibleInSidebar
+        QVERIFY(toggleTagForPaths(tagsJson, {fp}, QStringLiteral("Red")));
+        QCOMPARE(loadTagDefinitions(tagsJson)[0].visibleInSidebar, true);
+        QCOMPARE(allTaggedPaths(tagsJson), (QStringList{QDir::cleanPath(fp)}));
+    }
+
+    void windowPrefsExtendedFieldsRoundTrip()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+
+        QVERIFY(savePinnedFavorites(cfgPath, {QStringLiteral("/home/leeo/Code")}));
+        QVERIFY(saveCustomLabel(cfgPath, QStringLiteral("/"), QStringLiteral("System SSD")));
+
+        FinderWindowPrefs prefs;
+        prefs.newWindowPath = QStringLiteral("/home/leeo/Downloads");
+        prefs.foldersFirst = false;
+        prefs.confirmEmptyTrash = false;
+        prefs.confirmDeleteImmediately = false;
+        prefs.defaultSearchRecursive = true;
+        prefs.showThumbnails = false;
+        prefs.showExtensions = false;
+        prefs.warnExtensionChange = false;
+        prefs.openFoldersInNewWindow = true;
+        prefs.showMacintoshHd = false;
+        prefs.showExternalDisks = false;
+        prefs.showNetworkServers = true;
+        prefs.showMountedDevices = false;
+        prefs.showSidebarTags = false;
+        prefs.hiddenSidebarKeys = {QStringLiteral("music"), QStringLiteral("videos")};
+        QVERIFY(saveFinderWindowPrefs(cfgPath, prefs));
+
+        const FinderWindowPrefs got = loadFinderWindowPrefs(cfgPath);
+        QCOMPARE(got.newWindowPath, QStringLiteral("/home/leeo/Downloads"));
+        QCOMPARE(got.foldersFirst, false);
+        QCOMPARE(got.confirmEmptyTrash, false);
+        QCOMPARE(got.confirmDeleteImmediately, false);
+        QCOMPARE(got.defaultSearchRecursive, true);
+        QCOMPARE(got.showThumbnails, false);
+        QCOMPARE(got.showExtensions, false);
+        QCOMPARE(got.warnExtensionChange, false);
+        QCOMPARE(got.openFoldersInNewWindow, true);
+        QCOMPARE(got.showMacintoshHd, false);
+        QCOMPARE(got.showExternalDisks, false);
+        QCOMPARE(got.showNetworkServers, true);
+        QCOMPARE(got.showSidebarTags, false);
+        QCOMPARE(got.hiddenSidebarKeys, (QStringList{QStringLiteral("music"), QStringLiteral("videos")}));
+        QCOMPARE(loadPinnedFavorites(cfgPath), (QStringList{QStringLiteral("/home/leeo/Code")}));
+        QCOMPARE(loadCustomLabels(cfgPath).value(QStringLiteral("/")), QStringLiteral("System SSD"));
+    }
+
+    void prefsDialogConstructsAndThemesCleanly()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FinderPrefsDialog dlg(nullptr,
+                              dir.filePath(QStringLiteral("finder.json")),
+                              dir.filePath(QStringLiteral("finder-tags.json")));
+        FinderThemeSpec light;
+        light.dark = false;
+        light.era = FinderEra::SnowLeopard;
+        dlg.applyTheme(light);
+        QCOMPARE(dlg.windowTitle(), QStringLiteral("Finder Preferences"));
+        QVERIFY(dlg.styleSheet().contains(QStringLiteral("combobox-popup: 0;")));
+        QVERIFY(dlg.styleSheet().contains(QStringLiteral("QComboBox QAbstractItemView::item")));
+
+        FinderThemeSpec dark;
+        dark.dark = true;
+        dark.era = FinderEra::LiquidGlass;
+        dlg.applyTheme(dark);
+        QCOMPARE(dlg.windowTitle(), QStringLiteral("Finder Settings"));
+        QVERIFY(dlg.styleSheet().contains(QStringLiteral("combobox-popup: 0;")));
+        QVERIFY(dlg.styleSheet().contains(QStringLiteral("QComboBox QAbstractItemView::item")));
+    }
+
+    void filenameExtensionDisplayAndChangeDetection()
+    {
+        QCOMPARE(formatDisplayFileName(QStringLiteral("photo.png"), false, true), QStringLiteral("photo.png"));
+        QCOMPARE(formatDisplayFileName(QStringLiteral("photo.png"), false, false), QStringLiteral("photo"));
+        QCOMPARE(formatDisplayFileName(QStringLiteral("my.folder"), true, false), QStringLiteral("my.folder"));
+        QCOMPARE(formatDisplayFileName(QStringLiteral(".bashrc"), false, false), QStringLiteral(".bashrc"));
+
+        QString oldExt;
+        QString newExt;
+        QVERIFY(isExtensionChange(QStringLiteral("a.png"), QStringLiteral("a.jpg"), &oldExt, &newExt));
+        QCOMPARE(oldExt, QStringLiteral("png"));
+        QCOMPARE(newExt, QStringLiteral("jpg"));
+        QVERIFY(!isExtensionChange(QStringLiteral("a.PNG"), QStringLiteral("a.png")));
+        QVERIFY(!isExtensionChange(QStringLiteral("notes"), QStringLiteral("notes2")));
+        QVERIFY(isExtensionChange(QStringLiteral("a.txt"), QStringLiteral("a")));
+    }
+
+    void favoriteTagNamesPersistWithoutClobberingTagsOrDefs()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString tagsJson = dir.filePath(QStringLiteral("finder-tags.json"));
+        const QString fp = dir.filePath(QStringLiteral("doc.txt"));
+        QFile f(fp);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+
+        QVERIFY(toggleTagForPaths(tagsJson, {fp}, QStringLiteral("Work")));
+        QVERIFY(saveFavoriteTagNames(tagsJson, {QStringLiteral("Red"), QStringLiteral("Work"), QStringLiteral("Blue")}));
+        QCOMPARE(loadFavoriteTagNames(tagsJson), (QStringList{QStringLiteral("Red"), QStringLiteral("Work"), QStringLiteral("Blue")}));
+        QCOMPARE(pathsForTag(tagsJson, QStringLiteral("Work")), (QStringList{QDir::cleanPath(fp)}));
+        QVERIFY(loadTagDefinitions(tagsJson).size() >= 8);
     }
 };
 

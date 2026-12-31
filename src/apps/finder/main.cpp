@@ -1,9 +1,10 @@
 // Native era-themed macOS Finder clone for Mavernix (Phase 38A).
 
 #include <QApplication>
+#include <QDir>
 #include <QFont>
-#include <QUrl>
 
+#include "finder-ops.hpp"
 #include "finder-theme.hpp"
 #include "finder-window.hpp"
 
@@ -23,15 +24,32 @@ int main(int argc, char** argv)
         QApplication::setFont(font);
     }
 
-    QString initialPath;
-    const QStringList args = app.arguments();
-    if (args.size() > 1)
+    QStringList paths;
+    bool afterDoubleDash = false;
+    const QStringList args = app.arguments().mid(1);
+    for (const QString& arg : args)
     {
-        const QUrl url = QUrl::fromUserInput(args[1]);
-        initialPath = url.isLocalFile() ? url.toLocalFile() : args[1];
+        if (!afterDoubleDash && arg == QLatin1String("--"))
+        {
+            afterDoubleDash = true;
+            continue;
+        }
+        const QString resolved = resolveFinderLaunchPath(arg);
+        if (!resolved.isEmpty())
+        {
+            paths.append(resolved);
+        }
     }
 
+    const QString initialPath = paths.isEmpty() ? QString() : paths.first();
     FinderWindow window(&themeEngine, initialPath);
+    for (int i = 1; i < paths.size(); ++i)
+    {
+        if (QDir(paths[i]).exists())
+        {
+            window.openNewTab(paths[i]);
+        }
+    }
     window.show();
     return app.exec();
 }
