@@ -149,13 +149,23 @@ class BomStore:
         )
 
         # Go down the first children to the leftmost leaf page.
-        page = self.block(first_page)
+        visited = set()
+        page_number = first_page
+        page = self.block(page_number)
         while not TREE_PAGE.unpack_from(page)[0]:
+            if page_number in visited:
+                fail(f"cycle in BOM tree {name} while descending")
+            visited.add(page_number)
             first_child, _ = TREE_ENTRY.unpack_from(page, TREE_PAGE.size)
-            page = self.block(first_child)
+            page_number = first_child
+            page = self.block(page_number)
 
         pairs = []
+        leaf_visited = set()
         while True:
+            if page_number in leaf_visited:
+                fail(f"cycle in BOM tree {name} across leaf pages")
+            leaf_visited.add(page_number)
             _is_leaf, entry_count, next_page, _previous = TREE_PAGE.unpack_from(page)
             for number in range(entry_count):
                 value_block, key_block = TREE_ENTRY.unpack_from(
@@ -164,7 +174,8 @@ class BomStore:
                 pairs.append((self.block(key_block), self.block(value_block)))
             if next_page == 0:
                 return pairs
-            page = self.block(next_page)
+            page_number = next_page
+            page = self.block(page_number)
 
 
 def zero_terminated(raw):
@@ -272,8 +283,22 @@ def read_tagged_values(record, start, length):
     return values
 
 
+MAX_ROW_CODED_PIXELS = 64 * 1024 * 1024
+MAX_ZLIB_DEFAULT_BYTES = 64 * 1024 * 1024
+
+
+def _zlib_decompress_capped(data, max_bytes=MAX_ZLIB_DEFAULT_BYTES):
+    decomp = zlib.decompressobj()
+    out = decomp.decompress(data, max_bytes)
+    if not decomp.eof:
+        fail(f"zlib pixel stream exceeds {max_bytes} bytes")
+    return out
+
+
 def decode_row_coded(payload, width, height):
     """Undoes ProKit's per-row run-length coding. Returns ARGB bytes."""
+    if width <= 0 or height <= 0 or width * height > MAX_ROW_CODED_PIXELS:
+        fail(f"row-coded picture has invalid dimensions {width}x{height}")
     bytes_per_pixel, coded_width, coded_height = ROW_CODED_HEADER.unpack_from(payload)
     if (bytes_per_pixel, coded_width, coded_height) != (BYTES_PER_PIXEL, width, height):
         fail(
@@ -282,20 +307,34 @@ def decode_row_coded(payload, width, height):
         )
     row_offsets = struct.unpack_from(f"<{height}I", payload, ROW_CODED_HEADER.size)
 
+    payload_len = len(payload)
     pixels = bytearray()
     for row, offset in enumerate(row_offsets):
+        if offset > payload_len:
+            fail(f"row {row} offset {offset} exceeds payload length {payload_len}")
         filled = 0
         position = offset
         while filled < width:
+            if position + 4 > payload_len:
+                fail(f"row {row} truncated before run count")
             (count,) = struct.unpack_from("<I", payload, position)
             position += 4
             if count & REPEAT_FLAG:
                 count &= ~REPEAT_FLAG
+                if count == 0 or count > width - filled:
+                    fail(f"row {row} has invalid repeat count {count} (remaining {width - filled})")
+                if position + BYTES_PER_PIXEL > payload_len:
+                    fail(f"row {row} truncated inside repeat pixel")
                 pixels += payload[position:position + BYTES_PER_PIXEL] * count
                 position += BYTES_PER_PIXEL
             else:
-                pixels += payload[position:position + count * BYTES_PER_PIXEL]
-                position += count * BYTES_PER_PIXEL
+                if count == 0 or count > width - filled:
+                    fail(f"row {row} has invalid literal count {count} (remaining {width - filled})")
+                need = count * BYTES_PER_PIXEL
+                if position + need > payload_len:
+                    fail(f"row {row} truncated inside literal pixels")
+                pixels += payload[position:position + need]
+                position += need
             filled += count
         if filled != width:
             fail(f"row {row} of a picture holds {filled} pixels, not {width}")
@@ -319,10 +358,10 @@ def to_picture(raw_bytes, width, height, pixel_format, bgr_order=False):
     return Image.frombytes("RGBa", (width, height), in_order.tobytes()).convert("RGBA")
 
 
-def decode_compressed_pixels(kind, rest):
+def decode_compressed_pixels(kind, rest, max_bytes=MAX_ZLIB_DEFAULT_BYTES):
     """Decompresses modern CoreUI pixel payloads (zlib, LZVN, LZFSE)."""
     if kind == PIXELS_ZLIB:
-        return zlib.decompress(rest)
+        return _zlib_decompress_capped(rest, max_bytes=max_bytes)
     if kind == PIXELS_LZVN:
         if rest.startswith((apple_lzfse.BVX_RAW, apple_lzfse.BVX_LZVN, apple_lzfse.BVX1, apple_lzfse.BVX2)):
             return apple_lzfse.decode(rest)
@@ -336,6 +375,7 @@ def decode_mlec_pixels(payload, width, height, pixel_format):
     """Decodes modern CoreUI MLEC (KCBC-chunked or direct LZFSE/LZVN/zlib) pixels."""
     _magic, _ver, kind, _extra = PIXELS_HEADER.unpack_from(payload, 0)
     bpp = 2 if pixel_format in (b"GA8 ", b" 8AG") else BYTES_PER_PIXEL
+    expected_bytes = max(16 * 1024 * 1024, width * height * bpp * 4)
     body = payload[PIXELS_HEADER.size:]
     if body.startswith(KCBC_MAGIC):
         pos = 0
@@ -343,12 +383,14 @@ def decode_mlec_pixels(payload, width, height, pixel_format):
         while pos + 20 <= len(body) and body[pos:pos + 4] == KCBC_MAGIC:
             _cm, _c0, _c1, rows, clen = struct.unpack_from("<4sIIII", body, pos)
             pos += 20
+            if rows <= 0 or clen > len(body) - pos:
+                fail(f"invalid KCBC chunk header (rows={rows}, clen={clen})")
             chunk = body[pos:pos + clen]
             pos += clen
             if chunk.startswith(b"bvx"):
                 dec = apple_lzfse.decode(chunk)
             elif kind == PIXELS_ZLIB:
-                dec = zlib.decompress(chunk)
+                dec = _zlib_decompress_capped(chunk, max_bytes=expected_bytes)
             else:
                 dec = chunk
             stride = len(dec) // rows if rows else width * bpp
@@ -359,7 +401,7 @@ def decode_mlec_pixels(payload, width, height, pixel_format):
     if body.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or kind == PIXELS_JPEG_OR_PNG:
         return Image.open(io.BytesIO(body)).convert("RGBA")
 
-    dec = decode_compressed_pixels(kind, body) if kind != PIXELS_RAW else body
+    dec = decode_compressed_pixels(kind, body, max_bytes=expected_bytes) if kind != PIXELS_RAW else body
     if dec is None:
         return None
     if height > 0 and len(dec) > width * height * bpp:
@@ -379,11 +421,12 @@ def render_pdf_bytes(pdf_bytes, scale_hint=1):
     with tempfile.TemporaryDirectory() as tmp:
         pdf_file = Path(tmp) / "vec.pdf"
         pdf_file.write_bytes(pdf_bytes)
-        dpi = 72 * max(1, scale_hint)
+        scale_hint = max(1, min(4, int(scale_hint)))
+        dpi = 72 * scale_hint
         out_prefix = Path(tmp) / "out"
         res = subprocess.run(
             ["pdftocairo", "-png", "-singlefile", "-transp", "-r", str(dpi), str(pdf_file), str(out_prefix)],
-            capture_output=True,
+            capture_output=True, timeout=30,
         )
         png_out = Path(tmp) / "out.png"
         if res.returncode == 0 and png_out.is_file():

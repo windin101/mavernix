@@ -54,9 +54,12 @@ int main(int argc, char** argv)
 
     const QVariantMap settings = read_settings();
     const QString first_argument = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
-    const bool whats_new = first_argument == QLatin1String("--whats-new");
+    const bool has_terminator = first_argument == QLatin1String("--");
+    const bool whats_new = !has_terminator && first_argument == QLatin1String("--whats-new");
+    const QString installer_argument = has_terminator ? (argc > 2 ? QString::fromLocal8Bit(argv[2]) : QString())
+                                                      : (whats_new ? QString() : first_argument);
     const QString given =
-        first_argument.isEmpty() || whats_new ? QString() : QFileInfo(first_argument).absoluteFilePath();
+        installer_argument.isEmpty() ? QString() : QFileInfo(installer_argument).absoluteFilePath();
 
     // The check runs beside the window; the first page says it is checking.
     ImportJob job;

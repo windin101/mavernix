@@ -113,6 +113,7 @@ Window {
                 }
                 Text {
                     anchors { left: marker.right; leftMargin: looks.step_marker_gap; verticalCenter: parent.verticalCenter }
+                    textFormat: Text.PlainText
                     text: parent.modelData
                     font.family: fonts.theme_installer_text.family
                     font.pixelSize: fonts.theme_installer_text.size
@@ -137,6 +138,7 @@ Window {
             id: heading
             height: looks.heading_height
             width: parent.width
+            textFormat: Text.PlainText
             text: [introduction.heading, selection.heading, progressPage.heading, summary.heading][window.step]
             font.family: fonts.theme_installer_heading.family
             font.pixelSize: fonts.theme_installer_heading.size

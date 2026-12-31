@@ -21,6 +21,7 @@ Images have no names; up to eight tags ("pushbutton", "pressed") say what each i
 
 import argparse
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -161,11 +162,15 @@ def decode(art_file_path, output_dir):
 
         # Several images share a set of tags, and the system looks them up
         # by order, so the position is part of the name.
-        file_name = f"{position:04d}-{'-'.join(tag_names)}.png"
+        safe_tags = [re.sub(r"[^A-Za-z0-9._-]", "_", tag).replace("..", "_") for tag in tag_names]
+        file_name = f"{position:04d}-{'-'.join(safe_tags)}.png"
         if picture is None:
             file_name = None
         else:
-            picture.save(output_dir / file_name)
+            out_path = output_dir / file_name
+            if not out_path.resolve().is_relative_to(output_dir.resolve()):
+                raise ValueError(f"refusing to write artfile image outside output dir: {file_name!r}")
+            picture.save(out_path)
 
         index.append({"index": position, "tags": tag_names, "file": file_name, **description})
 

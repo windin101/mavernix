@@ -367,6 +367,8 @@ def _decode_lzfse_v2(stream, offset):
 
     freq_off = offset + 28
     freq_end = offset - 4 + header_size  # header_size includes 4-byte magic
+    if header_size < 32 or freq_end > len(stream):
+        raise LzfseError(f"invalid bvx2 header_size {header_size}")
     all_freqs = [0] * (20 + 20 + 64 + 256)
     if freq_off < freq_end:
         decoded_freqs, _ = _decode_v1_freq_table(stream[:freq_end], freq_off, len(all_freqs))
@@ -382,8 +384,14 @@ def _decode_lzfse_v2(stream, offset):
         lit_bits, l_state, m_state, d_state, lmd_bits,
         *lit_states, *l_freq, *m_freq, *d_freq, *lit_freq,
     )
-    body = stream[freq_end:freq_end + n_lit_payload + n_lmd_payload]
-    return _decode_lzfse_v1(v1_header, body), freq_end + n_lit_payload + n_lmd_payload
+    next_pos = freq_end + n_lit_payload + n_lmd_payload
+    if next_pos <= offset or next_pos > len(stream):
+        raise LzfseError(f"invalid bvx2 block bounds ({offset} -> {next_pos}, len={len(stream)})")
+    body = stream[freq_end:next_pos]
+    return _decode_lzfse_v1(v1_header, body), next_pos
+
+
+MAX_DECODE_OUT = 256 * 1024 * 1024
 
 
 def decode(data):
@@ -397,26 +405,45 @@ def decode(data):
             break
         pos += 4
         if magic == BVX_RAW:
+            if pos + 4 > end:
+                raise LzfseError("truncated bvx- header")
             (n_raw,) = struct.unpack_from("<I", data, pos)
             pos += 4
+            if n_raw > end - pos or len(out) + n_raw > MAX_DECODE_OUT:
+                raise LzfseError(f"invalid bvx- length {n_raw}")
             out.extend(data[pos:pos + n_raw])
             pos += n_raw
         elif magic == BVX_LZVN:
+            if pos + 8 > end:
+                raise LzfseError("truncated bvxn header")
             n_raw, n_comp = struct.unpack_from("<II", data, pos)
             pos += 8
+            if n_comp > end - pos or len(out) + n_raw > MAX_DECODE_OUT:
+                raise LzfseError(f"invalid bvxn block sizes (raw={n_raw}, comp={n_comp})")
             out.extend(decode_lzvn(data[pos:pos + n_comp], expected_len=n_raw))
             pos += n_comp
         elif magic == BVX1:
             hdr_len = 766
+            if pos + hdr_len > end:
+                raise LzfseError("truncated bvx1 header")
             hdr = data[pos:pos + hdr_len]
             n_lit_payload, _n_matches, n_lmd_payload = struct.unpack_from("<III", hdr, 8)
-            body = data[pos + hdr_len:pos + hdr_len + n_lit_payload + n_lmd_payload]
+            body_end = pos + hdr_len + n_lit_payload + n_lmd_payload
+            if body_end > end:
+                raise LzfseError("truncated bvx1 body")
+            body = data[pos + hdr_len:body_end]
             out.extend(_decode_lzfse_v1(hdr, body))
-            pos += hdr_len + n_lit_payload + n_lmd_payload
+            pos = body_end
         elif magic == BVX2:
+            if pos + 28 > end:
+                raise LzfseError("truncated bvx2 header")
             block, next_pos = _decode_lzfse_v2(data, pos)
+            if next_pos <= pos:
+                raise LzfseError("non-advancing bvx2 block")
             out.extend(block)
             pos = next_pos
         else:
             raise LzfseError(f"unknown bvx magic {magic!r} at offset {pos - 4}")
+        if len(out) > MAX_DECODE_OUT:
+            raise LzfseError(f"decoded stream exceeds {MAX_DECODE_OUT} bytes")
     return bytes(out)

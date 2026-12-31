@@ -46,12 +46,14 @@ Item {
                         id: mark
                         width: window.looks.stage_pitch
                         anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
                         text: parent.progress === "done" ? "✓" : parent.progress === "running" ? "▸" : "○"
                         font.pixelSize: window.fonts.theme_installer_text.size
                         color: ThemeValues.color(window.looks["stage_" + parent.progress + "_color"])
                     }
                     Text {
                         anchors { left: mark.right; verticalCenter: parent.verticalCenter }
+                        textFormat: Text.PlainText
                         text: parent.modelData.label
                         font.family: window.fonts.theme_installer_text.family
                         font.pixelSize: window.fonts.theme_installer_text.size

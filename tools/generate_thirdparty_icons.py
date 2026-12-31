@@ -1113,14 +1113,22 @@ def registered_app_dirs(theme_dir: Path) -> list[tuple[int, Path]]:
     if not m:
         return []
     out: list[tuple[int, Path]] = []
+    theme_resolved = theme_dir.resolve()
     for entry in m.group(1).split(","):
         entry = entry.strip()
-        if not entry or "apps" not in entry.split("/") or "@" in entry:
+        if (not entry or entry.startswith("/") or ".." in entry.split("/")
+                or "apps" not in entry.split("/") or "@" in entry):
             continue
         sm = re.search(r"(\d+)x\d+", entry)
         if not sm:
             continue
-        out.append((int(sm.group(1)), theme_dir / entry))
+        size = int(sm.group(1))
+        if not (16 <= size <= 1024):
+            continue
+        candidate = (theme_dir / entry).resolve()
+        if not candidate.is_relative_to(theme_resolved):
+            continue
+        out.append((size, theme_dir / entry))
     return sorted(out, key=lambda t: t[0])
 
 

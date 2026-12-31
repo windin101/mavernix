@@ -2426,6 +2426,145 @@ class TestRetroOsxThemes(SessionTestCase):
         self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
         self.assertEqual(list(greeter.glob("wallpaper.*")), [])
 
+    def test_security_phase39d_guards(self):
+        import io
+        import struct
+        import subprocess
+        import tomllib
+        import apple_lzfse
+        import artfile
+        import carfile
+        import import_theme
+        import installer_image
+        import macho
+        import make_icons
+        import make_mojave_theme
+
+        # make_icons rejects traversal in bundle IDs and Info.plist icon names
+        for bad_id in ("../../evil", "a/b", "..", ".", "bad\0id", ""):
+            with self.assertRaises(ValueError):
+                make_icons._validate_bundle_id(bad_id)
+
+        fake_bundle = self.home / "Evil.app"
+        (fake_bundle / "Contents" / "Resources").mkdir(parents=True)
+        import plistlib
+        (fake_bundle / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIconFile": "../../../etc/passwd"}))
+        with self.assertRaises(SystemExit):
+            make_icons.icns_file_for(self.home, "Evil.app")
+        self.assertIsNone(make_icons.icns_file_for(self.home, "Evil.app", allow_missing=True))
+
+        # installer_image rejects unsafe archive member paths
+        for bad_member in ("../evil", "a/../../b", "-flag", "@list", "/etc/passwd", "a\nb", "a\0b", ""):
+            with self.assertRaises(installer_image.InstallerProblem):
+                installer_image._validate_archive_member(bad_member)
+
+        # installer_image rejects oversized PBZX chunks
+        class DummyReport:
+            def fraction(self, _):
+                pass
+        oversized_hdr = b"pbzx" + b"\0" * 8 + struct.pack(">QQ", 0, installer_image.MAX_PBZX_CHUNK_BYTES + 1)
+        with self.assertRaises(installer_image.InstallerProblem):
+            installer_image._stream_pbzx(oversized_hdr, io.BytesIO(b""), io.BytesIO(), 100, DummyReport())
+
+        # carfile rejects BOM tree cycles and invalid row-coded run counts
+        store = object.__new__(carfile.BomStore)
+        tree_hdr = carfile.TREE_HEADER.pack(b"tree", 1, 1, 64, 0, 0)
+        leaf_loop = carfile.TREE_PAGE.pack(1, 0, 1, 0)
+        store.named = {"T": 0}
+        store.blocks = [(0, len(tree_hdr)), (len(tree_hdr), len(leaf_loop))]
+        store.data = tree_hdr + leaf_loop
+        with self.assertRaises(SystemExit):
+            store.tree("T")
+
+        row_payload = carfile.ROW_CODED_HEADER.pack(4, 2, 1) + struct.pack("<II", carfile.ROW_CODED_HEADER.size + 4, 999)
+        with self.assertRaises(SystemExit):
+            carfile.decode_row_coded(row_payload, 2, 1)
+
+        # apple_lzfse rejects bvx2 header_size == 0 instead of looping forever
+        bad_bvx2 = b"bvx2" + struct.pack("<I3Q", 16, 0, 0, 0)
+        with self.assertRaises(apple_lzfse.LzfseError):
+            apple_lzfse.decode(bad_bvx2)
+
+        # macho rejects load command with command_size == 0 instead of looping forever
+        bad_macho = struct.pack("<IIIIIIII", 0xFEEDFACF, 0, 0, 0, 1, 8, 0, 0) + struct.pack("<II", 1, 0)
+        macho_path = self.home / "bad.macho"
+        macho_path.write_bytes(bad_macho)
+        with self.assertRaises(ValueError):
+            macho.MachO(macho_path)
+
+        # artfile sanitizes path-traversal tag names into output_dir
+        tag_name = b"../../pwn\0"
+        tag_desc = artfile.TAG_DESCRIPTOR.pack(0, 1)
+        img_desc = artfile.IMAGE_DESCRIPTOR.pack(0, 1, 0, 0, 0, 0, 0, 0, 0)
+        art_hdr = artfile.ART_HEADER.pack(1, 1, *([0] * 12), 0, 1, 0, 0, 1, 0, 0, 0)
+        art_rec = art_hdr + b"\x00\x00\x00\xff"
+        off_tag_desc = artfile.MASTER_HEADER.size
+        off_tag_names = off_tag_desc + len(tag_desc)
+        off_img_desc = off_tag_names + len(tag_name)
+        off_img_rec = off_img_desc + len(img_desc)
+        art_bytes = (artfile.MASTER_HEADER.pack(1, 8, 1, off_tag_desc, off_tag_names, off_img_desc, off_img_rec)
+                     + tag_desc + tag_name + img_desc + art_rec)
+        art_path = self.home / "ArtFile.bin"
+        art_path.write_bytes(art_bytes)
+        art_out = self.home / "art-out"
+        artfile.decode(art_path, art_out)
+        written_pngs = list(art_out.glob("*.png"))
+        self.assertEqual(len(written_pngs), 1)
+        self.assertNotIn("..", written_pngs[0].name)
+        self.assertNotIn("/", written_pngs[0].name)
+        self.assertFalse((self.home / "pwn.png").exists())
+
+        # make_mojave_theme escapes quotes/newlines and emits valid TOML
+        class EmptyCatalog:
+            def color(self, _):
+                return None
+        palette = make_mojave_theme.build_palette(
+            "light", {"system": EmptyCatalog()}, theme_name='Evil"\n[evil]\nx="1',
+            icon_theme="Mojave", macos_version="10.14\n#bad")
+        toml_text = make_mojave_theme.build_theme_text(
+            "light", palette, 'Bad"Font\n[pwn]', (12, 12), {}, {}, 'pic"\n[evil].jpg', sound_theme='Snd"\n1')
+        parsed = tomllib.loads(toml_text)
+        self.assertEqual(parsed["fonts"]["interface"]["family"], 'Bad"Font\n[pwn]')
+        self.assertNotIn("evil", parsed)
+        self.assertNotIn("pwn", parsed)
+
+        # import_theme _verify_staging_tree allows internal dark->light links, rejects escaping links and symlinked theme.toml
+        staging = self.home / "staging-sec"
+        light = staging / "Mojave"
+        dark = staging / "Mojave-Dark"
+        (light / "fonts").mkdir(parents=True)
+        dark.mkdir(parents=True)
+        (light / "theme.toml").write_text("[theme]\nname='Mojave'\n")
+        (dark / "theme.toml").write_text("[theme]\nname='Mojave-Dark'\n")
+        (dark / "fonts").symlink_to("../Mojave/fonts")
+        import_theme._verify_staging_tree(staging, light)
+        import_theme._verify_staging_tree(staging, dark)
+
+        evil_theme = staging / "Evil"
+        evil_theme.mkdir()
+        (evil_theme / "theme.toml").write_text("[theme]\nname='Evil'\n")
+        (evil_theme / "leak").symlink_to("/etc/passwd")
+        with self.assertRaises(installer_image.InstallerProblem):
+            import_theme._verify_staging_tree(staging, evil_theme)
+
+        sym_toml = staging / "SymToml"
+        sym_toml.mkdir()
+        (sym_toml / "theme.toml").symlink_to("../Mojave/theme.toml")
+        with self.assertRaises(installer_image.InstallerProblem):
+            import_theme._verify_staging_tree(staging, sym_toml)
+
+        # import_theme sandbox blocks reading $HOME sentinel files when bwrap is available
+        if import_theme.sandbox_works():
+            sentinel = Path.home() / f".mavernix-bwrap-probe-{os.getpid()}"
+            try:
+                sentinel.write_text("secret")
+                cmd = import_theme.sandboxed(["test", "!", "-e", str(sentinel)], [])
+                res = subprocess.run(cmd, capture_output=True)
+                self.assertEqual(res.returncode, 0, f"sandbox exposed {sentinel}: {res.stderr!r}")
+            finally:
+                sentinel.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,7 +72,11 @@ class MachO:
         command_count = struct.unpack_from("<I", self.data, 16)[0]
         offset = 32  # size of the 64-bit Mach-O header
         for _ in range(command_count):
+            if offset + 8 > len(self.data):
+                raise ValueError("Mach-O load command extends past end of file")
             command, command_size = struct.unpack_from("<II", self.data, offset)
+            if command_size < 8 or offset + command_size > len(self.data):
+                raise ValueError(f"invalid Mach-O load command size {command_size}")
             if command == LC_SEGMENT_64:
                 self._read_segment(offset)
             elif command == LC_SYMTAB:

@@ -37,6 +37,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -656,6 +657,24 @@ def refresh_shell_desktops(look):
         pass
 
 
+def _verify_staging_tree(staging_root, theme_dir):
+    staging_resolved = Path(staging_root).resolve()
+    if theme_dir.is_symlink() or (theme_dir / "theme.toml").is_symlink():
+        raise InstallerProblem(f"Refusing to install symlinked theme or theme.toml: {theme_dir}")
+    for dirpath, dirnames, filenames in os.walk(theme_dir, followlinks=False):
+        base = Path(dirpath)
+        for name in list(dirnames) + list(filenames):
+            entry = base / name
+            if not entry.is_symlink():
+                continue
+            raw_target = os.readlink(entry)
+            if os.path.isabs(raw_target):
+                raise InstallerProblem(f"Refusing to install theme with absolute symlink: {entry} -> {raw_target}")
+            resolved = (entry.parent / raw_target).resolve()
+            if not resolved.is_relative_to(staging_resolved):
+                raise InstallerProblem(f"Refusing to install theme with escaping symlink: {entry} -> {raw_target}")
+
+
 def install(staging, look, report):
     """Puts the finished themes in place and makes their typeface available.
     Runs outside the sandbox."""
@@ -664,6 +683,7 @@ def install(staging, look, report):
     target = themes_dir()
     for number, name in enumerate(look["themes"]):
         new = staging / name
+        _verify_staging_tree(staging, new)
         old = target / name
         updates.stamp_revision(new, updates.newest_revision(updates.read_updates(look["folder"])))
         replaced = target / f".{name}.replaced"
@@ -713,14 +733,36 @@ def sandbox_works():
 
 
 def sandboxed(command, writable, readable=()):
-    """`command` inside bubblewrap: the file system read-only except the
-    folders in `writable`, no network, and ended when this process ends.
-    /tmp is empty inside, so what is read from there is named in `readable`
-    (and this program's own folder is, for a copy run from there)."""
-    sandbox = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
-    for path in [BACKEND_DIR, *readable]:
-        if Path(path).exists():
-            sandbox += ["--ro-bind", str(path), str(path)]
+    """`command` inside bubblewrap: minimal read-only system mounts, no /home
+    exposure, no network, and ended when this process ends. /tmp is empty
+    inside, so what is read from there is named in `readable` (and this
+    program's own folder is, for a copy run from there)."""
+    sandbox = ["bwrap"]
+    system_roots = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc")
+    for sys_dir in system_roots:
+        p = Path(sys_dir)
+        if p.is_symlink():
+            sandbox += ["--symlink", os.readlink(p), sys_dir]
+        elif p.exists():
+            sandbox += ["--ro-bind", sys_dir, sys_dir]
+    sandbox += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/home", "--tmpfs", "/run"]
+
+    writable_resolved = {Path(f).resolve() for f in writable}
+    ro_candidates = [BACKEND_DIR, *readable]
+    exe_resolved = Path(sys.executable).resolve()
+    if not any(exe_resolved.is_relative_to(Path(r)) for r in ("/usr", "/bin", "/lib", "/lib64", "/sbin") if Path(r).exists()):
+        ro_candidates.append(Path(sys.prefix))
+
+    seen_ro = set()
+    for path in ro_candidates:
+        p = Path(path)
+        if not p.exists():
+            continue
+        rp = p.resolve()
+        if rp in writable_resolved or rp in seen_ro:
+            continue
+        seen_ro.add(rp)
+        sandbox += ["--ro-bind", str(p), str(p)]
     for folder in writable:
         sandbox += ["--bind", str(folder), str(folder)]
     sandbox += ["--unshare-all", "--die-with-parent", "--new-session"]
@@ -837,13 +879,10 @@ def identify_inside(source):
 
 def import_installer(source, report):
     """The whole import: build in the sandbox (when there is one), then install."""
-    work = cache_dir() / "import"
-    staging = themes_dir() / ".import"
-    check_space(work.parent, WORK_SPACE_BYTES, "the installer's parts")
+    check_space(cache_dir(), WORK_SPACE_BYTES, "the installer's parts")
     check_space(themes_dir(), THEME_SPACE_BYTES, "the themes")
-    for folder in (work, staging):
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
+    work = Path(tempfile.mkdtemp(prefix="import-", dir=cache_dir()))
+    staging = Path(tempfile.mkdtemp(prefix=".import-", dir=themes_dir()))
 
     try:
         report.write_log(f"import of {source} into {themes_dir()}")
@@ -855,7 +894,7 @@ def import_installer(source, report):
             raise InstallerProblem(identified["problem"])
         look = read_looks()[identified["look"]]
         if not relay_inside(["build", source, work, staging, look["folder"]], [work, staging],
-                            [source, listings_dir()], report):
+                            [source, listings_dir(), look["folder"]], report):
             return False
         install(staging, look, report)
         updates.remember_installer(source)
@@ -894,10 +933,8 @@ def main():
         print(json.dumps(identify_inside(sys.argv[2])))
         return
     if command == "fingerprint":
-        work = cache_dir() / "fingerprint"
-        check_space(work.parent, WORK_SPACE_BYTES, "the installer's parts")
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True)
+        check_space(cache_dir(), WORK_SPACE_BYTES, "the installer's parts")
+        work = Path(tempfile.mkdtemp(prefix="fingerprint-", dir=cache_dir()))
         try:
             source = Path(sys.argv[2]).resolve()
             ok = run_inside(["fingerprint-inside", source, work], [work], readable=[source])

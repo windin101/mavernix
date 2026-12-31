@@ -130,11 +130,19 @@ def with_shadow(picture, hot_x, hot_y, shadow, factor):
     hold the blur, and the hot spot moved with it."""
     color = shadow["shadowcolor"]
     blur = shadow.get("blur", 0) * factor
+    if blur < 0 or blur > 64:
+        fail(f"invalid cursor shadow blur {blur}")
     # The Mac's y axis points up: an offset of -1 is one point down.
     offset_x = round(shadow.get("shadowoffsetx", 0) * factor)
     offset_y = round(-shadow.get("shadowoffsety", 0) * factor)
+    if abs(offset_x) > 256 or abs(offset_y) > 256:
+        fail(f"invalid cursor shadow offset ({offset_x}, {offset_y})")
     margin = math.ceil(blur * 2) + max(abs(offset_x), abs(offset_y))
-    canvas = Image.new("RGBA", (picture.width + 2 * margin, picture.height + 2 * margin))
+    canvas_w = picture.width + 2 * margin
+    canvas_h = picture.height + 2 * margin
+    if canvas_w > 2048 or canvas_h > 2048:
+        fail(f"cursor canvas too large ({canvas_w}x{canvas_h})")
+    canvas = Image.new("RGBA", (canvas_w, canvas_h))
     shade = Image.new("RGBA", picture.size, tuple(round(c * 255) for c in color[:3]) + (0,))
     shade.putalpha(picture.getchannel("A").point(lambda a: round(a * color[3])))
     canvas.alpha_composite(shade, (margin + offset_x, margin + offset_y))
@@ -149,10 +157,16 @@ def with_shadow(picture, hot_x, hot_y, shadow, factor):
 def _cursor_from_pointers(binary, width, height, hot_x, hot_y, frames, interval_s,
                           pointers, bitmap_header_fmt, label):
     """Reads pointer-referenced premultiplied BGRA cursor bitmap frames."""
+    if width <= 0 or height <= 0 or width > 2048 or height > 2048:
+        fail(f"{label} has invalid size {width}x{height}")
+    if frames < 1 or frames > 256:
+        fail(f"{label} has invalid frame count {frames}")
     hdr_size = struct.calcsize(bitmap_header_fmt)
     bitmaps = []
     for pointer in pointers:
         bitmap_width, bitmap_height = struct.unpack(bitmap_header_fmt, binary.bytes_at(pointer, hdr_size))
+        if bitmap_width < 1 or bitmap_height < 1 or bitmap_width > 2048 or bitmap_height > 2048:
+            fail(f"{label} has invalid bitmap size {bitmap_width}x{bitmap_height}")
         frame_bytes = bitmap_width * bitmap_height * 4
         pixels = binary.bytes_at(pointer + hdr_size, frame_bytes * frames)
         if len(pixels) != frame_bytes * frames:
@@ -174,6 +188,8 @@ def core_graphics_cursor(binary, symbol_name):
     if address is not None:
         width, height, hot_x, hot_y = struct.unpack("<4d", binary.bytes_at(address, 32))
         frames, interval_s, count = struct.unpack("<IfQ", binary.bytes_at(address + 32, 16))
+        if count > 16:
+            fail(f"_kCGX{symbol_name}Cursor has invalid bitmap count {count}")
         pointers = struct.unpack(f"<{count}Q", binary.bytes_at(address + 48, 8 * count))
         return _cursor_from_pointers(binary, width, height, hot_x, hot_y, frames, interval_s,
                                      pointers, "<II", f"_kCGX{symbol_name}Cursor")
@@ -182,13 +198,15 @@ def core_graphics_cursor(binary, symbol_name):
     wanted_id = CURSOR_ASSET_IDS.get(symbol_name)
     if cursors_addr is not None and wanted_id is not None:
         offset = 0
-        while True:
+        for _ in range(4096):
             cid, ptr = struct.unpack("<QQ", binary.bytes_at(cursors_addr + offset, 16))
             if ptr == 0:
                 break
             if cid == wanted_id:
                 width, height, hot_x, hot_y, frames, interval_s, _pad, count = struct.unpack(
                     "<4dQfIQ", binary.bytes_at(ptr, 56))
+                if count > 16:
+                    fail(f"CursorAsset[{symbol_name}] has invalid bitmap count {count}")
                 pointers = struct.unpack(f"<{count}Q", binary.bytes_at(ptr + 56, 8 * count))
                 # CursorAsset bitmaps start with a 32-byte header:
                 # uint64 width, uint64 height, double hot_x, double hot_y (in bitmap pixels).
@@ -219,7 +237,7 @@ def frames_from_core_graphics(cursor, factor, shadow):
 
 def page_size(pdf):
     """The first page's size in points."""
-    result = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True)
+    result = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, timeout=30)
     for line in result.stdout.splitlines():
         if line.startswith("Page size:"):
             words = line.split()
@@ -232,7 +250,7 @@ def render_pdf(pdf, width, height, scratch):
     base = scratch / pdf.parent.name
     result = subprocess.run(["pdftocairo", "-png", "-singlefile", "-transp",
                              "-scale-to-x", str(width), "-scale-to-y", str(height), str(pdf), str(base)],
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         fail(f"pdftocairo cannot draw {pdf}: {result.stderr.strip()}")
     return Image.open(f"{base}.png").convert("RGBA")
@@ -244,8 +262,12 @@ def frames_from_drawing(folder, factor, scratch):
     info = plistlib.loads((folder / "info.plist").read_bytes())
     page_width, page_height = page_size(folder / "cursor.pdf")
     count = int(info.get("frames", 1))
+    if count < 1 or count > 256:
+        fail(f"{folder.name} has invalid frame count {count}")
     frame_width = max(1, round(page_width * factor))
     frame_height = max(1, round(page_height / count * factor))
+    if frame_width > 2048 or frame_height > 2048:
+        fail(f"{folder.name} has invalid frame size {frame_width}x{frame_height}")
     sheet = render_pdf(folder / "cursor.pdf", frame_width, frame_height * count, scratch)
     # "hotx" is for cursor_1only_.png, a picture of its own at one pixel per
     # point; the drawing's hot spot is the "-scaled" one.

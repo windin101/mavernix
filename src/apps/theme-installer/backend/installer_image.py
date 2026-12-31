@@ -86,8 +86,41 @@ SEVEN_ZIP_PROGRESS = re.compile(rb"^\s*(\d+)%( Open)?")
 OPEN_SHARE = 0.55
 
 
+MAX_PBZX_CHUNK_BYTES = 64 * 1024 * 1024
+MAX_PBZX_CHUNK_OUT_BYTES = 256 * 1024 * 1024
+MAX_PBZX_TOTAL_OUT_BYTES = 4 * 1024 * 1024 * 1024
+
+
 class InstallerProblem(Exception):
     """Something the user has to be told, in words they can act on."""
+
+
+def _validate_archive_member(member):
+    if (not isinstance(member, str) or not member or "\0" in member
+            or "\r" in member or "\n" in member
+            or member.startswith(("/", "-", "@"))
+            or any(part == ".." for part in re.split(r"[/\\]", member))):
+        raise InstallerProblem(f"Unsafe archive member path rejected: {member!r}")
+    return member
+
+
+def _sanitize_extracted_tree(root):
+    root_resolved = Path(root).resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
+        base = Path(dirpath)
+        for name in list(dirnames) + list(filenames):
+            entry = base / name
+            if not entry.is_symlink():
+                continue
+            raw_target = os.readlink(entry)
+            if os.path.isabs(raw_target):
+                resolved = Path(raw_target).resolve()
+            else:
+                resolved = (entry.parent / raw_target).resolve()
+            if not resolved.is_relative_to(root_resolved):
+                entry.unlink(missing_ok=True)
+                if name in dirnames:
+                    dirnames.remove(name)
 
 
 @dataclass
@@ -100,9 +133,11 @@ class Member:
 
 def list_archive(archive, archive_type=None):
     """Every file in an archive, with its size."""
-    command = ["7z", "l", "-ba", "-slt", str(archive)]
+    archive = Path(archive).resolve()
+    command = ["7z", "l", "-ba", "-slt"]
     if archive_type:
-        command.insert(2, f"-t{archive_type}")
+        command.append(f"-t{archive_type}")
+    command.extend(["--", str(archive)])
     result = subprocess.run(command, capture_output=True, text=True, errors="surrogateescape")
     if result.returncode != 0:
         raise InstallerProblem(f"7-Zip cannot read {archive.name}: {result.stderr.strip() or 'unknown format'}")
@@ -227,9 +262,11 @@ def match_parts(members, expected_parts=None):
 
 def copy_member(archive, member, destination, report):
     """Copies one file out of an archive, reporting how far it has come."""
+    archive = Path(archive).resolve()
+    _validate_archive_member(member.path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with open(destination, "wb") as output:
-        reader = subprocess.Popen(["7z", "x", WITHOUT_STREAMS, "-so", str(archive), member.path],
+        reader = subprocess.Popen(["7z", "x", WITHOUT_STREAMS, "-so", "--", str(archive), member.path],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         copied = 0
         for chunk in iter(lambda: reader.stdout.read(CHUNK_BYTES), b""):
@@ -246,9 +283,13 @@ def copy_member(archive, member, destination, report):
 def copy_members(archive, members, destination, report):
     """Copies files out of an archive in one pass into `destination`, by their
     paths in it; returns {member path: copied file}."""
+    archive = Path(archive).resolve()
+    dest_resolved = Path(destination).resolve()
     destination.mkdir(parents=True, exist_ok=True)
+    for member in members:
+        _validate_archive_member(member.path)
     reader = subprocess.Popen(
-        ["7z", "x", "-y", WITHOUT_STREAMS, "-bsp1", "-bso0", "-bse2", f"-o{destination}", str(archive),
+        ["7z", "x", "-y", WITHOUT_STREAMS, "-bsp1", "-bso0", "-bse2", f"-o{destination}", "--", str(archive),
          *[member.path for member in members]],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     errors = []
@@ -274,6 +315,8 @@ def copy_members(archive, members, destination, report):
     copied = {}
     for member in members:
         path = destination / member.path
+        if path.is_symlink() or not path.resolve().is_relative_to(dest_resolved):
+            raise InstallerProblem(f"Unsafe extracted path rejected: {member.path!r}")
         if not path.is_file() or path.stat().st_size != member.size:
             raise InstallerProblem(f"{archive.name} is damaged or incomplete: {member.path} did not come out whole. "
                                    "Download the installer again.")
@@ -310,17 +353,26 @@ def take_files_from_base_system(image, paths, root, report):
         report.fraction(1)
         return
 
+    image = Path(image).resolve()
     extract_to = root.parent / "base-system"
+    extract_to_resolved = extract_to.resolve()
+    root_resolved = Path(root).resolve()
+    member_paths = [_validate_archive_member(by_installed_path[path]) for path in resolved]
     list_file = root.parent / "base-system-files.txt"
-    list_file.write_text("\n".join(by_installed_path[path] for path in resolved) + "\n")
-    result = subprocess.run(["7z", "x", "-y", WITHOUT_STREAMS, f"-o{extract_to}", str(image), f"@{list_file}"],
+    list_file.write_text("\n".join(member_paths) + "\n")
+    result = subprocess.run(["7z", "x", "-y", WITHOUT_STREAMS, f"-o{extract_to}", "--", str(image), f"@{list_file}"],
                             capture_output=True, text=True)
     if result.returncode != 0:
         raise InstallerProblem(f"BaseSystem.dmg is damaged or incomplete: 7-Zip could not take files out of it "
                                f"({result.stderr.strip()}). Download the installer again.")
+    _sanitize_extracted_tree(extract_to)
     for number, path in enumerate(resolved, start=1):
+        _validate_archive_member(path)
         source = extract_to / by_installed_path[path]
         target = root / path
+        if (source.is_symlink() or not source.resolve().is_relative_to(extract_to_resolved)
+                or not (target.parent.resolve() / target.name).is_relative_to(root_resolved)):
+            raise InstallerProblem(f"Unsafe path in BaseSystem.dmg rejected: {path!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(source, target)
         report.fraction(number / len(resolved))
@@ -346,6 +398,7 @@ def _stream_pbzx(first_bytes, stdout_pipe, dest_stream, total_size, report):
     if header is None or header[:4] != PBZX_MAGIC:
         raise InstallerProblem("Invalid pbzx header in package Payload.")
     passed = len(header)
+    total_out = 0
     while True:
         chunk_hdr = read_exact(16)  # 8-byte flags + 8-byte compressed length
         if chunk_hdr is None:
@@ -354,14 +407,25 @@ def _stream_pbzx(first_bytes, stdout_pipe, dest_stream, total_size, report):
         comp_len = int.from_bytes(chunk_hdr[8:16], "big")
         if comp_len == 0:
             break
+        if comp_len > MAX_PBZX_CHUNK_BYTES:
+            raise InstallerProblem(f"PBZX chunk too large ({comp_len} bytes) in package Payload.")
         data = read_exact(comp_len)
         if data is None:
             raise InstallerProblem("Truncated pbzx chunk in package Payload.")
         passed += comp_len
         try:
-            out_bytes = lzma.decompress(data) if data.startswith(XZ_MAGIC) else data
+            if data.startswith(XZ_MAGIC):
+                dec = lzma.LZMADecompressor()
+                out_bytes = dec.decompress(data, max_length=MAX_PBZX_CHUNK_OUT_BYTES)
+                if not dec.eof:
+                    raise InstallerProblem("PBZX chunk exceeds decompressed size limit.")
+            else:
+                out_bytes = data
         except lzma.LZMAError as error:
             raise InstallerProblem(f"Corrupt pbzx LZMA chunk in package Payload: {error}") from error
+        total_out += len(out_bytes)
+        if total_out > MAX_PBZX_TOTAL_OUT_BYTES:
+            raise InstallerProblem("PBZX payload exceeds total decompressed size limit.")
         try:
             dest_stream.write(out_bytes)
         except BrokenPipeError:
@@ -375,11 +439,12 @@ def take_files_from_package(package, paths, root, report):
     Supports bzip2 (10.9), pbzx/xz (10.10-10.14+), xz, and gzip payloads streamed
     directly into cpio without writing the full payload to disk.
     """
+    package = Path(package).resolve()
     payload = next((member for member in list_archive(package, "xar") if member.path == "Payload"), None)
     if payload is None:
         raise InstallerProblem(f"{package.name} has no payload.")
 
-    read_payload = subprocess.Popen(["7z", "x", "-txar", WITHOUT_STREAMS, "-so", str(package), "Payload"],
+    read_payload = subprocess.Popen(["7z", "x", "-txar", WITHOUT_STREAMS, "-so", "--", str(package), "Payload"],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     first_bytes = read_payload.stdout.read(6)
     patterns = []
@@ -446,6 +511,8 @@ def take_files_from_package(package, paths, root, report):
         if decompress.wait() != 0:
             raise InstallerProblem(f"{package.name} is damaged or incomplete: its contents did not decompress "
                                    "cleanly. Download the installer again.")
+
+    _sanitize_extracted_tree(root)
 
     missing = [path for path in paths if not _is_pattern(path) and not (root / path).exists()]
     if missing:

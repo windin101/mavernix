@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -1178,14 +1179,15 @@ def extract_wallpapers(root, output_dir, wallpaper_prefix="Mojave"):
                 if shutil.which("heif-convert"):
                     res = subprocess.run(
                         ["heif-convert", str(heic), str(Path(scratch) / "frame.png")],
-                        capture_output=True, text=True,
+                        capture_output=True, text=True, timeout=60,
                     )
                     if res.returncode == 0:
                         frames = sorted(Path(scratch).glob("frame*.png"))
                 elif shutil.which("magick"):
                     res = subprocess.run(
-                        ["magick", str(heic), str(Path(scratch) / "frame-%02d.png")],
-                        capture_output=True, text=True,
+                        ["magick", "-limit", "memory", "512MiB", "-limit", "map", "512MiB",
+                         "-limit", "area", "64MP", f"heic:{heic}", str(Path(scratch) / "frame-%02d.png")],
+                        capture_output=True, text=True, timeout=60,
                     )
                     if res.returncode == 0:
                         frames = sorted(Path(scratch).glob("frame-*.png"))
@@ -1260,6 +1262,14 @@ def extract_fonts(root, output_dir):
     return detect_font_families(dest_dir)
 
 
+def _toml_str(value):
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _comment_line(value):
+    return str(value).replace("\r", " ").replace("\n", " ")
+
+
 def build_theme_text(variant, palette, font_family, button_size, status_icons, dialog_icons, wallpaper_name,
                      has_volume_pictures=False, display_font_family=None,
                      sound_theme=SOUND_THEME_NAME, macos_version="macOS 10.14 Mojave"):
@@ -1299,48 +1309,57 @@ def build_theme_text(variant, palette, font_family, button_size, status_icons, d
     spacing = max(2, 8 - 2 * overhang)
     edge_inset = max(4, 8 - overhang)
 
-    return f"""# {palette["theme_name"]} theme, built from {macos_version} assets.
+    t_name = _toml_str(palette["theme_name"])
+    t_desc = _toml_str(palette["description"])
+    t_font = _toml_str(font_family)
+    t_display = _toml_str(display_family)
+    t_sound = _toml_str(sound_theme)
+    t_icon = _toml_str(icon_theme)
+    t_wp = _toml_str(f"wallpapers/{wallpaper_name}")
+    t_drop = _toml_str(f"share/icons/{palette['icon_theme']}/128x128/devices/media-optical.png")
+
+    theme_text = f"""# {_comment_line(palette["theme_name"])} theme, built from {_comment_line(macos_version)} assets.
 [theme]
-name = "{palette["theme_name"]}"
-description = "{palette["description"]}"
+name = {t_name}
+description = {t_desc}
 format = 0
 
 [fonts]
-interface    = {{ family = "{font_family}", size = 13 }}
-window_title = {{ family = "{font_family}", size = 13 }}
-panel        = {{ family = "{font_family}", size = 14 }}
-dock_label   = {{ family = "{font_family}", size = 13 }}
-notification_list = {{ family = "{font_family}", size = 13 }}
-notification_list_heading = {{ family = "{font_family}", size = 14, bold = true }}
-notification_list_time = {{ family = "{font_family}", size = 11, bold = true }}
-lock_name    = {{ family = "{display_family}", size = 20 }}
-dock_folder  = {{ family = "{font_family}", size = 12, bold = true }}
-window_overview_label = {{ family = "{font_family}", size = 13, bold = true }}
-menu         = {{ family = "{font_family}", size = 14 }}
-search         = {{ family = "{font_family}", size = 13 }}
-search_heading = {{ family = "{font_family}", size = 11 }}
-search_label   = {{ family = "{font_family}", size = 12, bold = true }}
-dialog_title = {{ family = "{font_family}", size = 13, bold = true }}
-dialog_text  = {{ family = "{font_family}", size = 11 }}
-theme_installer_heading = {{ family = "{font_family}", size = 15, bold = true }}
-theme_installer_text    = {{ family = "{font_family}", size = 13 }}
-about_version = {{ family = "{font_family}", size = 12 }}
-about_label   = {{ family = "{font_family}", size = 11, bold = true }}
-about_value   = {{ family = "{font_family}", size = 11 }}
-about_button  = {{ family = "{font_family}", size = 11 }}
-about_footer  = {{ family = "{font_family}", size = 10 }}
-app_store_tab     = {{ family = "{font_family}", size = 11 }}
-app_store_heading = {{ family = "{font_family}", size = 14 }}
-app_store_title   = {{ family = "{display_family}", size = 22 }}
-app_store_name    = {{ family = "{font_family}", size = 12 }}
-app_store_text    = {{ family = "{font_family}", size = 12 }}
-app_store_small   = {{ family = "{font_family}", size = 10 }}
-app_store_button  = {{ family = "{font_family}", size = 9, bold = true }}
-program_switcher = {{ family = "{font_family}", size = 12, bold = true }}
-desktop_icon = {{ family = "{font_family}", size = 12, bold = true }}
-banner_title = {{ family = "{font_family}", size = 13, bold = true }}
-banner_text  = {{ family = "{font_family}", size = 11 }}
-app_grid_label = {{ family = "{font_family}", size = 13, bold = true }}
+interface    = {{ family = {t_font}, size = 13 }}
+window_title = {{ family = {t_font}, size = 13 }}
+panel        = {{ family = {t_font}, size = 14 }}
+dock_label   = {{ family = {t_font}, size = 13 }}
+notification_list = {{ family = {t_font}, size = 13 }}
+notification_list_heading = {{ family = {t_font}, size = 14, bold = true }}
+notification_list_time = {{ family = {t_font}, size = 11, bold = true }}
+lock_name    = {{ family = {t_display}, size = 20 }}
+dock_folder  = {{ family = {t_font}, size = 12, bold = true }}
+window_overview_label = {{ family = {t_font}, size = 13, bold = true }}
+menu         = {{ family = {t_font}, size = 14 }}
+search         = {{ family = {t_font}, size = 13 }}
+search_heading = {{ family = {t_font}, size = 11 }}
+search_label   = {{ family = {t_font}, size = 12, bold = true }}
+dialog_title = {{ family = {t_font}, size = 13, bold = true }}
+dialog_text  = {{ family = {t_font}, size = 11 }}
+theme_installer_heading = {{ family = {t_font}, size = 15, bold = true }}
+theme_installer_text    = {{ family = {t_font}, size = 13 }}
+about_version = {{ family = {t_font}, size = 12 }}
+about_label   = {{ family = {t_font}, size = 11, bold = true }}
+about_value   = {{ family = {t_font}, size = 11 }}
+about_button  = {{ family = {t_font}, size = 11 }}
+about_footer  = {{ family = {t_font}, size = 10 }}
+app_store_tab     = {{ family = {t_font}, size = 11 }}
+app_store_heading = {{ family = {t_font}, size = 14 }}
+app_store_title   = {{ family = {t_display}, size = 22 }}
+app_store_name    = {{ family = {t_font}, size = 12 }}
+app_store_text    = {{ family = {t_font}, size = 12 }}
+app_store_small   = {{ family = {t_font}, size = 10 }}
+app_store_button  = {{ family = {t_font}, size = 9, bold = true }}
+program_switcher = {{ family = {t_font}, size = 12, bold = true }}
+desktop_icon = {{ family = {t_font}, size = 12, bold = true }}
+banner_title = {{ family = {t_font}, size = 13, bold = true }}
+banner_text  = {{ family = {t_font}, size = 11 }}
+app_grid_label = {{ family = {t_font}, size = 13, bold = true }}
 
 [window.titlebar]
 height = 22
@@ -1571,7 +1590,7 @@ drop_well = {{ color = "{palette["window_bg"]}", radius = 10, border = {{ color 
 drop_well_ready = {{ color = "{palette["installer_pane"]}", radius = 10, border = {{ color = "{accent}", width = 2 }} }}
 drop_well_height = 220
 drop_well_icon_size = 64
-drop_well_picture = "share/icons/{palette["icon_theme"]}/128x128/devices/media-optical.png"
+drop_well_picture = {t_drop}
 progress_height = 8
 progress_track = {{ color = "{palette["control_fill"]}", radius = 4 }}
 progress_fill = {{ color = "{accent}", radius = 4 }}
@@ -2016,13 +2035,13 @@ swings = [-14, 14, -14, 8, -8, 6]
 swing_ms = 67
 
 [sounds]
-pack = "{sound_theme}"
+pack = {t_sound}
 
 [icons]
-theme = "{icon_theme}"
+theme = {t_icon}
 
 [cursors]
-theme = "{icon_theme}"
+theme = {t_icon}
 size = 24
 
 [controls]
@@ -2167,7 +2186,7 @@ arrive = {{ kind = "slide", duration_ms = 350, curve = "ease-out" }}
 leave = {{ kind = "slide", fade = true, duration_ms = 480, curve = "ease-in" }}
 
 [desktop]
-background = {{ image = "wallpapers/{wallpaper_name}", fit = "cover" }}
+background = {{ image = {t_wp}, fit = "cover" }}
 pictures = "wallpapers"
 
 [desktop.icons]
@@ -2183,6 +2202,8 @@ name = {{ color = "#ffffff", shadow_color = "#000000a0", height = 18, padding = 
 preview_frame = {{ color = "#ffffff", width = 3, share = 0.86, shadow_color = "#00000080", shadow_blur = 4, shadow_drop = 1 }}
 band = {{ color = "#ffffff26", border_color = "#ffffff91", border_width = 1 }}
 """
+    tomllib.loads(theme_text)
+    return theme_text
 
 
 def link_dark_shared_assets(light_dir, output_dir, light_icon_theme=LIGHT_ICON_THEME,

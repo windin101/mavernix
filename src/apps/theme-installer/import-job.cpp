@@ -34,8 +34,12 @@ static void end_group(QProcess* process)
 {
     if (process != nullptr && process->state() != QProcess::NotRunning)
     {
-        // The back end cleans up on SIGTERM.
-        ::kill(-pid_t(process->processId()), SIGTERM);
+        const qint64 pid = process->processId();
+        if (pid > 0)
+        {
+            // The back end cleans up on SIGTERM.
+            ::kill(-static_cast<pid_t>(pid), SIGTERM);
+        }
     }
 }
 
@@ -337,7 +341,7 @@ void ImportJob::putOff(const QStringList& look_ids) const
 
 void ImportJob::openInstaller(const QString& path) const
 {
-    const QStringList arguments = path.isEmpty() ? QStringList() : QStringList{path};
+    const QStringList arguments = path.isEmpty() ? QStringList() : QStringList{QStringLiteral("--"), path};
     QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
 }
 

@@ -104,6 +104,7 @@ Window {
         Text {
             width: parent.width
             wrapMode: Text.Wrap
+            textFormat: Text.PlainText
             text: (window.words.news_heading ?? "%1 has new features").arg(window.lookNames)
             font.family: fonts.theme_installer_heading.family
             font.pixelSize: fonts.theme_installer_heading.size

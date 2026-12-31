@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 from PIL import Image
 
@@ -187,11 +188,14 @@ def normalize_stem(stem: str) -> str:
 def collect_sources(source_root: Path) -> dict[str, Path]:
     """Walk overlay folders oldest-to-newest so the latest icon wins."""
     resolved: dict[str, Path] = {}
+    root_resolved = source_root.resolve()
     for folder_name in OVERLAY_ORDER:
         folder = source_root / folder_name
         if not folder.is_dir():
             continue
         for png in sorted(folder.rglob("*.png")):
+            if png.is_symlink() or not png.resolve().is_relative_to(root_resolved):
+                continue
             stem_raw = png.stem.strip()
             key = normalize_stem(stem_raw)
             # Prefer exact non-beta names if present in same layer, else latest layer wins.
@@ -324,6 +328,9 @@ def main() -> None:
     source_root = args.source
     try:
         if source_root is None:
+            parsed = urlparse(args.clone_url)
+            if (args.clone_url.startswith("-") or parsed.scheme != "https" or not parsed.netloc):
+                raise SystemExit(f"import_macos27_icons: refusing non-HTTPS clone URL: {args.clone_url!r}")
             if args.keep_source:
                 source_root = Path(tempfile.mkdtemp(prefix="macos-27-icons-"))
             else:
@@ -331,7 +338,8 @@ def main() -> None:
                 source_root = Path(temp_dir.name)
             print(f"Cloning {args.clone_url} into {source_root} ...")
             subprocess.run(
-                ["git", "clone", "--depth", "1", args.clone_url, str(source_root)],
+                ["git", "-c", "core.symlinks=false", "-c", "protocol.ext.allow=never",
+                 "clone", "--depth", "1", "--", args.clone_url, str(source_root)],
                 check=True,
             )
 

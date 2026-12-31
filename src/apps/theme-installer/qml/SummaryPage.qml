@@ -26,6 +26,7 @@ Item {
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
+            textFormat: Text.PlainText
             text: outcome === "done" ? "✓" : outcome === "stopped" ? "■" : "!"
             font.pixelSize: window.looks.summary_mark_size
             font.bold: true

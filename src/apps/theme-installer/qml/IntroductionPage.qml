@@ -55,6 +55,7 @@ Item {
                 Row {
                     spacing: window.looks.step_marker_gap
                     Text {
+                        textFormat: Text.PlainText
                         text: modelData.name
                         font.family: window.fonts.theme_installer_text.family
                         font.pixelSize: window.fonts.theme_installer_text.size
@@ -62,6 +63,7 @@ Item {
                         color: ThemeValues.color(window.looks.text_color)
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: modelData.installed ? "✓ " + (window.words.installed ?? "Installed")
                                                   : (window.words.not_installed ?? "Not installed")
                         font.family: window.fonts.theme_installer_text.family

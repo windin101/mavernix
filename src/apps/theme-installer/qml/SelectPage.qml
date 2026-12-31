@@ -51,6 +51,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideMiddle
+                textFormat: Text.PlainText
                 text: chosen.name ?? (window.words.drop_here ?? "Drop the installer here")
                 font.family: window.fonts.theme_installer_text.family
                 font.pixelSize: window.fonts.theme_installer_text.size

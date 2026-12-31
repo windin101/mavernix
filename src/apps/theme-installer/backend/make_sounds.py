@@ -49,13 +49,24 @@ def fail(message):
     sys.exit(f"make_sounds: {message}")
 
 
+ALLOWED_AUDIO_FORMATS = {
+    ".aif": "aiff",
+    ".aiff": "aiff",
+    ".caf": "caf",
+}
+
+
 def convert(source, target):
-    """Rewrites an AIFF file as WAV with the same samples."""
+    """Rewrites an AIFF/CAF file as WAV with the same samples."""
     if not source.is_file():
         fail(f"{source} is missing; has the installer image been unpacked?")
+    fmt = ALLOWED_AUDIO_FORMATS.get(source.suffix.lower())
+    if fmt is None:
+        fail(f"unsupported audio format for {source}")
     result = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-y", "-i", str(source), "-c:a", "pcm_s16le", str(target)],
-        capture_output=True, text=True,
+        ["ffmpeg", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+         "-f", fmt, "-i", str(source), "-c:a", "pcm_s16le", str(target)],
+        capture_output=True, text=True, timeout=60,
     )
     if result.returncode != 0:
         fail(f"ffmpeg could not convert {source}: {result.stderr.strip()}")

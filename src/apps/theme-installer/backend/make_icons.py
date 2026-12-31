@@ -577,6 +577,31 @@ def resolve_source(root, source):
     return source
 
 
+_BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_bundle_id(bundle_id):
+    if (not isinstance(bundle_id, str) or not bundle_id or bundle_id in (".", "..")
+            or "\0" in bundle_id or not _BUNDLE_ID_RE.match(bundle_id)):
+        raise ValueError(f"invalid icon name / bundle identifier: {bundle_id!r}")
+    return bundle_id
+
+
+def _safe_resources_child(bundle, name, allow_missing=False):
+    if (not isinstance(name, str) or not name or "\0" in name
+            or "/" in name or "\\" in name or ".." in Path(name).parts):
+        if allow_missing:
+            return None
+        fail(f"{bundle} has invalid icon filename {name!r} in Info.plist")
+    resources = (bundle / "Contents" / "Resources").resolve()
+    candidate = resources / name
+    if candidate.is_symlink() or not candidate.resolve().is_relative_to(resources):
+        if allow_missing:
+            return None
+        fail(f"{bundle} icon {name!r} escapes Contents/Resources")
+    return candidate
+
+
 def icns_file_for(root, source, allow_missing=False):
     """The .icns file a source in ICONS stands for."""
     source = resolve_source(root, source)
@@ -602,7 +627,7 @@ def icns_file_for(root, source, allow_missing=False):
         fail(f"{bundle} names no icon in its Info.plist")
     if not name.endswith(".icns"):
         name += ".icns"
-    return bundle / "Contents" / "Resources" / name
+    return _safe_resources_child(bundle, name, allow_missing=allow_missing)
 
 
 def extract_car_sizes(car_file, work_directory):
@@ -843,14 +868,24 @@ def main():
 
         def write_icon(icon_name, context, source):
             nonlocal written
-            sizes = sizes_of(icon_name, source)
+            try:
+                safe_name = _validate_bundle_id(icon_name)
+            except ValueError:
+                if arguments.allow_missing:
+                    return
+                fail(f"invalid icon name {icon_name!r}")
+            sizes = sizes_of(safe_name, source)
             if not sizes:
                 return
+            theme_root = theme_directory.resolve()
             wrote_any = False
             for size, picture in sizes.items():
                 if size not in SIZES:
                     continue
-                target = theme_directory / folder_name(size, 1) / context / f"{icon_name}.png"
+                target = theme_directory / folder_name(size, 1) / context / f"{safe_name}.png"
+                if (target.is_symlink()
+                        or not (target.parent.resolve() / target.name).is_relative_to(theme_root)):
+                    fail(f"icon target path escapes theme directory: {target}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(picture, target)
                 contexts_by_size.setdefault((size, 1), set()).add(context)
@@ -874,6 +909,12 @@ def main():
                 continue
             bundle_id = bundle_info(root / resolved).get("CFBundleIdentifier")
             if bundle_id:
+                try:
+                    bundle_id = _validate_bundle_id(bundle_id)
+                except ValueError:
+                    if arguments.allow_missing:
+                        continue
+                    fail(f"{resolved} has invalid CFBundleIdentifier {bundle_id!r}")
                 write_icon(bundle_id, "apps", resolved)
 
         for icon_name, (context, source) in SIDE_BAR_ICONS.items():

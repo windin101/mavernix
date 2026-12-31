@@ -144,9 +144,46 @@ PREFPANE_ICON_FALLBACKS = {
 }
 
 
+MAX_PBZX_CHUNK_BYTES = 64 * 1024 * 1024
+MAX_PBZX_CHUNK_OUT_BYTES = 256 * 1024 * 1024
+MAX_YAA_BLOB_BYTES = 512 * 1024 * 1024
+
+
+def _validate_archive_pattern(pattern: str) -> str:
+    if (not isinstance(pattern, str) or not pattern or "\0" in pattern
+            or pattern.startswith(("-", "@"))):
+        raise ValueError(f"unsafe 7z pattern rejected: {pattern!r}")
+    return pattern
+
+
+def _validate_rel_extract_path(rel_path: str) -> str:
+    if (not isinstance(rel_path, str) or not rel_path or "\0" in rel_path
+            or rel_path.startswith("/") or any(p == ".." for p in re.split(r"[/\\]", rel_path))):
+        raise ValueError(f"unsafe extraction path rejected: {rel_path!r}")
+    return rel_path
+
+
+def _sanitize_extracted_tree(root_dir: Path) -> None:
+    root_resolved = root_dir.resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
+        base = Path(dirpath)
+        for name in list(dirnames) + list(filenames):
+            entry = base / name
+            if not entry.is_symlink():
+                continue
+            raw_target = os.readlink(entry)
+            resolved = Path(raw_target).resolve() if os.path.isabs(raw_target) else (entry.parent / raw_target).resolve()
+            if not resolved.is_relative_to(root_resolved):
+                entry.unlink(missing_ok=True)
+                if name in dirnames:
+                    dirnames.remove(name)
+
+
 def run_7z_extract(archive: Path, dest: Path, patterns: list[str]) -> None:
+    archive = archive.resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    cmd = ["7z", "x", "-y", f"-o{dest}", str(archive), *patterns]
+    safe_patterns = [_validate_archive_pattern(p) for p in patterns]
+    cmd = ["7z", "x", "-y", f"-o{dest}", "--", str(archive), *safe_patterns]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode not in (0, 1):
         # Return code 1 can be non-fatal warnings in 7z; check if anything fatal happened.
@@ -186,6 +223,7 @@ def unpack_cpio_stream(compressed_path: Path, root_dir: Path) -> None:
     )
     if proc.returncode not in (0, 1, 2):
         raise RuntimeError(f"cpio failed on {compressed_path} (rc={proc.returncode}): {proc.stderr.decode(errors='replace')[-1000:]}")
+    _sanitize_extracted_tree(root_dir)
 
 
 def extract_xar_pkg_payloads(pkg_files: list[Path], root_dir: Path) -> int:
@@ -195,8 +233,9 @@ def extract_xar_pkg_payloads(pkg_files: list[Path], root_dir: Path) -> int:
             continue
         with tempfile.TemporaryDirectory(prefix="osx-pkg-") as td:
             td_path = Path(td)
+            pkg = pkg.resolve()
             res = subprocess.run(
-                ["7z", "x", "-y", f"-o{td_path}", str(pkg), "Payload", "Payload~", "*.pkg/Payload", "*.pkg/Payload~"],
+                ["7z", "x", "-y", f"-o{td_path}", "--", str(pkg), "Payload", "Payload~", "*.pkg/Payload", "*.pkg/Payload~"],
                 capture_output=True, text=True,
             )
             if res.returncode not in (0, 1):
@@ -588,12 +627,13 @@ def extract_mountain_lion(osx_dir: Path, data_home: Path) -> None:
             print("  mining BaseSystem.dmg for icons/sounds...")
             bs_tmp = td_path / "bs"
             run_7z_extract(base_dmgs[0], bs_tmp, list(WANTED_PATTERNS))
+            _sanitize_extracted_tree(bs_tmp)
             # Merge extracted BaseSystem root into work/root
             for child in bs_tmp.iterdir():
                 if child.is_dir():
                     for p in child.iterdir():
                         dest = root / p.name
-                        shutil.copytree(p, dest, dirs_exist_ok=True) if p.is_dir() else shutil.copy2(p, dest)
+                        shutil.copytree(p, dest, dirs_exist_ok=True, symlinks=True) if p.is_dir() else shutil.copy2(p, dest)
 
         pkg_files = sorted(stage.rglob("*.pkg"))
         print(f"  unpacking {len(pkg_files)} XAR packages...")
@@ -644,11 +684,16 @@ class _PbzxChunkReader:
         if comp_len == 0:
             self._eof = True
             return False
+        if comp_len > MAX_PBZX_CHUNK_BYTES:
+            raise ValueError(f"pbzx chunk too large ({comp_len} bytes)")
         data = self._stream.read(comp_len)
         if len(data) < comp_len:
             raise ValueError(f"truncated pbzx chunk (wanted {comp_len}, got {len(data)})")
         if data.startswith(b"\xfd7zXZ\x00"):
-            out = lzma.decompress(data)
+            dec = lzma.LZMADecompressor()
+            out = dec.decompress(data, max_length=MAX_PBZX_CHUNK_OUT_BYTES)
+            if not dec.eof:
+                raise ValueError("pbzx XZ chunk exceeds decompressed size limit")
         elif data[:4] in (b"bvx2", b"bvx1", b"bvxn", b"bvx-"):
             raise ValueError(f"unsupported LZFSE pbzx chunk magic {data[:4]!r}")
         else:
@@ -809,6 +854,8 @@ def _extract_bigsur_payload_worker(args: tuple[str, str, str]) -> tuple[str, int
                 if magic not in (b"YAA1", b"AA01"):
                     raise ValueError(f"{member_name}: unexpected YAA magic {magic!r}")
                 hlen = struct.unpack_from("<H", prefix, 4)[0]
+                if hlen < 6:
+                    raise ValueError(f"{member_name}: invalid YAA header length {hlen}")
                 hbody = reader.read_exact(hlen - 6)
                 if hbody is None:
                     raise ValueError(f"{member_name}: truncated YAA header")
@@ -816,13 +863,20 @@ def _extract_bigsur_payload_worker(args: tuple[str, str, str]) -> tuple[str, int
                 typ = fields.get("TYP")
                 pat = str(fields.get("PAT", ""))
                 wanted = is_wanted_bigsur_path(pat)
+                root_resolved = root_dir.resolve()
                 if typ == ord("L") and wanted and "LNK" in fields:
+                    _validate_rel_extract_path(pat)
                     symlinks.append((pat, str(fields["LNK"])))
                 if typ == ord("F") and wanted:
+                    _validate_rel_extract_path(pat)
                     target = root_dir / pat
+                    if not (target.parent.resolve() / target.name).is_relative_to(root_resolved):
+                        raise ValueError(f"{member_name}: YAA path escapes root: {pat!r}")
                     target.parent.mkdir(parents=True, exist_ok=True)
                     wrote_dat = False
                     for bkey, blen in blobs:
+                        if blen > MAX_YAA_BLOB_BYTES:
+                            raise ValueError(f"{member_name}: YAA blob too large ({blen} bytes)")
                         if bkey == "DAT" and blen >= 0:
                             with open(target, "wb") as out_f:
                                 reader.copy_to(out_f, blen)
@@ -863,13 +917,25 @@ def extract_big_sur_payloads(zip_path: Path, root_dir: Path) -> tuple[int, int]:
             all_symlinks.extend(symlinks)
             if nfiles:
                 print(f"    {Path(member_name).name}: {nfiles} files ({nbytes / (1024 * 1024):.1f} MiB)")
+    root_resolved = root_dir.resolve()
+    skipped_links = 0
     for rel_pat, link_target in all_symlinks:
+        try:
+            _validate_rel_extract_path(rel_pat)
+        except ValueError:
+            skipped_links += 1
+            continue
         link_path = root_dir / rel_pat
         if link_path.exists() or link_path.is_symlink():
             continue
+        if (not link_target or "\0" in link_target or os.path.isabs(link_target)
+                or not (link_path.parent / link_target).resolve().is_relative_to(root_resolved)):
+            print(f"  WARN: skipped escaping symlink {rel_pat} -> {link_target}")
+            skipped_links += 1
+            continue
         link_path.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(link_target, link_path)
-    print(f"  extracted {total_files} files ({total_bytes / (1024 * 1024):.1f} MiB) and {len(all_symlinks)} symlinks")
+    print(f"  extracted {total_files} files ({total_bytes / (1024 * 1024):.1f} MiB) and {len(all_symlinks) - skipped_links} symlinks")
     return total_files, total_bytes
 
 
@@ -891,9 +957,9 @@ def extract_big_sur(
             dmg_rel = "Install macOS Big Sur/Install macOS Big Sur.app/Contents/SharedSupport/SharedSupport.dmg"
             print("  extracting SharedSupport.dmg from MacOSBigSur.iso...")
             run_7z_extract(iso, stage, [dmg_rel])
-            dmg_path = stage / dmg_rel
+            dmg_path = (stage / dmg_rel).resolve()
             zip_members = subprocess.run(
-                ["7z", "l", "-ba", "-slt", str(dmg_path)],
+                ["7z", "l", "-ba", "-slt", "--", str(dmg_path)],
                 capture_output=True, text=True, check=True,
             ).stdout
             matches = re.findall(
@@ -902,6 +968,7 @@ def extract_big_sur(
             )
             if not matches:
                 raise RuntimeError("could not find MacSoftwareUpdate zip inside SharedSupport.dmg")
+            _validate_rel_extract_path(matches[0])
             print(f"  extracting {matches[0]} from SharedSupport.dmg...")
             run_7z_extract(dmg_path, stage, [matches[0]])
             dmg_path.unlink(missing_ok=True)
