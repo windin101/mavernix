@@ -1099,6 +1099,69 @@ class TestFinderLogic : public QObject
         QVERIFY(dlg.styleSheet().contains(QStringLiteral("QComboBox QAbstractItemView::item")));
     }
 
+    void comboStylesheetCoversAllEras()
+    {
+        QVERIFY(QFile::exists(QStringLiteral(":/mavernix/controls/icons/combo-chevrons-light.svg")));
+        QVERIFY(QFile::exists(QStringLiteral(":/mavernix/controls/icons/combo-chevrons-dark.svg")));
+        QVERIFY(QFile::exists(QStringLiteral(":/mavernix/controls/icons/combo-chevrons-white.svg")));
+
+        const QList<FinderEra> whiteArrowEras = {
+            FinderEra::Cheetah,
+            FinderEra::TigerAqua,
+            FinderEra::TigerMetal,
+            FinderEra::SnowLeopard,
+            FinderEra::MountainLion,
+            FinderEra::Yosemite,
+        };
+        for (const FinderEra era : whiteArrowEras)
+        {
+            FinderThemeSpec spec;
+            spec.era = era;
+            spec.dark = false;
+            const QString qss = finderComboStylesheet(spec);
+            QVERIFY(qss.contains(QStringLiteral("combobox-popup: 0;")));
+            QVERIFY(qss.contains(QStringLiteral("QComboBox::drop-down")));
+            QVERIFY(qss.contains(QStringLiteral("QComboBox::down-arrow")));
+            QVERIFY(qss.contains(QStringLiteral("QComboBox QAbstractItemView::item")));
+            QVERIFY(qss.contains(QStringLiteral("combo-chevrons-white.svg")));
+        }
+
+        FinderThemeSpec bigSur;
+        bigSur.era = FinderEra::BigSur;
+        bigSur.desktopName = QStringLiteral("big-sur");
+        bigSur.dark = false;
+        const QString bigSurQss = finderComboStylesheet(bigSur);
+        QVERIFY(bigSurQss.contains(QStringLiteral("combobox-popup: 0;")));
+        QVERIFY(bigSurQss.contains(QStringLiteral("QComboBox::drop-down")));
+        QVERIFY(bigSurQss.contains(QStringLiteral("QComboBox::down-arrow")));
+        QVERIFY(bigSurQss.contains(QStringLiteral("QComboBox QAbstractItemView::item")));
+        QVERIFY(bigSurQss.contains(QStringLiteral("combo-chevrons-white.svg")));
+
+        FinderThemeSpec sequoiaLight;
+        sequoiaLight.era = FinderEra::BigSur;
+        sequoiaLight.desktopName = QStringLiteral("sequoia");
+        sequoiaLight.dark = false;
+        QVERIFY(finderComboStylesheet(sequoiaLight).contains(QStringLiteral("combo-chevrons-light.svg")));
+
+        FinderThemeSpec sequoiaDark = sequoiaLight;
+        sequoiaDark.dark = true;
+        QVERIFY(finderComboStylesheet(sequoiaDark).contains(QStringLiteral("combo-chevrons-dark.svg")));
+
+        FinderThemeSpec glassLight;
+        glassLight.era = FinderEra::LiquidGlass;
+        glassLight.dark = false;
+        const QString glassLightQss = finderComboStylesheet(glassLight);
+        QVERIFY(glassLightQss.contains(QStringLiteral("combobox-popup: 0;")));
+        QVERIFY(glassLightQss.contains(QStringLiteral("QComboBox::drop-down")));
+        QVERIFY(glassLightQss.contains(QStringLiteral("QComboBox::down-arrow")));
+        QVERIFY(glassLightQss.contains(QStringLiteral("QComboBox QAbstractItemView::item")));
+        QVERIFY(glassLightQss.contains(QStringLiteral("combo-chevrons-light.svg")));
+
+        FinderThemeSpec glassDark = glassLight;
+        glassDark.dark = true;
+        QVERIFY(finderComboStylesheet(glassDark).contains(QStringLiteral("combo-chevrons-dark.svg")));
+    }
+
     void filenameExtensionDisplayAndChangeDetection()
     {
         QCOMPARE(formatDisplayFileName(QStringLiteral("photo.png"), false, true), QStringLiteral("photo.png"));

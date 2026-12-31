@@ -37,6 +37,7 @@ executable(
         'finder-views.cpp',
         'finder-window.cpp',
         moc_sources,
+        mavernix_controls_res,
     ],
     dependencies: [qt_widgets],
     install: true,
@@ -88,6 +89,7 @@ finder_test_exe = executable(
         'finder-views.cpp',
         'finder-window.cpp',
         finder_test_moc,
+        mavernix_controls_res,
     ],
     dependencies: [qt_widgets, qt_test],
 )

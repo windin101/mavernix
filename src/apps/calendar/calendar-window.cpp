@@ -193,71 +193,6 @@ bool decodeEventDrag(const QMimeData* mime, QString& calIdOut, QString& evIdOut)
     return !calIdOut.isEmpty() && !evIdOut.isEmpty();
 }
 
-QString comboPopupStylesheet(const FinderThemeSpec& spec)
-{
-    const QColor opaqueBg = spec.menuBg.isValid()
-                                ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
-                                : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
-    const QColor opaqueText = spec.menuText.isValid()
-                                  ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
-                                  : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
-    const QColor hiBg = spec.menuHighlightBg.isValid()
-                            ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
-                            : spec.accent;
-    const QColor hiText = spec.menuHighlightText.isValid()
-                              ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
-                              : QColor(255, 255, 255);
-    return QStringLiteral(
-               "QComboBox { combobox-popup: 0; background-color: %1; color: %2; border: 1px solid %3; "
-               "border-radius: %4px; padding: 3px 8px; }"
-               "QComboBox QAbstractItemView { background-color: %5; color: %6; border: 1px solid %7; "
-               "border-radius: %10px; padding: 3px; outline: 0; "
-               "selection-background-color: %8; selection-color: %9; }"
-               "QComboBox QAbstractItemView::item { background-color: %5; color: %6; "
-               "border-radius: 4px; padding: 4px 8px; min-height: 20px; }"
-               "QComboBox QAbstractItemView::item:selected, "
-               "QComboBox QAbstractItemView::item:hover { background-color: %8; color: %9; }")
-        .arg(spec.buttonBg.name(QColor::HexRgb),
-             spec.textColor.name(QColor::HexRgb),
-             spec.buttonBorder.name(QColor::HexRgb))
-        .arg(spec.controlRadius)
-        .arg(opaqueBg.name(QColor::HexRgb),
-             opaqueText.name(QColor::HexRgb),
-             spec.menuBorder.name(QColor::HexRgb),
-             hiBg.name(QColor::HexRgb),
-             hiText.name(QColor::HexRgb))
-        .arg(spec.menuRadius);
-}
-
-void applyOpaqueComboPalette(QComboBox* combo, const FinderThemeSpec& spec)
-{
-    if (!combo || !combo->view())
-    {
-        return;
-    }
-    const QColor opaqueBg = spec.menuBg.isValid()
-                                ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
-                                : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
-    const QColor opaqueText = spec.menuText.isValid()
-                                  ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
-                                  : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
-    const QColor hiBg = spec.menuHighlightBg.isValid()
-                            ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
-                            : spec.accent;
-    const QColor hiText = spec.menuHighlightText.isValid()
-                              ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
-                              : QColor(255, 255, 255);
-    QPalette vp = combo->view()->palette();
-    vp.setColor(QPalette::Base, opaqueBg);
-    vp.setColor(QPalette::Window, opaqueBg);
-    vp.setColor(QPalette::Text, opaqueText);
-    vp.setColor(QPalette::WindowText, opaqueText);
-    vp.setColor(QPalette::Highlight, hiBg);
-    vp.setColor(QPalette::HighlightedText, hiText);
-    combo->view()->setPalette(vp);
-    combo->view()->setAutoFillBackground(true);
-}
-
 // --- Month view widgets ---
 
 class ClickableDayCell : public QFrame
@@ -2193,11 +2128,10 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
     setPalette(pal);
 
     const QString menuQss = finderMenuStylesheet(spec);
-    const QString comboQss = comboPopupStylesheet(spec);
     const QString divHex = spec.divider.name(QColor::HexRgb);
     const QString sbBg = spec.windowTexture.isNull() ? spec.sidebarBg.name(QColor::HexRgb) : QStringLiteral("transparent");
 
-    setStyleSheet(menuQss + comboQss +
+    setStyleSheet(menuQss +
                   QStringLiteral("QMainWindow { background-color: %1; }"
                                  "QMenuBar { background-color: %2; color: %3; border-bottom: 1px solid %4; }"
                                  "QMenuBar::item:selected { background-color: %5; color: %6; }"
@@ -2288,7 +2222,7 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
     m_statusLabel->setStyleSheet(
         QStringLiteral("color: %1; font-size: 12px;").arg(spec.mutedText.name(QColor::HexRgb)));
 
-    applyOpaqueComboPalette(m_tzCombo, spec);
+    applyFinderComboPalette(m_tzCombo, spec);
     if (m_prefsDialog)
     {
         m_prefsDialog->applyTheme(spec);
@@ -3280,7 +3214,7 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
     dialog->setWindowTitle(isEdit ? (readOnly ? QStringLiteral("Event Details") : QStringLiteral("Edit Event"))
                                   : QStringLiteral("New Event"));
     dialog->resize(470, 510);
-    dialog->setStyleSheet(comboPopupStylesheet(m_theme));
+    dialog->setStyleSheet(finderDialogStylesheet(m_theme));
 
     if (m_prefs.openEventsInSeparateWindows && !dialogKey.isEmpty())
     {
@@ -3547,7 +3481,7 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
         // Apply opaque dropdown palettes to all Event Editor combos.
         for (QComboBox* c : {calCombo, tzCombo, repeatCombo, alertCombo})
         {
-            applyOpaqueComboPalette(c, m_theme);
+            applyFinderComboPalette(c, m_theme);
         }
         if (m_prefs.openEventsInSeparateWindows) dialog->show();
         else dialog->exec();
@@ -3650,7 +3584,7 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
     // Apply opaque dropdown palettes to all Event Editor combos.
     for (QComboBox* c : {calCombo, tzCombo, repeatCombo, alertCombo})
     {
-        applyOpaqueComboPalette(c, m_theme);
+        applyFinderComboPalette(c, m_theme);
     }
 
     if (m_prefs.openEventsInSeparateWindows)

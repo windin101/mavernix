@@ -512,25 +512,6 @@ void FinderInfoDialog::applyTheme(const FinderThemeSpec& spec)
                                   .arg(qMin(spec.controlRadius, 6))
                                   .arg(spec.accent.name(QColor::HexArgb)));
 
-    const QColor opaqueMenuBg = spec.menuBg.isValid()
-                                    ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
-                                    : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
-    const QColor opaqueMenuText = spec.menuText.isValid()
-                                      ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
-                                      : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
-    const QColor menuBorder = spec.menuBorder.isValid() ? spec.menuBorder : spec.divider;
-    const QColor opaqueHiBg = spec.menuHighlightBg.isValid()
-                                  ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
-                                  : (spec.accent.isValid() ? QColor(spec.accent.red(), spec.accent.green(), spec.accent.blue(), 255)
-                                                           : (spec.dark ? QColor(10, 132, 255) : QColor(0, 122, 255)));
-    const QColor opaqueHiText = spec.menuHighlightText.isValid()
-                                    ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
-                                    : QColor(255, 255, 255);
-    const QString popupHex = opaqueMenuBg.name(QColor::HexRgb);
-    const QString popupTextHex = opaqueMenuText.name(QColor::HexRgb);
-    const QString hiBgHex = opaqueHiBg.name(QColor::HexRgb);
-    const QString hiTextHex = opaqueHiText.name(QColor::HexRgb);
-
     const QString btnCss = QStringLiteral(
                                "QPushButton { background: %1; color: %2; border: 1px solid %3; "
                                "border-radius: %4px; padding: 4px 10px; } "
@@ -541,27 +522,7 @@ void FinderInfoDialog::applyTheme(const FinderThemeSpec& spec)
                                     spec.buttonBorder.name(QColor::HexArgb))
                                .arg(qMin(spec.controlRadius, 8))
                                .arg(spec.buttonHover.name(QColor::HexArgb));
-    const QString comboCss = QStringLiteral(
-                                 "QComboBox { combobox-popup: 0; background: %1; color: %2; border: 1px solid %3; "
-                                 "border-radius: %4px; padding: 3px 8px; } "
-                                 "QComboBox:hover { background: %5; } "
-                                 "QComboBox QAbstractItemView { background-color: %6; color: %7; "
-                                 "border: 1px solid %8; border-radius: %9px; padding: 3px; outline: none; "
-                                 "selection-background-color: %10; selection-color: %11; } "
-                                 "QComboBox QAbstractItemView::item { background-color: %6; color: %7; "
-                                 "border-radius: 4px; padding: 4px 8px; min-height: 20px; } "
-                                 "QComboBox QAbstractItemView::item:selected, "
-                                 "QComboBox QAbstractItemView::item:hover { background-color: %10; color: %11; }")
-                                 .arg(spec.buttonBg.name(QColor::HexArgb),
-                                      spec.textColor.name(QColor::HexArgb),
-                                      spec.buttonBorder.name(QColor::HexArgb))
-                                 .arg(qMin(spec.controlRadius, 8))
-                                 .arg(spec.buttonHover.name(QColor::HexArgb),
-                                      popupHex,
-                                      popupTextHex,
-                                      menuBorder.name(QColor::HexArgb))
-                                 .arg(spec.menuRadius)
-                                 .arg(hiBgHex, hiTextHex);
+    const QString comboCss = finderComboStylesheet(spec);
     m_setDefaultBtn->setStyleSheet(btnCss);
     m_applyPermBtn->setStyleSheet(btnCss);
     for (QComboBox* combo : {m_appCombo, m_ownerCombo, m_groupCombo, m_otherCombo})
@@ -571,18 +532,7 @@ void FinderInfoDialog::applyTheme(const FinderThemeSpec& spec)
             continue;
         }
         combo->setStyleSheet(comboCss);
-        if (combo->view())
-        {
-            QPalette vp = combo->view()->palette();
-            vp.setColor(QPalette::Base, opaqueMenuBg);
-            vp.setColor(QPalette::Window, opaqueMenuBg);
-            vp.setColor(QPalette::Text, opaqueMenuText);
-            vp.setColor(QPalette::WindowText, opaqueMenuText);
-            vp.setColor(QPalette::Highlight, opaqueHiBg);
-            vp.setColor(QPalette::HighlightedText, opaqueHiText);
-            combo->view()->setPalette(vp);
-            combo->view()->setAutoFillBackground(true);
-        }
+        applyFinderComboPalette(combo, spec);
     }
 }
 

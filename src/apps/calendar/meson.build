@@ -18,6 +18,7 @@ executable(
         'calendar-prefs-dialog.cpp',
         'calendar-window.cpp',
         moc_sources,
+        mavernix_controls_res,
     ],
     include_directories: include_directories('../common', '../finder'),
     dependencies: [qt_widgets, libsecret],

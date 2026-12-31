@@ -784,13 +784,6 @@ void CalendarPrefsDialog::applyTheme(const FinderThemeSpec& spec)
     m_theme = spec;
     rebuildTabIcons();
 
-    const QColor opaqueMenuBg = spec.menuBg.isValid()
-                                    ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
-                                    : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
-    const QColor opaqueMenuText = spec.menuText.isValid()
-                                      ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
-                                      : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
-    const QColor menuBorder = spec.menuBorder.isValid() ? spec.menuBorder : spec.divider;
     const QColor opaqueHiBg = spec.menuHighlightBg.isValid()
                                   ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
                                   : (spec.accent.isValid() ? QColor(spec.accent.red(), spec.accent.green(), spec.accent.blue(), 255)
@@ -805,19 +798,10 @@ void CalendarPrefsDialog::applyTheme(const FinderThemeSpec& spec)
                       "QLineEdit { background: %3; color: %2; border: 1px solid %4; border-radius: %5px; padding: 3px 6px; } "
                       "QListWidget { background: %3; color: %2; border: 1px solid %4; border-radius: %5px; outline: none; } "
                       "QListWidget::item { padding: 6px; border-radius: 4px; } "
-                      "QListWidget::item:selected { background: %10; color: %11; } "
-                      "QFrame#calPrefsCard { background: %12; border: 1px solid %4; border-radius: 7px; } "
+                      "QListWidget::item:selected { background: %9; color: %10; } "
+                      "QFrame#calPrefsCard { background: %11; border: 1px solid %4; border-radius: 7px; } "
                       "QPushButton { background: %6; color: %2; border: 1px solid %7; border-radius: %5px; padding: 4px 10px; } "
-                      "QPushButton:hover { background: %8; } "
-                      "QComboBox { combobox-popup: 0; background: %6; color: %2; border: 1px solid %7; "
-                      "border-radius: %5px; padding: 3px 8px; } "
-                      "QComboBox QAbstractItemView { background-color: %9; color: %13; border: 1px solid %14; "
-                      "border-radius: %15px; padding: 3px; outline: none; "
-                      "selection-background-color: %10; selection-color: %11; } "
-                      "QComboBox QAbstractItemView::item { background-color: %9; color: %13; "
-                      "border-radius: 4px; padding: 4px 8px; min-height: 20px; } "
-                      "QComboBox QAbstractItemView::item:selected, "
-                      "QComboBox QAbstractItemView::item:hover { background-color: %10; color: %11; }")
+                      "QPushButton:hover { background: %8; } ")
                       .arg(spec.windowBg.name(QColor::HexArgb),
                            spec.textColor.name(QColor::HexArgb),
                            spec.contentBg.name(QColor::HexArgb),
@@ -826,28 +810,14 @@ void CalendarPrefsDialog::applyTheme(const FinderThemeSpec& spec)
                       .arg(spec.buttonBg.name(QColor::HexArgb),
                            spec.buttonBorder.name(QColor::HexArgb),
                            spec.buttonHover.name(QColor::HexArgb),
-                           opaqueMenuBg.name(QColor::HexRgb),
                            opaqueHiBg.name(QColor::HexRgb),
                            opaqueHiText.name(QColor::HexRgb),
-                           spec.altRowBg.name(QColor::HexArgb),
-                           opaqueMenuText.name(QColor::HexRgb),
-                           menuBorder.name(QColor::HexArgb))
-                      .arg(spec.menuRadius));
+                           spec.altRowBg.name(QColor::HexArgb)) +
+                  finderComboStylesheet(spec));
 
     for (QComboBox* combo : m_allCombos)
     {
-        if (combo && combo->view())
-        {
-            QPalette vp = combo->view()->palette();
-            vp.setColor(QPalette::Base, opaqueMenuBg);
-            vp.setColor(QPalette::Window, opaqueMenuBg);
-            vp.setColor(QPalette::Text, opaqueMenuText);
-            vp.setColor(QPalette::WindowText, opaqueMenuText);
-            vp.setColor(QPalette::Highlight, opaqueHiBg);
-            vp.setColor(QPalette::HighlightedText, opaqueHiText);
-            combo->view()->setPalette(vp);
-            combo->view()->setAutoFillBackground(true);
-        }
+        applyFinderComboPalette(combo, spec);
     }
 
     m_tabStrip->setStyleSheet(QStringLiteral(

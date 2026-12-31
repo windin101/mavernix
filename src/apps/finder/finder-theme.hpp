@@ -90,10 +90,15 @@ struct FinderThemeSpec
     QPixmap windowTexture;
 };
 
+class QComboBox;
+
 FinderEra eraForDesktop(const QString& desktop, bool hasWindowTexture);
 QString finderEraLabel(FinderEra era);
 void applyFinderIconTheme(const QString& iconThemeName);
 QColor parseCssHexColor(const QString& raw, const QColor& fallback);
+QString finderComboStylesheet(const FinderThemeSpec& spec);
+QString finderDialogStylesheet(const FinderThemeSpec& spec);
+void applyFinderComboPalette(QComboBox* combo, const FinderThemeSpec& spec);
 QString finderMenuStylesheet(const FinderThemeSpec& spec);
 
 class FinderThemeEngine : public QObject

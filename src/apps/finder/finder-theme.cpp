@@ -1,5 +1,7 @@
 #include "finder-theme.hpp"
 
+#include <QAbstractItemView>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -7,6 +9,7 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPalette>
 #include <QPixmapCache>
 #include <QScreen>
 #include <QStandardPaths>
@@ -680,60 +683,326 @@ QColor parseCssHexColor(const QString& raw, const QColor& fallback)
     return fallback;
 }
 
+namespace
+{
+
+QString themeRgbaCss(const QColor& c)
+{
+    return QStringLiteral("rgba(%1,%2,%3,%4)")
+        .arg(c.red())
+        .arg(c.green())
+        .arg(c.blue())
+        .arg(QString::number(c.alphaF(), 'f', 2));
+}
+
+struct ResolvedMenuColors
+{
+    QColor opaqueBg;
+    QColor opaqueText;
+    QColor opaqueHiBg;
+    QColor opaqueHiText;
+    QColor menuBorder;
+    QColor accent;
+    QColor textCol;
+    QColor mutedCol;
+    QColor btnBg;
+    QColor btnHover;
+    QColor btnBorder;
+    QColor divider;
+};
+
+ResolvedMenuColors resolveMenuColors(const FinderThemeSpec& spec)
+{
+    ResolvedMenuColors r;
+    r.opaqueBg = spec.menuBg.isValid()
+                     ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
+                     : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
+    r.opaqueText = spec.menuText.isValid()
+                       ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
+                       : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
+    r.accent = spec.accent.isValid()
+                   ? QColor(spec.accent.red(), spec.accent.green(), spec.accent.blue(), 255)
+                   : (spec.dark ? QColor(10, 132, 255) : QColor(0, 122, 255));
+    r.opaqueHiBg = spec.menuHighlightBg.isValid()
+                       ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
+                       : r.accent;
+    r.opaqueHiText = spec.menuHighlightText.isValid()
+                         ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
+                         : QColor(255, 255, 255);
+    r.divider = spec.divider.isValid() ? spec.divider : (spec.dark ? QColor(72, 72, 78) : QColor(198, 198, 204));
+    r.menuBorder = spec.menuBorder.isValid() ? spec.menuBorder : r.divider;
+    r.textCol = spec.textColor.isValid() ? spec.textColor : r.opaqueText;
+    r.mutedCol = spec.mutedText.isValid() ? spec.mutedText : QColor(142, 142, 147);
+    r.btnBg = spec.buttonBg.isValid() ? spec.buttonBg : (spec.dark ? QColor(58, 58, 62) : QColor(255, 255, 255));
+    r.btnHover = spec.buttonHover.isValid() ? spec.buttonHover : (spec.dark ? QColor(72, 72, 76) : QColor(242, 242, 247));
+    r.btnBorder = spec.buttonBorder.isValid() ? spec.buttonBorder : (spec.dark ? QColor(85, 85, 90) : QColor(198, 198, 204));
+    return r;
+}
+
+} // namespace
+
+QString finderComboStylesheet(const FinderThemeSpec& spec)
+{
+    const ResolvedMenuColors c = resolveMenuColors(spec);
+    const QString accentHex = c.accent.name(QColor::HexRgb);
+    const QString textHex = c.textCol.name(QColor::HexRgb);
+    const QString mutedHex = c.mutedCol.name(QColor::HexRgb);
+    const QString btnBgCss = themeRgbaCss(c.btnBg);
+    const QString btnHoverCss = themeRgbaCss(c.btnHover);
+    const QString btnBorderCss = themeRgbaCss(c.btnBorder);
+    const QString divCss = themeRgbaCss(c.divider);
+    const QString popupBgHex = c.opaqueBg.name(QColor::HexRgb);
+    const QString popupTextHex = c.opaqueText.name(QColor::HexRgb);
+    const QString hiBgHex = c.opaqueHiBg.name(QColor::HexRgb);
+    const QString hiTextHex = c.opaqueHiText.name(QColor::HexRgb);
+    const QString menuBorderCss = themeRgbaCss(c.menuBorder);
+    const QString disabledDropBg = spec.dark ? QStringLiteral("rgba(255,255,255,0.06)") : QStringLiteral("rgba(0,0,0,0.05)");
+
+    const QString arrowWhite = QStringLiteral(":/mavernix/controls/icons/combo-chevrons-white.svg");
+    const QString arrowAdaptive = spec.dark
+                                      ? QStringLiteral(":/mavernix/controls/icons/combo-chevrons-dark.svg")
+                                      : QStringLiteral(":/mavernix/controls/icons/combo-chevrons-light.svg");
+
+    QString bodyCss;
+    switch (spec.era)
+    {
+      case FinderEra::Cheetah:
+      case FinderEra::TigerAqua:
+      case FinderEra::TigerMetal:
+        bodyCss = QStringLiteral(
+                      "QComboBox { combobox-popup: 0; "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                      "stop:0 #ffffff, stop:0.48 #f4f5f7, stop:0.52 #e7e9ee, stop:1 #f6f7f9); "
+                      "color: %1; border: 1px solid %2; border-radius: 6px; "
+                      "padding: 3px 28px 3px 9px; min-height: 20px; } "
+                      "QComboBox:hover { "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                      "stop:0 #ffffff, stop:0.48 #f7f8fa, stop:0.52 #edf0f5, stop:1 #fafbfd); } "
+                      "QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: top right; "
+                      "width: 22px; border-top-right-radius: 6px; border-bottom-right-radius: 6px; "
+                      "border: 1px solid %3; "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                      "stop:0 %4, stop:0.48 %5, stop:0.52 %6, stop:1 %7); } "
+                      "QComboBox::drop-down:hover { "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                      "stop:0 %8, stop:0.48 %9, stop:0.52 %10, stop:1 %11); } "
+                      "QComboBox::down-arrow { image: url(%12); width: 10px; height: 10px; } ")
+                      .arg(textHex, btnBorderCss,
+                           c.accent.darker(125).name(QColor::HexRgb),
+                           c.accent.lighter(145).name(QColor::HexRgb),
+                           c.accent.lighter(112).name(QColor::HexRgb),
+                           accentHex,
+                           c.accent.lighter(122).name(QColor::HexRgb),
+                           c.accent.lighter(155).name(QColor::HexRgb),
+                           c.accent.lighter(120).name(QColor::HexRgb),
+                           c.accent.lighter(106).name(QColor::HexRgb),
+                           c.accent.lighter(130).name(QColor::HexRgb),
+                           arrowWhite);
+        break;
+
+      case FinderEra::SnowLeopard:
+      case FinderEra::MountainLion:
+        bodyCss = QStringLiteral(
+                      "QComboBox { combobox-popup: 0; "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:1 %2); "
+                      "color: %3; border: 1px solid %4; border-radius: 4px; "
+                      "padding: 3px 28px 3px 9px; min-height: 20px; } "
+                      "QComboBox:hover { "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %5, stop:1 %6); } "
+                      "QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: top right; "
+                      "width: 22px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; "
+                      "border: 1px solid %7; "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %8, stop:1 %9); } "
+                      "QComboBox::drop-down:hover { "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %10, stop:1 %11); } "
+                      "QComboBox::down-arrow { image: url(%12); width: 10px; height: 10px; } ")
+                      .arg(spec.dark ? QStringLiteral("#45454a") : QStringLiteral("#ffffff"),
+                           spec.dark ? QStringLiteral("#37373c") : QStringLiteral("#ebedf1"),
+                           textHex, btnBorderCss,
+                           spec.dark ? QStringLiteral("#4e4e54") : QStringLiteral("#ffffff"),
+                           spec.dark ? QStringLiteral("#3f3f45") : QStringLiteral("#f1f3f6"),
+                           c.accent.darker(120).name(QColor::HexRgb),
+                           c.accent.lighter(122).name(QColor::HexRgb),
+                           c.accent.darker(108).name(QColor::HexRgb),
+                           c.accent.lighter(130).name(QColor::HexRgb),
+                           accentHex,
+                           arrowWhite);
+        break;
+
+      case FinderEra::Yosemite:
+        bodyCss = QStringLiteral(
+                      "QComboBox { combobox-popup: 0; background-color: %1; color: %2; "
+                      "border: 1px solid %3; border-radius: 5px; "
+                      "padding: 3px 28px 3px 9px; min-height: 20px; } "
+                      "QComboBox:hover { background-color: %4; } "
+                      "QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: top right; "
+                      "width: 22px; border-top-right-radius: 5px; border-bottom-right-radius: 5px; "
+                      "border: 1px solid %5; background-color: %5; } "
+                      "QComboBox::drop-down:hover { background-color: %6; } "
+                      "QComboBox::down-arrow { image: url(%7); width: 10px; height: 10px; } ")
+                      .arg(btnBgCss, textHex, btnBorderCss, btnHoverCss,
+                           accentHex, c.accent.lighter(112).name(QColor::HexRgb), arrowWhite);
+        break;
+
+      case FinderEra::BigSur:
+      {
+        const QString dLower = spec.desktopName.trimmed().toLower();
+        const bool isEarlyBigSur = dLower.startsWith(QLatin1String("big-sur")) ||
+                                   dLower.startsWith(QLatin1String("monterey"));
+        const int badgeRadius = isEarlyBigSur ? 4 : 5;
+        const QString dropBg = isEarlyBigSur
+                                   ? accentHex
+                                   : (spec.dark ? QStringLiteral("rgba(255,255,255,0.14)")
+                                                : QStringLiteral("rgba(0,0,0,0.08)"));
+        const QString dropHover = isEarlyBigSur
+                                      ? c.accent.lighter(112).name(QColor::HexRgb)
+                                      : (spec.dark ? QStringLiteral("rgba(255,255,255,0.22)")
+                                                   : QStringLiteral("rgba(0,0,0,0.14)"));
+        const QString arrowPath = isEarlyBigSur ? arrowWhite : arrowAdaptive;
+        bodyCss = QStringLiteral(
+                      "QComboBox { combobox-popup: 0; background-color: %1; color: %2; "
+                      "border: 1px solid %3; border-radius: 6px; "
+                      "padding: 3px 28px 3px 9px; min-height: 20px; } "
+                      "QComboBox:hover { background-color: %4; } "
+                      "QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; "
+                      "width: 18px; height: 18px; margin-right: 4px; border: none; "
+                      "border-radius: %5px; background-color: %6; } "
+                      "QComboBox::drop-down:hover { background-color: %7; } "
+                      "QComboBox::down-arrow { image: url(%8); width: 10px; height: 10px; } ")
+                      .arg(btnBgCss, textHex, btnBorderCss, btnHoverCss)
+                      .arg(badgeRadius)
+                      .arg(dropBg, dropHover, arrowPath);
+        break;
+      }
+
+      case FinderEra::LiquidGlass:
+        bodyCss = QStringLiteral(
+                      "QComboBox { combobox-popup: 0; "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:1 %2); "
+                      "color: %3; border: 1px solid %4; border-radius: 8px; "
+                      "padding: 3px 28px 3px 10px; min-height: 20px; } "
+                      "QComboBox:hover { "
+                      "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %5, stop:1 %6); } "
+                      "QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; "
+                      "width: 18px; height: 18px; margin-right: 4px; border: none; "
+                      "border-radius: 9px; background-color: %7; } "
+                      "QComboBox::drop-down:hover { background-color: %8; } "
+                      "QComboBox::down-arrow { image: url(%9); width: 10px; height: 10px; } ")
+                      .arg(spec.dark ? QStringLiteral("rgba(255,255,255,0.14)") : QStringLiteral("#ffffff"),
+                           spec.dark ? QStringLiteral("rgba(255,255,255,0.07)") : QStringLiteral("#f4f5f8"),
+                           textHex, btnBorderCss,
+                           spec.dark ? QStringLiteral("rgba(255,255,255,0.18)") : QStringLiteral("#ffffff"),
+                           spec.dark ? QStringLiteral("rgba(255,255,255,0.11)") : QStringLiteral("#ebedf2"),
+                           spec.dark ? QStringLiteral("rgba(255,255,255,0.15)") : QStringLiteral("rgba(0,0,0,0.07)"),
+                           spec.dark ? QStringLiteral("rgba(255,255,255,0.24)") : QStringLiteral("rgba(0,0,0,0.13)"),
+                           arrowAdaptive);
+        break;
+    }
+
+    const QString commonCss =
+        QStringLiteral(
+            "QComboBox:focus, QComboBox:on { border-color: %1; } "
+            "QComboBox:disabled { color: %2; border-color: %3; } "
+            "QComboBox::drop-down:disabled { background: %4; border-color: %3; } "
+            "QComboBox QAbstractItemView { background-color: %5; color: %6; border: 1px solid %7; "
+            "border-radius: %8px; padding: 3px; outline: none; "
+            "selection-background-color: %9; selection-color: %10; } "
+            "QComboBox QAbstractItemView::item { background-color: %5; color: %6; "
+            "border-radius: 4px; padding: 4px 8px; min-height: 20px; } "
+            "QComboBox QAbstractItemView::item:selected, "
+            "QComboBox QAbstractItemView::item:hover { background-color: %9; color: %10; }")
+            .arg(accentHex, mutedHex, divCss, disabledDropBg, popupBgHex, popupTextHex, menuBorderCss)
+            .arg(spec.menuRadius)
+            .arg(hiBgHex, hiTextHex);
+
+    return bodyCss + commonCss;
+}
+
+QString finderDialogStylesheet(const FinderThemeSpec& spec)
+{
+    const ResolvedMenuColors c = resolveMenuColors(spec);
+    const QColor winBg = spec.windowBg.isValid() ? spec.windowBg : (spec.dark ? QColor(36, 36, 40) : QColor(242, 242, 245));
+    const QColor contentBg = spec.contentBg.isValid() ? spec.contentBg : (spec.dark ? QColor(28, 28, 30) : QColor(255, 255, 255));
+    const int radius = qMin(spec.controlRadius, 6);
+
+    const QString dlgCss =
+        QStringLiteral(
+            "QDialog { background-color: %1; color: %2; } "
+            "QLabel, QCheckBox { color: %2; background: transparent; } "
+            "QLineEdit, QTextEdit, QPlainTextEdit, QDateEdit, QTimeEdit, QSpinBox { "
+            "background-color: %3; color: %2; border: 1px solid %4; "
+            "border-radius: %5px; padding: 3px 6px; } "
+            "QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, "
+            "QDateEdit:focus, QTimeEdit:focus, QSpinBox:focus { border-color: %6; } "
+            "QPushButton { background-color: %7; color: %2; border: 1px solid %4; "
+            "border-radius: %5px; padding: 4px 12px; } "
+            "QPushButton:hover { background-color: %8; } "
+            "QPushButton:default { background-color: %6; color: %9; border-color: %6; } "
+            "QPushButton:disabled { color: %10; border-color: %11; } ")
+            .arg(winBg.name(QColor::HexRgb),
+                 c.textCol.name(QColor::HexRgb),
+                 contentBg.name(QColor::HexRgb),
+                 themeRgbaCss(c.btnBorder))
+            .arg(radius)
+            .arg(c.accent.name(QColor::HexRgb),
+                 themeRgbaCss(c.btnBg),
+                 themeRgbaCss(c.btnHover),
+                 c.opaqueHiText.name(QColor::HexRgb),
+                 c.mutedCol.name(QColor::HexRgb),
+                 themeRgbaCss(c.divider));
+
+    return dlgCss + finderComboStylesheet(spec);
+}
+
+void applyFinderComboPalette(QComboBox* combo, const FinderThemeSpec& spec)
+{
+    if (!combo || !combo->view())
+    {
+        return;
+    }
+    const ResolvedMenuColors c = resolveMenuColors(spec);
+    QPalette vp = combo->view()->palette();
+    vp.setColor(QPalette::Base, c.opaqueBg);
+    vp.setColor(QPalette::Window, c.opaqueBg);
+    vp.setColor(QPalette::Text, c.opaqueText);
+    vp.setColor(QPalette::WindowText, c.opaqueText);
+    vp.setColor(QPalette::Highlight, c.opaqueHiBg);
+    vp.setColor(QPalette::HighlightedText, c.opaqueHiText);
+    combo->view()->setPalette(vp);
+    combo->view()->setAutoFillBackground(true);
+    if (QWidget* container = combo->view()->parentWidget())
+    {
+        container->setPalette(vp);
+        container->setAutoFillBackground(true);
+    }
+}
+
 QString finderMenuStylesheet(const FinderThemeSpec& spec)
 {
-    auto rgbaCss = [](const QColor& c) {
-        return QStringLiteral("rgba(%1,%2,%3,%4)")
-            .arg(c.red())
-            .arg(c.green())
-            .arg(c.blue())
-            .arg(QString::number(c.alphaF(), 'f', 2));
-    };
-    const QColor opaqueBg = spec.menuBg.isValid()
-                                ? QColor(spec.menuBg.red(), spec.menuBg.green(), spec.menuBg.blue(), 255)
-                                : (spec.dark ? QColor(38, 38, 42) : QColor(246, 246, 248));
-    const QColor opaqueText = spec.menuText.isValid()
-                                  ? QColor(spec.menuText.red(), spec.menuText.green(), spec.menuText.blue(), 255)
-                                  : (spec.dark ? QColor(235, 235, 240) : QColor(20, 20, 24));
-    const QColor opaqueHiBg = spec.menuHighlightBg.isValid()
-                                  ? QColor(spec.menuHighlightBg.red(), spec.menuHighlightBg.green(), spec.menuHighlightBg.blue(), 255)
-                                  : (spec.dark ? QColor(10, 132, 255) : QColor(0, 122, 255));
-    const QColor opaqueHiText = spec.menuHighlightText.isValid()
-                                    ? QColor(spec.menuHighlightText.red(), spec.menuHighlightText.green(), spec.menuHighlightText.blue(), 255)
-                                    : QColor(255, 255, 255);
-    const QString bgCss = QStringLiteral("rgb(%1,%2,%3)").arg(opaqueBg.red()).arg(opaqueBg.green()).arg(opaqueBg.blue());
-    const QString bgHex = opaqueBg.name(QColor::HexRgb);
-    const QString textHex = opaqueText.name(QColor::HexRgb);
-    const QString hiBgHex = opaqueHiBg.name(QColor::HexRgb);
-    const QString hiTextHex = opaqueHiText.name(QColor::HexRgb);
-    const QString textCss = rgbaCss(spec.menuText);
-    const QString disCss = rgbaCss(spec.menuDisabledText);
-    const QString borderCss = rgbaCss(spec.menuBorder);
-    const QString sepCss = rgbaCss(spec.menuSeparator);
-    const QString hiBgCss = rgbaCss(spec.menuHighlightBg);
-    const QString hiTextCss = rgbaCss(spec.menuHighlightText);
+    const ResolvedMenuColors c = resolveMenuColors(spec);
+    const QString bgCss = QStringLiteral("rgb(%1,%2,%3)").arg(c.opaqueBg.red()).arg(c.opaqueBg.green()).arg(c.opaqueBg.blue());
+    const QString textCss = themeRgbaCss(spec.menuText);
+    const QString disCss = themeRgbaCss(spec.menuDisabledText);
+    const QString borderCss = themeRgbaCss(spec.menuBorder);
+    const QString sepCss = themeRgbaCss(spec.menuSeparator);
+    const QString hiBgCss = themeRgbaCss(spec.menuHighlightBg);
+    const QString hiTextCss = themeRgbaCss(spec.menuHighlightText);
 
-    return QStringLiteral(
-               "QMenu { background-color: %1; color: %2; border: 1px solid %3; "
-               "border-radius: %4px; padding: 4px 0px; } "
-               "QMenu::item { background-color: transparent; color: %2; "
-               "padding: 4px 22px 4px 12px; margin: 0px 4px; border-radius: 4px; } "
-               "QMenu::item:selected { background-color: %5; color: %6; } "
-               "QMenu::item:disabled { color: %7; background-color: transparent; } "
-               "QMenu::separator { height: 1px; background-color: %8; margin: 4px 10px; } "
-               "QMenu::right-arrow { margin-right: 6px; } "
-               "QMenuBar { background-color: transparent; color: %2; border: none; } "
-               "QMenuBar::item { background: transparent; color: %2; padding: 3px 8px; border-radius: 4px; } "
-               "QMenuBar::item:selected { background-color: %5; color: %6; } "
-               "QComboBox { combobox-popup: 0; } "
-               "QComboBox QAbstractItemView { background-color: %9; color: %10; border: 1px solid %3; "
-               "border-radius: %4px; padding: 3px; outline: none; "
-               "selection-background-color: %11; selection-color: %12; } "
-               "QComboBox QAbstractItemView::item { background-color: %9; color: %10; "
-               "border-radius: 4px; padding: 4px 8px; min-height: 20px; } "
-               "QComboBox QAbstractItemView::item:selected, "
-               "QComboBox QAbstractItemView::item:hover { background-color: %11; color: %12; }")
-        .arg(bgCss, textCss, borderCss)
-        .arg(spec.menuRadius)
-        .arg(hiBgCss, hiTextCss, disCss, sepCss, bgHex, textHex, hiBgHex, hiTextHex);
+    const QString menuCss = QStringLiteral(
+                                "QMenu { background-color: %1; color: %2; border: 1px solid %3; "
+                                "border-radius: %4px; padding: 4px 0px; } "
+                                "QMenu::item { background-color: transparent; color: %2; "
+                                "padding: 4px 22px 4px 12px; margin: 0px 4px; border-radius: 4px; } "
+                                "QMenu::item:selected { background-color: %5; color: %6; } "
+                                "QMenu::item:disabled { color: %7; background-color: transparent; } "
+                                "QMenu::separator { height: 1px; background-color: %8; margin: 4px 10px; } "
+                                "QMenu::right-arrow { margin-right: 6px; } "
+                                "QMenuBar { background-color: transparent; color: %2; border: none; } "
+                                "QMenuBar::item { background: transparent; color: %2; padding: 3px 8px; border-radius: 4px; } "
+                                "QMenuBar::item:selected { background-color: %5; color: %6; } ")
+                                .arg(bgCss, textCss, borderCss)
+                                .arg(spec.menuRadius)
+                                .arg(hiBgCss, hiTextCss, disCss, sepCss);
+
+    return menuCss + finderComboStylesheet(spec);
 }
