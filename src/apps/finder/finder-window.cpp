@@ -1,0 +1,1640 @@
+#include "finder-window.hpp"
+
+#include "finder-sidebar.hpp"
+#include "finder-views.hpp"
+
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QClipboard>
+#include <QDir>
+#include <QFileInfo>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLinearGradient>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPainter>
+#include <QPainterPath>
+#include <QProcess>
+#include <QPushButton>
+#include <QSlider>
+#include <QStackedWidget>
+#include <QStandardPaths>
+#include <QTabBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <functional>
+
+namespace
+{
+
+void paintTiledTexture(QPainter* p, const QRect& rect, const QPixmap& tex, const QPoint& originOffset = QPoint(0, 0))
+{
+    if (tex.isNull())
+    {
+        return;
+    }
+    const qreal dpr = tex.devicePixelRatio();
+    const int tileW = qMax(1, qRound(tex.width() / dpr));
+    const int tileH = qMax(1, qRound(tex.height() / dpr));
+    const int startX = rect.left() - ((rect.left() + originOffset.x()) % tileW + tileW) % tileW;
+    const int startY = rect.top() - ((rect.top() + originOffset.y()) % tileH + tileH) % tileH;
+
+    p->save();
+    p->setClipRect(rect);
+    for (int y = startY; y < rect.bottom() + 1; y += tileH)
+    {
+        for (int x = startX; x < rect.right() + 1; x += tileW)
+        {
+            p->drawPixmap(QPoint(x, y), tex);
+        }
+    }
+    p->restore();
+}
+
+QIcon makeChevronIcon(bool right, const QColor& color)
+{
+    QIcon icon;
+    for (const int scale : {1, 2})
+    {
+        QPixmap pm(16 * scale, 16 * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (right)
+        {
+            p.drawLine(QPointF(6.0, 3.5), QPointF(10.5, 8.0));
+            p.drawLine(QPointF(10.5, 8.0), QPointF(6.0, 12.5));
+        }
+        else
+        {
+            p.drawLine(QPointF(10.0, 3.5), QPointF(5.5, 8.0));
+            p.drawLine(QPointF(5.5, 8.0), QPointF(10.0, 12.5));
+        }
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+QIcon makeViewIcon(FinderWindow::ViewMode mode, const QColor& color)
+{
+    QIcon icon;
+    for (const int scale : {1, 2})
+    {
+        QPixmap pm(16 * scale, 16 * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(color);
+        p.setPen(Qt::NoPen);
+
+        if (mode == FinderWindow::ViewIcons)
+        {
+            p.drawRoundedRect(QRectF(2, 2, 5, 5), 1, 1);
+            p.drawRoundedRect(QRectF(9, 2, 5, 5), 1, 1);
+            p.drawRoundedRect(QRectF(2, 9, 5, 5), 1, 1);
+            p.drawRoundedRect(QRectF(9, 9, 5, 5), 1, 1);
+        }
+        else if (mode == FinderWindow::ViewList)
+        {
+            p.drawRoundedRect(QRectF(2, 3, 12, 2), 0.8, 0.8);
+            p.drawRoundedRect(QRectF(2, 7, 12, 2), 0.8, 0.8);
+            p.drawRoundedRect(QRectF(2, 11, 12, 2), 0.8, 0.8);
+        }
+        else
+        {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(color, 1.3));
+            p.drawRoundedRect(QRectF(1.5, 2.5, 13, 11), 1.5, 1.5);
+            p.drawLine(QPointF(5.8, 2.5), QPointF(5.8, 13.5));
+            p.drawLine(QPointF(10.2, 2.5), QPointF(10.2, 13.5));
+        }
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+QIcon makeSearchIcon(const QColor& color)
+{
+    QIcon icon;
+    for (const int scale : {1, 2})
+    {
+        QPixmap pm(14 * scale, 14 * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawEllipse(QRectF(2.5, 2.5, 6.2, 6.2));
+        p.drawLine(QPointF(7.8, 7.8), QPointF(11.2, 11.2));
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+QIcon makeSortIcon(const QColor& color)
+{
+    QIcon icon;
+    for (const int scale : {1, 2})
+    {
+        QPixmap pm(16 * scale, 16 * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(5, 3), QPointF(5, 13));
+        p.drawLine(QPointF(2.8, 5.5), QPointF(5, 3));
+        p.drawLine(QPointF(7.2, 5.5), QPointF(5, 3));
+        p.drawLine(QPointF(11, 3), QPointF(11, 13));
+        p.drawLine(QPointF(8.8, 10.5), QPointF(11, 13));
+        p.drawLine(QPointF(13.2, 10.5), QPointF(11, 13));
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+} // namespace
+
+class FinderFrameWidget : public QWidget
+{
+  public:
+    explicit FinderFrameWidget(QWidget* parent = nullptr)
+        : QWidget(parent) {}
+
+    void setTheme(const FinderThemeSpec& spec) { m_theme = spec; update(); }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (m_theme.era == FinderEra::TigerMetal && !m_theme.windowTexture.isNull())
+        {
+            paintTiledTexture(&p, rect(), m_theme.windowTexture);
+            return;
+        }
+        p.fillRect(rect(), m_theme.windowBg);
+    }
+
+  private:
+    FinderThemeSpec m_theme;
+};
+
+class FinderContentFrame : public QWidget
+{
+  public:
+    explicit FinderContentFrame(QWidget* parent = nullptr)
+        : QWidget(parent) {}
+
+    void setTheme(const FinderThemeSpec& spec)
+    {
+        m_theme = spec;
+        if (auto* lay = qobject_cast<QVBoxLayout*>(layout()))
+        {
+            if (spec.era == FinderEra::LiquidGlass)
+            {
+                lay->setContentsMargins(1, 1, 1, 1);
+            }
+            else if (spec.recessedBoxes)
+            {
+                lay->setContentsMargins(1, 1, 1, 1);
+            }
+            else
+            {
+                lay->setContentsMargins(0, 0, 0, 0);
+            }
+        }
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        if (m_theme.era == FinderEra::LiquidGlass)
+        {
+            p.setBrush(m_theme.contentBg);
+            p.setPen(QPen(m_theme.divider, 1.0));
+            p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                              m_theme.sidebarCardRadius, m_theme.sidebarCardRadius);
+            return;
+        }
+        p.fillRect(rect(), m_theme.contentBg);
+        if (m_theme.recessedBoxes)
+        {
+            p.setPen(m_theme.divider);
+            p.drawRect(rect().adjusted(0, 0, -1, -1));
+        }
+    }
+
+  private:
+    FinderThemeSpec m_theme;
+};
+
+class FinderToolbar : public QWidget
+{
+  public:
+    QToolButton* backBtn = nullptr;
+    QToolButton* fwdBtn = nullptr;
+    QWidget* navWrap = nullptr;
+    QWidget* segWrap = nullptr;
+    QWidget* cheetahSep = nullptr;
+    QWidget* cheetahStrip = nullptr;
+    QLabel* titleLabel = nullptr;
+    QToolButton* iconModeBtn = nullptr;
+    QToolButton* listModeBtn = nullptr;
+    QToolButton* colModeBtn = nullptr;
+    QToolButton* sortBtn = nullptr;
+    QToolButton* actionsBtn = nullptr;
+    QLineEdit* searchEdit = nullptr;
+    std::function<void(const QString& path)> onQuickJump;
+
+    explicit FinderToolbar(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        setFixedHeight(40);
+        auto* row = new QHBoxLayout(this);
+        row->setContentsMargins(10, 5, 10, 5);
+        row->setSpacing(6);
+
+        // Back / Forward pair
+        navWrap = new QWidget(this);
+        auto* navLay = new QHBoxLayout(navWrap);
+        navLay->setContentsMargins(0, 0, 0, 0);
+        navLay->setSpacing(0);
+        backBtn = new QToolButton(navWrap);
+        backBtn->setToolTip(QStringLiteral("Back"));
+        backBtn->setFixedSize(28, 26);
+        fwdBtn = new QToolButton(navWrap);
+        fwdBtn->setToolTip(QStringLiteral("Forward"));
+        fwdBtn->setFixedSize(28, 26);
+        navLay->addWidget(backBtn);
+        navLay->addWidget(fwdBtn);
+        row->addWidget(navWrap);
+
+        titleLabel = new QLabel(QStringLiteral("Home"), this);
+        QFont tf = titleLabel->font();
+        tf.setBold(true);
+        tf.setPixelSize(14);
+        titleLabel->setFont(tf);
+        titleLabel->setMinimumWidth(80);
+        row->addWidget(titleLabel, 1);
+
+        // Segmented view switcher
+        segWrap = new QWidget(this);
+        auto* segLay = new QHBoxLayout(segWrap);
+        segLay->setContentsMargins(0, 0, 0, 0);
+        segLay->setSpacing(0);
+        iconModeBtn = new QToolButton(segWrap);
+        listModeBtn = new QToolButton(segWrap);
+        colModeBtn = new QToolButton(segWrap);
+        iconModeBtn->setCheckable(true);
+        listModeBtn->setCheckable(true);
+        colModeBtn->setCheckable(true);
+        iconModeBtn->setToolTip(QStringLiteral("as Icons (Ctrl+1)"));
+        listModeBtn->setToolTip(QStringLiteral("as List (Ctrl+2)"));
+        colModeBtn->setToolTip(QStringLiteral("as Columns (Ctrl+3)"));
+        for (auto* b : {iconModeBtn, listModeBtn, colModeBtn})
+        {
+            b->setFixedSize(30, 26);
+            segLay->addWidget(b);
+        }
+        row->addWidget(segWrap);
+
+        // Cheetah 10.0 quick-jump toolbar icons (shown only in Cheetah era)
+        cheetahSep = new QWidget(this);
+        cheetahSep->setFixedSize(1, 36);
+        cheetahSep->hide();
+        row->addWidget(cheetahSep);
+
+        cheetahStrip = new QWidget(this);
+        auto* csLay = new QHBoxLayout(cheetahStrip);
+        csLay->setContentsMargins(4, 0, 4, 0);
+        csLay->setSpacing(8);
+        const QString home = QDir::homePath();
+        const QVector<QPair<QPair<QString, QString>, QString>> quickItems = {
+            {{QStringLiteral("Computer"), QStringLiteral("drive-harddisk")}, QStringLiteral("/")},
+            {{QStringLiteral("Home"), QStringLiteral("user-home")}, home},
+            {{QStringLiteral("Desktop"), QStringLiteral("user-desktop")}, home + QStringLiteral("/Desktop")},
+            {{QStringLiteral("Downloads"), QStringLiteral("folder-download")}, home + QStringLiteral("/Downloads")},
+            {{QStringLiteral("Documents"), QStringLiteral("folder-documents")}, home + QStringLiteral("/Documents")},
+        };
+        for (const auto& entry : quickItems)
+        {
+            auto* b = new QToolButton(cheetahStrip);
+            b->setText(entry.first.first);
+            b->setProperty("iconName", entry.first.second);
+            b->setProperty("targetPath", entry.second);
+            b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+            b->setIconSize(QSize(30, 30));
+            b->setAutoRaise(true);
+            b->setFixedHeight(52);
+            connect(b, &QToolButton::clicked, this, [this, p = entry.second]() {
+                if (onQuickJump) onQuickJump(p);
+            });
+            m_cheetahButtons.append(b);
+            csLay->addWidget(b);
+        }
+        if (QDir(home + QStringLiteral("/Google Drive")).exists())
+        {
+            auto* b = new QToolButton(cheetahStrip);
+            const QString gd = home + QStringLiteral("/Google Drive");
+            b->setText(QStringLiteral("Drive"));
+            b->setProperty("iconName", QStringLiteral("folder-cloud"));
+            b->setProperty("targetPath", gd);
+            b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+            b->setIconSize(QSize(30, 30));
+            b->setAutoRaise(true);
+            b->setFixedHeight(52);
+            connect(b, &QToolButton::clicked, this, [this, gd]() {
+                if (onQuickJump) onQuickJump(gd);
+            });
+            m_cheetahButtons.append(b);
+            csLay->addWidget(b);
+        }
+        cheetahStrip->hide();
+        row->addWidget(cheetahStrip);
+
+        m_classicSpacer = new QWidget(this);
+        m_classicSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        m_classicSpacer->hide();
+        row->addWidget(m_classicSpacer, 1);
+
+        sortBtn = new QToolButton(this);
+        sortBtn->setToolTip(QStringLiteral("Sort"));
+        sortBtn->setPopupMode(QToolButton::InstantPopup);
+        sortBtn->setFixedSize(30, 26);
+        row->addWidget(sortBtn);
+
+        actionsBtn = new QToolButton(this);
+        actionsBtn->setText(QStringLiteral("•••"));
+        actionsBtn->setToolTip(QStringLiteral("Actions"));
+        actionsBtn->setPopupMode(QToolButton::InstantPopup);
+        actionsBtn->setFixedSize(30, 26);
+        row->addWidget(actionsBtn);
+
+        searchEdit = new QLineEdit(this);
+        searchEdit->setPlaceholderText(QStringLiteral("Search"));
+        searchEdit->setClearButtonEnabled(true);
+        searchEdit->setFixedWidth(185);
+        searchEdit->setFixedHeight(26);
+        row->addWidget(searchEdit);
+    }
+
+    void setActiveViewMode(FinderWindow::ViewMode mode)
+    {
+        m_activeViewMode = mode;
+        refreshViewIcons();
+    }
+
+    void refreshViewIcons()
+    {
+        const QColor fg = m_theme.textColor;
+        const bool darkActive = m_theme.darkActiveViewSegment;
+        iconModeBtn->setIcon(makeViewIcon(
+            FinderWindow::ViewIcons,
+            (darkActive && m_activeViewMode == FinderWindow::ViewIcons) ? Qt::white : fg));
+        listModeBtn->setIcon(makeViewIcon(
+            FinderWindow::ViewList,
+            (darkActive && m_activeViewMode == FinderWindow::ViewList) ? Qt::white : fg));
+        colModeBtn->setIcon(makeViewIcon(
+            FinderWindow::ViewColumns,
+            (darkActive && m_activeViewMode == FinderWindow::ViewColumns) ? Qt::white : fg));
+    }
+
+    void applyTheme(const FinderThemeSpec& spec)
+    {
+        m_theme = spec;
+        setFixedHeight(spec.toolbarHeight);
+
+        const bool isCheetah = (spec.era == FinderEra::Cheetah);
+        const bool isClassic = (spec.era == FinderEra::Cheetah ||
+                                spec.era == FinderEra::TigerAqua ||
+                                spec.era == FinderEra::TigerMetal ||
+                                spec.era == FinderEra::SnowLeopard ||
+                                spec.era == FinderEra::MountainLion);
+        const bool isBigSur = (spec.era == FinderEra::BigSur);
+        const bool isGlass = (spec.era == FinderEra::LiquidGlass);
+        const bool showTitle = spec.showToolbarTitle;
+
+        titleLabel->setVisible(showTitle);
+        m_classicSpacer->setVisible(!showTitle);
+        cheetahSep->setVisible(isCheetah);
+        cheetahStrip->setVisible(isCheetah);
+        cheetahSep->setStyleSheet(QStringLiteral("background: %1;").arg(spec.divider.name(QColor::HexArgb)));
+
+        if (isCheetah)
+        {
+            for (QToolButton* b : m_cheetahButtons)
+            {
+                const QString iconName = b->property("iconName").toString();
+                QIcon icon = QIcon::fromTheme(iconName);
+                if (icon.isNull() && iconName == QLatin1String("folder-cloud"))
+                {
+                    icon = QIcon::fromTheme(QStringLiteral("folder-remote"));
+                }
+                if (icon.isNull())
+                {
+                    icon = QIcon::fromTheme(QStringLiteral("folder"));
+                }
+                b->setIcon(icon);
+                b->setStyleSheet(QStringLiteral(
+                                     "QToolButton { color: %1; background: transparent; border: none; "
+                                     "font-size: 11px; padding: 2px 4px; } "
+                                     "QToolButton:hover { background: rgba(0,0,0,14); border-radius: 4px; }")
+                                     .arg(spec.textColor.name(QColor::HexArgb)));
+            }
+        }
+
+        const QColor fg = spec.textColor;
+        backBtn->setIcon(makeChevronIcon(false, fg));
+        fwdBtn->setIcon(makeChevronIcon(true, fg));
+        refreshViewIcons();
+        sortBtn->setIcon(makeSortIcon(fg));
+
+        // Update search magnifying glass action cleanly
+        for (QAction* a : searchEdit->actions())
+        {
+            if (a->objectName() == QLatin1String("searchGlyph"))
+            {
+                searchEdit->removeAction(a);
+                delete a;
+            }
+        }
+        QAction* glyph = searchEdit->addAction(makeSearchIcon(spec.mutedText), QLineEdit::LeadingPosition);
+        glyph->setObjectName(QStringLiteral("searchGlyph"));
+
+        titleLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(fg.name(QColor::HexArgb)));
+
+        const int r = isGlass ? 13 : qMin(spec.controlRadius, 8);
+        const QString checkedBg = spec.darkActiveViewSegment
+            ? QStringLiteral("#5c5e62")
+            : spec.buttonActive.name(QColor::HexArgb);
+
+        // Capsule containers for Liquid Glass toolbar groups
+        if (isGlass)
+        {
+            const QString capQss = QStringLiteral(
+                                       "QWidget { background: %1; border: 1px solid %2; border-radius: 14px; }")
+                                       .arg(spec.buttonBg.name(QColor::HexArgb),
+                                            spec.buttonBorder.name(QColor::HexArgb));
+            navWrap->setStyleSheet(capQss);
+            segWrap->setStyleSheet(capQss);
+        }
+        else
+        {
+            navWrap->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+            segWrap->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        }
+
+        auto makeBtnQss = [&](int tl, int tr, int br, int bl, bool hideLeftBorder) {
+            const QString leftBorder = hideLeftBorder ? QStringLiteral("border-left: none;") : QString();
+            if (isGlass)
+            {
+                const QString activeFill = spec.dark ? QStringLiteral("rgba(255,255,255,44)") : QStringLiteral("rgba(0,0,0,22)");
+                const QString hoverFill = spec.dark ? QStringLiteral("rgba(255,255,255,24)") : QStringLiteral("rgba(0,0,0,12)");
+                return QStringLiteral(
+                           "QToolButton { background: transparent; color: %1; border: none; "
+                           "border-radius: 11px; padding: 2px; margin: 1px; } "
+                           "QToolButton:hover { background: %2; } "
+                           "QToolButton:pressed, QToolButton:checked { background: %3; } "
+                           "QToolButton:disabled { opacity: 0.35; } "
+                           "QToolButton::menu-indicator { image: none; width: 0; }")
+                    .arg(spec.textColor.name(QColor::HexArgb), hoverFill, activeFill);
+            }
+            if (isBigSur)
+            {
+                const QString hoverFill = spec.dark ? QStringLiteral("rgba(255,255,255,22)") : QStringLiteral("rgba(0,0,0,16)");
+                const QString activeFill = spec.dark ? QStringLiteral("rgba(255,255,255,40)") : QStringLiteral("rgba(0,0,0,28)");
+                return QStringLiteral(
+                           "QToolButton { background: transparent; color: %1; border: none; "
+                           "border-radius: %2px; padding: 2px; } "
+                           "QToolButton:hover { background: %3; } "
+                           "QToolButton:pressed, QToolButton:checked { background: %4; } "
+                           "QToolButton:disabled { opacity: 0.4; } "
+                           "QToolButton::menu-indicator { image: none; width: 0; }")
+                    .arg(spec.textColor.name(QColor::HexArgb))
+                    .arg(r)
+                    .arg(hoverFill, activeFill);
+            }
+            if (isClassic)
+            {
+                const QColor top = spec.buttonBg.lighter(108);
+                const QColor mid = spec.buttonBg;
+                const QColor bot = spec.buttonBg.darker(114);
+                const QColor pCol(checkedBg);
+                const QColor pTop = spec.darkActiveViewSegment ? pCol.darker(112) : pCol.darker(106);
+                const QColor pBot = spec.darkActiveViewSegment ? pCol.lighter(112) : pCol.lighter(106);
+                return QStringLiteral(
+                           "QToolButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                           "stop:0 %1, stop:0.48 %2, stop:1 %3); color: %4; border: 1px solid %5; %6 "
+                           "border-top-left-radius: %7px; border-top-right-radius: %8px; "
+                           "border-bottom-right-radius: %9px; border-bottom-left-radius: %10px; padding: 2px; } "
+                           "QToolButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                           "stop:0 %11, stop:1 %2); } "
+                           "QToolButton:pressed, QToolButton:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                           "stop:0 %12, stop:1 %13); color: %14; } "
+                           "QToolButton:disabled { opacity: 0.45; } "
+                           "QToolButton::menu-indicator { image: none; width: 0; }")
+                    .arg(top.name(QColor::HexArgb),
+                         mid.name(QColor::HexArgb),
+                         bot.name(QColor::HexArgb),
+                         spec.textColor.name(QColor::HexArgb),
+                         spec.buttonBorder.name(QColor::HexArgb),
+                         leftBorder)
+                    .arg(tl).arg(tr).arg(br).arg(bl)
+                    .arg(spec.buttonHover.name(QColor::HexArgb),
+                         pTop.name(QColor::HexArgb),
+                         pBot.name(QColor::HexArgb),
+                         spec.darkActiveViewSegment ? QStringLiteral("#ffffff") : spec.textColor.name(QColor::HexArgb));
+            }
+            // Yosemite flat joined segments
+            return QStringLiteral(
+                       "QToolButton { background: %1; color: %2; border: 1px solid %3; %4 "
+                       "border-top-left-radius: %5px; border-top-right-radius: %6px; "
+                       "border-bottom-right-radius: %7px; border-bottom-left-radius: %8px; padding: 2px; } "
+                       "QToolButton:hover { background: %9; } "
+                       "QToolButton:pressed, QToolButton:checked { background: %10; color: %11; } "
+                       "QToolButton:disabled { opacity: 0.45; } "
+                       "QToolButton::menu-indicator { image: none; width: 0; }")
+                .arg(spec.buttonBg.name(QColor::HexArgb),
+                     spec.textColor.name(QColor::HexArgb),
+                     spec.buttonBorder.name(QColor::HexArgb),
+                     leftBorder)
+                .arg(tl).arg(tr).arg(br).arg(bl)
+                .arg(spec.buttonHover.name(QColor::HexArgb),
+                     checkedBg,
+                     spec.darkActiveViewSegment ? QStringLiteral("#ffffff") : spec.textColor.name(QColor::HexArgb));
+        };
+
+        backBtn->setStyleSheet(makeBtnQss(r, 0, 0, r, false));
+        fwdBtn->setStyleSheet(makeBtnQss(0, r, r, 0, !isBigSur && !isGlass));
+        iconModeBtn->setStyleSheet(makeBtnQss(r, 0, 0, r, false));
+        listModeBtn->setStyleSheet(makeBtnQss(0, 0, 0, 0, !isBigSur && !isGlass));
+        colModeBtn->setStyleSheet(makeBtnQss(0, r, r, 0, !isBigSur && !isGlass));
+        const QString soloQss = isGlass
+            ? QStringLiteral(
+                  "QToolButton { background: %1; color: %2; border: 1px solid %3; "
+                  "border-radius: 13px; padding: 2px; } "
+                  "QToolButton:hover { background: %4; } "
+                  "QToolButton:pressed { background: %5; } "
+                  "QToolButton::menu-indicator { image: none; width: 0; }")
+                  .arg(spec.buttonBg.name(QColor::HexArgb),
+                       spec.textColor.name(QColor::HexArgb),
+                       spec.buttonBorder.name(QColor::HexArgb),
+                       spec.buttonHover.name(QColor::HexArgb),
+                       spec.buttonActive.name(QColor::HexArgb))
+            : makeBtnQss(r, r, r, r, false);
+        sortBtn->setStyleSheet(soloQss);
+        actionsBtn->setStyleSheet(soloQss);
+
+        searchEdit->setFixedWidth(isCheetah ? 140 : 185);
+        searchEdit->setStyleSheet(QStringLiteral(
+                                      "QLineEdit { background: %1; color: %2; border: 1px solid %3; "
+                                      "border-radius: %4px; padding-left: 4px; padding-right: 6px; font-size: 12px; } "
+                                      "QLineEdit:focus { border-color: %5; }")
+                                      .arg(spec.searchBg.name(QColor::HexArgb),
+                                           spec.textColor.name(QColor::HexArgb),
+                                           spec.searchBorder.name(QColor::HexArgb))
+                                      .arg(isGlass ? 13 : (isClassic ? 13 : qMax(6, spec.controlRadius + 2)))
+                                      .arg(spec.accent.name(QColor::HexArgb)));
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (m_theme.era == FinderEra::TigerMetal && !m_theme.windowTexture.isNull())
+        {
+            paintTiledTexture(&p, rect(), m_theme.windowTexture);
+            QLinearGradient sheen(0, 0, 0, height());
+            sheen.setColorAt(0.0, QColor(255, 255, 255, 38));
+            sheen.setColorAt(1.0, QColor(0, 0, 0, 26));
+            p.fillRect(rect(), sheen);
+        }
+        else if (m_theme.pinstripeToolbar)
+        {
+            QLinearGradient grad(0, 0, 0, height());
+            grad.setColorAt(0.0, m_theme.toolbarTop);
+            grad.setColorAt(1.0, m_theme.toolbarBottom);
+            p.fillRect(rect(), grad);
+            p.setPen(QColor(0, 0, 0, 14));
+            for (int y = 1; y < height(); y += 3)
+            {
+                p.drawLine(0, y, width(), y);
+            }
+        }
+        else
+        {
+            QLinearGradient grad(0, 0, 0, height());
+            grad.setColorAt(0.0, m_theme.toolbarTop);
+            grad.setColorAt(1.0, m_theme.toolbarBottom);
+            p.fillRect(rect(), grad);
+        }
+
+        if (m_theme.era != FinderEra::LiquidGlass && m_theme.era != FinderEra::TigerMetal)
+        {
+            p.setPen(m_theme.toolbarBorder);
+            p.drawLine(0, height() - 1, width(), height() - 1);
+        }
+    }
+
+  private:
+    FinderThemeSpec m_theme;
+    FinderWindow::ViewMode m_activeViewMode = FinderWindow::ViewColumns;
+    QWidget* m_classicSpacer = nullptr;
+    QVector<QToolButton*> m_cheetahButtons;
+};
+
+FinderWindow::FinderWindow(FinderThemeEngine* themeEngine, const QString& initialPath, QWidget* parent)
+    : QMainWindow(parent),
+      m_themeEngine(themeEngine)
+{
+    resize(1080, 680);
+    setMinimumSize(700, 440);
+    setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
+
+    m_model = new FinderDirModel(this);
+    buildMenuBar();
+    buildUi();
+
+    connect(m_model, &FinderDirModel::loadFinished, this,
+            [this](int itemCount, qint64 freeBytes, const QString& error) {
+                updateStatusBar(itemCount, freeBytes, error);
+            });
+
+    if (m_themeEngine)
+    {
+        applyTheme(m_themeEngine->spec());
+        connect(m_themeEngine, &FinderThemeEngine::themeChanged, this, &FinderWindow::applyTheme);
+    }
+
+    const QString startPath = (!initialPath.isEmpty() && QDir(initialPath).exists())
+        ? QDir::cleanPath(initialPath)
+        : QDir::homePath();
+    openNewTab(startPath);
+}
+
+void FinderWindow::buildMenuBar()
+{
+    auto* fileMenu = menuBar()->addMenu(QStringLiteral("&File"));
+    auto* newWinAct = fileMenu->addAction(QStringLiteral("New Finder Window"));
+    newWinAct->setShortcut(QKeySequence::New);
+    connect(newWinAct, &QAction::triggered, this, [this]() {
+        auto* win = new FinderWindow(m_themeEngine, currentTab() ? currentTab()->path : QDir::homePath());
+        win->setAttribute(Qt::WA_DeleteOnClose);
+        win->show();
+    });
+    auto* newTabAct = fileMenu->addAction(QStringLiteral("New Tab"));
+    newTabAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+T")));
+    connect(newTabAct, &QAction::triggered, this, [this]() {
+        openNewTab(currentTab() ? currentTab()->path : QDir::homePath());
+    });
+    auto* openAct = fileMenu->addAction(QStringLiteral("Open"));
+    openAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
+    connect(openAct, &QAction::triggered, this, [this]() {
+        const auto sel = currentSelection();
+        if (!sel.isEmpty())
+        {
+            handleEntryActivated(sel.first());
+        }
+    });
+    fileMenu->addSeparator();
+    auto* closeTabAct = fileMenu->addAction(QStringLiteral("Close Tab"));
+    closeTabAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+W")));
+    connect(closeTabAct, &QAction::triggered, this, [this]() {
+        if (m_tabs.size() > 1)
+        {
+            closeTab(m_currentTabIndex);
+        }
+        else
+        {
+            close();
+        }
+    });
+    auto* closeWinAct = fileMenu->addAction(QStringLiteral("Close Window"));
+    closeWinAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+W")));
+    connect(closeWinAct, &QAction::triggered, this, &QWidget::close);
+
+    auto* editMenu = menuBar()->addMenu(QStringLiteral("&Edit"));
+    auto* selAllAct = editMenu->addAction(QStringLiteral("Select All"));
+    selAllAct->setShortcut(QKeySequence::SelectAll);
+    connect(selAllAct, &QAction::triggered, this, [this]() {
+        if (m_viewStack->currentWidget() == m_iconView) m_iconView->selectAll();
+        else if (m_viewStack->currentWidget() == m_listView) m_listView->selectAll();
+    });
+    auto* copyPathAct = editMenu->addAction(QStringLiteral("Copy Path"));
+    copyPathAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
+    connect(copyPathAct, &QAction::triggered, this, &FinderWindow::copySelectedPaths);
+    auto* findAct = editMenu->addAction(QStringLiteral("Find..."));
+    findAct->setShortcut(QKeySequence::Find);
+    connect(findAct, &QAction::triggered, this, [this]() {
+        m_toolbar->searchEdit->setFocus();
+        m_toolbar->searchEdit->selectAll();
+    });
+
+    auto* viewMenu = menuBar()->addMenu(QStringLiteral("&View"));
+    auto* viewGroup = new QActionGroup(this);
+    m_actViewIcons = viewMenu->addAction(QStringLiteral("as Icons"));
+    m_actViewIcons->setCheckable(true);
+    m_actViewIcons->setShortcut(QKeySequence(QStringLiteral("Ctrl+1")));
+    viewGroup->addAction(m_actViewIcons);
+    connect(m_actViewIcons, &QAction::triggered, this, [this]() { setViewMode(ViewIcons); });
+
+    m_actViewList = viewMenu->addAction(QStringLiteral("as List"));
+    m_actViewList->setCheckable(true);
+    m_actViewList->setShortcut(QKeySequence(QStringLiteral("Ctrl+2")));
+    viewGroup->addAction(m_actViewList);
+    connect(m_actViewList, &QAction::triggered, this, [this]() { setViewMode(ViewList); });
+
+    m_actViewColumns = viewMenu->addAction(QStringLiteral("as Columns"));
+    m_actViewColumns->setCheckable(true);
+    m_actViewColumns->setShortcut(QKeySequence(QStringLiteral("Ctrl+3")));
+    viewGroup->addAction(m_actViewColumns);
+    connect(m_actViewColumns, &QAction::triggered, this, [this]() { setViewMode(ViewColumns); });
+
+    viewMenu->addSeparator();
+    m_actShowHidden = viewMenu->addAction(QStringLiteral("Show Hidden Files"));
+    m_actShowHidden->setCheckable(true);
+    m_actShowHidden->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+.")));
+    connect(m_actShowHidden, &QAction::toggled, this, &FinderWindow::setShowHidden);
+
+    m_actPathBar = viewMenu->addAction(QStringLiteral("Show Path Bar"));
+    m_actPathBar->setCheckable(true);
+    m_actPathBar->setChecked(true);
+    connect(m_actPathBar, &QAction::toggled, this, [this](bool on) {
+        m_showPathBar = on;
+        m_pathBar->setVisible(on);
+    });
+
+    m_actStatusBar = viewMenu->addAction(QStringLiteral("Show Status Bar"));
+    m_actStatusBar->setCheckable(true);
+    m_actStatusBar->setChecked(true);
+    connect(m_actStatusBar, &QAction::toggled, this, [this](bool on) {
+        m_showStatusBar = on;
+        m_statusBar->setVisible(on);
+    });
+
+    m_actSidebar = viewMenu->addAction(QStringLiteral("Show Sidebar"));
+    m_actSidebar->setCheckable(true);
+    m_actSidebar->setChecked(true);
+    m_actSidebar->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+S")));
+    connect(m_actSidebar, &QAction::toggled, this, [this](bool on) {
+        m_showSidebar = on;
+        m_sidebar->setVisible(on);
+    });
+
+    viewMenu->addSeparator();
+    auto* refreshAct = viewMenu->addAction(QStringLiteral("Refresh"));
+    refreshAct->setShortcut(QKeySequence::Refresh);
+    connect(refreshAct, &QAction::triggered, this, &FinderWindow::refreshCurrent);
+
+    auto* goMenu = menuBar()->addMenu(QStringLiteral("&Go"));
+    auto* backAct = goMenu->addAction(QStringLiteral("Back"));
+    backAct->setShortcut(QKeySequence(QStringLiteral("Alt+Left")));
+    connect(backAct, &QAction::triggered, this, &FinderWindow::goBack);
+    auto* fwdAct = goMenu->addAction(QStringLiteral("Forward"));
+    fwdAct->setShortcut(QKeySequence(QStringLiteral("Alt+Right")));
+    connect(fwdAct, &QAction::triggered, this, &FinderWindow::goForward);
+    auto* upAct = goMenu->addAction(QStringLiteral("Enclosing Folder"));
+    upAct->setShortcut(QKeySequence(QStringLiteral("Alt+Up")));
+    connect(upAct, &QAction::triggered, this, &FinderWindow::goUp);
+    goMenu->addSeparator();
+    const QString home = QDir::homePath();
+    for (const auto& pair : QVector<QPair<QString, QString>>{
+             {QStringLiteral("Home"), home},
+             {QStringLiteral("Desktop"), home + QStringLiteral("/Desktop")},
+             {QStringLiteral("Documents"), home + QStringLiteral("/Documents")},
+             {QStringLiteral("Downloads"), home + QStringLiteral("/Downloads")},
+             {QStringLiteral("Google Drive"), home + QStringLiteral("/Google Drive")},
+             {QStringLiteral("Trash"), home + QStringLiteral("/.local/share/Trash/files")},
+         })
+    {
+        if (pair.first == QLatin1String("Google Drive") && !QDir(pair.second).exists())
+        {
+            continue;
+        }
+        auto* a = goMenu->addAction(pair.first);
+        connect(a, &QAction::triggered, this, [this, p = pair.second]() { openLocation(p); });
+    }
+    goMenu->addSeparator();
+    auto* goToAct = goMenu->addAction(QStringLiteral("Go to Folder..."));
+    goToAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+G")));
+    connect(goToAct, &QAction::triggered, this, &FinderWindow::goToFolderDialog);
+
+    auto* winMenu = menuBar()->addMenu(QStringLiteral("&Window"));
+    auto* prevTabAct = winMenu->addAction(QStringLiteral("Show Previous Tab"));
+    prevTabAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")));
+    connect(prevTabAct, &QAction::triggered, this, [this]() {
+        if (m_tabs.size() > 1)
+        {
+            m_tabBar->setCurrentIndex((m_currentTabIndex + m_tabs.size() - 1) % m_tabs.size());
+        }
+    });
+    auto* nextTabAct = winMenu->addAction(QStringLiteral("Show Next Tab"));
+    nextTabAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")));
+    connect(nextTabAct, &QAction::triggered, this, [this]() {
+        if (m_tabs.size() > 1)
+        {
+            m_tabBar->setCurrentIndex((m_currentTabIndex + 1) % m_tabs.size());
+        }
+    });
+}
+
+void FinderWindow::buildUi()
+{
+    auto* frame = new FinderFrameWidget(this);
+    m_frameWidget = frame;
+    setCentralWidget(frame);
+
+    auto* outer = new QVBoxLayout(frame);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    m_rootLayout = outer;
+
+    m_toolbar = new FinderToolbar(frame);
+
+    // Sort menu
+    auto* sortMenu = new QMenu(m_toolbar->sortBtn);
+    auto* sortGroup = new QActionGroup(sortMenu);
+    for (const auto& pair : QVector<QPair<QString, int>>{
+             {QStringLiteral("Name"), FinderDirModel::ColName},
+             {QStringLiteral("Date Modified"), FinderDirModel::ColModified},
+             {QStringLiteral("Size"), FinderDirModel::ColSize},
+             {QStringLiteral("Kind"), FinderDirModel::ColKind},
+         })
+    {
+        QAction* a = sortMenu->addAction(pair.first);
+        a->setCheckable(true);
+        a->setChecked(pair.second == m_sortColumn);
+        sortGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [this, col = pair.second]() {
+            setSort(col, m_sortOrder, m_foldersFirst);
+        });
+    }
+    sortMenu->addSeparator();
+    auto* ascAct = sortMenu->addAction(QStringLiteral("Ascending"));
+    ascAct->setCheckable(true);
+    ascAct->setChecked(true);
+    auto* descAct = sortMenu->addAction(QStringLiteral("Descending"));
+    descAct->setCheckable(true);
+    auto* orderGroup = new QActionGroup(sortMenu);
+    orderGroup->addAction(ascAct);
+    orderGroup->addAction(descAct);
+    connect(ascAct, &QAction::triggered, this, [this]() { setSort(m_sortColumn, Qt::AscendingOrder, m_foldersFirst); });
+    connect(descAct, &QAction::triggered, this, [this]() { setSort(m_sortColumn, Qt::DescendingOrder, m_foldersFirst); });
+    sortMenu->addSeparator();
+    auto* foldersFirstAct = sortMenu->addAction(QStringLiteral("Keep Folders on Top"));
+    foldersFirstAct->setCheckable(true);
+    foldersFirstAct->setChecked(m_foldersFirst);
+    connect(foldersFirstAct, &QAction::toggled, this, [this](bool on) {
+        setSort(m_sortColumn, m_sortOrder, on);
+    });
+    m_toolbar->sortBtn->setMenu(sortMenu);
+
+    // Actions menu
+    auto* actMenu = new QMenu(m_toolbar->actionsBtn);
+    connect(actMenu->addAction(QStringLiteral("New Tab")), &QAction::triggered, this, [this]() {
+        openNewTab(currentTab() ? currentTab()->path : QDir::homePath());
+    });
+    actMenu->addAction(m_actShowHidden);
+    actMenu->addSeparator();
+    connect(actMenu->addAction(QStringLiteral("Open in Terminal")), &QAction::triggered, this, [this]() {
+        if (auto* t = currentTab()) openInTerminal(t->path);
+    });
+    connect(actMenu->addAction(QStringLiteral("Open in Dolphin")), &QAction::triggered, this, [this]() {
+        if (auto* t = currentTab()) openInDolphin(t->path);
+    });
+    m_toolbar->actionsBtn->setMenu(actMenu);
+
+    // Toolbar signals
+    connect(m_toolbar->backBtn, &QToolButton::clicked, this, &FinderWindow::goBack);
+    connect(m_toolbar->fwdBtn, &QToolButton::clicked, this, &FinderWindow::goForward);
+    connect(m_toolbar->iconModeBtn, &QToolButton::clicked, this, [this]() { setViewMode(ViewIcons); });
+    connect(m_toolbar->listModeBtn, &QToolButton::clicked, this, [this]() { setViewMode(ViewList); });
+    connect(m_toolbar->colModeBtn, &QToolButton::clicked, this, [this]() { setViewMode(ViewColumns); });
+    m_toolbar->onQuickJump = [this](const QString& p) { openLocation(p); };
+    connect(m_toolbar->searchEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (auto* t = currentTab())
+        {
+            t->filterText = text;
+        }
+        m_model->setFilterText(text);
+        m_columnView->setFilterText(text);
+    });
+
+    // Tab bar row (auto-hidden when only 1 tab)
+    m_tabRow = new QWidget(frame);
+    auto* tabRowLay = new QHBoxLayout(m_tabRow);
+    tabRowLay->setContentsMargins(6, 2, 6, 2);
+    tabRowLay->setSpacing(4);
+    m_tabBar = new QTabBar(m_tabRow);
+    m_tabBar->setExpanding(true);
+    m_tabBar->setTabsClosable(true);
+    m_tabBar->setMovable(true);
+    m_newTabBtn = new QToolButton(m_tabRow);
+    m_newTabBtn->setText(QStringLiteral("+"));
+    m_newTabBtn->setFixedSize(24, 22);
+    tabRowLay->addWidget(m_tabBar, 1);
+    tabRowLay->addWidget(m_newTabBtn);
+    m_tabRow->hide();
+
+    connect(m_tabBar, &QTabBar::currentChanged, this, &FinderWindow::switchToTab);
+    connect(m_tabBar, &QTabBar::tabCloseRequested, this, &FinderWindow::closeTab);
+    connect(m_newTabBtn, &QToolButton::clicked, this, [this]() {
+        openNewTab(currentTab() ? currentTab()->path : QDir::homePath());
+    });
+
+    // Body container (Sidebar + Content pane in classic mode; Sidebar + Right column in full-height mode)
+    m_body = new QWidget(frame);
+    m_body->setObjectName(QStringLiteral("finderBody"));
+    m_bodyLayout = new QHBoxLayout(m_body);
+    m_bodyLayout->setContentsMargins(0, 0, 0, 0);
+    m_bodyLayout->setSpacing(0);
+
+    m_rightCol = new QWidget(m_body);
+    m_rightLayout = new QVBoxLayout(m_rightCol);
+    m_rightLayout->setContentsMargins(0, 0, 0, 0);
+    m_rightLayout->setSpacing(0);
+    m_rightCol->hide();
+
+    m_sidebar = new FinderSidebar(m_body);
+    connect(m_sidebar, &FinderSidebar::locationActivated, this, [this](const QString& p) { openLocation(p); });
+    connect(m_sidebar, &FinderSidebar::openInNewTabRequested, this, &FinderWindow::openNewTab);
+
+    auto* contentFrame = new FinderContentFrame(m_body);
+    m_contentFrame = contentFrame;
+    auto* contentLay = new QVBoxLayout(contentFrame);
+    contentLay->setContentsMargins(0, 0, 0, 0);
+    contentLay->setSpacing(0);
+
+    m_errorBanner = new QLabel(contentFrame);
+    m_errorBanner->setWordWrap(true);
+    m_errorBanner->setContentsMargins(12, 8, 12, 8);
+    m_errorBanner->hide();
+    contentLay->addWidget(m_errorBanner);
+
+    m_viewStack = new QStackedWidget(contentFrame);
+    m_iconView = new FinderIconView(m_viewStack);
+    m_iconView->setModel(m_model);
+    m_listView = new FinderListView(m_viewStack);
+    m_listView->setModel(m_model);
+    m_columnView = new FinderColumnView(m_viewStack);
+    m_viewStack->addWidget(m_iconView);
+    m_viewStack->addWidget(m_listView);
+    m_viewStack->addWidget(m_columnView);
+    contentLay->addWidget(m_viewStack, 1);
+
+    connect(m_iconView, &FinderIconView::entryActivated, this, &FinderWindow::handleEntryActivated);
+    connect(m_listView, &FinderListView::entryActivated, this, &FinderWindow::handleEntryActivated);
+    connect(m_columnView, &FinderColumnView::entryActivated, this, &FinderWindow::handleEntryActivated);
+    connect(m_iconView, &FinderIconView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
+    connect(m_listView, &FinderListView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
+    connect(m_columnView, &FinderColumnView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
+    connect(m_columnView, &FinderColumnView::pathChanged, this,
+            [this](const QString& path, int itemCount, qint64 freeBytes, const QString& err) {
+                if (auto* t = currentTab(); t && t->viewMode == ViewColumns)
+                {
+                    if (t->path != path)
+                    {
+                        t->path = path;
+                        if (t->historyIndex < t->history.size() - 1)
+                        {
+                            t->history = t->history.mid(0, t->historyIndex + 1);
+                        }
+                        if (t->history.isEmpty() || t->history.last() != path)
+                        {
+                            t->history.append(path);
+                            t->historyIndex = static_cast<int>(t->history.size()) - 1;
+                        }
+                    }
+                    updateToolbarState();
+                    updatePathBar(path);
+                    m_sidebar->setCurrentPath(path);
+                    updateStatusBar(itemCount, freeBytes, err);
+                }
+            });
+
+    // Breadcrumb path bar
+    m_pathBar = new QWidget(contentFrame);
+    m_pathBar->setFixedHeight(26);
+    m_pathLayout = new QHBoxLayout(m_pathBar);
+    m_pathLayout->setContentsMargins(10, 0, 10, 0);
+    m_pathLayout->setSpacing(2);
+    contentLay->addWidget(m_pathBar);
+
+    // Status bar
+    m_statusBar = new QWidget(frame);
+    m_statusBar->setFixedHeight(24);
+    auto* statusLay = new QHBoxLayout(m_statusBar);
+    statusLay->setContentsMargins(12, 0, 12, 0);
+    m_statusLabel = new QLabel(m_statusBar);
+    m_statusLabel->setAlignment(Qt::AlignCenter);
+    m_iconSizeSlider = new QSlider(Qt::Horizontal, m_statusBar);
+    m_iconSizeSlider->setRange(32, 128);
+    m_iconSizeSlider->setValue(64);
+    m_iconSizeSlider->setFixedWidth(96);
+    connect(m_iconSizeSlider, &QSlider::valueChanged, m_iconView, &FinderIconView::setGridIconSize);
+    statusLay->addStretch(1);
+    statusLay->addWidget(m_statusLabel);
+    statusLay->addStretch(1);
+    statusLay->addWidget(m_iconSizeSlider);
+
+    rebuildEraLayout(false);
+}
+
+void FinderWindow::rebuildEraLayout(bool fullHeightSidebar)
+{
+    if (m_layoutInitialized && m_usingFullHeightLayout == fullHeightSidebar)
+    {
+        return;
+    }
+    m_layoutInitialized = true;
+    m_usingFullHeightLayout = fullHeightSidebar;
+
+    // Detach reusable widgets from both layouts before repacking.
+    for (QWidget* w : {static_cast<QWidget*>(m_toolbar), m_tabRow, static_cast<QWidget*>(m_sidebar),
+                       m_contentFrame, m_statusBar, m_body, m_rightCol})
+    {
+        m_rootLayout->removeWidget(w);
+        m_bodyLayout->removeWidget(w);
+        m_rightLayout->removeWidget(w);
+    }
+
+    if (fullHeightSidebar)
+    {
+        m_rightCol->show();
+        m_rightLayout->addWidget(m_toolbar);
+        m_rightLayout->addWidget(m_tabRow);
+        m_rightLayout->addWidget(m_contentFrame, 1);
+        m_rightLayout->addWidget(m_statusBar);
+
+        m_bodyLayout->addWidget(m_sidebar);
+        m_bodyLayout->addWidget(m_rightCol, 1);
+        m_rootLayout->addWidget(m_body, 1);
+    }
+    else
+    {
+        m_rightCol->hide();
+        m_bodyLayout->addWidget(m_sidebar);
+        m_bodyLayout->addWidget(m_contentFrame, 1);
+
+        m_rootLayout->addWidget(m_toolbar);
+        m_rootLayout->addWidget(m_tabRow);
+        m_rootLayout->addWidget(m_body, 1);
+        m_rootLayout->addWidget(m_statusBar);
+    }
+
+    m_sidebar->setVisible(m_theme.hasSidebar && m_showSidebar);
+    m_pathBar->setVisible(m_showPathBar);
+    m_statusBar->setVisible(m_showStatusBar);
+    m_tabRow->setVisible(m_tabs.size() > 1);
+}
+
+void FinderWindow::applyTheme(const FinderThemeSpec& spec)
+{
+    m_theme = spec;
+
+    // Apply era icon theme and font BEFORE repainting views/sidebar/window icon.
+    applyFinderIconTheme(spec.iconTheme);
+    if (!spec.fontFamily.isEmpty())
+    {
+        QFont font(spec.fontFamily);
+        font.setPixelSize(spec.fontPixelSize);
+        QApplication::setFont(font);
+    }
+    setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
+
+    rebuildEraLayout(spec.fullHeightSidebar);
+
+    m_sidebar->setVisible(spec.hasSidebar && m_showSidebar);
+    if (m_actSidebar)
+    {
+        m_actSidebar->setEnabled(spec.hasSidebar);
+        m_actSidebar->blockSignals(true);
+        m_actSidebar->setChecked(spec.hasSidebar && m_showSidebar);
+        m_actSidebar->blockSignals(false);
+    }
+
+    static_cast<FinderFrameWidget*>(m_frameWidget)->setTheme(spec);
+    static_cast<FinderContentFrame*>(m_contentFrame)->setTheme(spec);
+    m_toolbar->applyTheme(spec);
+    m_toolbar->setActiveViewMode(currentTab() ? currentTab()->viewMode : ViewColumns);
+    m_sidebar->applyTheme(spec);
+    m_iconView->applyTheme(spec);
+    m_listView->applyTheme(spec);
+    m_columnView->applyTheme(spec);
+
+    if (spec.recessedBoxes)
+    {
+        m_bodyLayout->setContentsMargins(6, 2, 6, 4);
+        m_bodyLayout->setSpacing(6);
+        m_rightLayout->setContentsMargins(0, 0, 0, 0);
+    }
+    else if (spec.era == FinderEra::LiquidGlass)
+    {
+        m_bodyLayout->setContentsMargins(0, 2, 8, 6);
+        m_bodyLayout->setSpacing(4);
+        m_rightLayout->setContentsMargins(0, 0, 0, 0);
+    }
+    else
+    {
+        m_bodyLayout->setContentsMargins(0, 0, 0, 0);
+        m_bodyLayout->setSpacing(0);
+        m_rightLayout->setContentsMargins(0, 0, 0, 0);
+    }
+
+    FinderDirModel::clearIconCache();
+    m_model->notifyIconsChanged();
+    m_columnView->notifyIconsChanged();
+    m_iconView->viewport()->update();
+    m_listView->viewport()->update();
+
+    m_tabRow->setStyleSheet(QStringLiteral("background: transparent; border-bottom: 1px solid %1;")
+                                .arg(spec.divider.name(QColor::HexArgb)));
+    m_pathBar->setStyleSheet(QStringLiteral("background: %1; border-top: 1px solid %2;")
+                                 .arg(spec.contentBg.name(QColor::HexArgb),
+                                      spec.divider.name(QColor::HexArgb)));
+    m_statusBar->setStyleSheet(QStringLiteral("background: transparent; border-top: %1;")
+                                   .arg(spec.era == FinderEra::TigerMetal
+                                            ? QStringLiteral("none")
+                                            : QStringLiteral("1px solid %1").arg(spec.divider.name(QColor::HexArgb))));
+    m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; background: transparent;")
+                                     .arg(spec.mutedText.name(QColor::HexArgb)));
+    m_errorBanner->setStyleSheet(QStringLiteral("background: %1; color: %2; font-size: 12px;")
+                                     .arg(spec.dark ? QStringLiteral("#4a2d2d") : QStringLiteral("#fff1f0"),
+                                          spec.dark ? QStringLiteral("#ffd6d6") : QStringLiteral("#8a1c1c")));
+
+    if (auto* t = currentTab())
+    {
+        updatePathBar(t->path);
+    }
+    update();
+}
+
+void FinderWindow::openNewTab(const QString& path)
+{
+    TabState state;
+    state.path = QDir::cleanPath(path);
+    state.history = {state.path};
+    state.historyIndex = 0;
+    state.viewMode = currentTab() ? currentTab()->viewMode : ViewColumns;
+    m_tabs.append(state);
+
+    const int idx = m_tabBar->addTab(QFileInfo(state.path).fileName().isEmpty()
+                                         ? QStringLiteral("Macintosh HD")
+                                         : sanitizeDisplayName(QFileInfo(state.path).fileName()));
+    m_tabRow->setVisible(m_tabs.size() > 1);
+    m_tabBar->setCurrentIndex(idx);
+    if (m_currentTabIndex != idx)
+    {
+        switchToTab(idx);
+    }
+}
+
+void FinderWindow::switchToTab(int index)
+{
+    if (index < 0 || index >= m_tabs.size())
+    {
+        return;
+    }
+    m_currentTabIndex = index;
+    const TabState& t = m_tabs[index];
+    m_toolbar->searchEdit->blockSignals(true);
+    m_toolbar->searchEdit->setText(t.filterText);
+    m_toolbar->searchEdit->blockSignals(false);
+    m_model->setFilterText(t.filterText);
+    m_columnView->setFilterText(t.filterText);
+
+    setViewMode(t.viewMode);
+    openLocation(t.path, false);
+}
+
+void FinderWindow::closeTab(int index)
+{
+    if (m_tabs.size() <= 1 || index < 0 || index >= m_tabs.size())
+    {
+        return;
+    }
+    m_tabs.removeAt(index);
+    m_tabBar->blockSignals(true);
+    m_tabBar->removeTab(index);
+    m_tabBar->blockSignals(false);
+    m_tabRow->setVisible(m_tabs.size() > 1);
+    const int next = qMin(index, static_cast<int>(m_tabs.size()) - 1);
+    m_currentTabIndex = -1;
+    m_tabBar->setCurrentIndex(next);
+    switchToTab(next);
+}
+
+void FinderWindow::openLocation(const QString& path, bool recordHistory)
+{
+    auto* t = currentTab();
+    if (!t)
+    {
+        return;
+    }
+    const QString cleaned = QDir::cleanPath(path);
+    t->path = cleaned;
+    if (recordHistory)
+    {
+        if (t->historyIndex < t->history.size() - 1)
+        {
+            t->history = t->history.mid(0, t->historyIndex + 1);
+        }
+        if (t->history.isEmpty() || t->history.last() != cleaned)
+        {
+            t->history.append(cleaned);
+            t->historyIndex = static_cast<int>(t->history.size()) - 1;
+        }
+    }
+
+    m_sidebar->setCurrentPath(cleaned);
+    updateToolbarState();
+    updatePathBar(cleaned);
+
+    if (t->viewMode == ViewColumns)
+    {
+        m_columnView->navigateTo(cleaned, m_showHidden);
+    }
+    else
+    {
+        m_model->loadDirectory(cleaned, m_showHidden);
+    }
+}
+
+void FinderWindow::goBack()
+{
+    auto* t = currentTab();
+    if (!t || t->historyIndex <= 0)
+    {
+        return;
+    }
+    t->historyIndex--;
+    openLocation(t->history[t->historyIndex], false);
+}
+
+void FinderWindow::goForward()
+{
+    auto* t = currentTab();
+    if (!t || t->historyIndex + 1 >= t->history.size())
+    {
+        return;
+    }
+    t->historyIndex++;
+    openLocation(t->history[t->historyIndex], false);
+}
+
+void FinderWindow::goUp()
+{
+    auto* t = currentTab();
+    if (!t)
+    {
+        return;
+    }
+    QDir dir(t->path);
+    if (dir.cdUp())
+    {
+        openLocation(dir.absolutePath());
+    }
+}
+
+void FinderWindow::goToFolderDialog()
+{
+    bool ok = false;
+    const QString text = QInputDialog::getText(
+        this,
+        QStringLiteral("Go to Folder"),
+        QStringLiteral("Enter a folder path:"),
+        QLineEdit::Normal,
+        currentTab() ? currentTab()->path : QDir::homePath(),
+        &ok);
+    if (!ok || text.trimmed().isEmpty())
+    {
+        return;
+    }
+    QString target = text.trimmed();
+    if (target.startsWith(QLatin1Char('~')))
+    {
+        target = QDir::homePath() + target.mid(1);
+    }
+    openLocation(target);
+}
+
+void FinderWindow::setViewMode(ViewMode mode)
+{
+    if (auto* t = currentTab())
+    {
+        t->viewMode = mode;
+    }
+    m_viewStack->setCurrentIndex(static_cast<int>(mode));
+    m_toolbar->iconModeBtn->setChecked(mode == ViewIcons);
+    m_toolbar->listModeBtn->setChecked(mode == ViewList);
+    m_toolbar->colModeBtn->setChecked(mode == ViewColumns);
+    m_toolbar->setActiveViewMode(mode);
+    m_actViewIcons->setChecked(mode == ViewIcons);
+    m_actViewList->setChecked(mode == ViewList);
+    m_actViewColumns->setChecked(mode == ViewColumns);
+    m_iconSizeSlider->setVisible(mode == ViewIcons);
+
+    if (auto* t = currentTab())
+    {
+        if (mode == ViewColumns)
+        {
+            m_columnView->navigateTo(t->path, m_showHidden);
+        }
+        else
+        {
+            m_model->loadDirectory(t->path, m_showHidden);
+        }
+    }
+}
+
+void FinderWindow::setShowHidden(bool show)
+{
+    m_showHidden = show;
+    if (m_actShowHidden->isChecked() != show)
+    {
+        m_actShowHidden->setChecked(show);
+    }
+    if (auto* t = currentTab())
+    {
+        if (t->viewMode == ViewColumns)
+        {
+            m_columnView->setShowHidden(show);
+        }
+        else
+        {
+            m_model->loadDirectory(t->path, show);
+        }
+    }
+}
+
+void FinderWindow::setSort(int column, Qt::SortOrder order, bool foldersFirst)
+{
+    m_sortColumn = column;
+    m_sortOrder = order;
+    m_foldersFirst = foldersFirst;
+    m_model->setSort(column, order, foldersFirst);
+    m_columnView->setSort(column, order, foldersFirst);
+    m_listView->header()->setSortIndicator(column, order);
+}
+
+void FinderWindow::updateToolbarState()
+{
+    const auto* t = currentTab();
+    if (!t)
+    {
+        return;
+    }
+    m_toolbar->backBtn->setEnabled(t->historyIndex > 0);
+    m_toolbar->fwdBtn->setEnabled(t->historyIndex + 1 < t->history.size());
+
+    QString label = sanitizeDisplayName(QFileInfo(t->path).fileName());
+    if (t->path == QLatin1String("/"))
+    {
+        label = QStringLiteral("Macintosh HD");
+    }
+    else if (t->path == QDir::cleanPath(QDir::homePath() + QStringLiteral("/.local/share/Trash/files")))
+    {
+        label = QStringLiteral("Trash");
+    }
+    else if (label.isEmpty())
+    {
+        label = t->path;
+    }
+    m_toolbar->titleLabel->setText(label);
+    setWindowTitle(label);
+    if (m_currentTabIndex >= 0 && m_currentTabIndex < m_tabBar->count())
+    {
+        m_tabBar->setTabText(m_currentTabIndex, label);
+    }
+}
+
+void FinderWindow::updatePathBar(const QString& path)
+{
+    while (QLayoutItem* item = m_pathLayout->takeAt(0))
+    {
+        if (QWidget* w = item->widget()) w->deleteLater();
+        delete item;
+    }
+
+    const QString cleaned = QDir::cleanPath(path);
+    const QStringList parts = cleaned.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QString running = QStringLiteral("/");
+
+    auto addSeg = [this](const QString& label, const QString& fullPath, bool isLast) {
+        auto* btn = new QToolButton(m_pathBar);
+        btn->setText(sanitizeDisplayName(label));
+        btn->setAutoRaise(true);
+        btn->setStyleSheet(QStringLiteral(
+                               "QToolButton { color: %1; border: none; background: transparent; "
+                               "font-size: 11px; padding: 1px 4px; font-weight: %2; } "
+                               "QToolButton:hover { color: %3; }")
+                               .arg(isLast ? m_theme.textColor.name(QColor::HexArgb)
+                                           : m_theme.mutedText.name(QColor::HexArgb),
+                                    isLast ? QStringLiteral("600") : QStringLiteral("400"),
+                                    m_theme.accent.name(QColor::HexArgb)));
+        connect(btn, &QToolButton::clicked, this, [this, fullPath]() { openLocation(fullPath); });
+        m_pathLayout->addWidget(btn);
+    };
+
+    addSeg(QStringLiteral("Macintosh HD"), QStringLiteral("/"), parts.isEmpty());
+    for (int i = 0; i < parts.size(); ++i)
+    {
+        auto* sep = new QLabel(QStringLiteral("›"), m_pathBar);
+        sep->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(m_theme.mutedText.name(QColor::HexArgb)));
+        m_pathLayout->addWidget(sep);
+        running = QDir::cleanPath(running + QLatin1Char('/') + parts[i]);
+        addSeg(parts[i], running, i == parts.size() - 1);
+    }
+    m_pathLayout->addStretch(1);
+}
+
+void FinderWindow::updateStatusBar(int itemCount, qint64 freeBytes, const QString& errorMessage)
+{
+    m_lastItemCount = itemCount;
+    m_lastFreeBytes = freeBytes;
+    if (!errorMessage.isEmpty())
+    {
+        m_errorBanner->setText(errorMessage);
+        m_errorBanner->show();
+    }
+    else
+    {
+        m_errorBanner->hide();
+    }
+
+    const QString countText = (itemCount == 1)
+        ? QStringLiteral("1 item")
+        : QStringLiteral("%1 items").arg(itemCount);
+    if (freeBytes >= 0)
+    {
+        m_statusLabel->setText(QStringLiteral("%1, %2 available").arg(countText, formatByteSize(freeBytes)));
+    }
+    else
+    {
+        m_statusLabel->setText(countText);
+    }
+}
+
+void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<FinderEntry>& entries)
+{
+    QMenu menu(this);
+    const QString fallbackDir = currentTab() ? currentTab()->path : QDir::homePath();
+
+    if (!entries.isEmpty())
+    {
+        const FinderEntry& first = entries.first();
+        connect(menu.addAction(QStringLiteral("Open")), &QAction::triggered, this, [this, first]() {
+            handleEntryActivated(first);
+        });
+        if (first.isDir)
+        {
+            connect(menu.addAction(QStringLiteral("Open in New Tab")), &QAction::triggered, this, [this, p = first.fullPath]() {
+                openNewTab(p);
+            });
+        }
+        menu.addSeparator();
+        connect(menu.addAction(QStringLiteral("Copy Path")), &QAction::triggered, this, &FinderWindow::copySelectedPaths);
+        const QString termDir = first.isDir ? first.fullPath : QFileInfo(first.fullPath).absolutePath();
+        connect(menu.addAction(QStringLiteral("Open in Terminal")), &QAction::triggered, this, [this, termDir]() {
+            openInTerminal(termDir);
+        });
+        connect(menu.addAction(QStringLiteral("Open in Dolphin")), &QAction::triggered, this, [this, p = first.fullPath]() {
+            openInDolphin(p);
+        });
+    }
+    else
+    {
+        connect(menu.addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &FinderWindow::refreshCurrent);
+        menu.addSeparator();
+        connect(menu.addAction(QStringLiteral("Copy Folder Path")), &QAction::triggered, this, [fallbackDir]() {
+            QApplication::clipboard()->setText(fallbackDir);
+        });
+        connect(menu.addAction(QStringLiteral("Open in Terminal")), &QAction::triggered, this, [this, fallbackDir]() {
+            openInTerminal(fallbackDir);
+        });
+        connect(menu.addAction(QStringLiteral("Open in Dolphin")), &QAction::triggered, this, [this, fallbackDir]() {
+            openInDolphin(fallbackDir);
+        });
+    }
+
+    menu.exec(globalPos);
+}
+
+void FinderWindow::handleEntryActivated(const FinderEntry& entry)
+{
+    if (entry.isDir)
+    {
+        openLocation(entry.fullPath);
+    }
+    else
+    {
+        openEntrySafely(entry, this);
+    }
+}
+
+void FinderWindow::openInTerminal(const QString& dirPath)
+{
+    const QString cleaned = QDir::cleanPath(dirPath);
+    if (!QStandardPaths::findExecutable(QStringLiteral("konsole")).isEmpty())
+    {
+        QProcess::startDetached(QStringLiteral("konsole"), {QStringLiteral("--workdir"), cleaned});
+    }
+    else if (!QStandardPaths::findExecutable(QStringLiteral("foot")).isEmpty())
+    {
+        QProcess::startDetached(QStringLiteral("foot"), {QStringLiteral("-D"), cleaned});
+    }
+}
+
+void FinderWindow::openInDolphin(const QString& path)
+{
+    const QString cleaned = QDir::cleanPath(path);
+    if (!QStandardPaths::findExecutable(QStringLiteral("dolphin")).isEmpty())
+    {
+        QProcess::startDetached(QStringLiteral("dolphin"), {QStringLiteral("--"), cleaned});
+    }
+}
+
+void FinderWindow::refreshCurrent()
+{
+    if (auto* t = currentTab())
+    {
+        if (t->viewMode == ViewColumns) m_columnView->refreshAll();
+        else m_model->refresh();
+    }
+}
+
+void FinderWindow::copySelectedPaths()
+{
+    const auto sel = currentSelection();
+    QStringList paths;
+    for (const FinderEntry& e : sel)
+    {
+        paths.append(e.fullPath);
+    }
+    if (paths.isEmpty() && currentTab())
+    {
+        paths.append(currentTab()->path);
+    }
+    QApplication::clipboard()->setText(paths.join(QLatin1Char('\n')));
+}
+
+QVector<FinderEntry> FinderWindow::currentSelection() const
+{
+    const auto* t = currentTab();
+    if (!t)
+    {
+        return {};
+    }
+    if (t->viewMode == ViewColumns)
+    {
+        return m_columnView->selectedEntries();
+    }
+    QAbstractItemView* view = (t->viewMode == ViewIcons)
+        ? static_cast<QAbstractItemView*>(m_iconView)
+        : static_cast<QAbstractItemView*>(m_listView);
+    QVector<FinderEntry> out;
+    if (!view->selectionModel())
+    {
+        return out;
+    }
+    for (const QModelIndex& idx : view->selectionModel()->selectedIndexes())
+    {
+        if (idx.column() == 0)
+        {
+            out.push_back(m_model->entryAt(idx.row()));
+        }
+    }
+    return out;
+}
+
+FinderWindow::TabState* FinderWindow::currentTab()
+{
+    if (m_currentTabIndex < 0 || m_currentTabIndex >= m_tabs.size())
+    {
+        return nullptr;
+    }
+    return &m_tabs[m_currentTabIndex];
+}
+
+const FinderWindow::TabState* FinderWindow::currentTab() const
+{
+    if (m_currentTabIndex < 0 || m_currentTabIndex >= m_tabs.size())
+    {
+        return nullptr;
+    }
+    return &m_tabs[m_currentTabIndex];
+}

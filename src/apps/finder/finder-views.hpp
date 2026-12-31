@@ -1,0 +1,110 @@
+#pragma once
+
+#include <QListView>
+#include <QScrollArea>
+#include <QTreeView>
+#include <QVector>
+#include <QWidget>
+
+#include "finder-model.hpp"
+#include "finder-theme.hpp"
+
+class QHBoxLayout;
+class QLabel;
+class QPushButton;
+
+class FinderIconView : public QListView
+{
+    Q_OBJECT
+
+  public:
+    explicit FinderIconView(QWidget* parent = nullptr);
+
+    void applyTheme(const FinderThemeSpec& spec);
+    void setGridIconSize(int px);
+    int gridIconSize() const { return m_iconPx; }
+
+  signals:
+    void entryActivated(const FinderEntry& entry);
+    void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+
+  private:
+    int m_iconPx = 64;
+};
+
+class FinderListView : public QTreeView
+{
+    Q_OBJECT
+
+  public:
+    explicit FinderListView(QWidget* parent = nullptr);
+
+    void applyTheme(const FinderThemeSpec& spec);
+
+  signals:
+    void entryActivated(const FinderEntry& entry);
+    void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+};
+
+class FinderColumnView : public QWidget
+{
+    Q_OBJECT
+
+  public:
+    explicit FinderColumnView(QWidget* parent = nullptr);
+
+    void applyTheme(const FinderThemeSpec& spec);
+    void navigateTo(const QString& path, bool showHidden);
+    void refreshAll();
+    void setFilterText(const QString& filter);
+    void setShowHidden(bool showHidden);
+    void setSort(int column, Qt::SortOrder order, bool foldersFirst);
+    void notifyIconsChanged();
+    QString currentPath() const { return m_currentPath; }
+    QVector<FinderEntry> selectedEntries() const;
+
+  signals:
+    void pathChanged(const QString& path, int itemCount, qint64 freeBytes, const QString& errorMessage);
+    void entryActivated(const FinderEntry& entry);
+    void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+
+  private:
+    struct ColumnPane
+    {
+        QWidget* container = nullptr;
+        QListView* view = nullptr;
+        FinderDirModel* model = nullptr;
+        QWidget* handle = nullptr;
+        QString path;
+        int width = 220;
+    };
+
+    void clearColumnsFrom(int startIndex);
+    void appendColumn(const QString& path, const QString& selectChildPath = QString());
+    void showFilePreview(const FinderEntry& entry);
+    void hideFilePreview();
+    void scrollToRight();
+    bool eventFilter(QObject* obj, QEvent* event) override;
+
+    FinderThemeSpec m_theme;
+    QString m_currentPath;
+    bool m_showHidden = false;
+    QString m_filterText;
+    int m_sortColumn = FinderDirModel::ColName;
+    Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
+    bool m_foldersFirst = true;
+
+    QScrollArea* m_scroll = nullptr;
+    QWidget* m_strip = nullptr;
+    QHBoxLayout* m_stripLayout = nullptr;
+    QVector<ColumnPane> m_columns;
+
+    QWidget* m_previewPane = nullptr;
+    QLabel* m_previewImage = nullptr;
+    QLabel* m_previewName = nullptr;
+    QLabel* m_previewKind = nullptr;
+    QLabel* m_previewMeta = nullptr;
+    QPushButton* m_previewOpenBtn = nullptr;
+    FinderEntry m_previewEntry;
+    int m_activeColumnIndex = -1;
+};

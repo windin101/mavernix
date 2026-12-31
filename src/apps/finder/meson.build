@@ -1,0 +1,57 @@
+# Native era-themed macOS Finder clone (Phase 38A).
+
+moc_headers = [
+    'finder-theme.hpp',
+    'finder-model.hpp',
+    'finder-sidebar.hpp',
+    'finder-views.hpp',
+    'finder-window.hpp',
+]
+
+moc_sources = qt.compile_moc(
+    headers: moc_headers,
+    dependencies: qt_widgets,
+)
+
+executable(
+    'mavernix-finder',
+    [
+        'main.cpp',
+        'finder-theme.cpp',
+        'finder-model.cpp',
+        'finder-sidebar.cpp',
+        'finder-views.cpp',
+        'finder-window.cpp',
+        moc_sources,
+    ],
+    dependencies: [qt_widgets],
+    install: true,
+    install_dir: mavernix_bindir,
+)
+
+desktop_conf = configuration_data()
+desktop_conf.set('BINDIR', get_option('prefix') / mavernix_bindir)
+configure_file(
+    input: 'mavernix-finder.desktop.in',
+    output: 'mavernix-finder.desktop',
+    configuration: desktop_conf,
+    install_dir: get_option('datadir') / 'applications',
+)
+
+finder_test_moc = qt.compile_moc(
+    headers: ['finder-theme.hpp', 'finder-model.hpp'],
+    sources: ['test-finder-logic.cpp'],
+    dependencies: [qt_widgets, qt_test],
+)
+
+finder_test_exe = executable(
+    'test-finder-logic',
+    [
+        'test-finder-logic.cpp',
+        'finder-theme.cpp',
+        'finder-model.cpp',
+        finder_test_moc,
+    ],
+    dependencies: [qt_widgets, qt_test],
+)
+test('finder-logic', finder_test_exe)

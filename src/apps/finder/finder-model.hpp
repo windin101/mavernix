@@ -1,0 +1,131 @@
+#pragma once
+
+#include <QAbstractTableModel>
+#include <QDateTime>
+#include <QFileSystemWatcher>
+#include <QIcon>
+#include <QString>
+#include <QTimer>
+#include <QVector>
+
+class QWidget;
+
+struct MountLocation
+{
+    QString name;
+    QString path;
+    QString fsType;
+    QString device;
+    bool isNetwork = false;
+    bool isRemovable = false;
+
+    bool operator==(const MountLocation& other) const
+    {
+        return name == other.name &&
+               path == other.path &&
+               fsType == other.fsType &&
+               device == other.device &&
+               isNetwork == other.isNetwork &&
+               isRemovable == other.isRemovable;
+    }
+};
+
+struct FinderEntry
+{
+    QString name;
+    QString displayName;
+    QString fullPath;
+    bool isDir = false;
+    bool isSymlink = false;
+    bool isHidden = false;
+    bool isExecutable = false;
+    qint64 size = 0;
+    QDateTime modified;
+    QString kind;
+    QString iconName;
+};
+
+QString sanitizeDisplayName(const QString& raw);
+QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QString& homeDir);
+bool isUntrustedDesktopFile(const QString& filePath);
+QString formatByteSize(qint64 bytes);
+QString folderIconNameForPath(const QString& fullPath, const QString& homeDir);
+QString entryKindLabel(const QString& path, bool isDir, bool isSymlink);
+void openEntrySafely(const FinderEntry& entry, QWidget* parent);
+
+class FinderDirModel : public QAbstractTableModel
+{
+    Q_OBJECT
+
+  public:
+    enum Column
+    {
+        ColName = 0,
+        ColModified = 1,
+        ColSize = 2,
+        ColKind = 3,
+        ColCount = 4,
+    };
+
+    enum Roles
+    {
+        RolePath = Qt::UserRole + 1,
+        RoleIsDir = Qt::UserRole + 2,
+        RoleIsSymlink = Qt::UserRole + 3,
+        RoleSize = Qt::UserRole + 4,
+        RoleKind = Qt::UserRole + 5,
+        RoleRawName = Qt::UserRole + 6,
+        RoleModified = Qt::UserRole + 7,
+        RoleIconName = Qt::UserRole + 8,
+    };
+
+    explicit FinderDirModel(QObject* parent = nullptr);
+
+    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    int columnCount(const QModelIndex& parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
+
+    void loadDirectory(const QString& path, bool showHidden);
+    void refresh();
+    void setSort(int column, Qt::SortOrder order, bool foldersFirst);
+    void setFilterText(const QString& filter);
+    void clear();
+
+    QString currentPath() const { return m_currentPath; }
+    bool showHidden() const { return m_showHidden; }
+    int sortColumn() const { return m_sortColumn; }
+    Qt::SortOrder sortOrder() const { return m_sortOrder; }
+    bool foldersFirst() const { return m_foldersFirst; }
+    qint64 freeBytes() const { return m_freeBytes; }
+    int totalItemCount() const { return static_cast<int>(m_entries.size()); }
+    FinderEntry entryAt(int row) const;
+    int rowForPath(const QString& path) const;
+    bool isLoading() const { return m_loading; }
+    void notifyIconsChanged();
+    static void clearIconCache();
+
+  signals:
+    void loadFinished(int itemCount, qint64 freeBytes, const QString& errorMessage);
+
+  private:
+    void rebuildView();
+    void updateWatcher(const QString& path);
+    static QIcon iconForEntry(const FinderEntry& entry);
+
+    QString m_currentPath;
+    bool m_showHidden = false;
+    int m_sortColumn = ColName;
+    Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
+    bool m_foldersFirst = true;
+    QString m_filterText;
+    qint64 m_freeBytes = -1;
+    bool m_loading = false;
+    quint64 m_generation = 0;
+
+    QVector<FinderEntry> m_allEntries;
+    QVector<FinderEntry> m_entries;
+
+    QFileSystemWatcher m_watcher;
+    QTimer m_watchDebounce;
+};

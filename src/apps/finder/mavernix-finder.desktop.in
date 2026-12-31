@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Finder
+GenericName=File Manager
+Comment=Browse files with an era-themed macOS Finder interface
+Exec=@BINDIR@/mavernix-finder %U
+TryExec=@BINDIR@/mavernix-finder
+Icon=system-file-manager
+Terminal=false
+StartupWMClass=mavernix-finder
+X-Mavernix-JoinedToolBar=true
+Categories=System;FileTools;FileManager;
+Keywords=files;finder;folder;browse;columns;
