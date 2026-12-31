@@ -1,5 +1,6 @@
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
+#include "finder-thumbs.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -426,8 +427,24 @@ FinderDirModel::FinderDirModel(QObject* parent)
     m_watchDebounce.setInterval(250);
     connect(&m_watchDebounce, &QTimer::timeout, this, &FinderDirModel::refresh);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString&) {
-        m_watchDebounce.start();
+        if (!m_recursiveSearchActive)
+        {
+            m_watchDebounce.start();
+        }
     });
+    connect(FinderThumbnailManager::instance(), &FinderThumbnailManager::thumbnailReady,
+            this, [this](const QString& path) {
+                if (!m_thumbnailsEnabled)
+                {
+                    return;
+                }
+                const int row = rowForPath(path);
+                if (row >= 0)
+                {
+                    const QModelIndex idx = index(row, ColName);
+                    emit dataChanged(idx, idx, {Qt::DecorationRole});
+                }
+            });
 }
 
 int FinderDirModel::rowCount(const QModelIndex& parent) const
@@ -461,6 +478,21 @@ QVariant FinderDirModel::data(const QModelIndex& index, int role) const
     }
     if (role == Qt::DecorationRole && index.column() == ColName)
     {
+        if (m_thumbnailsEnabled && !e.isDir && !e.isSymlink && isThumbnailEligiblePath(e.fullPath))
+        {
+            const PreviewKind pk = classifyPreviewPath(e.fullPath, false, false);
+            if (pk == PreviewKind::Image || pk == PreviewKind::Svg ||
+                pk == PreviewKind::Pdf || pk == PreviewKind::Video)
+            {
+                const qint64 mtimeSecs = e.modified.isValid() ? e.modified.toSecsSinceEpoch() : 0;
+                QIcon thumb = FinderThumbnailManager::instance()->cachedThumbnail(e.fullPath, mtimeSecs, e.size);
+                if (!thumb.isNull())
+                {
+                    return thumb;
+                }
+                FinderThumbnailManager::instance()->requestThumbnail(e.fullPath, mtimeSecs, e.size, true);
+            }
+        }
         return iconForEntry(e);
     }
     if (role == Qt::TextAlignmentRole && index.column() == ColSize)
@@ -469,6 +501,10 @@ QVariant FinderDirModel::data(const QModelIndex& index, int role) const
     }
     if (role == Qt::ToolTipRole && index.column() == ColName)
     {
+        if (m_recursiveSearchActive && !m_currentPath.isEmpty())
+        {
+            return sanitizeDisplayName(QDir(m_currentPath).relativeFilePath(e.fullPath));
+        }
         return e.displayName;
     }
 
@@ -651,6 +687,13 @@ QIcon FinderDirModel::iconForEntry(const FinderEntry& entry)
 
 void FinderDirModel::loadDirectory(const QString& path, bool showHidden)
 {
+    if (m_searchCancel)
+    {
+        m_searchCancel->store(true, std::memory_order_relaxed);
+        m_searchCancel.reset();
+    }
+    m_recursiveSearchActive = false;
+
     const QString cleaned = QDir::cleanPath(path);
     m_currentPath = cleaned;
     m_showHidden = showHidden;
@@ -677,6 +720,133 @@ void FinderDirModel::loadDirectory(const QString& path, bool showHidden)
             emit loadFinished(static_cast<int>(m_entries.size()), m_freeBytes, error);
         });
     QThreadPool::globalInstance()->start(task);
+}
+
+void FinderDirModel::setThumbnailsEnabled(bool enabled)
+{
+    if (m_thumbnailsEnabled == enabled)
+    {
+        return;
+    }
+    m_thumbnailsEnabled = enabled;
+    if (!m_entries.isEmpty())
+    {
+        emit dataChanged(index(0, ColName), index(rowCount() - 1, ColName), {Qt::DecorationRole});
+    }
+}
+
+void FinderDirModel::startRecursiveSearch(const QString& rootPath, const QString& query, bool showHidden)
+{
+    if (m_searchCancel)
+    {
+        m_searchCancel->store(true, std::memory_order_relaxed);
+        m_searchCancel.reset();
+    }
+    const QString cleaned = QDir::cleanPath(rootPath);
+    const QString trimmed = query.trimmed();
+    if (cleaned.isEmpty() || trimmed.isEmpty())
+    {
+        stopRecursiveSearch();
+        return;
+    }
+
+    m_currentPath = cleaned;
+    m_showHidden = showHidden;
+    m_recursiveSearchActive = true;
+    m_loading = true;
+    m_filterText.clear();
+    const quint64 gen = ++m_generation;
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_searchCancel = cancel;
+
+    const bool isNet = cleaned.startsWith(QLatin1String("/mnt/"));
+    const int maxDepth = isNet ? 3 : 6;
+    const int maxResults = 500;
+    const int maxVisited = isNet ? 4000 : 30000;
+
+    QPointer<FinderDirModel> self(this);
+    class RecursiveSearchTask : public QRunnable
+    {
+      public:
+        RecursiveSearchTask(QPointer<FinderDirModel> target,
+                            quint64 g,
+                            std::shared_ptr<std::atomic_bool> c,
+                            QString root,
+                            QString q,
+                            bool hidden,
+                            int depth,
+                            int results,
+                            int visited,
+                            std::function<void(QVector<FinderEntry>, bool)> onDone)
+            : m_target(std::move(target)),
+              m_gen(g),
+              m_cancel(std::move(c)),
+              m_root(std::move(root)),
+              m_query(std::move(q)),
+              m_showHidden(hidden),
+              m_maxDepth(depth),
+              m_maxResults(results),
+              m_maxVisited(visited),
+              m_onDone(std::move(onDone))
+        {
+            setAutoDelete(true);
+        }
+
+        void run() override
+        {
+            bool truncated = false;
+            QVector<FinderEntry> found = searchDirectoryRecursiveSafe(
+                m_root, m_query, m_showHidden, m_cancel.get(),
+                m_maxDepth, m_maxResults, m_maxVisited, &truncated);
+            if (m_cancel->load(std::memory_order_relaxed) || !m_target)
+            {
+                return;
+            }
+            auto cb = std::move(m_onDone);
+            QMetaObject::invokeMethod(
+                m_target.data(),
+                [cb = std::move(cb), found = std::move(found), truncated]() mutable {
+                    cb(std::move(found), truncated);
+                },
+                Qt::QueuedConnection);
+        }
+
+      private:
+        QPointer<FinderDirModel> m_target;
+        quint64 m_gen = 0;
+        std::shared_ptr<std::atomic_bool> m_cancel;
+        QString m_root;
+        QString m_query;
+        bool m_showHidden = false;
+        int m_maxDepth = 6;
+        int m_maxResults = 500;
+        int m_maxVisited = 30000;
+        std::function<void(QVector<FinderEntry>, bool)> m_onDone;
+    };
+
+    QThreadPool::globalInstance()->start(new RecursiveSearchTask(
+        self, gen, cancel, cleaned, trimmed, showHidden, maxDepth, maxResults, maxVisited,
+        [this, gen](QVector<FinderEntry> found, bool truncated) {
+            if (gen != m_generation)
+            {
+                return;
+            }
+            m_loading = false;
+            m_allEntries = std::move(found);
+            rebuildView();
+            emit recursiveSearchFinished(static_cast<int>(m_entries.size()), truncated);
+            emit loadFinished(static_cast<int>(m_entries.size()), m_freeBytes, QString());
+        }));
+}
+
+void FinderDirModel::stopRecursiveSearch()
+{
+    if (m_searchCancel)
+    {
+        m_searchCancel->store(true, std::memory_order_relaxed);
+        m_searchCancel.reset();
+    }
+    m_recursiveSearchActive = false;
 }
 
 void FinderDirModel::refresh()
@@ -708,6 +878,7 @@ void FinderDirModel::setFilterText(const QString& filter)
 
 void FinderDirModel::clear()
 {
+    stopRecursiveSearch();
     ++m_generation;
     m_loading = false;
     m_currentPath.clear();

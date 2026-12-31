@@ -1,0 +1,84 @@
+#pragma once
+
+#include <QDialog>
+#include <QString>
+#include <QVector>
+#include <atomic>
+#include <memory>
+#include <sys/types.h>
+
+#include "finder-theme.hpp"
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QWidget;
+
+struct AppHandler
+{
+    QString name;
+    QString desktopId;
+};
+
+QVector<AppHandler> findDesktopHandlersForMime(const QString& mimeType);
+bool applyPermissionsSafe(const QString& path, mode_t modeBits, QString* errorOut = nullptr);
+
+class FinderInfoDialog : public QDialog
+{
+    Q_OBJECT
+
+  public:
+    explicit FinderInfoDialog(const QString& path, QWidget* parent = nullptr);
+
+    void applyTheme(const FinderThemeSpec& spec);
+    QString targetPath() const { return m_path; }
+
+  protected:
+    void closeEvent(QCloseEvent* event) override;
+
+  private:
+    void loadGeneralInfo();
+    void loadOpenWith();
+    void loadPermissions();
+    void applyEditedPermissions();
+    void onPermControlChanged();
+    mode_t computeSelectedMode() const;
+
+    QString m_path;
+    QString m_mimeType;
+    bool m_isDir = false;
+    bool m_isSymlink = false;
+    bool m_canEditPerms = false;
+    mode_t m_origMode = 0;
+    std::shared_ptr<std::atomic_bool> m_cancel;
+    FinderThemeSpec m_theme;
+
+    QLabel* m_iconLabel = nullptr;
+    QLabel* m_nameLabel = nullptr;
+    QLabel* m_headerSizeLabel = nullptr;
+    QLabel* m_headerModLabel = nullptr;
+
+    QWidget* m_generalCard = nullptr;
+    QLabel* m_kindVal = nullptr;
+    QLabel* m_sizeVal = nullptr;
+    QLabel* m_whereVal = nullptr;
+    QLabel* m_createdVal = nullptr;
+    QLabel* m_modifiedVal = nullptr;
+    QLabel* m_origTitle = nullptr;
+    QLabel* m_origVal = nullptr;
+
+    QWidget* m_openWithCard = nullptr;
+    QComboBox* m_appCombo = nullptr;
+    QPushButton* m_setDefaultBtn = nullptr;
+    QLabel* m_openWithStatus = nullptr;
+
+    QWidget* m_permCard = nullptr;
+    QLabel* m_permNote = nullptr;
+    QComboBox* m_ownerCombo = nullptr;
+    QComboBox* m_groupCombo = nullptr;
+    QComboBox* m_otherCombo = nullptr;
+    QCheckBox* m_execCheck = nullptr;
+    QPushButton* m_applyPermBtn = nullptr;
+    QLabel* m_permStatus = nullptr;
+};

@@ -4,6 +4,9 @@ moc_headers = [
     'finder-theme.hpp',
     'finder-model.hpp',
     'finder-ops.hpp',
+    'finder-thumbs.hpp',
+    'finder-quicklook.hpp',
+    'finder-info.hpp',
     'finder-sidebar.hpp',
     'finder-views.hpp',
     'finder-window.hpp',
@@ -21,6 +24,9 @@ executable(
         'finder-theme.cpp',
         'finder-model.cpp',
         'finder-ops.cpp',
+        'finder-thumbs.cpp',
+        'finder-quicklook.cpp',
+        'finder-info.cpp',
         'finder-sidebar.cpp',
         'finder-views.cpp',
         'finder-window.cpp',
@@ -41,7 +47,16 @@ configure_file(
 )
 
 finder_test_moc = qt.compile_moc(
-    headers: ['finder-theme.hpp', 'finder-model.hpp', 'finder-ops.hpp', 'finder-sidebar.hpp', 'finder-views.hpp'],
+    headers: [
+        'finder-theme.hpp',
+        'finder-model.hpp',
+        'finder-ops.hpp',
+        'finder-thumbs.hpp',
+        'finder-quicklook.hpp',
+        'finder-info.hpp',
+        'finder-sidebar.hpp',
+        'finder-views.hpp',
+    ],
     sources: ['test-finder-logic.cpp'],
     dependencies: [qt_widgets, qt_test],
 )
@@ -53,6 +68,9 @@ finder_test_exe = executable(
         'finder-theme.cpp',
         'finder-model.cpp',
         'finder-ops.cpp',
+        'finder-thumbs.cpp',
+        'finder-quicklook.cpp',
+        'finder-info.cpp',
         'finder-sidebar.cpp',
         'finder-views.cpp',
         finder_test_moc,

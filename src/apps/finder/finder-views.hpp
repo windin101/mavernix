@@ -27,6 +27,7 @@ class FinderIconView : public QListView
   signals:
     void entryActivated(const FinderEntry& entry);
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+    void quickLookRequested();
 
   protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -47,6 +48,7 @@ class FinderListView : public QTreeView
   signals:
     void entryActivated(const FinderEntry& entry);
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+    void quickLookRequested();
 
   protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -68,12 +70,14 @@ class FinderColumnView : public QWidget
     void notifyIconsChanged();
     QString currentPath() const { return m_currentPath; }
     QVector<FinderEntry> selectedEntries() const;
+    QVector<FinderEntry> currentColumnEntries() const;
 
   signals:
     void pathChanged(const QString& path, int itemCount, qint64 freeBytes, const QString& errorMessage);
     void entryActivated(const FinderEntry& entry);
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
     void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
+    void quickLookRequested();
 
   private:
     struct ColumnPane

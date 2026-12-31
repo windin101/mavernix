@@ -5,11 +5,15 @@
 #include <QUrl>
 #include <QtTest>
 
+#include "finder-info.hpp"
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
 #include "finder-sidebar.hpp"
 #include "finder-theme.hpp"
+#include "finder-thumbs.hpp"
 #include "finder-views.hpp"
+#include <QCryptographicHash>
+#include <sys/stat.h>
 
 class TestFinderLogic : public QObject
 {
@@ -439,6 +443,159 @@ class TestFinderLogic : public QObject
         emit listView.doubleClicked(model.index(0, 0));
         emit listView.activated(model.index(0, 0));
         QCOMPARE(listAct.count(), 1);
+    }
+
+    void freedesktopThumbPathMatchesSpec()
+    {
+        const QString p = QStringLiteral("/home/leeo/Pictures/My Photo.png");
+        const QString uri = freedesktopThumbUri(p);
+        QCOMPARE(uri, QStringLiteral("file:///home/leeo/Pictures/My%20Photo.png"));
+
+        const QString md5 = QString::fromLatin1(
+            QCryptographicHash::hash(uri.toUtf8(), QCryptographicHash::Md5).toHex());
+        const QString normal = freedesktopThumbPath(p, false);
+        const QString large = freedesktopThumbPath(p, true);
+        QVERIFY(normal.endsWith(QStringLiteral("/thumbnails/normal/") + md5 + QStringLiteral(".png")));
+        QVERIFY(large.endsWith(QStringLiteral("/thumbnails/large/") + md5 + QStringLiteral(".png")));
+
+        QVERIFY(!isThumbnailEligiblePath(QStringLiteral("/mnt/storage/a.jpg")));
+        QVERIFY(!isThumbnailEligiblePath(QDir::homePath() + QStringLiteral("/Google Drive/a.jpg")));
+        QVERIFY(!isThumbnailEligiblePath(QDir::homePath() + QStringLiteral("/.cache/thumbnails/normal/abc.png")));
+        QVERIFY(isThumbnailEligiblePath(QDir::homePath() + QStringLiteral("/Pictures/a.jpg")));
+    }
+
+    void classifyPreviewPathCoversAllTypes()
+    {
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/pic.png"), false, false), PreviewKind::Image);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/vec.svg"), false, false), PreviewKind::Svg);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/doc.pdf"), false, false), PreviewKind::Pdf);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/clip.mp4"), false, false), PreviewKind::Video);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/song.flac"), false, false), PreviewKind::Audio);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/main.cpp"), false, false), PreviewKind::Text);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/meson.build"), false, false), PreviewKind::Text);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/folder"), true, false), PreviewKind::Folder);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/link.png"), false, true), PreviewKind::Generic);
+        QCOMPARE(classifyPreviewPath(QStringLiteral("/a/blob.bin"), false, false), PreviewKind::Generic);
+    }
+
+    void folderStatsSafeHandlesSymlinkCycles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString sub = dir.filePath(QStringLiteral("sub"));
+        QVERIFY(QDir().mkpath(sub));
+
+        QFile f1(dir.filePath(QStringLiteral("a.bin")));
+        QVERIFY(f1.open(QIODevice::WriteOnly));
+        f1.write(QByteArray(100, 'a'));
+        f1.close();
+
+        QFile f2(sub + QStringLiteral("/b.bin"));
+        QVERIFY(f2.open(QIODevice::WriteOnly));
+        f2.write(QByteArray(250, 'b'));
+        f2.close();
+
+        QVERIFY(QFile::link(dir.path(), sub + QStringLiteral("/loop")));
+
+        const FolderStats st = calculateFolderStatsSafe(dir.path());
+        QVERIFY(!st.truncated);
+        QCOMPARE(st.totalBytes, 350);
+        QCOMPARE(st.fileCount, 2);
+        QCOMPARE(st.dirCount, 1);
+        QCOMPARE(st.symlinkCount, 1);
+    }
+
+    void readTextPreviewSafeTruncatesDetectsBinaryAndRejectsSymlink()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString txtPath = dir.filePath(QStringLiteral("note.txt"));
+        QFile tf(txtPath);
+        QVERIFY(tf.open(QIODevice::WriteOnly));
+        tf.write("hello world 1234567890");
+        tf.close();
+
+        bool truncated = false;
+        bool isBinary = false;
+        const QString full = readTextPreviewSafe(txtPath, 64, &truncated, &isBinary);
+        QCOMPARE(full, QStringLiteral("hello world 1234567890"));
+        QVERIFY(!truncated);
+        QVERIFY(!isBinary);
+
+        const QString cut = readTextPreviewSafe(txtPath, 5, &truncated, &isBinary);
+        QCOMPARE(cut, QStringLiteral("hello"));
+        QVERIFY(truncated);
+        QVERIFY(!isBinary);
+
+        const QString binPath = dir.filePath(QStringLiteral("data.bin"));
+        QFile bf(binPath);
+        QVERIFY(bf.open(QIODevice::WriteOnly));
+        bf.write(QByteArray("abc\0def", 7));
+        bf.close();
+
+        const QString binRes = readTextPreviewSafe(binPath, 64, &truncated, &isBinary);
+        QVERIFY(binRes.isEmpty());
+        QVERIFY(isBinary);
+
+        const QString linkPath = dir.filePath(QStringLiteral("note-link.txt"));
+        QVERIFY(QFile::link(txtPath, linkPath));
+        const QString linkRes = readTextPreviewSafe(linkPath, 64, &truncated, &isBinary);
+        QVERIFY(linkRes.isEmpty());
+    }
+
+    void applyPermissionsSafeUpdatesFileAndRejectsSymlink()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("perm.txt"));
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+
+        QString err;
+        QVERIFY(applyPermissionsSafe(filePath, 0640, &err));
+        struct stat st{};
+        QCOMPARE(::lstat(QFile::encodeName(filePath).constData(), &st), 0);
+        QCOMPARE(static_cast<int>(st.st_mode & 0777), 0640);
+
+        const QString linkPath = dir.filePath(QStringLiteral("perm-link"));
+        QVERIFY(QFile::link(filePath, linkPath));
+        QVERIFY(!applyPermissionsSafe(linkPath, 0777, &err));
+        QCOMPARE(::lstat(QFile::encodeName(filePath).constData(), &st), 0);
+        QCOMPARE(static_cast<int>(st.st_mode & 0777), 0640);
+    }
+
+    void recursiveSearchSafeFindsNestedAndSkipsSymlinkLoops()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString deep = dir.filePath(QStringLiteral("level1/level2"));
+        QVERIFY(QDir().mkpath(deep));
+
+        QFile f1(deep + QStringLiteral("/TargetReport.md"));
+        QVERIFY(f1.open(QIODevice::WriteOnly));
+        f1.write("ok");
+        f1.close();
+
+        QFile hidden(deep + QStringLiteral("/.target-hidden.txt"));
+        QVERIFY(hidden.open(QIODevice::WriteOnly));
+        hidden.write("shh");
+        hidden.close();
+
+        QVERIFY(QFile::link(dir.path(), deep + QStringLiteral("/loop")));
+
+        bool truncated = false;
+        const auto res = searchDirectoryRecursiveSafe(
+            dir.path(), QStringLiteral("target"), false, nullptr, 6, 50, 1000, &truncated);
+        QVERIFY(!truncated);
+        QCOMPARE(res.size(), 1);
+        QCOMPARE(res.first().name, QStringLiteral("TargetReport.md"));
+
+        const auto withHidden = searchDirectoryRecursiveSafe(
+            dir.path(), QStringLiteral("target"), true, nullptr, 6, 50, 1000, &truncated);
+        QCOMPARE(withHidden.size(), 2);
     }
 };
 

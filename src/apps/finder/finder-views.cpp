@@ -1,4 +1,5 @@
 #include "finder-views.hpp"
+#include "finder-thumbs.hpp"
 
 #include <QAbstractItemView>
 #include <QDir>
@@ -245,6 +246,12 @@ FinderIconView::FinderIconView(QWidget* parent)
 
 void FinderIconView::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Space && event->modifiers() == Qt::NoModifier)
+    {
+        emit quickLookRequested();
+        event->accept();
+        return;
+    }
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentIndex().isValid())
     {
         if (auto* m = qobject_cast<FinderDirModel*>(model()))
@@ -318,6 +325,12 @@ FinderListView::FinderListView(QWidget* parent)
 
 void FinderListView::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Space && event->modifiers() == Qt::NoModifier)
+    {
+        emit quickLookRequested();
+        event->accept();
+        return;
+    }
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentIndex().isValid())
     {
         if (auto* m = qobject_cast<FinderDirModel*>(model()))
@@ -644,31 +657,58 @@ void FinderColumnView::showFilePreview(const FinderEntry& entry)
     m_stripLayout->insertWidget(insertPos, m_previewPane);
     m_previewPane->show();
 
-    // Decode & scale regular images asynchronously off the UI thread (<= 20 MB, <= 4096x4096).
-    if (!entry.isSymlink && fi.isFile() && fi.size() > 0 && fi.size() <= 20LL * 1024 * 1024)
+    // Decode & scale image/SVG/PDF/video previews asynchronously off the UI thread.
+    const PreviewKind pk = classifyPreviewPath(entry.fullPath, entry.isDir, entry.isSymlink);
+    const bool wantsVisual =
+        !entry.isSymlink && fi.isFile() &&
+        (((pk == PreviewKind::Image || pk == PreviewKind::Svg) && fi.size() > 0 && fi.size() <= 20LL * 1024 * 1024) ||
+         ((pk == PreviewKind::Pdf || pk == PreviewKind::Video) && isThumbnailEligiblePath(entry.fullPath) && fi.size() > 0));
+    if (wantsVisual)
     {
         const QString fullPath = entry.fullPath;
         QPointer<FinderColumnView> self(this);
         class PreviewTask : public QRunnable
         {
           public:
-            PreviewTask(QPointer<FinderColumnView> view, quint64 g, QString p)
-                : m_view(std::move(view)), m_gen(g), m_path(std::move(p))
+            PreviewTask(QPointer<FinderColumnView> view, quint64 g, QString p, PreviewKind k)
+                : m_view(std::move(view)), m_gen(g), m_path(std::move(p)), m_kind(k)
             {
                 setAutoDelete(true);
             }
             void run() override
             {
-                QImageReader reader(m_path);
-                reader.setAutoTransform(true);
-                const QSize imgSize = reader.size();
-                if (!reader.canRead() || !imgSize.isValid() ||
-                    imgSize.width() > 4096 || imgSize.height() > 4096)
+                QImage img;
+                if (m_kind == PreviewKind::Image || m_kind == PreviewKind::Svg)
                 {
-                    return;
+                    QImageReader reader(m_path);
+                    reader.setAutoTransform(true);
+                    const QSize imgSize = reader.size();
+                    if (!reader.canRead())
+                    {
+                        return;
+                    }
+                    if (m_kind == PreviewKind::Svg)
+                    {
+                        reader.setScaledSize((imgSize.isValid() && imgSize.width() > 0 && imgSize.height() > 0)
+                                                 ? imgSize.scaled(QSize(220, 180), Qt::KeepAspectRatio)
+                                                 : QSize(200, 160));
+                        img = reader.read();
+                    }
+                    else if (imgSize.isValid() && imgSize.width() > 0 && imgSize.height() > 0 &&
+                             imgSize.width() <= 4096 && imgSize.height() <= 4096)
+                    {
+                        reader.setScaledSize(imgSize.scaled(QSize(220, 180), Qt::KeepAspectRatio));
+                        img = reader.read();
+                    }
                 }
-                reader.setScaledSize(imgSize.scaled(QSize(220, 180), Qt::KeepAspectRatio));
-                const QImage img = reader.read();
+                else if (m_kind == PreviewKind::Pdf)
+                {
+                    img = renderPdfPageToImage(m_path, 220, 4000);
+                }
+                else if (m_kind == PreviewKind::Video)
+                {
+                    img = extractVideoFrameToImage(m_path, 220, 4000);
+                }
                 if (img.isNull() || !m_view)
                 {
                     return;
@@ -681,7 +721,11 @@ void FinderColumnView::showFilePreview(const FinderEntry& entry)
                         {
                             return;
                         }
-                        view->m_previewImage->setPixmap(QPixmap::fromImage(img));
+                        const QPixmap pm = QPixmap::fromImage(img);
+                        if (!pm.isNull())
+                        {
+                            view->m_previewImage->setPixmap(pm);
+                        }
                     },
                     Qt::QueuedConnection);
             }
@@ -690,8 +734,9 @@ void FinderColumnView::showFilePreview(const FinderEntry& entry)
             QPointer<FinderColumnView> m_view;
             quint64 m_gen = 0;
             QString m_path;
+            PreviewKind m_kind = PreviewKind::Generic;
         };
-        QThreadPool::globalInstance()->start(new PreviewTask(self, gen, fullPath));
+        QThreadPool::globalInstance()->start(new PreviewTask(self, gen, fullPath, pk));
     }
 }
 
@@ -765,6 +810,25 @@ QVector<FinderEntry> FinderColumnView::selectedEntries() const
     return {};
 }
 
+QVector<FinderEntry> FinderColumnView::currentColumnEntries() const
+{
+    QVector<FinderEntry> out;
+    if (m_activeColumnIndex >= 0 && m_activeColumnIndex < m_columns.size())
+    {
+        const FinderDirModel* m = m_columns[m_activeColumnIndex].model;
+        if (m)
+        {
+            const int n = m->rowCount();
+            out.reserve(n);
+            for (int i = 0; i < n; ++i)
+            {
+                out.push_back(m->entryAt(i));
+            }
+        }
+    }
+    return out;
+}
+
 void FinderColumnView::scrollToRight()
 {
     QTimer::singleShot(30, this, [this]() {
@@ -791,6 +855,11 @@ bool FinderColumnView::eventFilter(QObject* obj, QEvent* event)
         }
         if (colIdx >= 0)
         {
+            if (ke->key() == Qt::Key_Space && ke->modifiers() == Qt::NoModifier)
+            {
+                emit quickLookRequested();
+                return true;
+            }
             if (ke->key() == Qt::Key_Left && colIdx > 0)
             {
                 m_activeColumnIndex = colIdx - 1;

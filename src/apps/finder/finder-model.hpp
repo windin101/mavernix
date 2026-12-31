@@ -7,6 +7,8 @@
 #include <QString>
 #include <QTimer>
 #include <QVector>
+#include <atomic>
+#include <memory>
 
 class QWidget;
 
@@ -97,6 +99,10 @@ class FinderDirModel : public QAbstractTableModel
     void refresh();
     void setSort(int column, Qt::SortOrder order, bool foldersFirst);
     void setFilterText(const QString& filter);
+    void setThumbnailsEnabled(bool enabled);
+    void startRecursiveSearch(const QString& rootPath, const QString& query, bool showHidden);
+    void stopRecursiveSearch();
+    bool isRecursiveSearchActive() const { return m_recursiveSearchActive; }
     void clear();
 
     QString currentPath() const { return m_currentPath; }
@@ -115,6 +121,7 @@ class FinderDirModel : public QAbstractTableModel
   signals:
     void loadFinished(int itemCount, qint64 freeBytes, const QString& errorMessage);
     void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
+    void recursiveSearchFinished(int matchCount, bool truncated);
 
   private:
     void rebuildView();
@@ -123,6 +130,9 @@ class FinderDirModel : public QAbstractTableModel
 
     QString m_currentPath;
     bool m_showHidden = false;
+    bool m_thumbnailsEnabled = false;
+    bool m_recursiveSearchActive = false;
+    std::shared_ptr<std::atomic_bool> m_searchCancel;
     int m_sortColumn = ColName;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
     bool m_foldersFirst = true;

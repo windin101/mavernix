@@ -1,5 +1,7 @@
 #include "finder-window.hpp"
 
+#include "finder-info.hpp"
+#include "finder-quicklook.hpp"
 #include "finder-sidebar.hpp"
 #include "finder-views.hpp"
 
@@ -29,6 +31,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -677,6 +680,22 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine, const QString& initia
             [this](int itemCount, qint64 freeBytes, const QString& error) {
                 updateStatusBar(itemCount, freeBytes, error);
             });
+    connect(m_model, &FinderDirModel::recursiveSearchFinished, this,
+            [this](int matchCount, bool truncated) {
+                if (!m_scopeStatusLabel) return;
+                if (truncated)
+                {
+                    m_scopeStatusLabel->setText(QStringLiteral("Showing first %1 matches").arg(matchCount));
+                }
+                else if (matchCount == 1)
+                {
+                    m_scopeStatusLabel->setText(QStringLiteral("1 match"));
+                }
+                else
+                {
+                    m_scopeStatusLabel->setText(QStringLiteral("%1 matches").arg(matchCount));
+                }
+            });
     connect(m_model, &FinderDirModel::filesDropped, this, &FinderWindow::handleFilesDropped);
 
     if (m_themeEngine)
@@ -718,6 +737,11 @@ void FinderWindow::buildMenuBar()
             handleEntryActivated(sel.first());
         }
     });
+    auto* infoAct = fileMenu->addAction(QStringLiteral("Get Info"));
+    infoAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
+    connect(infoAct, &QAction::triggered, this, &FinderWindow::showGetInfo);
+    auto* qlAct = fileMenu->addAction(QStringLiteral("Quick Look"));
+    connect(qlAct, &QAction::triggered, this, &FinderWindow::toggleQuickLook);
     fileMenu->addSeparator();
     auto* renameAct = fileMenu->addAction(QStringLiteral("Rename..."));
     renameAct->setShortcut(QKeySequence(Qt::Key_F2));
@@ -964,13 +988,54 @@ void FinderWindow::buildUi()
     connect(m_toolbar->listModeBtn, &QToolButton::clicked, this, [this]() { setViewMode(ViewList); });
     connect(m_toolbar->colModeBtn, &QToolButton::clicked, this, [this]() { setViewMode(ViewColumns); });
     m_toolbar->onQuickJump = [this](const QString& p) { openLocation(p); };
+    m_searchDebounce = new QTimer(this);
+    m_searchDebounce->setSingleShot(true);
+    m_searchDebounce->setInterval(220);
+    connect(m_searchDebounce, &QTimer::timeout, this, &FinderWindow::runActiveSearch);
     connect(m_toolbar->searchEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
         if (auto* t = currentTab())
         {
             t->filterText = text;
         }
-        m_model->setFilterText(text);
-        m_columnView->setFilterText(text);
+        const bool hasText = !text.trimmed().isEmpty();
+        if (m_searchScopeBar)
+        {
+            m_searchScopeBar->setVisible(hasText);
+        }
+        if (!hasText)
+        {
+            m_searchDebounce->stop();
+            if (m_model->isRecursiveSearchActive())
+            {
+                m_model->stopRecursiveSearch();
+                if (auto* t = currentTab())
+                {
+                    if (t->viewMode == ViewColumns)
+                    {
+                        m_viewStack->setCurrentWidget(m_columnView);
+                    }
+                    else
+                    {
+                        m_model->loadDirectory(t->path, m_showHidden);
+                    }
+                }
+            }
+            m_model->setFilterText(QString());
+            m_columnView->setFilterText(QString());
+            if (m_scopeStatusLabel) m_scopeStatusLabel->clear();
+            return;
+        }
+        if (m_searchRecursive)
+        {
+            if (m_scopeStatusLabel) m_scopeStatusLabel->setText(QStringLiteral("Searching…"));
+            m_searchDebounce->start();
+        }
+        else
+        {
+            m_model->setFilterText(text);
+            m_columnView->setFilterText(text);
+            if (m_scopeStatusLabel) m_scopeStatusLabel->clear();
+        }
     });
 
     // Tab bar row (auto-hidden when only 1 tab)
@@ -1046,6 +1111,30 @@ void FinderWindow::buildUi()
     m_errorBanner->hide();
     contentLay->addWidget(m_errorBanner);
 
+    // Search scope bar (shown when search text is non-empty)
+    m_searchScopeBar = new QWidget(contentFrame);
+    auto* scopeLay = new QHBoxLayout(m_searchScopeBar);
+    scopeLay->setContentsMargins(12, 4, 12, 4);
+    scopeLay->setSpacing(6);
+    auto* scopeLabel = new QLabel(QStringLiteral("Search:"), m_searchScopeBar);
+    m_scopeHereBtn = new QToolButton(m_searchScopeBar);
+    m_scopeHereBtn->setText(QStringLiteral("This Folder"));
+    m_scopeHereBtn->setCheckable(true);
+    m_scopeHereBtn->setChecked(true);
+    m_scopeSubBtn = new QToolButton(m_searchScopeBar);
+    m_scopeSubBtn->setText(QStringLiteral("Subfolders"));
+    m_scopeSubBtn->setCheckable(true);
+    m_scopeStatusLabel = new QLabel(m_searchScopeBar);
+    connect(m_scopeHereBtn, &QToolButton::clicked, this, [this]() { setSearchRecursive(false); });
+    connect(m_scopeSubBtn, &QToolButton::clicked, this, [this]() { setSearchRecursive(true); });
+    scopeLay->addWidget(scopeLabel);
+    scopeLay->addWidget(m_scopeHereBtn);
+    scopeLay->addWidget(m_scopeSubBtn);
+    scopeLay->addStretch(1);
+    scopeLay->addWidget(m_scopeStatusLabel);
+    m_searchScopeBar->hide();
+    contentLay->addWidget(m_searchScopeBar);
+
     m_viewStack = new QStackedWidget(contentFrame);
     m_iconView = new FinderIconView(m_viewStack);
     m_iconView->setModel(m_model);
@@ -1060,6 +1149,9 @@ void FinderWindow::buildUi()
     connect(m_iconView, &FinderIconView::entryActivated, this, &FinderWindow::handleEntryActivated);
     connect(m_listView, &FinderListView::entryActivated, this, &FinderWindow::handleEntryActivated);
     connect(m_columnView, &FinderColumnView::entryActivated, this, &FinderWindow::handleEntryActivated);
+    connect(m_iconView, &FinderIconView::quickLookRequested, this, &FinderWindow::toggleQuickLook);
+    connect(m_listView, &FinderListView::quickLookRequested, this, &FinderWindow::toggleQuickLook);
+    connect(m_columnView, &FinderColumnView::quickLookRequested, this, &FinderWindow::toggleQuickLook);
     connect(m_iconView, &FinderIconView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
     connect(m_listView, &FinderListView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
     connect(m_columnView, &FinderColumnView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
@@ -1245,6 +1337,41 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
                                      .arg(spec.dark ? QStringLiteral("#2e2e32") : QStringLiteral("#f2f2f5"),
                                           spec.textColor.name(QColor::HexArgb),
                                           spec.divider.name(QColor::HexArgb)));
+    if (m_searchScopeBar)
+    {
+        m_searchScopeBar->setStyleSheet(QStringLiteral("background: %1; color: %2; border-bottom: 1px solid %3; font-size: 11px;")
+                                            .arg(spec.toolbarBottom.name(QColor::HexArgb),
+                                                 spec.textColor.name(QColor::HexArgb),
+                                                 spec.divider.name(QColor::HexArgb)));
+        const QString pillQss = QStringLiteral(
+                                    "QToolButton { background: transparent; color: %1; border: none; border-radius: 10px; "
+                                    "padding: 2px 10px; font-size: 11px; } "
+                                    "QToolButton:checked { background: %2; color: %3; font-weight: 600; } "
+                                    "QToolButton:hover:!checked { background: %4; }")
+                                    .arg(spec.textColor.name(QColor::HexArgb),
+                                         spec.accent.name(QColor::HexArgb),
+                                         spec.highlightText.name(QColor::HexArgb),
+                                         spec.buttonHover.name(QColor::HexArgb));
+        m_scopeHereBtn->setStyleSheet(pillQss);
+        m_scopeSubBtn->setStyleSheet(pillQss);
+        m_scopeStatusLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; background: transparent; border: none;")
+                                              .arg(spec.mutedText.name(QColor::HexArgb)));
+    }
+    if (m_quickLook)
+    {
+        m_quickLook->applyTheme(spec);
+    }
+    for (int i = m_infoDialogs.size() - 1; i >= 0; --i)
+    {
+        if (m_infoDialogs[i])
+        {
+            m_infoDialogs[i]->applyTheme(spec);
+        }
+        else
+        {
+            m_infoDialogs.removeAt(i);
+        }
+    }
 
     if (auto* t = currentTab())
     {
@@ -1315,6 +1442,36 @@ void FinderWindow::openLocation(const QString& path, bool recordHistory)
     {
         return;
     }
+    if (m_searchDebounce)
+    {
+        m_searchDebounce->stop();
+    }
+    if (m_model->isRecursiveSearchActive())
+    {
+        m_model->stopRecursiveSearch();
+        if (t->viewMode == ViewColumns)
+        {
+            m_viewStack->setCurrentWidget(m_columnView);
+        }
+    }
+    if (m_searchScopeBar)
+    {
+        m_searchScopeBar->setVisible(false);
+    }
+    if (m_scopeStatusLabel)
+    {
+        m_scopeStatusLabel->clear();
+    }
+    if (!m_toolbar->searchEdit->text().isEmpty())
+    {
+        t->filterText.clear();
+        m_toolbar->searchEdit->blockSignals(true);
+        m_toolbar->searchEdit->clear();
+        m_toolbar->searchEdit->blockSignals(false);
+        m_model->setFilterText(QString());
+        m_columnView->setFilterText(QString());
+    }
+
     const QString cleaned = QDir::cleanPath(path);
     t->path = cleaned;
     if (recordHistory)
@@ -1417,6 +1574,7 @@ void FinderWindow::setViewMode(ViewMode mode)
     m_actViewList->setChecked(mode == ViewList);
     m_actViewColumns->setChecked(mode == ViewColumns);
     m_iconSizeSlider->setVisible(mode == ViewIcons);
+    m_model->setThumbnailsEnabled(mode == ViewIcons);
 
     if (auto* t = currentTab())
     {
@@ -1589,6 +1747,8 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
         connect(menu.addAction(QStringLiteral("Open")), &QAction::triggered, this, [this, first]() {
             handleEntryActivated(first);
         });
+        connect(menu.addAction(QStringLiteral("Quick Look")), &QAction::triggered, this, &FinderWindow::toggleQuickLook);
+        connect(menu.addAction(QStringLiteral("Get Info")), &QAction::triggered, this, &FinderWindow::showGetInfo);
         if (first.isDir)
         {
             connect(menu.addAction(QStringLiteral("Open in New Tab")), &QAction::triggered, this, [this, p = first.fullPath]() {
@@ -1645,6 +1805,7 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
             }
             menu.addSeparator();
         }
+        connect(menu.addAction(QStringLiteral("Get Info")), &QAction::triggered, this, &FinderWindow::showGetInfo);
         connect(menu.addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &FinderWindow::refreshCurrent);
         menu.addSeparator();
         connect(menu.addAction(QStringLiteral("Copy Folder Path")), &QAction::triggered, this, [fallbackDir]() {
@@ -1985,6 +2146,139 @@ void FinderWindow::runFileOp(FinderOpKind kind, const QStringList& sources, cons
     runner->start();
 }
 
+void FinderWindow::toggleQuickLook()
+{
+    if (m_quickLook && m_quickLook->isVisible())
+    {
+        m_quickLook->hide();
+        return;
+    }
+    const auto sel = currentSelection();
+    if (sel.isEmpty())
+    {
+        return;
+    }
+    const auto* t = currentTab();
+    QVector<FinderEntry> siblings;
+    if (t && t->viewMode == ViewColumns && !m_model->isRecursiveSearchActive())
+    {
+        siblings = m_columnView->currentColumnEntries();
+    }
+    else
+    {
+        const int n = m_model->rowCount();
+        siblings.reserve(n);
+        for (int i = 0; i < n; ++i)
+        {
+            siblings.push_back(m_model->entryAt(i));
+        }
+    }
+    int idx = 0;
+    const QString targetPath = sel.first().fullPath;
+    for (int i = 0; i < siblings.size(); ++i)
+    {
+        if (siblings[i].fullPath == targetPath)
+        {
+            idx = i;
+            break;
+        }
+    }
+    if (siblings.isEmpty())
+    {
+        siblings = sel;
+        idx = 0;
+    }
+
+    if (!m_quickLook)
+    {
+        m_quickLook = new FinderQuickLookDialog(this);
+        m_quickLook->applyTheme(m_theme);
+        connect(m_quickLook, &FinderQuickLookDialog::openEntryRequested, this, &FinderWindow::handleEntryActivated);
+    }
+    m_quickLook->showEntries(siblings, idx);
+}
+
+void FinderWindow::showGetInfo()
+{
+    QString targetPath;
+    const auto sel = currentSelection();
+    if (!sel.isEmpty())
+    {
+        targetPath = sel.first().fullPath;
+    }
+    else if (const auto* t = currentTab())
+    {
+        targetPath = t->path;
+    }
+    if (targetPath.isEmpty())
+    {
+        return;
+    }
+    auto* dlg = new FinderInfoDialog(targetPath, this);
+    dlg->applyTheme(m_theme);
+    m_infoDialogs.append(dlg);
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+void FinderWindow::setSearchRecursive(bool recursive)
+{
+    m_searchRecursive = recursive;
+    if (m_scopeHereBtn)
+    {
+        m_scopeHereBtn->setChecked(!recursive);
+    }
+    if (m_scopeSubBtn)
+    {
+        m_scopeSubBtn->setChecked(recursive);
+    }
+    const QString q = m_toolbar->searchEdit->text().trimmed();
+    if (q.isEmpty())
+    {
+        return;
+    }
+    if (recursive)
+    {
+        runActiveSearch();
+    }
+    else
+    {
+        m_searchDebounce->stop();
+        m_model->stopRecursiveSearch();
+        if (m_scopeStatusLabel) m_scopeStatusLabel->clear();
+        if (const auto* t = currentTab())
+        {
+            if (t->viewMode == ViewColumns)
+            {
+                m_viewStack->setCurrentWidget(m_columnView);
+                m_columnView->setFilterText(q);
+            }
+            else
+            {
+                m_model->setFilterText(q);
+                m_model->loadDirectory(t->path, m_showHidden);
+            }
+        }
+    }
+}
+
+void FinderWindow::runActiveSearch()
+{
+    const auto* t = currentTab();
+    const QString q = m_toolbar->searchEdit->text().trimmed();
+    if (!t || q.isEmpty() || !m_searchRecursive)
+    {
+        return;
+    }
+    if (t->viewMode == ViewColumns)
+    {
+        m_viewStack->setCurrentWidget(m_listView);
+    }
+    if (m_scopeStatusLabel) m_scopeStatusLabel->setText(QStringLiteral("Searching…"));
+    m_model->startRecursiveSearch(t->path, q, m_showHidden);
+}
+
 QVector<FinderEntry> FinderWindow::currentSelection() const
 {
     const auto* t = currentTab();
@@ -1992,7 +2286,7 @@ QVector<FinderEntry> FinderWindow::currentSelection() const
     {
         return {};
     }
-    if (t->viewMode == ViewColumns)
+    if (t->viewMode == ViewColumns && !m_model->isRecursiveSearchActive())
     {
         return m_columnView->selectedEntries();
     }

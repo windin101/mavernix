@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QStringList>
 #include <QVector>
 
@@ -10,7 +11,9 @@
 
 class FinderColumnView;
 class FinderIconView;
+class FinderInfoDialog;
 class FinderListView;
+class FinderQuickLookDialog;
 class FinderSidebar;
 class FinderToolbar;
 class QHBoxLayout;
@@ -19,6 +22,7 @@ class QLineEdit;
 class QSlider;
 class QStackedWidget;
 class QTabBar;
+class QTimer;
 class QToolButton;
 class QVBoxLayout;
 class QWidget;
@@ -88,6 +92,10 @@ class FinderWindow : public QMainWindow
     void handleFilesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
     void handleMoveToTrash(const QStringList& sourcePaths);
     void runFileOp(FinderOpKind kind, const QStringList& sources, const QString& destDir);
+    void toggleQuickLook();
+    void showGetInfo();
+    void setSearchRecursive(bool recursive);
+    void runActiveSearch();
     bool isInTrash() const;
     QStringList selectedPaths() const;
     QVector<FinderEntry> currentSelection() const;
@@ -123,6 +131,14 @@ class FinderWindow : public QMainWindow
     QSlider* m_iconSizeSlider = nullptr;
     QLabel* m_errorBanner = nullptr;
     QWidget* m_trashBanner = nullptr;
+    QWidget* m_searchScopeBar = nullptr;
+    QToolButton* m_scopeHereBtn = nullptr;
+    QToolButton* m_scopeSubBtn = nullptr;
+    QLabel* m_scopeStatusLabel = nullptr;
+    QTimer* m_searchDebounce = nullptr;
+    bool m_searchRecursive = false;
+    FinderQuickLookDialog* m_quickLook = nullptr;
+    QVector<QPointer<FinderInfoDialog>> m_infoDialogs;
 
     QAction* m_actShowHidden = nullptr;
     QAction* m_actPathBar = nullptr;
