@@ -2565,6 +2565,66 @@ class TestRetroOsxThemes(SessionTestCase):
             finally:
                 sentinel.unlink(missing_ok=True)
 
+    def test_start_desktop_non_tty_trap_registers_cleanly(self):
+        import shutil
+
+        self._link_retro_themes()
+        sess = self.home / "sess-start"
+        sess.mkdir()
+        start_copy = sess / "start-desktop"
+        shutil.copy2(SESSION_SOURCE_DIR / "start-desktop", start_copy)
+        cfg_copy = sess / "configure-desktop"
+        shutil.copy2(SESSION_SOURCE_DIR / "configure-desktop", cfg_copy)
+        for py in SESSION_SOURCE_DIR.glob("*.py"):
+            shutil.copy2(py, sess / py.name)
+        shutil.copy2(Path(self.environment["PYTHONPATH"]) / "paths.py", sess / "paths.py")
+        (sess / "portals").mkdir()
+        (sess / "portals" / "wayfire-portals.conf").write_text("[preferred]\ndefault=gtk\n")
+        (sess / "kded6rc").write_text("")
+        (sess / "paths.sh").write_text(
+            f"session_dir={sess}\n"
+            f"program_dir={sess}\n"
+            f"shell_dir={sess}\n"
+            f"config_dir={CONFIG_DIR}\n"
+            f"user_config_dir={self.home / '.local/share/mavernix/config'}\n"
+            f"compositor_plugin_dir={sess}\n"
+            f"compositor_metadata_dir={sess}\n"
+            f"qml_module_dir={sess}\n"
+            "find_desktop_config() {\n"
+            "  for folder in \"$user_config_dir\" \"$config_dir\"; do\n"
+            "    if [[ -f \"$folder/$1.toml\" ]]; then echo \"$folder/$1.toml\"; return 0; fi\n"
+            "  done\n"
+            "  return 1\n"
+            "}\n"
+        )
+
+        # Stub wayfire so start-desktop can exec it without starting a real compositor.
+        bin_dir = self.home / "fake-bin"
+        bin_dir.mkdir()
+        marker = self.home / "wayfire-ran"
+        wayfire_stub = bin_dir / "wayfire"
+        wayfire_stub.write_text(f"#!/bin/sh\necho \"$@\" > {marker}\nexit 0\n")
+        wayfire_stub.chmod(0o755)
+
+        state_dir = self.home / "state-start"
+        env = dict(
+            self.environment,
+            DESKTOP_STATE_DIR=str(state_dir),
+            PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+        )
+        result = subprocess.run(
+            ["bash", str(start_copy), "tiger"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, f"stderr={result.stderr}\nlog={(state_dir / 'start-messages.log').read_text() if (state_dir / 'start-messages.log').exists() else ''}")
+        start_log = (state_dir / "start-messages.log").read_text()
+        self.assertNotIn("invalid signal specification", start_log)
+        self.assertTrue(marker.is_file(), "start-desktop did not reach exec wayfire")
+
 
 if __name__ == "__main__":
     unittest.main()

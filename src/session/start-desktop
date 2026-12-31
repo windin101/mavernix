@@ -105,11 +105,14 @@ if ! at_a_terminal; then
     start_messages="$state_dir/start-messages.log"
     : > "$start_messages"
     exec 2>> "$start_messages"
-    trap 'status=$?
-          if (( status != 0 )); then
-              show_notice "" "The desktop could not start" "" \
-                  sh -c 'cat "$1"; exit 1' _ "$start_messages"
-          fi' EXIT
+    on_start_exit() {
+        local status=$?
+        if (( status != 0 )); then
+            show_notice "" "The desktop could not start" "" \
+                sh -c 'cat "$1"; exit 1' _ "$start_messages"
+        fi
+    }
+    trap on_start_exit EXIT
 fi
 
 # Nested in another graphical session (at_login.py then does nothing).
