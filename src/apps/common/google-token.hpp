@@ -34,8 +34,11 @@ class GoogleTokenStore : public QObject
     bool reload();
     bool hasToken() const;
     bool calendarEnabled() const;
+    bool setCalendarEnabled(bool enabled);
     bool tasksEnabled() const;
     bool contactsEnabled() const;
+    QString accountEmail() const;
+    QString accountName() const;
 
     void ensureValidToken(QNetworkAccessManager& network, TokenCallback done);
 

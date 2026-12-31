@@ -166,7 +166,9 @@ tests = {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
+            test_sources / 'apps/calendar/calendar-alerts.cpp',
             test_sources / 'apps/calendar/calendar-api.cpp',
+            test_sources / 'apps/calendar/calendar-prefs.cpp',
             qt.compile_moc(
                 headers: [
                     test_sources / 'apps/common/google-token.hpp',

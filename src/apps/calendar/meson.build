@@ -1,7 +1,7 @@
 # Native Calendar app backed by Google Calendar API v3.
 
 moc_sources = qt.compile_moc(
-    headers: ['../common/google-token.hpp', 'calendar-api.hpp', 'calendar-window.hpp'],
+    headers: ['../common/google-token.hpp', '../finder/finder-theme.hpp', 'calendar-api.hpp', 'calendar-prefs-dialog.hpp', 'calendar-window.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -11,11 +11,15 @@ executable(
         'main.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
+        '../finder/finder-theme.cpp',
+        'calendar-alerts.cpp',
         'calendar-api.cpp',
+        'calendar-prefs.cpp',
+        'calendar-prefs-dialog.cpp',
         'calendar-window.cpp',
         moc_sources,
     ],
-    include_directories: include_directories('../common'),
+    include_directories: include_directories('../common', '../finder'),
     dependencies: [qt_widgets, libsecret],
     install: true,
     install_dir: mavernix_bindir,

@@ -355,6 +355,30 @@ bool GoogleTokenStore::calendarEnabled() const
     return m_calendarEnabled;
 }
 
+bool GoogleTokenStore::setCalendarEnabled(bool enabled)
+{
+    QFile file(oauthFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return false;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    file.close();
+    if (!doc.isObject())
+    {
+        return false;
+    }
+    QJsonObject diskObj = doc.object();
+    diskObj.insert(QStringLiteral("calendar_enabled"), enabled);
+    if (!writePrivateAtomicFile(oauthFilePath(), QJsonDocument(diskObj).toJson(QJsonDocument::Indented)))
+    {
+        return false;
+    }
+    m_oauthJson.insert(QStringLiteral("calendar_enabled"), enabled);
+    m_calendarEnabled = hasToken() && enabled;
+    return true;
+}
+
 bool GoogleTokenStore::tasksEnabled() const
 {
     return m_tasksEnabled;
@@ -363,6 +387,16 @@ bool GoogleTokenStore::tasksEnabled() const
 bool GoogleTokenStore::contactsEnabled() const
 {
     return m_contactsEnabled;
+}
+
+QString GoogleTokenStore::accountEmail() const
+{
+    return m_oauthJson.value(QStringLiteral("email")).toString().trimmed();
+}
+
+QString GoogleTokenStore::accountName() const
+{
+    return m_oauthJson.value(QStringLiteral("name")).toString().trimmed();
 }
 
 bool GoogleTokenStore::saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch)

@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -17,6 +18,146 @@ const char* const kCalendarBaseUrl = "https://www.googleapis.com/calendar/v3";
 const char* const kDefaultColor = "#0a84ff";
 constexpr int kMaxCalendars = 12;
 constexpr int kMaxSpanDays = 120;
+constexpr int kMaxReminderMinutes = 40320;
+constexpr int kMaxIcsBytes = 4 * 1024 * 1024;
+constexpr int kMaxIcsEvents = 500;
+
+QString normalizeValidRRule(const QString& rawRule)
+{
+    QString rule = rawRule.trimmed();
+    if (rule.isEmpty())
+    {
+        return {};
+    }
+    if (rule.startsWith(QLatin1String("RRULE:"), Qt::CaseInsensitive))
+    {
+        rule = QStringLiteral("RRULE:") + rule.mid(6);
+    }
+    static const QRegularExpression kRRuleRe(QStringLiteral("^RRULE:[A-Za-z0-9;=,_-]+$"));
+    return kRRuleRe.match(rule).hasMatch() ? rule : QString();
+}
+
+QString escapeIcsText(QString text)
+{
+    text.replace(QLatin1Char('\r'), QString());
+    text.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    text.replace(QLatin1Char(';'), QStringLiteral("\\;"));
+    text.replace(QLatin1Char(','), QStringLiteral("\\,"));
+    text.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+    return text;
+}
+
+QString unescapeIcsText(const QString& text)
+{
+    QString out;
+    out.reserve(text.size());
+    for (int i = 0; i < text.size(); ++i)
+    {
+        const QChar ch = text.at(i);
+        if (ch == QLatin1Char('\\') && i + 1 < text.size())
+        {
+            const QChar next = text.at(++i);
+            if (next == QLatin1Char('n') || next == QLatin1Char('N'))
+            {
+                out.append(QLatin1Char('\n'));
+            }
+            else if (next == QLatin1Char(',') || next == QLatin1Char(';') || next == QLatin1Char('\\'))
+            {
+                out.append(next);
+            }
+            else
+            {
+                out.append(next);
+            }
+        }
+        else
+        {
+            out.append(ch);
+        }
+    }
+    return out;
+}
+
+bool parseIcsDateOrDateTime(const QString& params, const QString& value, bool& isAllDayOut,
+                            QDate& dateOut, QDateTime& dateTimeOut, QTimeZone& tzOut)
+{
+    const QString v = value.trimmed();
+    const bool explicitDate = params.contains(QLatin1String("VALUE=DATE"), Qt::CaseInsensitive) &&
+                              !params.contains(QLatin1String("VALUE=DATE-TIME"), Qt::CaseInsensitive);
+    if (explicitDate || v.size() == 8)
+    {
+        const QDate d = QDate::fromString(v.left(8), QStringLiteral("yyyyMMdd"));
+        if (!d.isValid())
+        {
+            return false;
+        }
+        isAllDayOut = true;
+        dateOut = d;
+        dateTimeOut = d.startOfDay();
+        tzOut = QTimeZone::systemTimeZone();
+        return true;
+    }
+
+    isAllDayOut = false;
+    QTimeZone tz = QTimeZone::systemTimeZone();
+    QString clean = v;
+    if (clean.endsWith(QLatin1Char('Z'), Qt::CaseInsensitive))
+    {
+        tz = QTimeZone::UTC;
+        clean.chop(1);
+    }
+    else
+    {
+        static const QRegularExpression kTzRe(QStringLiteral("TZID=([^;:]+)"),
+                                              QRegularExpression::CaseInsensitiveOption);
+        const auto m = kTzRe.match(params);
+        if (m.hasMatch())
+        {
+            const QTimeZone candidate(m.captured(1).trimmed().toUtf8());
+            if (candidate.isValid())
+            {
+                tz = candidate;
+            }
+        }
+    }
+
+    const QDateTime naive = QDateTime::fromString(clean, QStringLiteral("yyyyMMddTHHmmss"));
+    if (!naive.isValid())
+    {
+        return false;
+    }
+    QDateTime dt(naive.date(), naive.time(), tz);
+    if (!dt.isValid())
+    {
+        return false;
+    }
+    dateOut = dt.date();
+    dateTimeOut = dt.toLocalTime();
+    tzOut = tz;
+    return true;
+}
+
+int parseAlarmTriggerMinutes(const QString& value)
+{
+    static const QRegularExpression kTriggerRe(
+        QStringLiteral("^-P(?:(\\d+)W)?(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?)?$"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto m = kTriggerRe.match(value.trimmed());
+    if (!m.hasMatch())
+    {
+        return -1;
+    }
+    const int weeks = m.captured(1).toInt();
+    const int days = m.captured(2).toInt();
+    const int hours = m.captured(3).toInt();
+    const int mins = m.captured(4).toInt();
+    const qint64 total = qint64(weeks) * 10080 + qint64(days) * 1440 + qint64(hours) * 60 + qint64(mins);
+    if (total < 0 || total > kMaxReminderMinutes)
+    {
+        return -1;
+    }
+    return static_cast<int>(total);
+}
 
 QNetworkRequest authorizedJsonRequest(const QUrl& url, const QString& accessToken)
 {
@@ -132,6 +273,57 @@ QList<CalendarEvent> parseEventsJson(const QByteArray& raw, const CalendarInfo& 
         ev.htmlLink = obj.value(QStringLiteral("htmlLink")).toString().trimmed();
         ev.color = color;
         ev.writable = cal.writable;
+        ev.timeZoneId = startObj.value(QStringLiteral("timeZone")).toString().trimmed();
+        ev.recurringEventId = obj.value(QStringLiteral("recurringEventId")).toString().trimmed();
+
+        const QJsonArray recArr = obj.value(QStringLiteral("recurrence")).toArray();
+        for (const QJsonValue& rv : recArr)
+        {
+            const QString rule = rv.toString().trimmed();
+            if (!rule.isEmpty())
+            {
+                ev.recurrence.append(rule);
+            }
+        }
+
+        const QJsonObject remObj = obj.value(QStringLiteral("reminders")).toObject();
+        ev.useDefaultReminders = remObj.value(QStringLiteral("useDefault")).toBool(true);
+        const QJsonArray overrides = remObj.value(QStringLiteral("overrides")).toArray();
+        if (!overrides.isEmpty())
+        {
+            QSet<int> seen;
+            for (const QJsonValue& ov : overrides)
+            {
+                const int mins = ov.toObject().value(QStringLiteral("minutes")).toInt(-1);
+                if (mins >= 0 && mins <= kMaxReminderMinutes && !seen.contains(mins))
+                {
+                    seen.insert(mins);
+                    ev.reminderMinutes.append(mins);
+                }
+            }
+            std::sort(ev.reminderMinutes.begin(), ev.reminderMinutes.end());
+        }
+
+        const QJsonArray attArr = obj.value(QStringLiteral("attendees")).toArray();
+        for (const QJsonValue& av : attArr)
+        {
+            if (!av.isObject())
+            {
+                continue;
+            }
+            const QJsonObject ao = av.toObject();
+            EventAttendee att;
+            att.email = ao.value(QStringLiteral("email")).toString().trimmed();
+            att.displayName = ao.value(QStringLiteral("displayName")).toString().trimmed();
+            att.responseStatus = ao.value(QStringLiteral("responseStatus")).toString().trimmed();
+            att.self = ao.value(QStringLiteral("self")).toBool(false);
+            att.organizer = ao.value(QStringLiteral("organizer")).toBool(false);
+            if (att.self && att.responseStatus == QLatin1String("needsAction"))
+            {
+                ev.hasPendingInvitation = true;
+            }
+            ev.attendees.append(att);
+        }
 
         const QString startDateStr = startObj.value(QStringLiteral("date")).toString();
         const QString startDateTimeStr = startObj.value(QStringLiteral("dateTime")).toString();
@@ -238,21 +430,21 @@ QList<CalendarEvent> eventsForDate(const QList<CalendarEvent>& events, const QDa
     return out;
 }
 
-QByteArray buildEventPayload(const QString& title, const QString& location, const QString& description,
-                             bool allDay, const QDate& startDate, const QDate& endDate,
-                             const QTime& startTime, const QTime& endTime, const QTimeZone& tz)
+QByteArray buildEventPayload(const EventDraft& draft)
 {
     QJsonObject obj;
-    const QString trimmedTitle = title.trimmed();
+    const QString trimmedTitle = draft.title.trimmed();
     obj.insert(QStringLiteral("summary"), trimmedTitle.isEmpty() ? QStringLiteral("(No title)") : trimmedTitle);
-    obj.insert(QStringLiteral("location"), location.trimmed());
-    obj.insert(QStringLiteral("description"), description.trimmed());
+    obj.insert(QStringLiteral("location"), draft.location.trimmed());
+    obj.insert(QStringLiteral("description"), draft.description.trimmed());
 
-    if (allDay)
+    if (draft.allDay)
     {
-        const QDate safeEnd = (endDate.isValid() && endDate >= startDate) ? endDate : startDate;
+        const QDate safeEnd = (draft.endDate.isValid() && draft.endDate >= draft.startDate)
+                                  ? draft.endDate
+                                  : draft.startDate;
         QJsonObject startObj;
-        startObj.insert(QStringLiteral("date"), startDate.toString(QStringLiteral("yyyy-MM-dd")));
+        startObj.insert(QStringLiteral("date"), draft.startDate.toString(QStringLiteral("yyyy-MM-dd")));
         QJsonObject endObj;
         endObj.insert(QStringLiteral("date"), safeEnd.addDays(1).toString(QStringLiteral("yyyy-MM-dd")));
         obj.insert(QStringLiteral("start"), startObj);
@@ -260,10 +452,11 @@ QByteArray buildEventPayload(const QString& title, const QString& location, cons
     }
     else
     {
-        const QTimeZone effectiveTz = tz.isValid() ? tz : QTimeZone::systemTimeZone();
-        const QDateTime startDt(startDate, startTime.isValid() ? startTime : QTime(9, 0), effectiveTz);
-        QDateTime endDt(endDate.isValid() ? endDate : startDate, endTime.isValid() ? endTime : QTime(10, 0),
-                        effectiveTz);
+        const QTimeZone effectiveTz = draft.timeZone.isValid() ? draft.timeZone : QTimeZone::systemTimeZone();
+        const QDateTime startDt(draft.startDate, draft.startTime.isValid() ? draft.startTime : QTime(9, 0),
+                                effectiveTz);
+        QDateTime endDt(draft.endDate.isValid() ? draft.endDate : draft.startDate,
+                        draft.endTime.isValid() ? draft.endTime : QTime(10, 0), effectiveTz);
         if (!endDt.isValid() || endDt <= startDt)
         {
             endDt = startDt.addSecs(3600);
@@ -285,7 +478,309 @@ QByteArray buildEventPayload(const QString& title, const QString& location, cons
         obj.insert(QStringLiteral("end"), endObj);
     }
 
+    const QString validRule = normalizeValidRRule(draft.recurrenceRule);
+    if (!validRule.isEmpty())
+    {
+        obj.insert(QStringLiteral("recurrence"), QJsonArray{validRule});
+    }
+
+    if (draft.includeRemindersField)
+    {
+        QJsonObject remObj;
+        if (draft.useDefaultReminders)
+        {
+            remObj.insert(QStringLiteral("useDefault"), true);
+        }
+        else
+        {
+            remObj.insert(QStringLiteral("useDefault"), false);
+            QJsonArray overrides;
+            QSet<int> seen;
+            for (int rawMin : draft.reminderMinutes)
+            {
+                const int m = qBound(0, rawMin, kMaxReminderMinutes);
+                if (seen.contains(m))
+                {
+                    continue;
+                }
+                seen.insert(m);
+                QJsonObject ov;
+                ov.insert(QStringLiteral("method"), QStringLiteral("popup"));
+                ov.insert(QStringLiteral("minutes"), m);
+                overrides.append(ov);
+                if (overrides.size() >= 5)
+                {
+                    break;
+                }
+            }
+            remObj.insert(QStringLiteral("overrides"), overrides);
+        }
+        obj.insert(QStringLiteral("reminders"), remObj);
+    }
+
     return QJsonDocument(obj).toJson(QJsonDocument::Compact);
+}
+
+QByteArray buildEventPayload(const QString& title, const QString& location, const QString& description,
+                             bool allDay, const QDate& startDate, const QDate& endDate,
+                             const QTime& startTime, const QTime& endTime, const QTimeZone& tz)
+{
+    EventDraft draft;
+    draft.title = title;
+    draft.location = location;
+    draft.description = description;
+    draft.allDay = allDay;
+    draft.startDate = startDate;
+    draft.endDate = endDate;
+    draft.startTime = startTime;
+    draft.endTime = endTime;
+    draft.timeZone = tz;
+    draft.includeRemindersField = false;
+    return buildEventPayload(draft);
+}
+
+QByteArray exportEventToIcs(const CalendarEvent& ev)
+{
+    return exportEventsToIcs({ev}, ev.calendarTitle.isEmpty() ? QStringLiteral("Mavernix Calendar") : ev.calendarTitle);
+}
+
+QByteArray exportEventsToIcs(const QList<CalendarEvent>& events, const QString& calendarName)
+{
+    QStringList lines;
+    lines << QStringLiteral("BEGIN:VCALENDAR")
+          << QStringLiteral("VERSION:2.0")
+          << QStringLiteral("PRODID:-//Mavernix//Calendar//EN")
+          << QStringLiteral("CALSCALE:GREGORIAN")
+          << QStringLiteral("X-WR-CALNAME:") + escapeIcsText(calendarName);
+
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddTHHmmss'Z'"));
+    for (const CalendarEvent& ev : events)
+    {
+        lines << QStringLiteral("BEGIN:VEVENT");
+        const QString uid = ev.id.isEmpty()
+                                ? QStringLiteral("%1@mavernix").arg(stamp)
+                                : QStringLiteral("%1@mavernix").arg(escapeIcsText(ev.id));
+        lines << QStringLiteral("UID:") + uid;
+        lines << QStringLiteral("DTSTAMP:") + stamp;
+
+        if (ev.allDay)
+        {
+            const QDate s = ev.startDate;
+            const QDate e = (ev.endDate.isValid() && ev.endDate >= s) ? ev.endDate.addDays(1) : s.addDays(1);
+            lines << QStringLiteral("DTSTART;VALUE=DATE:") + s.toString(QStringLiteral("yyyyMMdd"));
+            lines << QStringLiteral("DTEND;VALUE=DATE:") + e.toString(QStringLiteral("yyyyMMdd"));
+        }
+        else
+        {
+            const QDateTime sUtc = ev.startDateTime.toUTC();
+            const QDateTime eUtc = ev.endDateTime.isValid() ? ev.endDateTime.toUTC() : sUtc.addSecs(3600);
+            lines << QStringLiteral("DTSTART:") + sUtc.toString(QStringLiteral("yyyyMMddTHHmmss'Z'"));
+            lines << QStringLiteral("DTEND:") + eUtc.toString(QStringLiteral("yyyyMMddTHHmmss'Z'"));
+        }
+
+        lines << QStringLiteral("SUMMARY:") + escapeIcsText(ev.title);
+        if (!ev.location.isEmpty())
+        {
+            lines << QStringLiteral("LOCATION:") + escapeIcsText(ev.location);
+        }
+        if (!ev.description.isEmpty())
+        {
+            lines << QStringLiteral("DESCRIPTION:") + escapeIcsText(ev.description);
+        }
+        for (const QString& rawRule : ev.recurrence)
+        {
+            const QString valid = normalizeValidRRule(rawRule);
+            if (!valid.isEmpty())
+            {
+                lines << valid;
+            }
+        }
+        if (!ev.useDefaultReminders)
+        {
+            for (int mins : ev.reminderMinutes)
+            {
+                if (mins >= 0 && mins <= kMaxReminderMinutes)
+                {
+                    lines << QStringLiteral("BEGIN:VALARM")
+                          << QStringLiteral("ACTION:DISPLAY")
+                          << QStringLiteral("DESCRIPTION:Reminder")
+                          << QStringLiteral("TRIGGER:-PT%1M").arg(mins)
+                          << QStringLiteral("END:VALARM");
+                }
+            }
+        }
+        lines << QStringLiteral("END:VEVENT");
+    }
+
+    lines << QStringLiteral("END:VCALENDAR");
+    return (lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n")).toUtf8();
+}
+
+QList<EventDraft> parseIcsEvents(const QByteArray& raw)
+{
+    QList<EventDraft> out;
+    if (raw.isEmpty() || raw.size() > kMaxIcsBytes)
+    {
+        return out;
+    }
+
+    QString text = QString::fromUtf8(raw);
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    // Unfold RFC 5545 folded lines.
+    const QStringList rawLines = text.split(QLatin1Char('\n'));
+    QStringList lines;
+    lines.reserve(rawLines.size());
+    for (const QString& line : rawLines)
+    {
+        if (!lines.isEmpty() && (line.startsWith(QLatin1Char(' ')) || line.startsWith(QLatin1Char('\t'))))
+        {
+            lines.last().append(line.mid(1));
+        }
+        else if (!line.isEmpty())
+        {
+            lines.append(line);
+        }
+    }
+
+    bool inEvent = false;
+    bool inAlarm = false;
+    bool hasStart = false;
+    bool hasEnd = false;
+    EventDraft current;
+
+    for (const QString& line : lines)
+    {
+        const QString upper = line.toUpper();
+        if (upper == QLatin1String("BEGIN:VEVENT"))
+        {
+            inEvent = true;
+            inAlarm = false;
+            hasStart = false;
+            hasEnd = false;
+            current = EventDraft();
+            continue;
+        }
+        if (upper == QLatin1String("END:VEVENT"))
+        {
+            if (inEvent && hasStart)
+            {
+                if (!hasEnd)
+                {
+                    current.endDate = current.startDate;
+                    current.endTime = current.allDay ? QTime() : current.startTime.addSecs(3600);
+                }
+                else if (current.allDay && current.endDate > current.startDate)
+                {
+                    current.endDate = current.endDate.addDays(-1);
+                }
+                if (current.endDate < current.startDate)
+                {
+                    current.endDate = current.startDate;
+                }
+                std::sort(current.reminderMinutes.begin(), current.reminderMinutes.end());
+                out.append(current);
+                if (out.size() >= kMaxIcsEvents)
+                {
+                    break;
+                }
+            }
+            inEvent = false;
+            inAlarm = false;
+            continue;
+        }
+        if (!inEvent)
+        {
+            continue;
+        }
+        if (upper == QLatin1String("BEGIN:VALARM"))
+        {
+            inAlarm = true;
+            continue;
+        }
+        if (upper == QLatin1String("END:VALARM"))
+        {
+            inAlarm = false;
+            continue;
+        }
+
+        const int colon = line.indexOf(QLatin1Char(':'));
+        if (colon <= 0)
+        {
+            continue;
+        }
+        const QString left = line.left(colon);
+        const QString value = line.mid(colon + 1);
+        const int semi = left.indexOf(QLatin1Char(';'));
+        const QString propName = (semi >= 0 ? left.left(semi) : left).toUpper();
+        const QString params = semi >= 0 ? left.mid(semi + 1) : QString();
+
+        if (inAlarm)
+        {
+            if (propName == QLatin1String("TRIGGER"))
+            {
+                const int mins = parseAlarmTriggerMinutes(value);
+                if (mins >= 0 && !current.reminderMinutes.contains(mins))
+                {
+                    current.reminderMinutes.append(mins);
+                    current.useDefaultReminders = false;
+                    current.includeRemindersField = true;
+                }
+            }
+            continue;
+        }
+
+        if (propName == QLatin1String("SUMMARY"))
+        {
+            current.title = unescapeIcsText(value).trimmed();
+        }
+        else if (propName == QLatin1String("LOCATION"))
+        {
+            current.location = unescapeIcsText(value).trimmed();
+        }
+        else if (propName == QLatin1String("DESCRIPTION"))
+        {
+            current.description = unescapeIcsText(value).trimmed();
+        }
+        else if (propName == QLatin1String("RRULE"))
+        {
+            const QString valid = normalizeValidRRule(QStringLiteral("RRULE:") + value);
+            if (!valid.isEmpty())
+            {
+                current.recurrenceRule = valid;
+            }
+        }
+        else if (propName == QLatin1String("DTSTART"))
+        {
+            bool allDay = false;
+            QDate d;
+            QDateTime dt;
+            QTimeZone tz;
+            if (parseIcsDateOrDateTime(params, value, allDay, d, dt, tz))
+            {
+                current.allDay = allDay;
+                current.startDate = d;
+                current.startTime = allDay ? QTime() : dt.time();
+                current.timeZone = QTimeZone::systemTimeZone();
+                hasStart = true;
+            }
+        }
+        else if (propName == QLatin1String("DTEND"))
+        {
+            bool allDay = false;
+            QDate d;
+            QDateTime dt;
+            QTimeZone tz;
+            if (parseIcsDateOrDateTime(params, value, allDay, d, dt, tz))
+            {
+                current.endDate = d;
+                current.endTime = allDay ? QTime() : dt.time();
+                hasEnd = true;
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace CalendarApiUtil
@@ -391,7 +886,7 @@ void CalendarClient::fetchEventsForCalendar(int batchId, const CalendarApiUtil::
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("singleEvents"), QStringLiteral("true"));
     query.addQueryItem(QStringLiteral("orderBy"), QStringLiteral("startTime"));
-    query.addQueryItem(QStringLiteral("maxResults"), QStringLiteral("250"));
+    query.addQueryItem(QStringLiteral("maxResults"), QStringLiteral("2500"));
     query.addQueryItem(QStringLiteral("timeMin"), timeMin);
     query.addQueryItem(QStringLiteral("timeMax"), timeMax);
     url.setQuery(query);
