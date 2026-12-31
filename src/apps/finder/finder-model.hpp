@@ -85,6 +85,13 @@ class FinderDirModel : public QAbstractTableModel
     int columnCount(const QModelIndex& parent = QModelIndex()) const override;
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
+    Qt::ItemFlags flags(const QModelIndex& index) const override;
+    QStringList mimeTypes() const override;
+    QMimeData* mimeData(const QModelIndexList& indexes) const override;
+    Qt::DropActions supportedDragActions() const override;
+    Qt::DropActions supportedDropActions() const override;
+    bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column, const QModelIndex& parent) const override;
+    bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column, const QModelIndex& parent) override;
 
     void loadDirectory(const QString& path, bool showHidden);
     void refresh();
@@ -107,6 +114,7 @@ class FinderDirModel : public QAbstractTableModel
 
   signals:
     void loadFinished(int itemCount, qint64 freeBytes, const QString& errorMessage);
+    void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
 
   private:
     void rebuildView();

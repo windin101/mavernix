@@ -28,6 +28,9 @@ class FinderIconView : public QListView
     void entryActivated(const FinderEntry& entry);
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
 
+  protected:
+    void keyPressEvent(QKeyEvent* event) override;
+
   private:
     int m_iconPx = 64;
 };
@@ -44,6 +47,9 @@ class FinderListView : public QTreeView
   signals:
     void entryActivated(const FinderEntry& entry);
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+
+  protected:
+    void keyPressEvent(QKeyEvent* event) override;
 };
 
 class FinderColumnView : public QWidget
@@ -67,6 +73,7 @@ class FinderColumnView : public QWidget
     void pathChanged(const QString& path, int itemCount, qint64 freeBytes, const QString& errorMessage);
     void entryActivated(const FinderEntry& entry);
     void contextMenuForEntries(const QPoint& globalPos, const QVector<FinderEntry>& entries);
+    void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
 
   private:
     struct ColumnPane
@@ -106,5 +113,6 @@ class FinderColumnView : public QWidget
     QLabel* m_previewMeta = nullptr;
     QPushButton* m_previewOpenBtn = nullptr;
     FinderEntry m_previewEntry;
+    quint64 m_previewGen = 0;
     int m_activeColumnIndex = -1;
 };

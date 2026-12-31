@@ -11,9 +11,12 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
+#include <QRunnable>
 #include <QScrollBar>
 #include <QStyledItemDelegate>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <functional>
@@ -210,11 +213,16 @@ FinderIconView::FinderIconView(QWidget* parent)
 {
     setViewMode(QListView::IconMode);
     setResizeMode(QListView::Adjust);
-    setMovement(QListView::Static);
+    setMovement(QListView::Snap);
     setUniformItemSizes(true);
     setWordWrap(true);
     setSelectionMode(QAbstractItemView::ExtendedSelection);
     setSelectionRectVisible(true);
+    setDragEnabled(true);
+    setAcceptDrops(true);
+    setDropIndicatorShown(true);
+    setDragDropMode(QAbstractItemView::DragDrop);
+    setDefaultDropAction(Qt::MoveAction);
     setFrameShape(QFrame::NoFrame);
     setSpacing(10);
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -230,19 +238,26 @@ FinderIconView::FinderIconView(QWidget* parent)
             }
         }
     });
-    connect(this, &QAbstractItemView::activated, this, [this](const QModelIndex& idx) {
-        if (auto* m = qobject_cast<FinderDirModel*>(model()))
-        {
-            const FinderEntry e = m->entryAt(idx.row());
-            if (!e.fullPath.isEmpty())
-            {
-                emit entryActivated(e);
-            }
-        }
-    });
     connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         emit contextMenuForEntries(viewport()->mapToGlobal(pos), entriesForSelection(this));
     });
+}
+
+void FinderIconView::keyPressEvent(QKeyEvent* event)
+{
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentIndex().isValid())
+    {
+        if (auto* m = qobject_cast<FinderDirModel*>(model()))
+        {
+            const FinderEntry e = m->entryAt(currentIndex().row());
+            if (!e.fullPath.isEmpty())
+            {
+                emit entryActivated(e);
+                return;
+            }
+        }
+    }
+    QListView::keyPressEvent(event);
 }
 
 void FinderIconView::setGridIconSize(int px)
@@ -268,6 +283,11 @@ FinderListView::FinderListView(QWidget* parent)
     setSortingEnabled(true);
     setSelectionMode(QAbstractItemView::ExtendedSelection);
     setSelectionBehavior(QAbstractItemView::SelectRows);
+    setDragEnabled(true);
+    setAcceptDrops(true);
+    setDropIndicatorShown(true);
+    setDragDropMode(QAbstractItemView::DragDrop);
+    setDefaultDropAction(Qt::MoveAction);
     setFrameShape(QFrame::NoFrame);
     setContextMenuPolicy(Qt::CustomContextMenu);
 
@@ -276,16 +296,6 @@ FinderListView::FinderListView(QWidget* parent)
     header()->setSortIndicator(FinderDirModel::ColName, Qt::AscendingOrder);
 
     connect(this, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& idx) {
-        if (auto* m = qobject_cast<FinderDirModel*>(model()))
-        {
-            const FinderEntry e = m->entryAt(idx.row());
-            if (!e.fullPath.isEmpty())
-            {
-                emit entryActivated(e);
-            }
-        }
-    });
-    connect(this, &QAbstractItemView::activated, this, [this](const QModelIndex& idx) {
         if (auto* m = qobject_cast<FinderDirModel*>(model()))
         {
             const FinderEntry e = m->entryAt(idx.row());
@@ -304,6 +314,23 @@ FinderListView::FinderListView(QWidget* parent)
     connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         emit contextMenuForEntries(viewport()->mapToGlobal(pos), entriesForSelection(this));
     });
+}
+
+void FinderListView::keyPressEvent(QKeyEvent* event)
+{
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentIndex().isValid())
+    {
+        if (auto* m = qobject_cast<FinderDirModel*>(model()))
+        {
+            const FinderEntry e = m->entryAt(currentIndex().row());
+            if (!e.fullPath.isEmpty())
+            {
+                emit entryActivated(e);
+                return;
+            }
+        }
+    }
+    QTreeView::keyPressEvent(event);
 }
 
 void FinderListView::applyTheme(const FinderThemeSpec& spec)
@@ -495,7 +522,12 @@ void FinderColumnView::appendColumn(const QString& path, const QString& selectCh
     view->setModelColumn(FinderDirModel::ColName);
     view->setFrameShape(QFrame::NoFrame);
     view->setUniformItemSizes(true);
-    view->setSelectionMode(QAbstractItemView::SingleSelection);
+    view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    view->setDragEnabled(true);
+    view->setAcceptDrops(true);
+    view->setDropIndicatorShown(true);
+    view->setDragDropMode(QAbstractItemView::DragDrop);
+    view->setDefaultDropAction(Qt::MoveAction);
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     auto* delegate = new MillerRowDelegate(view);
     delegate->setTheme(m_theme);
@@ -575,6 +607,7 @@ void FinderColumnView::appendColumn(const QString& path, const QString& selectCh
     connect(view, &QWidget::customContextMenuRequested, this, [this, view](const QPoint& pos) {
         emit contextMenuForEntries(view->viewport()->mapToGlobal(pos), entriesForSelection(view));
     });
+    connect(model, &FinderDirModel::filesDropped, this, &FinderColumnView::filesDropped);
 
     model->loadDirectory(path, m_showHidden);
 }
@@ -582,42 +615,18 @@ void FinderColumnView::appendColumn(const QString& path, const QString& selectCh
 void FinderColumnView::showFilePreview(const FinderEntry& entry)
 {
     m_previewEntry = entry;
+    const quint64 gen = ++m_previewGen;
     m_previewName->setText(entry.displayName);
     m_previewKind->setText(entry.kind);
 
-    QPixmap previewPm;
+    QIcon icon = QIcon::fromTheme(entry.iconName);
+    if (icon.isNull())
+    {
+        icon = QIcon::fromTheme(QStringLiteral("text-x-generic"));
+    }
+    m_previewImage->setPixmap(icon.pixmap(96, 96));
+
     const QFileInfo fi(entry.fullPath);
-    // Security & safety bound: decode only regular image files <= 20 MB and <= 4096x4096.
-    if (!entry.isSymlink && fi.isFile() && fi.size() > 0 && fi.size() <= 20LL * 1024 * 1024)
-    {
-        QImageReader reader(entry.fullPath);
-        reader.setAutoTransform(true);
-        const QSize imgSize = reader.size();
-        if (reader.canRead() && imgSize.isValid() && imgSize.width() <= 4096 && imgSize.height() <= 4096)
-        {
-            reader.setScaledSize(imgSize.scaled(QSize(220, 180), Qt::KeepAspectRatio));
-            const QImage img = reader.read();
-            if (!img.isNull())
-            {
-                previewPm = QPixmap::fromImage(img);
-            }
-        }
-    }
-
-    if (!previewPm.isNull())
-    {
-        m_previewImage->setPixmap(previewPm);
-    }
-    else
-    {
-        QIcon icon = QIcon::fromTheme(entry.iconName);
-        if (icon.isNull())
-        {
-            icon = QIcon::fromTheme(QStringLiteral("text-x-generic"));
-        }
-        m_previewImage->setPixmap(icon.pixmap(96, 96));
-    }
-
     QStringList meta;
     meta << QStringLiteral("Size: %1").arg(formatByteSize(entry.size));
     if (entry.modified.isValid())
@@ -634,10 +643,61 @@ void FinderColumnView::showFilePreview(const FinderEntry& entry)
     const int insertPos = qMax(0, m_stripLayout->count() - 1);
     m_stripLayout->insertWidget(insertPos, m_previewPane);
     m_previewPane->show();
+
+    // Decode & scale regular images asynchronously off the UI thread (<= 20 MB, <= 4096x4096).
+    if (!entry.isSymlink && fi.isFile() && fi.size() > 0 && fi.size() <= 20LL * 1024 * 1024)
+    {
+        const QString fullPath = entry.fullPath;
+        QPointer<FinderColumnView> self(this);
+        class PreviewTask : public QRunnable
+        {
+          public:
+            PreviewTask(QPointer<FinderColumnView> view, quint64 g, QString p)
+                : m_view(std::move(view)), m_gen(g), m_path(std::move(p))
+            {
+                setAutoDelete(true);
+            }
+            void run() override
+            {
+                QImageReader reader(m_path);
+                reader.setAutoTransform(true);
+                const QSize imgSize = reader.size();
+                if (!reader.canRead() || !imgSize.isValid() ||
+                    imgSize.width() > 4096 || imgSize.height() > 4096)
+                {
+                    return;
+                }
+                reader.setScaledSize(imgSize.scaled(QSize(220, 180), Qt::KeepAspectRatio));
+                const QImage img = reader.read();
+                if (img.isNull() || !m_view)
+                {
+                    return;
+                }
+                const quint64 g = m_gen;
+                QMetaObject::invokeMethod(
+                    m_view.data(),
+                    [view = m_view, g, img]() {
+                        if (!view || g != view->m_previewGen || !view->m_previewPane->isVisible())
+                        {
+                            return;
+                        }
+                        view->m_previewImage->setPixmap(QPixmap::fromImage(img));
+                    },
+                    Qt::QueuedConnection);
+            }
+
+          private:
+            QPointer<FinderColumnView> m_view;
+            quint64 m_gen = 0;
+            QString m_path;
+        };
+        QThreadPool::globalInstance()->start(new PreviewTask(self, gen, fullPath));
+    }
 }
 
 void FinderColumnView::hideFilePreview()
 {
+    ++m_previewGen;
     if (m_previewPane && m_previewPane->isVisible())
     {
         m_stripLayout->removeWidget(m_previewPane);

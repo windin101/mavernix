@@ -1,4 +1,5 @@
 #include "finder-model.hpp"
+#include "finder-ops.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -8,6 +9,7 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QMetaObject>
+#include <QMimeData>
 #include <QMimeDatabase>
 #include <QPointer>
 #include <QProcess>
@@ -408,9 +410,13 @@ void openEntrySafely(const FinderEntry& entry, QWidget* parent)
         return;
     }
 
-    QProcess::startDetached(
-        QStringLiteral("xdg-open"),
-        {QUrl::fromLocalFile(entry.fullPath).toString()});
+    QProcess proc;
+    proc.setProgram(QStringLiteral("xdg-open"));
+    proc.setArguments({QUrl::fromLocalFile(entry.fullPath).toString()});
+    proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setStandardOutputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
+    proc.startDetached();
 }
 
 FinderDirModel::FinderDirModel(QObject* parent)
@@ -494,6 +500,112 @@ QVariant FinderDirModel::headerData(int section, Qt::Orientation orientation, in
       case ColKind:     return QStringLiteral("Kind");
       default:          return {};
     }
+}
+
+Qt::ItemFlags FinderDirModel::flags(const QModelIndex& index) const
+{
+    if (!index.isValid())
+    {
+        return Qt::ItemIsDropEnabled;
+    }
+    Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
+    if (index.row() >= 0 && index.row() < m_entries.size() && m_entries[index.row()].isDir)
+    {
+        f |= Qt::ItemIsDropEnabled;
+    }
+    return f;
+}
+
+QStringList FinderDirModel::mimeTypes() const
+{
+    return {QStringLiteral("text/uri-list")};
+}
+
+QMimeData* FinderDirModel::mimeData(const QModelIndexList& indexes) const
+{
+    auto* mime = new QMimeData();
+    QList<QUrl> urls;
+    QStringList seen;
+    for (const QModelIndex& idx : indexes)
+    {
+        if (!idx.isValid() || idx.row() < 0 || idx.row() >= m_entries.size())
+        {
+            continue;
+        }
+        const QString p = m_entries[idx.row()].fullPath;
+        if (!seen.contains(p))
+        {
+            seen.append(p);
+            urls.append(QUrl::fromLocalFile(p));
+        }
+    }
+    mime->setUrls(urls);
+    return mime;
+}
+
+Qt::DropActions FinderDirModel::supportedDragActions() const
+{
+    return Qt::CopyAction | Qt::MoveAction;
+}
+
+Qt::DropActions FinderDirModel::supportedDropActions() const
+{
+    return Qt::CopyAction | Qt::MoveAction;
+}
+
+bool FinderDirModel::canDropMimeData(const QMimeData* data, Qt::DropAction, int, int, const QModelIndex&) const
+{
+    if (!data || !data->hasUrls() || m_currentPath.isEmpty())
+    {
+        return false;
+    }
+    for (const QUrl& url : data->urls())
+    {
+        if (url.isLocalFile())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FinderDirModel::dropMimeData(const QMimeData* data,
+                                  Qt::DropAction action,
+                                  int,
+                                  int,
+                                  const QModelIndex& parent)
+{
+    if (!canDropMimeData(data, action, -1, -1, parent))
+    {
+        return false;
+    }
+
+    QString targetDir = m_currentPath;
+    if (parent.isValid() && parent.row() >= 0 && parent.row() < m_entries.size() && m_entries[parent.row()].isDir)
+    {
+        targetDir = m_entries[parent.row()].fullPath;
+    }
+
+    QStringList srcPaths;
+    for (const QUrl& url : data->urls())
+    {
+        if (url.isLocalFile())
+        {
+            const QString local = QDir::cleanPath(url.toLocalFile());
+            if (!local.isEmpty() && !srcPaths.contains(local))
+            {
+                srcPaths.append(local);
+            }
+        }
+    }
+    if (srcPaths.isEmpty())
+    {
+        return false;
+    }
+
+    const bool isMove = (action == Qt::MoveAction) && isSameFilesystem(srcPaths.first(), targetDir);
+    emit filesDropped(srcPaths, QDir::cleanPath(targetDir), isMove);
+    return true;
 }
 
 void FinderDirModel::clearIconCache()

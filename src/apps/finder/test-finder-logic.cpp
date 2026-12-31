@@ -1,8 +1,15 @@
 #include <QDir>
+#include <QMimeData>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUrl>
 #include <QtTest>
 
 #include "finder-model.hpp"
+#include "finder-ops.hpp"
+#include "finder-sidebar.hpp"
 #include "finder-theme.hpp"
+#include "finder-views.hpp"
 
 class TestFinderLogic : public QObject
 {
@@ -224,6 +231,214 @@ class TestFinderLogic : public QObject
         {
             qputenv("DESKTOP_SHELL_SETTINGS", oldEnv);
         }
+    }
+
+    void uniqueAvailableNameHandlesExtensionsAndCollisions()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString base = dir.path();
+
+        QCOMPARE(uniqueAvailableName(base, QStringLiteral("report.txt")), QStringLiteral("report.txt"));
+
+        QFile f1(base + QStringLiteral("/report.txt"));
+        QVERIFY(f1.open(QIODevice::WriteOnly));
+        f1.close();
+        QCOMPARE(uniqueAvailableName(base, QStringLiteral("report.txt")), QStringLiteral("report copy.txt"));
+
+        QFile f2(base + QStringLiteral("/report copy.txt"));
+        QVERIFY(f2.open(QIODevice::WriteOnly));
+        f2.close();
+        QCOMPARE(uniqueAvailableName(base, QStringLiteral("report.txt")), QStringLiteral("report copy 2.txt"));
+
+        // Compound archive extension stays intact
+        QFile a1(base + QStringLiteral("/backup.tar.gz"));
+        QVERIFY(a1.open(QIODevice::WriteOnly));
+        a1.close();
+        QCOMPARE(uniqueAvailableName(base, QStringLiteral("backup.tar.gz")), QStringLiteral("backup copy.tar.gz"));
+
+        // Folder without extension
+        QVERIFY(QDir(base).mkdir(QStringLiteral("Notes")));
+        QCOMPARE(uniqueAvailableName(base, QStringLiteral("Notes")), QStringLiteral("Notes copy"));
+    }
+
+    void descendantPathGuard()
+    {
+        QVERIFY(isDescendantOrSamePath(QStringLiteral("/home/leeo/Code"), QStringLiteral("/home/leeo/Code")));
+        QVERIFY(isDescendantOrSamePath(QStringLiteral("/home/leeo/Code/sub/file"), QStringLiteral("/home/leeo/Code")));
+        QVERIFY(!isDescendantOrSamePath(QStringLiteral("/home/leeo/Code2"), QStringLiteral("/home/leeo/Code")));
+        QVERIFY(!isDescendantOrSamePath(QStringLiteral("/home/leeo/Docs"), QStringLiteral("/home/leeo/Code")));
+    }
+
+    void trashInfoEncodingAndTraversalDefense()
+    {
+        const QString pathWithSpaces = QStringLiteral("/home/leeo/My Folder/file 1.txt");
+        QCOMPARE(decodeTrashInfoPath(encodeTrashInfoPath(pathWithSpaces)), pathWithSpaces);
+
+        QString err;
+        QVERIFY(validateTrashRestoreTarget(QStringLiteral("/home/leeo/Documents/note.txt"), &err));
+        QVERIFY(!validateTrashRestoreTarget(QStringLiteral("relative/path.txt"), &err));
+        QVERIFY(!validateTrashRestoreTarget(QStringLiteral("/home/leeo/../../.bashrc"), &err));
+        QVERIFY(!validateTrashRestoreTarget(QStringLiteral("/"), &err));
+        QVERIFY(!validateTrashRestoreTarget(QDir::homePath(), &err));
+        QVERIFY(!validateTrashRestoreTarget(QStringLiteral("/home/leeo/bad\nname"), &err));
+    }
+
+    void archiveListingBlocksZipSlipAndSymlinkEscape()
+    {
+        QString err;
+        const QString safe = QStringLiteral(
+            "-rw-r--r--  0 1000 1000 12 Dec 31 12:00 hello.txt\n"
+            "drwxr-xr-x  0 1000 1000  0 Dec 31 12:00 sub/\n"
+            "-rw-r--r--  0 1000 1000  5 Dec 31 12:00 sub/inner.txt\n"
+            "lrwxrwxrwx  0 1000 1000  0 Dec 31 12:00 sub/oklink -> ../hello.txt\n");
+        QVERIFY2(validateArchiveListing(safe, &err), qPrintable(err));
+
+        const QString zipSlip = QStringLiteral(
+            "-rw-r--r--  0 1000 1000 12 Dec 31 12:00 ../evil.txt\n");
+        QVERIFY(!validateArchiveListing(zipSlip, &err));
+
+        const QString absEntry = QStringLiteral(
+            "-rw-r--r--  0 1000 1000 12 Dec 31 12:00 /etc/passwd\n");
+        QVERIFY(!validateArchiveListing(absEntry, &err));
+
+        const QString symEscape = QStringLiteral(
+            "lrwxrwxrwx  0 1000 1000  0 Dec 31 12:00 sub/escape -> ../../secret\n");
+        QVERIFY(!validateArchiveListing(symEscape, &err));
+
+        const QString hardEscape = QStringLiteral(
+            "hrw-r--r--  0 1000 1000  0 Dec 31 12:00 dup link to ../../outside\n");
+        QVERIFY(!validateArchiveListing(hardEscape, &err));
+    }
+
+    void removeRecursivelySafeNeverFollowsSymlinks()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString victimDir = dir.filePath(QStringLiteral("victim"));
+        const QString sentinelDir = dir.filePath(QStringLiteral("sentinel"));
+        QVERIFY(QDir().mkdir(victimDir));
+        QVERIFY(QDir().mkdir(sentinelDir));
+
+        const QString sentinelFile = sentinelDir + QStringLiteral("/keep.txt");
+        QFile sf(sentinelFile);
+        QVERIFY(sf.open(QIODevice::WriteOnly));
+        sf.write("DO_NOT_DELETE");
+        sf.close();
+
+        const QString linkPath = victimDir + QStringLiteral("/link_to_sentinel");
+        QVERIFY(QFile::link(sentinelDir, linkPath));
+
+        QString err;
+        QVERIFY2(removeRecursivelySafe(victimDir, &err), qPrintable(err));
+        QVERIFY(!pathExistsNoFollow(victimDir));
+        QVERIFY(QFileInfo::exists(sentinelFile));
+    }
+
+    void copyAndMovePreserveSymlinks()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString srcDir = dir.filePath(QStringLiteral("src"));
+        const QString dstDir = dir.filePath(QStringLiteral("dst"));
+        const QString movedDir = dir.filePath(QStringLiteral("moved"));
+        QVERIFY(QDir().mkdir(srcDir));
+
+        QFile rf(srcDir + QStringLiteral("/real.txt"));
+        QVERIFY(rf.open(QIODevice::WriteOnly));
+        rf.write("hello world");
+        rf.close();
+        QVERIFY(QFile::link(QStringLiteral("real.txt"), srcDir + QStringLiteral("/alias")));
+
+        QString err;
+        QVERIFY2(copyEntrySafe(srcDir, dstDir, nullptr, {}, &err), qPrintable(err));
+        QVERIFY(QFileInfo(dstDir + QStringLiteral("/alias")).isSymLink());
+        QCOMPARE(QFileInfo(dstDir + QStringLiteral("/alias")).symLinkTarget(),
+                 QFileInfo(dstDir + QStringLiteral("/real.txt")).absoluteFilePath());
+
+        QVERIFY2(moveEntrySafe(dstDir, movedDir, nullptr, {}, &err), qPrintable(err));
+        QVERIFY(!pathExistsNoFollow(dstDir));
+        QVERIFY(QFileInfo(movedDir + QStringLiteral("/alias")).isSymLink());
+        QVERIFY(QFileInfo::exists(movedDir + QStringLiteral("/real.txt")));
+    }
+
+    void modelMimeDataAndDropEmission()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("sub")));
+        QFile f(dir.filePath(QStringLiteral("a.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("data");
+        f.close();
+
+        FinderDirModel model;
+        QSignalSpy loaded(&model, &FinderDirModel::loadFinished);
+        model.loadDirectory(dir.path(), false);
+        QVERIFY(loaded.wait(3000));
+        QVERIFY(model.rowCount() >= 2);
+
+        // Deduplicates multiple columns of the same row into one file:// URL.
+        const QModelIndexList idxs = {model.index(0, 0), model.index(0, 1)};
+        QMimeData* mime = model.mimeData(idxs);
+        QVERIFY(mime != nullptr);
+        QCOMPARE(mime->urls().size(), 1);
+        QVERIFY(mime->urls().first().isLocalFile());
+
+        QSignalSpy dropped(&model, &FinderDirModel::filesDropped);
+        QVERIFY(model.dropMimeData(mime, Qt::MoveAction, -1, -1, QModelIndex()));
+        QCOMPARE(dropped.count(), 1);
+        const QList<QVariant> args = dropped.takeFirst();
+        QCOMPARE(args.at(1).toString(), QDir::cleanPath(dir.path()));
+        QVERIFY(args.at(2).toBool()); // same filesystem move
+        delete mime;
+    }
+
+    void pinnedFavoritesRoundTrip()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+        const QStringList input = {
+            QStringLiteral("/home/leeo/Code"),
+            QStringLiteral("/mnt/storage/Projects"),
+            QStringLiteral("/home/leeo/Code/"), // duplicate
+        };
+        QVERIFY(savePinnedFavorites(cfgPath, input));
+        const QStringList loaded = loadPinnedFavorites(cfgPath);
+        QCOMPARE(loaded.size(), 2);
+        QCOMPARE(loaded[0], QStringLiteral("/home/leeo/Code"));
+        QCOMPARE(loaded[1], QStringLiteral("/mnt/storage/Projects"));
+    }
+
+    void iconAndListViewDoubleClickFiresOnce()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile f(dir.filePath(QStringLiteral("sample.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hi");
+        f.close();
+
+        FinderDirModel model;
+        QSignalSpy loaded(&model, &FinderDirModel::loadFinished);
+        model.loadDirectory(dir.path(), false);
+        QVERIFY(loaded.wait(3000));
+        QCOMPARE(model.rowCount(), 1);
+
+        FinderIconView iconView;
+        iconView.setModel(&model);
+        QSignalSpy iconAct(&iconView, &FinderIconView::entryActivated);
+        emit iconView.doubleClicked(model.index(0, 0));
+        emit iconView.activated(model.index(0, 0));
+        QCOMPARE(iconAct.count(), 1);
+
+        FinderListView listView;
+        listView.setModel(&model);
+        QSignalSpy listAct(&listView, &FinderListView::entryActivated);
+        emit listView.doubleClicked(model.index(0, 0));
+        emit listView.activated(model.index(0, 0));
+        QCOMPARE(listAct.count(), 1);
     }
 };
 

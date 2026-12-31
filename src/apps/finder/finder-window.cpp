@@ -19,6 +19,8 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
@@ -28,6 +30,7 @@
 #include <QStandardPaths>
 #include <QTabBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <functional>
 
@@ -287,7 +290,8 @@ class FinderToolbar : public QWidget
         tf.setBold(true);
         tf.setPixelSize(14);
         titleLabel->setFont(tf);
-        titleLabel->setMinimumWidth(80);
+        titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        titleLabel->setMinimumWidth(0);
         row->addWidget(titleLabel, 1);
 
         // Segmented view switcher
@@ -673,6 +677,7 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine, const QString& initia
             [this](int itemCount, qint64 freeBytes, const QString& error) {
                 updateStatusBar(itemCount, freeBytes, error);
             });
+    connect(m_model, &FinderDirModel::filesDropped, this, &FinderWindow::handleFilesDropped);
 
     if (m_themeEngine)
     {
@@ -701,6 +706,9 @@ void FinderWindow::buildMenuBar()
     connect(newTabAct, &QAction::triggered, this, [this]() {
         openNewTab(currentTab() ? currentTab()->path : QDir::homePath());
     });
+    auto* newFolderAct = fileMenu->addAction(QStringLiteral("New Folder"));
+    newFolderAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
+    connect(newFolderAct, &QAction::triggered, this, &FinderWindow::createNewFolder);
     auto* openAct = fileMenu->addAction(QStringLiteral("Open"));
     openAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
     connect(openAct, &QAction::triggered, this, [this]() {
@@ -710,6 +718,25 @@ void FinderWindow::buildMenuBar()
             handleEntryActivated(sel.first());
         }
     });
+    fileMenu->addSeparator();
+    auto* renameAct = fileMenu->addAction(QStringLiteral("Rename..."));
+    renameAct->setShortcut(QKeySequence(Qt::Key_F2));
+    connect(renameAct, &QAction::triggered, this, &FinderWindow::renameSelected);
+    auto* dupAct = fileMenu->addAction(QStringLiteral("Duplicate"));
+    dupAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+    connect(dupAct, &QAction::triggered, this, &FinderWindow::duplicateSelected);
+    auto* compressAct = fileMenu->addAction(QStringLiteral("Compress"));
+    connect(compressAct, &QAction::triggered, this, &FinderWindow::compressSelected);
+    auto* extractAct = fileMenu->addAction(QStringLiteral("Extract Here"));
+    connect(extractAct, &QAction::triggered, this, &FinderWindow::extractSelected);
+    fileMenu->addSeparator();
+    auto* trashAct = fileMenu->addAction(QStringLiteral("Move to Trash"));
+    trashAct->setShortcuts({QKeySequence::Delete, QKeySequence(QStringLiteral("Ctrl+Backspace"))});
+    connect(trashAct, &QAction::triggered, this, &FinderWindow::moveSelectedToTrash);
+    auto* putBackAct = fileMenu->addAction(QStringLiteral("Put Back"));
+    connect(putBackAct, &QAction::triggered, this, &FinderWindow::putBackSelected);
+    auto* emptyTrashAct = fileMenu->addAction(QStringLiteral("Empty Trash..."));
+    connect(emptyTrashAct, &QAction::triggered, this, &FinderWindow::emptyTrash);
     fileMenu->addSeparator();
     auto* closeTabAct = fileMenu->addAction(QStringLiteral("Close Tab"));
     closeTabAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+W")));
@@ -728,6 +755,16 @@ void FinderWindow::buildMenuBar()
     connect(closeWinAct, &QAction::triggered, this, &QWidget::close);
 
     auto* editMenu = menuBar()->addMenu(QStringLiteral("&Edit"));
+    auto* copyAct = editMenu->addAction(QStringLiteral("Copy"));
+    copyAct->setShortcut(QKeySequence::Copy);
+    connect(copyAct, &QAction::triggered, this, &FinderWindow::copySelectedFiles);
+    auto* pasteAct = editMenu->addAction(QStringLiteral("Paste Item"));
+    pasteAct->setShortcut(QKeySequence::Paste);
+    connect(pasteAct, &QAction::triggered, this, [this]() { pasteFiles(false); });
+    auto* moveHereAct = editMenu->addAction(QStringLiteral("Move Item Here"));
+    moveHereAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+V")));
+    connect(moveHereAct, &QAction::triggered, this, [this]() { pasteFiles(true); });
+    editMenu->addSeparator();
     auto* selAllAct = editMenu->addAction(QStringLiteral("Select All"));
     selAllAct->setShortcut(QKeySequence::SelectAll);
     connect(selAllAct, &QAction::triggered, this, [this]() {
@@ -864,6 +901,7 @@ void FinderWindow::buildUi()
     m_rootLayout = outer;
 
     m_toolbar = new FinderToolbar(frame);
+    m_toolbar->setMinimumWidth(0);
 
     // Sort menu
     auto* sortMenu = new QMenu(m_toolbar->sortBtn);
@@ -905,6 +943,7 @@ void FinderWindow::buildUi()
 
     // Actions menu
     auto* actMenu = new QMenu(m_toolbar->actionsBtn);
+    connect(actMenu->addAction(QStringLiteral("New Folder")), &QAction::triggered, this, &FinderWindow::createNewFolder);
     connect(actMenu->addAction(QStringLiteral("New Tab")), &QAction::triggered, this, [this]() {
         openNewTab(currentTab() ? currentTab()->path : QDir::homePath());
     });
@@ -972,12 +1011,34 @@ void FinderWindow::buildUi()
     m_sidebar = new FinderSidebar(m_body);
     connect(m_sidebar, &FinderSidebar::locationActivated, this, [this](const QString& p) { openLocation(p); });
     connect(m_sidebar, &FinderSidebar::openInNewTabRequested, this, &FinderWindow::openNewTab);
+    connect(m_sidebar, &FinderSidebar::filesDropped, this, &FinderWindow::handleFilesDropped);
+    connect(m_sidebar, &FinderSidebar::filesDroppedToTrash, this, &FinderWindow::handleMoveToTrash);
 
     auto* contentFrame = new FinderContentFrame(m_body);
     m_contentFrame = contentFrame;
     auto* contentLay = new QVBoxLayout(contentFrame);
     contentLay->setContentsMargins(0, 0, 0, 0);
     contentLay->setSpacing(0);
+
+    // Trash action banner (shown only when viewing ~/.local/share/Trash/files)
+    m_trashBanner = new QWidget(contentFrame);
+    auto* trashLay = new QHBoxLayout(m_trashBanner);
+    trashLay->setContentsMargins(14, 6, 12, 6);
+    trashLay->setSpacing(8);
+    auto* trashLabel = new QLabel(QStringLiteral("Trash"), m_trashBanner);
+    QFont tf = trashLabel->font();
+    tf.setBold(true);
+    trashLabel->setFont(tf);
+    auto* putBackBtn = new QPushButton(QStringLiteral("Put Back"), m_trashBanner);
+    auto* emptyBtn = new QPushButton(QStringLiteral("Empty..."), m_trashBanner);
+    connect(putBackBtn, &QPushButton::clicked, this, &FinderWindow::putBackSelected);
+    connect(emptyBtn, &QPushButton::clicked, this, &FinderWindow::emptyTrash);
+    trashLay->addWidget(trashLabel);
+    trashLay->addStretch(1);
+    trashLay->addWidget(putBackBtn);
+    trashLay->addWidget(emptyBtn);
+    m_trashBanner->hide();
+    contentLay->addWidget(m_trashBanner);
 
     m_errorBanner = new QLabel(contentFrame);
     m_errorBanner->setWordWrap(true);
@@ -1002,6 +1063,7 @@ void FinderWindow::buildUi()
     connect(m_iconView, &FinderIconView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
     connect(m_listView, &FinderListView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
     connect(m_columnView, &FinderColumnView::contextMenuForEntries, this, &FinderWindow::showContextMenu);
+    connect(m_columnView, &FinderColumnView::filesDropped, this, &FinderWindow::handleFilesDropped);
     connect(m_columnView, &FinderColumnView::pathChanged, this,
             [this](const QString& path, int itemCount, qint64 freeBytes, const QString& err) {
                 if (auto* t = currentTab(); t && t->viewMode == ViewColumns)
@@ -1029,6 +1091,8 @@ void FinderWindow::buildUi()
     // Breadcrumb path bar
     m_pathBar = new QWidget(contentFrame);
     m_pathBar->setFixedHeight(26);
+    m_pathBar->setMinimumWidth(0);
+    m_pathBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_pathLayout = new QHBoxLayout(m_pathBar);
     m_pathLayout->setContentsMargins(10, 0, 10, 0);
     m_pathLayout->setSpacing(2);
@@ -1037,10 +1101,12 @@ void FinderWindow::buildUi()
     // Status bar
     m_statusBar = new QWidget(frame);
     m_statusBar->setFixedHeight(24);
+    m_statusBar->setMinimumWidth(0);
     auto* statusLay = new QHBoxLayout(m_statusBar);
     statusLay->setContentsMargins(12, 0, 12, 0);
     m_statusLabel = new QLabel(m_statusBar);
     m_statusLabel->setAlignment(Qt::AlignCenter);
+    m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_iconSizeSlider = new QSlider(Qt::Horizontal, m_statusBar);
     m_iconSizeSlider->setRange(32, 128);
     m_iconSizeSlider->setValue(64);
@@ -1175,6 +1241,10 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
     m_errorBanner->setStyleSheet(QStringLiteral("background: %1; color: %2; font-size: 12px;")
                                      .arg(spec.dark ? QStringLiteral("#4a2d2d") : QStringLiteral("#fff1f0"),
                                           spec.dark ? QStringLiteral("#ffd6d6") : QStringLiteral("#8a1c1c")));
+    m_trashBanner->setStyleSheet(QStringLiteral("background: %1; color: %2; border-bottom: 1px solid %3;")
+                                     .arg(spec.dark ? QStringLiteral("#2e2e32") : QStringLiteral("#f2f2f5"),
+                                          spec.textColor.name(QColor::HexArgb),
+                                          spec.divider.name(QColor::HexArgb)));
 
     if (auto* t = currentTab())
     {
@@ -1416,6 +1486,10 @@ void FinderWindow::updateToolbarState()
     }
     m_toolbar->titleLabel->setText(label);
     setWindowTitle(label);
+    if (m_trashBanner)
+    {
+        m_trashBanner->setVisible(QDir::cleanPath(t->path) == trashFilesDir());
+    }
     if (m_currentTabIndex >= 0 && m_currentTabIndex < m_tabBar->count())
     {
         m_tabBar->setTabText(m_currentTabIndex, label);
@@ -1436,7 +1510,9 @@ void FinderWindow::updatePathBar(const QString& path)
 
     auto addSeg = [this](const QString& label, const QString& fullPath, bool isLast) {
         auto* btn = new QToolButton(m_pathBar);
-        btn->setText(sanitizeDisplayName(label));
+        const QString cleanLabel = sanitizeDisplayName(label);
+        btn->setText(btn->fontMetrics().elidedText(cleanLabel, Qt::ElideMiddle, 140));
+        btn->setToolTip(cleanLabel);
         btn->setAutoRaise(true);
         btn->setStyleSheet(QStringLiteral(
                                "QToolButton { color: %1; border: none; background: transparent; "
@@ -1450,8 +1526,20 @@ void FinderWindow::updatePathBar(const QString& path)
         m_pathLayout->addWidget(btn);
     };
 
+    const int maxVisible = 6;
+    const int startIdx = qMax(0, static_cast<int>(parts.size()) - maxVisible);
     addSeg(QStringLiteral("Macintosh HD"), QStringLiteral("/"), parts.isEmpty());
-    for (int i = 0; i < parts.size(); ++i)
+    if (startIdx > 0)
+    {
+        auto* sep = new QLabel(QStringLiteral("› …"), m_pathBar);
+        sep->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(m_theme.mutedText.name(QColor::HexArgb)));
+        m_pathLayout->addWidget(sep);
+        for (int i = 0; i < startIdx; ++i)
+        {
+            running = QDir::cleanPath(running + QLatin1Char('/') + parts[i]);
+        }
+    }
+    for (int i = startIdx; i < parts.size(); ++i)
     {
         auto* sep = new QLabel(QStringLiteral("›"), m_pathBar);
         sep->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(m_theme.mutedText.name(QColor::HexArgb)));
@@ -1493,6 +1581,7 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
 {
     QMenu menu(this);
     const QString fallbackDir = currentTab() ? currentTab()->path : QDir::homePath();
+    const bool inTrash = isInTrash();
 
     if (!entries.isEmpty())
     {
@@ -1507,6 +1596,28 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
             });
         }
         menu.addSeparator();
+        if (inTrash)
+        {
+            connect(menu.addAction(QStringLiteral("Put Back")), &QAction::triggered, this, &FinderWindow::putBackSelected);
+            connect(menu.addAction(QStringLiteral("Delete Immediately...")), &QAction::triggered, this, &FinderWindow::deleteImmediatelySelected);
+        }
+        else
+        {
+            connect(menu.addAction(QStringLiteral("Move to Trash")), &QAction::triggered, this, &FinderWindow::moveSelectedToTrash);
+            menu.addSeparator();
+            if (entries.size() == 1)
+            {
+                connect(menu.addAction(QStringLiteral("Rename...")), &QAction::triggered, this, &FinderWindow::renameSelected);
+            }
+            connect(menu.addAction(QStringLiteral("Duplicate")), &QAction::triggered, this, &FinderWindow::duplicateSelected);
+            connect(menu.addAction(QStringLiteral("Copy")), &QAction::triggered, this, &FinderWindow::copySelectedFiles);
+            connect(menu.addAction(QStringLiteral("Compress")), &QAction::triggered, this, &FinderWindow::compressSelected);
+            if (entries.size() == 1 && isSupportedArchivePath(first.fullPath))
+            {
+                connect(menu.addAction(QStringLiteral("Extract Here")), &QAction::triggered, this, &FinderWindow::extractSelected);
+            }
+        }
+        menu.addSeparator();
         connect(menu.addAction(QStringLiteral("Copy Path")), &QAction::triggered, this, &FinderWindow::copySelectedPaths);
         const QString termDir = first.isDir ? first.fullPath : QFileInfo(first.fullPath).absolutePath();
         connect(menu.addAction(QStringLiteral("Open in Terminal")), &QAction::triggered, this, [this, termDir]() {
@@ -1518,6 +1629,22 @@ void FinderWindow::showContextMenu(const QPoint& globalPos, const QVector<Finder
     }
     else
     {
+        if (inTrash)
+        {
+            connect(menu.addAction(QStringLiteral("Empty Trash...")), &QAction::triggered, this, &FinderWindow::emptyTrash);
+            menu.addSeparator();
+        }
+        else
+        {
+            connect(menu.addAction(QStringLiteral("New Folder")), &QAction::triggered, this, &FinderWindow::createNewFolder);
+            const QMimeData* clip = QApplication::clipboard()->mimeData();
+            if (clip && clip->hasUrls())
+            {
+                connect(menu.addAction(QStringLiteral("Paste Item")), &QAction::triggered, this, [this]() { pasteFiles(false); });
+                connect(menu.addAction(QStringLiteral("Move Item Here")), &QAction::triggered, this, [this]() { pasteFiles(true); });
+            }
+            menu.addSeparator();
+        }
         connect(menu.addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &FinderWindow::refreshCurrent);
         menu.addSeparator();
         connect(menu.addAction(QStringLiteral("Copy Folder Path")), &QAction::triggered, this, [fallbackDir]() {
@@ -1549,13 +1676,21 @@ void FinderWindow::handleEntryActivated(const FinderEntry& entry)
 void FinderWindow::openInTerminal(const QString& dirPath)
 {
     const QString cleaned = QDir::cleanPath(dirPath);
+    QProcess proc;
+    proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setStandardOutputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
     if (!QStandardPaths::findExecutable(QStringLiteral("konsole")).isEmpty())
     {
-        QProcess::startDetached(QStringLiteral("konsole"), {QStringLiteral("--workdir"), cleaned});
+        proc.setProgram(QStringLiteral("konsole"));
+        proc.setArguments({QStringLiteral("--workdir"), cleaned});
+        proc.startDetached();
     }
     else if (!QStandardPaths::findExecutable(QStringLiteral("foot")).isEmpty())
     {
-        QProcess::startDetached(QStringLiteral("foot"), {QStringLiteral("-D"), cleaned});
+        proc.setProgram(QStringLiteral("foot"));
+        proc.setArguments({QStringLiteral("-D"), cleaned});
+        proc.startDetached();
     }
 }
 
@@ -1564,7 +1699,13 @@ void FinderWindow::openInDolphin(const QString& path)
     const QString cleaned = QDir::cleanPath(path);
     if (!QStandardPaths::findExecutable(QStringLiteral("dolphin")).isEmpty())
     {
-        QProcess::startDetached(QStringLiteral("dolphin"), {QStringLiteral("--"), cleaned});
+        QProcess proc;
+        proc.setProgram(QStringLiteral("dolphin"));
+        proc.setArguments({QStringLiteral("--"), cleaned});
+        proc.setStandardInputFile(QProcess::nullDevice());
+        proc.setStandardOutputFile(QProcess::nullDevice());
+        proc.setStandardErrorFile(QProcess::nullDevice());
+        proc.startDetached();
     }
 }
 
@@ -1590,6 +1731,258 @@ void FinderWindow::copySelectedPaths()
         paths.append(currentTab()->path);
     }
     QApplication::clipboard()->setText(paths.join(QLatin1Char('\n')));
+}
+
+bool FinderWindow::isInTrash() const
+{
+    const auto* t = currentTab();
+    return t && QDir::cleanPath(t->path) == trashFilesDir();
+}
+
+QStringList FinderWindow::selectedPaths() const
+{
+    QStringList out;
+    for (const FinderEntry& e : currentSelection())
+    {
+        if (!e.fullPath.isEmpty() && !out.contains(e.fullPath))
+        {
+            out.append(e.fullPath);
+        }
+    }
+    return out;
+}
+
+void FinderWindow::copySelectedFiles()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+    {
+        return;
+    }
+    auto* mime = new QMimeData();
+    QList<QUrl> urls;
+    for (const QString& p : paths)
+    {
+        urls.append(QUrl::fromLocalFile(p));
+    }
+    mime->setUrls(urls);
+    mime->setText(paths.join(QLatin1Char('\n')));
+    QApplication::clipboard()->setMimeData(mime);
+}
+
+void FinderWindow::pasteFiles(bool move)
+{
+    const auto* t = currentTab();
+    if (!t || isInTrash())
+    {
+        return;
+    }
+    const QMimeData* mime = QApplication::clipboard()->mimeData();
+    if (!mime || !mime->hasUrls())
+    {
+        return;
+    }
+    QStringList srcs;
+    for (const QUrl& u : mime->urls())
+    {
+        if (u.isLocalFile())
+        {
+            const QString local = QDir::cleanPath(u.toLocalFile());
+            if (!local.isEmpty() && !srcs.contains(local))
+            {
+                srcs.append(local);
+            }
+        }
+    }
+    if (srcs.isEmpty())
+    {
+        return;
+    }
+    runFileOp(move ? FinderOpKind::Move : FinderOpKind::Copy, srcs, t->path);
+}
+
+void FinderWindow::createNewFolder()
+{
+    const auto* t = currentTab();
+    if (!t || isInTrash())
+    {
+        return;
+    }
+    QString created;
+    QString err;
+    if (!createNewFolderSafe(t->path, &created, &err))
+    {
+        QMessageBox::warning(this, QStringLiteral("New Folder"), err);
+        return;
+    }
+    refreshCurrent();
+}
+
+void FinderWindow::renameSelected()
+{
+    const auto sel = currentSelection();
+    if (sel.size() != 1 || isInTrash())
+    {
+        return;
+    }
+    const FinderEntry& entry = sel.first();
+    bool ok = false;
+    const QString newName = QInputDialog::getText(
+        this,
+        QStringLiteral("Rename"),
+        QStringLiteral("New name for “%1”:").arg(entry.displayName),
+        QLineEdit::Normal,
+        entry.name,
+        &ok);
+    if (!ok || newName.isEmpty() || newName == entry.name)
+    {
+        return;
+    }
+    QString newPath;
+    QString err;
+    if (!renameEntrySafe(entry.fullPath, newName, &newPath, &err))
+    {
+        QMessageBox::warning(this, QStringLiteral("Rename"), err);
+        return;
+    }
+    refreshCurrent();
+}
+
+void FinderWindow::duplicateSelected()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || isInTrash())
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::Duplicate, paths, QString());
+}
+
+void FinderWindow::moveSelectedToTrash()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+    {
+        return;
+    }
+    if (isInTrash())
+    {
+        deleteImmediatelySelected();
+        return;
+    }
+    handleMoveToTrash(paths);
+}
+
+void FinderWindow::putBackSelected()
+{
+    if (!isInTrash())
+    {
+        return;
+    }
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::PutBack, paths, QString());
+}
+
+void FinderWindow::deleteImmediatelySelected()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+    {
+        return;
+    }
+    const QString prompt = (paths.size() == 1)
+        ? QStringLiteral("Delete “%1” permanently? This cannot be undone.").arg(QFileInfo(paths.first()).fileName())
+        : QStringLiteral("Delete %1 items permanently? This cannot be undone.").arg(paths.size());
+    if (QMessageBox::warning(this, QStringLiteral("Delete Immediately"), prompt,
+                             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::DeleteImmediately, paths, QString());
+}
+
+void FinderWindow::emptyTrash()
+{
+    if (QMessageBox::warning(this, QStringLiteral("Empty Trash"),
+                             QStringLiteral("Permanently erase the items in the Trash? This cannot be undone."),
+                             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::EmptyTrash, {}, QString());
+}
+
+void FinderWindow::compressSelected()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || isInTrash())
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::CompressZip, paths, QString());
+}
+
+void FinderWindow::extractSelected()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || isInTrash())
+    {
+        return;
+    }
+    QStringList archives;
+    for (const QString& p : paths)
+    {
+        if (isSupportedArchivePath(p))
+        {
+            archives.append(p);
+        }
+    }
+    if (!archives.isEmpty())
+    {
+        runFileOp(FinderOpKind::ExtractArchive, archives, QString());
+    }
+}
+
+void FinderWindow::handleFilesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove)
+{
+    if (sourcePaths.isEmpty() || targetDir.isEmpty())
+    {
+        return;
+    }
+    if (QDir::cleanPath(targetDir) == trashFilesDir())
+    {
+        handleMoveToTrash(sourcePaths);
+        return;
+    }
+    runFileOp(isMove ? FinderOpKind::Move : FinderOpKind::Copy, sourcePaths, targetDir);
+}
+
+void FinderWindow::handleMoveToTrash(const QStringList& sourcePaths)
+{
+    if (sourcePaths.isEmpty())
+    {
+        return;
+    }
+    runFileOp(FinderOpKind::MoveToTrash, sourcePaths, QString());
+}
+
+void FinderWindow::runFileOp(FinderOpKind kind, const QStringList& sources, const QString& destDir)
+{
+    auto* runner = new FinderOpRunner(kind, sources, destDir, this);
+    connect(runner, &FinderOpRunner::finished, this, [this](bool ok, const QString& errorMessage) {
+        if (!ok && !errorMessage.isEmpty() &&
+            !errorMessage.contains(QLatin1String("cancelled"), Qt::CaseInsensitive) &&
+            !errorMessage.contains(QLatin1String("stopped"), Qt::CaseInsensitive))
+        {
+            QMessageBox::warning(this, QStringLiteral("Finder"), errorMessage);
+        }
+        refreshCurrent();
+    });
+    runner->start();
 }
 
 QVector<FinderEntry> FinderWindow::currentSelection() const

@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "finder-model.hpp"
+#include "finder-ops.hpp"
 #include "finder-theme.hpp"
 
 class FinderColumnView;
@@ -73,6 +74,22 @@ class FinderWindow : public QMainWindow
     void openInDolphin(const QString& path);
     void refreshCurrent();
     void copySelectedPaths();
+    void copySelectedFiles();
+    void pasteFiles(bool move);
+    void createNewFolder();
+    void renameSelected();
+    void duplicateSelected();
+    void moveSelectedToTrash();
+    void putBackSelected();
+    void deleteImmediatelySelected();
+    void emptyTrash();
+    void compressSelected();
+    void extractSelected();
+    void handleFilesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
+    void handleMoveToTrash(const QStringList& sourcePaths);
+    void runFileOp(FinderOpKind kind, const QStringList& sources, const QString& destDir);
+    bool isInTrash() const;
+    QStringList selectedPaths() const;
     QVector<FinderEntry> currentSelection() const;
     TabState* currentTab();
     const TabState* currentTab() const;
@@ -105,6 +122,7 @@ class FinderWindow : public QMainWindow
     QLabel* m_statusLabel = nullptr;
     QSlider* m_iconSizeSlider = nullptr;
     QLabel* m_errorBanner = nullptr;
+    QWidget* m_trashBanner = nullptr;
 
     QAction* m_actShowHidden = nullptr;
     QAction* m_actPathBar = nullptr;
