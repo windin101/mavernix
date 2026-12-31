@@ -153,6 +153,8 @@ tests = {
             test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/contacts/contacts-api.cpp',
+            test_sources / 'apps/contacts/contacts-store.cpp',
+            test_sources / 'apps/contacts/contacts-vcard.cpp',
             qt.compile_moc(
                 headers: [
                     test_sources / 'apps/common/google-token.hpp',

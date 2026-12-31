@@ -299,7 +299,7 @@ QStringList defaultScopes()
         QStringLiteral("https://www.googleapis.com/auth/drive"),
         QStringLiteral("https://www.googleapis.com/auth/calendar"),
         QStringLiteral("https://www.googleapis.com/auth/tasks"),
-        QStringLiteral("https://www.googleapis.com/auth/contacts.readonly"),
+        QStringLiteral("https://www.googleapis.com/auth/contacts"),
     };
 }
 

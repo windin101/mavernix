@@ -1,7 +1,7 @@
 # Native Contacts app backed by Google People API.
 
 moc_sources = qt.compile_moc(
-    headers: ['../common/google-token.hpp', 'contacts-api.hpp', 'contacts-window.hpp'],
+    headers: ['../common/google-token.hpp', '../finder/finder-theme.hpp', 'contacts-api.hpp', 'contacts-window.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -11,11 +11,15 @@ executable(
         'main.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
+        '../finder/finder-theme.cpp',
         'contacts-api.cpp',
+        'contacts-store.cpp',
+        'contacts-vcard.cpp',
         'contacts-window.cpp',
         moc_sources,
+        mavernix_controls_res,
     ],
-    include_directories: include_directories('../common'),
+    include_directories: include_directories('../common', '../finder'),
     dependencies: [qt_widgets, libsecret],
     install: true,
     install_dir: mavernix_bindir,

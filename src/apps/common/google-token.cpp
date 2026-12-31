@@ -389,6 +389,14 @@ bool GoogleTokenStore::contactsEnabled() const
     return m_contactsEnabled;
 }
 
+bool GoogleTokenStore::hasContactsWriteScope() const
+{
+    return m_oauthJson.value(QStringLiteral("scopes"))
+        .toVariant()
+        .toStringList()
+        .contains(QStringLiteral("https://www.googleapis.com/auth/contacts"));
+}
+
 QString GoogleTokenStore::accountEmail() const
 {
     return m_oauthJson.value(QStringLiteral("email")).toString().trimmed();

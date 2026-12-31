@@ -37,6 +37,7 @@ class GoogleTokenStore : public QObject
     bool setCalendarEnabled(bool enabled);
     bool tasksEnabled() const;
     bool contactsEnabled() const;
+    bool hasContactsWriteScope() const;
     QString accountEmail() const;
     QString accountName() const;
 
