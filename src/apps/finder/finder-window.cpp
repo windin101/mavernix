@@ -1184,6 +1184,7 @@ void FinderWindow::buildUi()
     contentLay->addWidget(m_trashBanner);
 
     m_errorBanner = new QLabel(contentFrame);
+    m_errorBanner->setTextFormat(Qt::PlainText);
     m_errorBanner->setWordWrap(true);
     m_errorBanner->setContentsMargins(12, 8, 12, 8);
     m_errorBanner->hide();
@@ -1278,6 +1279,7 @@ void FinderWindow::buildUi()
     auto* statusLay = new QHBoxLayout(m_statusBar);
     statusLay->setContentsMargins(12, 0, 12, 0);
     m_statusLabel = new QLabel(m_statusBar);
+    m_statusLabel->setTextFormat(Qt::PlainText);
     m_statusLabel->setAlignment(Qt::AlignCenter);
     m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_iconSizeSlider = new QSlider(Qt::Horizontal, m_statusBar);
@@ -2303,7 +2305,8 @@ void FinderWindow::makeAliasSelected()
 
 void FinderWindow::openWithDesktopFile(const QString& desktopPath, const QString& filePath)
 {
-    if (desktopPath.isEmpty() || filePath.isEmpty() || isUntrustedDesktopFile(filePath))
+    if (!desktopPath.startsWith(QLatin1Char('/')) || !filePath.startsWith(QLatin1Char('/')) ||
+        isUntrustedDesktopFile(desktopPath) || isUntrustedDesktopFile(filePath))
     {
         return;
     }
@@ -2365,10 +2368,17 @@ void FinderWindow::deleteImmediatelySelected()
     if (m_confirmDeleteImmediately)
     {
         const QString prompt = (paths.size() == 1)
-            ? QStringLiteral("Delete “%1” permanently? This cannot be undone.").arg(QFileInfo(paths.first()).fileName())
+            ? QStringLiteral("Delete “%1” permanently? This cannot be undone.")
+                  .arg(sanitizeDisplayName(QFileInfo(paths.first()).fileName()))
             : QStringLiteral("Delete %1 items permanently? This cannot be undone.").arg(paths.size());
-        if (QMessageBox::warning(this, QStringLiteral("Delete Immediately"), prompt,
-                                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setTextFormat(Qt::PlainText);
+        box.setWindowTitle(QStringLiteral("Delete Immediately"));
+        box.setText(prompt);
+        box.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Yes)
         {
             return;
         }
@@ -2721,18 +2731,25 @@ void FinderWindow::runQuickAction(const QString& label, std::function<bool(QStri
         {
             QString err;
             const bool ok = m_fn(&err);
-            if (!m_win) return;
-            QMetaObject::invokeMethod(
-                m_win.data(),
-                [w = m_win, ok, err]() {
-                    if (!w) return;
-                    if (!ok && !err.isEmpty())
-                    {
-                        QMessageBox::warning(w.data(), QStringLiteral("Quick Action"), err);
-                    }
-                    w->refreshCurrent();
-                },
-                Qt::QueuedConnection);
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                QMetaObject::invokeMethod(
+                    app,
+                    [w = m_win, ok, err]() {
+                        if (!w) return;
+                        if (!ok && !err.isEmpty())
+                        {
+                            QMessageBox box(w.data());
+                            box.setIcon(QMessageBox::Warning);
+                            box.setTextFormat(Qt::PlainText);
+                            box.setWindowTitle(QStringLiteral("Quick Action"));
+                            box.setText(err);
+                            box.exec();
+                        }
+                        w->refreshCurrent();
+                    },
+                    Qt::QueuedConnection);
+            }
         }
 
       private:

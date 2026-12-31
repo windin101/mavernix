@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <cstring>
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -135,7 +137,8 @@ QVector<AppHandler> findDesktopHandlersForMime(const QString& mimeType)
             {
                 continue;
             }
-            QTextStream in(&f);
+            const QByteArray rawDesktop = f.read(256 * 1024);
+            QTextStream in(rawDesktop, QIODevice::ReadOnly);
             bool inDesktopEntry = false;
             bool matches = false;
             bool noDisplay = false;
@@ -186,26 +189,40 @@ QVector<AppHandler> findDesktopHandlersForMime(const QString& mimeType)
 bool applyPermissionsSafe(const QString& path, mode_t modeBits, QString* errorOut)
 {
     const QByteArray enc = QFile::encodeName(path);
-    struct stat st{};
-    if (::lstat(enc.constData(), &st) != 0)
+    const int fd = ::open(enc.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
     {
         if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(errno));
         return false;
     }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0)
+    {
+        const int err = errno;
+        ::close(fd);
+        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(err));
+        return false;
+    }
     if (S_ISLNK(st.st_mode))
     {
+        ::close(fd);
         if (errorOut) *errorOut = QStringLiteral("Permissions cannot be changed on a symbolic link.");
         return false;
     }
     if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
     {
+        ::close(fd);
         if (errorOut) *errorOut = QStringLiteral("Permissions can only be changed on regular files and folders.");
         return false;
     }
     const mode_t safeMode = modeBits & 0777;
-    if (::chmod(enc.constData(), safeMode) != 0)
+    const QByteArray procFd = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
+    const int rc = ::chmod(procFd.constData(), safeMode);
+    const int err = errno;
+    ::close(fd);
+    if (rc != 0)
     {
-        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(errno));
+        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(err));
         return false;
     }
     return true;
@@ -273,6 +290,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     titleCol->setSpacing(2);
     auto* topLine = new QHBoxLayout();
     m_nameLabel = new QLabel(body);
+    m_nameLabel->setTextFormat(Qt::PlainText);
     QFont nf = m_nameLabel->font();
     nf.setBold(true);
     nf.setPixelSize(14);
@@ -281,6 +299,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     m_nameLabel->setMinimumWidth(0);
 
     m_headerSizeLabel = new QLabel(body);
+    m_headerSizeLabel->setTextFormat(Qt::PlainText);
     QFont sf = m_headerSizeLabel->font();
     sf.setBold(true);
     sf.setPixelSize(12);
@@ -290,6 +309,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     topLine->addWidget(m_headerSizeLabel);
 
     m_headerModLabel = new QLabel(body);
+    m_headerModLabel->setTextFormat(Qt::PlainText);
     titleCol->addLayout(topLine);
     titleCol->addWidget(m_headerModLabel);
 
@@ -314,21 +334,29 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
 
     m_kindVal = new QLabel(m_generalCard);
+    m_kindVal->setTextFormat(Qt::PlainText);
     m_kindVal->setWordWrap(true);
     m_sizeVal = new QLabel(m_generalCard);
+    m_sizeVal->setTextFormat(Qt::PlainText);
     m_sizeVal->setWordWrap(true);
     m_whereVal = new QLabel(m_generalCard);
+    m_whereVal->setTextFormat(Qt::PlainText);
     m_whereVal->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_whereVal->setMinimumWidth(0);
     m_whereVal->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_createdVal = new QLabel(m_generalCard);
+    m_createdVal->setTextFormat(Qt::PlainText);
     m_modifiedVal = new QLabel(m_generalCard);
+    m_modifiedVal->setTextFormat(Qt::PlainText);
     m_capacityTitle = new QLabel(QStringLiteral("Capacity:"), m_generalCard);
     m_capacityVal = new QLabel(m_generalCard);
+    m_capacityVal->setTextFormat(Qt::PlainText);
     m_availableTitle = new QLabel(QStringLiteral("Available:"), m_generalCard);
     m_availableVal = new QLabel(m_generalCard);
+    m_availableVal->setTextFormat(Qt::PlainText);
     m_origTitle = new QLabel(QStringLiteral("Original:"), m_generalCard);
     m_origVal = new QLabel(m_generalCard);
+    m_origVal->setTextFormat(Qt::PlainText);
     m_origVal->setWordWrap(true);
     m_origVal->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
@@ -359,6 +387,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     nLay->addWidget(nTitle);
     m_nameEdit = new QLineEdit(m_nameCard);
     m_nameStatus = new QLabel(m_nameCard);
+    m_nameStatus->setTextFormat(Qt::PlainText);
     m_nameStatus->setWordWrap(true);
     nLay->addWidget(m_nameEdit);
     nLay->addWidget(m_nameStatus);
@@ -377,6 +406,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     m_appCombo = new QComboBox(m_openWithCard);
     m_setDefaultBtn = new QPushButton(QStringLiteral("Set as Default"), m_openWithCard);
     m_openWithStatus = new QLabel(m_openWithCard);
+    m_openWithStatus->setTextFormat(Qt::PlainText);
     m_openWithStatus->setWordWrap(true);
     oLay->addWidget(m_appCombo);
     oLay->addWidget(m_setDefaultBtn);
@@ -406,6 +436,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     pLay->addWidget(pTitle);
 
     m_permNote = new QLabel(m_permCard);
+    m_permNote->setTextFormat(Qt::PlainText);
     m_permNote->setWordWrap(true);
     pLay->addWidget(m_permNote);
 
@@ -429,6 +460,7 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     m_applyPermBtn = new QPushButton(QStringLiteral("Apply Permissions"), m_permCard);
     m_applyPermBtn->setEnabled(false);
     m_permStatus = new QLabel(m_permCard);
+    m_permStatus->setTextFormat(Qt::PlainText);
     m_permStatus->setWordWrap(true);
     pLay->addWidget(m_applyPermBtn);
     pLay->addWidget(m_permStatus);
@@ -649,33 +681,36 @@ void FinderInfoDialog::loadGeneralInfo()
                     }
                 }
                 const FolderStats st = calculateFolderStatsSafe(m_path, m_cancel.get());
-                if (m_cancel->load(std::memory_order_relaxed) || !m_dlg)
+                if (m_cancel->load(std::memory_order_relaxed))
                 {
                     return;
                 }
-                QMetaObject::invokeMethod(
-                    m_dlg.data(),
-                    [dlg = m_dlg, st, capBytes, availBytes]() {
-                        if (!dlg) return;
-                        const QString prefix = st.truncated ? QStringLiteral("≥ ") : QString();
-                        const QString human = prefix + formatByteSize(st.totalBytes);
-                        dlg->m_headerSizeLabel->setText(human);
-                        dlg->m_sizeVal->setText(QStringLiteral("%1 (%2 bytes) for %3%4 items")
-                                                    .arg(human)
-                                                    .arg(st.totalBytes)
-                                                    .arg(prefix)
-                                                    .arg(st.fileCount + st.dirCount));
-                        if (capBytes > 0)
-                        {
-                            dlg->m_capacityTitle->show();
-                            dlg->m_capacityVal->show();
-                            dlg->m_capacityVal->setText(formatByteSize(capBytes));
-                            dlg->m_availableTitle->show();
-                            dlg->m_availableVal->show();
-                            dlg->m_availableVal->setText(formatByteSize(availBytes));
-                        }
-                    },
-                    Qt::QueuedConnection);
+                if (QCoreApplication* app = QCoreApplication::instance())
+                {
+                    QMetaObject::invokeMethod(
+                        app,
+                        [dlg = m_dlg, st, capBytes, availBytes]() {
+                            if (!dlg) return;
+                            const QString prefix = st.truncated ? QStringLiteral("≥ ") : QString();
+                            const QString human = prefix + formatByteSize(st.totalBytes);
+                            dlg->m_headerSizeLabel->setText(human);
+                            dlg->m_sizeVal->setText(QStringLiteral("%1 (%2 bytes) for %3%4 items")
+                                                        .arg(human)
+                                                        .arg(st.totalBytes)
+                                                        .arg(prefix)
+                                                        .arg(st.fileCount + st.dirCount));
+                            if (capBytes > 0)
+                            {
+                                dlg->m_capacityTitle->show();
+                                dlg->m_capacityVal->show();
+                                dlg->m_capacityVal->setText(formatByteSize(capBytes));
+                                dlg->m_availableTitle->show();
+                                dlg->m_availableVal->show();
+                                dlg->m_availableVal->setText(formatByteSize(availBytes));
+                            }
+                        },
+                        Qt::QueuedConnection);
+                }
             }
 
           private:
@@ -725,40 +760,39 @@ void FinderInfoDialog::loadOpenWith()
                                 2000, 128LL * 1024 * 1024, 2, &defOut);
             const QString defId = QString::fromUtf8(defOut).trimmed();
             const QVector<AppHandler> handlers = findDesktopHandlersForMime(m_mime);
-            if (!m_dlg)
+            if (QCoreApplication* app = QCoreApplication::instance())
             {
-                return;
-            }
-            QMetaObject::invokeMethod(
-                m_dlg.data(),
-                [dlg = m_dlg, defId, handlers]() {
-                    if (!dlg) return;
-                    dlg->m_appCombo->clear();
-                    int selIdx = -1;
-                    for (int i = 0; i < handlers.size(); ++i)
-                    {
-                        dlg->m_appCombo->addItem(handlers[i].name, handlers[i].desktopId);
-                        if (handlers[i].desktopId == defId)
+                QMetaObject::invokeMethod(
+                    app,
+                    [dlg = m_dlg, defId, handlers]() {
+                        if (!dlg) return;
+                        dlg->m_appCombo->clear();
+                        int selIdx = -1;
+                        for (int i = 0; i < handlers.size(); ++i)
                         {
-                            selIdx = i;
+                            dlg->m_appCombo->addItem(handlers[i].name, handlers[i].desktopId);
+                            if (handlers[i].desktopId == defId)
+                            {
+                                selIdx = i;
+                            }
                         }
-                    }
-                    if (handlers.isEmpty())
-                    {
-                        dlg->m_openWithStatus->setText(defId.isEmpty()
-                                                           ? QStringLiteral("No registered applications found.")
-                                                           : QStringLiteral("Current default: %1").arg(defId));
-                        return;
-                    }
-                    if (selIdx >= 0)
-                    {
-                        dlg->m_appCombo->setCurrentIndex(selIdx);
-                    }
-                    dlg->m_appCombo->setEnabled(true);
-                    dlg->m_setDefaultBtn->setEnabled(true);
-                    dlg->m_openWithStatus->setText(defId.isEmpty() ? QString() : QStringLiteral("Default: %1").arg(defId));
-                },
-                Qt::QueuedConnection);
+                        if (handlers.isEmpty())
+                        {
+                            dlg->m_openWithStatus->setText(defId.isEmpty()
+                                                               ? QStringLiteral("No registered applications found.")
+                                                               : QStringLiteral("Current default: %1").arg(defId));
+                            return;
+                        }
+                        if (selIdx >= 0)
+                        {
+                            dlg->m_appCombo->setCurrentIndex(selIdx);
+                        }
+                        dlg->m_appCombo->setEnabled(true);
+                        dlg->m_setDefaultBtn->setEnabled(true);
+                        dlg->m_openWithStatus->setText(defId.isEmpty() ? QString() : QStringLiteral("Default: %1").arg(defId));
+                    },
+                    Qt::QueuedConnection);
+            }
         }
 
       private:

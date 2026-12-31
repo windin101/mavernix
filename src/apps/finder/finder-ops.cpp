@@ -1,4 +1,5 @@
 #include "finder-ops.hpp"
+#include "finder-thumbs.hpp"
 
 #include <dirent.h>
 #include <errno.h>
@@ -14,15 +15,19 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMetaObject>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -53,12 +58,65 @@ QString opTitle(FinderOpKind kind)
     return QStringLiteral("Working");
 }
 
+bool renameNoReplaceOps(const QString& src, const QString& dst, int* errnoOut = nullptr, QString* errorOut = nullptr)
+{
+    const QByteArray srcEnc = QFile::encodeName(src);
+    const QByteArray dstEnc = QFile::encodeName(dst);
+#ifdef RENAME_NOREPLACE
+    if (::renameat2(AT_FDCWD, srcEnc.constData(), AT_FDCWD, dstEnc.constData(), RENAME_NOREPLACE) == 0)
+    {
+        return true;
+    }
+    const int err = errno;
+    if (err != ENOSYS && err != EINVAL && err != EOPNOTSUPP)
+    {
+        if (errnoOut) *errnoOut = err;
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), err);
+        return false;
+    }
+#endif
+    if (::link(srcEnc.constData(), dstEnc.constData()) != 0)
+    {
+        const int err2 = errno;
+        if (errnoOut) *errnoOut = err2;
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), err2);
+        return false;
+    }
+    ::unlink(srcEnc.constData());
+    return true;
+}
+
+bool placeUniqueNoReplaceOps(const QString& tmpPath,
+                             const QString& parentDir,
+                             const QString& desiredBaseName,
+                             QString* createdPathOut,
+                             QString* errorOut)
+{
+    for (int attempt = 0; attempt < 16; ++attempt)
+    {
+        const QString destName = uniqueAvailableName(parentDir, desiredBaseName);
+        const QString destPath = QDir::cleanPath(parentDir + QLatin1Char('/') + destName);
+        int err = 0;
+        if (renameNoReplaceOps(tmpPath, destPath, &err, errorOut))
+        {
+            if (createdPathOut) *createdPathOut = destPath;
+            return true;
+        }
+        if (err != EEXIST)
+        {
+            return false;
+        }
+    }
+    if (errorOut) *errorOut = QStringLiteral("Could not allocate a unique destination name.");
+    return false;
+}
+
 bool ensureDirMode(const QString& path, mode_t mode, QString* errorOut)
 {
     const QString cleaned = QDir::cleanPath(path);
-    if (cleaned.isEmpty())
+    if (cleaned.isEmpty() || !cleaned.startsWith(QLatin1Char('/')))
     {
-        if (errorOut) *errorOut = QStringLiteral("Empty directory path.");
+        if (errorOut) *errorOut = QStringLiteral("Invalid directory path.");
         return false;
     }
     QDir dir;
@@ -67,8 +125,180 @@ bool ensureDirMode(const QString& path, mode_t mode, QString* errorOut)
         if (errorOut) *errorOut = QStringLiteral("Could not create folder “%1”.").arg(cleaned);
         return false;
     }
-    ::chmod(QFile::encodeName(cleaned).constData(), mode);
+    const int fd = ::open(QFile::encodeName(cleaned).constData(),
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+    {
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Unsafe folder “%1”").arg(cleaned), errno);
+        return false;
+    }
+    ::fchmod(fd, mode);
+    ::close(fd);
     return true;
+}
+
+bool ensureParentDirsExistNoChmod(const QString& dirPath, QString* errorOut)
+{
+    const QString cleaned = QDir::cleanPath(dirPath);
+    if (cleaned.isEmpty() || !cleaned.startsWith(QLatin1Char('/')))
+    {
+        if (errorOut) *errorOut = QStringLiteral("Restore parent directory must be absolute.");
+        return false;
+    }
+    if (cleaned == QLatin1String("/"))
+    {
+        return true;
+    }
+    const QStringList parts = cleaned.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QString current;
+    for (const QString& part : parts)
+    {
+        current += QLatin1Char('/') + part;
+        const QByteArray enc = QFile::encodeName(current);
+        struct stat st{};
+        if (::lstat(enc.constData(), &st) == 0)
+        {
+            if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+            {
+                if (errorOut) *errorOut = QStringLiteral("Refusing to traverse symlink or non-directory “%1”.").arg(current);
+                return false;
+            }
+            continue;
+        }
+        if (errno != ENOENT)
+        {
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Cannot access “%1”").arg(current), errno);
+            return false;
+        }
+        if (::mkdir(enc.constData(), 0700) != 0 && errno != EEXIST)
+        {
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Could not create folder “%1”").arg(current), errno);
+            return false;
+        }
+        // Re-verify if created concurrently.
+        if (::lstat(enc.constData(), &st) != 0 || S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+        {
+            if (errorOut) *errorOut = QStringLiteral("Refusing to traverse unsafe directory “%1”.").arg(current);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool removeDirFdRecursive(int dirfd, const QString& displayPath, QString* errorOut)
+{
+    DIR* dir = ::fdopendir(dirfd);
+    if (!dir)
+    {
+        const int err = errno;
+        ::close(dirfd);
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Could not open folder “%1”").arg(displayPath), err);
+        return false;
+    }
+
+    bool ok = true;
+    while (struct dirent* ent = ::readdir(dir))
+    {
+        const char* name = ent->d_name;
+        if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0)
+        {
+            continue;
+        }
+        struct stat st{};
+        if (::fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+        {
+            if (errno == ENOENT)
+            {
+                continue;
+            }
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Cannot access “%1/%2”").arg(displayPath, QFile::decodeName(name)), errno);
+            ok = false;
+            break;
+        }
+        const QString childDisplay = displayPath + QLatin1Char('/') + QFile::decodeName(name);
+        if (!S_ISLNK(st.st_mode) && S_ISDIR(st.st_mode))
+        {
+            const int subfd = ::openat(dirfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (subfd < 0)
+            {
+                if (errno == ENOENT)
+                {
+                    continue;
+                }
+                if (errorOut) *errorOut = errnoString(QStringLiteral("Could not open folder “%1”").arg(childDisplay), errno);
+                ok = false;
+                break;
+            }
+            if (!removeDirFdRecursive(subfd, childDisplay, errorOut))
+            {
+                ok = false;
+                break;
+            }
+            if (::unlinkat(dirfd, name, AT_REMOVEDIR) != 0 && errno != ENOENT)
+            {
+                if (errorOut) *errorOut = errnoString(QStringLiteral("Could not remove folder “%1”").arg(childDisplay), errno);
+                ok = false;
+                break;
+            }
+        }
+        else
+        {
+            if (::unlinkat(dirfd, name, 0) != 0 && errno != ENOENT)
+            {
+                if (errorOut) *errorOut = errnoString(QStringLiteral("Could not delete “%1”").arg(childDisplay), errno);
+                ok = false;
+                break;
+            }
+        }
+    }
+    ::closedir(dir); // closes dirfd too
+    return ok;
+}
+
+bool hasControlChars(const QString& text)
+{
+    for (const QChar ch : text)
+    {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7F)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString normalizeArchiveRelPath(const QString& raw)
+{
+    QString s = raw.trimmed();
+    while (s.startsWith(QStringLiteral("./")))
+    {
+        s = s.mid(2);
+    }
+    while (s.endsWith(QLatin1Char('/')))
+    {
+        s.chop(1);
+    }
+    return QDir::cleanPath(s);
+}
+
+bool pathHasSymlinkParent(const QString& relPath, const QSet<QString>& declaredSymlinks)
+{
+    const QString norm = normalizeArchiveRelPath(relPath);
+    if (norm.isEmpty() || norm == QLatin1String("."))
+    {
+        return false;
+    }
+    const QStringList parts = norm.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QString prefix;
+    for (int i = 0; i < parts.size() - 1; ++i)
+    {
+        prefix = prefix.isEmpty() ? parts[i] : (prefix + QLatin1Char('/') + parts[i]);
+        if (declaredSymlinks.contains(prefix))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool splitArchiveEntryFields(const QString& line, QChar* typeOut, QString* entryTextOut)
@@ -406,17 +636,47 @@ bool isSameFilesystem(const QString& pathA, const QString& pathB)
 
 bool isDescendantOrSamePath(const QString& candidateChild, const QString& ancestor)
 {
+    auto checkPair = [](const QString& c, const QString& a) -> bool {
+        if (c.isEmpty() || a.isEmpty())
+        {
+            return false;
+        }
+        if (c == a)
+        {
+            return true;
+        }
+        if (a == QLatin1String("/"))
+        {
+            return c.startsWith(QLatin1Char('/'));
+        }
+        return c.startsWith(a + QLatin1Char('/'));
+    };
+
     const QString child = QDir::cleanPath(candidateChild);
     const QString anc = QDir::cleanPath(ancestor);
-    if (child == anc)
+    if (checkPair(child, anc))
     {
         return true;
     }
-    if (anc == QLatin1String("/"))
+
+    const QString canonAnc = QFileInfo(anc).canonicalFilePath();
+    if (!canonAnc.isEmpty())
     {
-        return child.startsWith(QLatin1Char('/'));
+        QString canonChild = QFileInfo(child).canonicalFilePath();
+        if (canonChild.isEmpty())
+        {
+            const QString parentCanon = QFileInfo(QFileInfo(child).absolutePath()).canonicalFilePath();
+            if (!parentCanon.isEmpty())
+            {
+                canonChild = QDir::cleanPath(parentCanon + QLatin1Char('/') + QFileInfo(child).fileName());
+            }
+        }
+        if (checkPair(canonChild, canonAnc))
+        {
+            return true;
+        }
     }
-    return child.startsWith(anc + QLatin1Char('/'));
+    return false;
 }
 
 QString trashFilesDir()
@@ -487,9 +747,13 @@ bool parseTrashInfoFile(const QString& trashInfoPath, QString* origPathOut, QDat
     {
         return false;
     }
+    if (file.size() > 64 * 1024)
+    {
+        return false;
+    }
     bool inSection = false;
     bool gotPath = false;
-    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    const QStringList lines = QString::fromUtf8(file.read(64 * 1024)).split(QLatin1Char('\n'));
     for (const QString& raw : lines)
     {
         const QString line = raw.trimmed();
@@ -522,21 +786,50 @@ bool parseTrashInfoFile(const QString& trashInfoPath, QString* origPathOut, QDat
 
 bool validateArchiveListing(const QString& bsdtarTvfOutput, QString* errorOut)
 {
+    static constexpr int kMaxArchiveEntries = 50000;
     const QStringList lines = bsdtarTvfOutput.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    if (lines.size() > kMaxArchiveEntries)
+    {
+        if (errorOut) *errorOut = QStringLiteral("Archive blocked: too many entries (%1).").arg(lines.size());
+        return false;
+    }
+
+    QSet<QString> declaredSymlinks;
     for (const QString& line : lines)
     {
+        if (line.trimmed().isEmpty())
+        {
+            continue;
+        }
         QChar entryType;
         QString entryText;
         if (!splitArchiveEntryFields(line, &entryType, &entryText))
         {
-            continue;
+            if (errorOut) *errorOut = QStringLiteral("Archive blocked: unrecognized listing line.");
+            return false;
+        }
+        if (hasControlChars(entryText))
+        {
+            if (errorOut) *errorOut = QStringLiteral("Archive blocked: entry contains control characters.");
+            return false;
+        }
+        if (entryType != QLatin1Char('-') && entryType != QLatin1Char('d') &&
+            entryType != QLatin1Char('l') && entryType != QLatin1Char('h'))
+        {
+            if (errorOut) *errorOut = QStringLiteral("Archive blocked: unsupported special entry type “%1”.").arg(entryType);
+            return false;
         }
         if (entryType == QLatin1Char('l'))
         {
+            if (entryText.count(QStringLiteral(" -> ")) != 1)
+            {
+                if (errorOut) *errorOut = QStringLiteral("Archive blocked: ambiguous symlink entry.");
+                return false;
+            }
             const int arrow = entryText.indexOf(QStringLiteral(" -> "));
-            const QString linkName = (arrow >= 0) ? entryText.left(arrow) : entryText;
-            const QString target = (arrow >= 0) ? entryText.mid(arrow + 4) : QString();
-            if (hasEscapingDotDot(linkName))
+            const QString linkName = entryText.left(arrow);
+            const QString target = entryText.mid(arrow + 4);
+            if (hasEscapingDotDot(linkName) || pathHasSymlinkParent(linkName, declaredSymlinks))
             {
                 if (errorOut) *errorOut = QStringLiteral("Archive blocked: unsafe symlink path “%1”.").arg(linkName);
                 return false;
@@ -546,21 +839,33 @@ bool validateArchiveListing(const QString& bsdtarTvfOutput, QString* errorOut)
                 if (errorOut) *errorOut = QStringLiteral("Archive blocked: symlink “%1” escapes destination.").arg(linkName);
                 return false;
             }
+            const QString normLink = normalizeArchiveRelPath(linkName);
+            if (!normLink.isEmpty() && normLink != QLatin1String("."))
+            {
+                declaredSymlinks.insert(normLink);
+            }
             continue;
         }
         if (entryType == QLatin1Char('h'))
         {
+            if (entryText.count(QStringLiteral(" link to ")) != 1)
+            {
+                if (errorOut) *errorOut = QStringLiteral("Archive blocked: ambiguous hardlink entry.");
+                return false;
+            }
             const int linkIdx = entryText.indexOf(QStringLiteral(" link to "));
-            const QString entryName = (linkIdx >= 0) ? entryText.left(linkIdx) : entryText;
-            const QString target = (linkIdx >= 0) ? entryText.mid(linkIdx + 9) : QString();
-            if (hasEscapingDotDot(entryName) || hasEscapingDotDot(target))
+            const QString entryName = entryText.left(linkIdx);
+            const QString target = entryText.mid(linkIdx + 9);
+            if (hasEscapingDotDot(entryName) || hasEscapingDotDot(target) ||
+                pathHasSymlinkParent(entryName, declaredSymlinks) ||
+                pathHasSymlinkParent(target, declaredSymlinks))
             {
                 if (errorOut) *errorOut = QStringLiteral("Archive blocked: unsafe hardlink “%1”.").arg(entryName);
                 return false;
             }
             continue;
         }
-        if (hasEscapingDotDot(entryText))
+        if (hasEscapingDotDot(entryText) || pathHasSymlinkParent(entryText, declaredSymlinks))
         {
             if (errorOut) *errorOut = QStringLiteral("Archive blocked: unsafe entry path “%1”.").arg(entryText);
             return false;
@@ -611,7 +916,7 @@ bool removeRecursivelySafe(const QString& path, QString* errorOut)
     // CRITICAL: never follow symlinks; unlink the symlink itself.
     if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
     {
-        if (::unlink(enc.constData()) != 0)
+        if (::unlink(enc.constData()) != 0 && errno != ENOENT)
         {
             if (errorOut) *errorOut = errnoString(QStringLiteral("Could not delete “%1”").arg(path), errno);
             return false;
@@ -619,34 +924,21 @@ bool removeRecursivelySafe(const QString& path, QString* errorOut)
         return true;
     }
 
-    DIR* dir = ::opendir(enc.constData());
-    if (!dir)
+    const int dirfd = ::open(enc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dirfd < 0)
     {
+        if (errno == ENOENT)
+        {
+            return true;
+        }
         if (errorOut) *errorOut = errnoString(QStringLiteral("Could not open folder “%1”").arg(path), errno);
         return false;
     }
-
-    bool ok = true;
-    while (struct dirent* ent = ::readdir(dir))
-    {
-        if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0)
-        {
-            continue;
-        }
-        const QString child = path + QLatin1Char('/') + QFile::decodeName(ent->d_name);
-        if (!removeRecursivelySafe(child, errorOut))
-        {
-            ok = false;
-            break;
-        }
-    }
-    ::closedir(dir);
-
-    if (!ok)
+    if (!removeDirFdRecursive(dirfd, path, errorOut))
     {
         return false;
     }
-    if (::rmdir(enc.constData()) != 0)
+    if (::rmdir(enc.constData()) != 0 && errno != ENOENT)
     {
         if (errorOut) *errorOut = errnoString(QStringLiteral("Could not remove folder “%1”").arg(path), errno);
         return false;
@@ -697,10 +989,27 @@ bool copyEntrySafe(const QString& src,
             if (errorOut) *errorOut = errnoString(QStringLiteral("Could not create folder “%1”").arg(dst), errno);
             return false;
         }
-        DIR* dir = ::opendir(srcEnc.constData());
+        // Pin destination with O_NOFOLLOW|O_DIRECTORY so an existing symlinked dir is rejected.
+        const int dstFd = ::open(dstEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dstFd < 0)
+        {
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Unsafe destination folder “%1”").arg(dst), errno);
+            return false;
+        }
+        const int srcFd = ::open(srcEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (srcFd < 0)
+        {
+            ::close(dstFd);
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Could not list folder “%1”").arg(src), errno);
+            return false;
+        }
+        DIR* dir = ::fdopendir(srcFd);
         if (!dir)
         {
-            if (errorOut) *errorOut = errnoString(QStringLiteral("Could not list folder “%1”").arg(src), errno);
+            const int err = errno;
+            ::close(srcFd);
+            ::close(dstFd);
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Could not list folder “%1”").arg(src), err);
             return false;
         }
         bool ok = true;
@@ -719,11 +1028,12 @@ bool copyEntrySafe(const QString& src,
                 break;
             }
         }
-        ::closedir(dir);
+        ::closedir(dir); // closes srcFd
         if (ok)
         {
-            ::chmod(dstEnc.constData(), st.st_mode & 0777);
+            ::fchmod(dstFd, st.st_mode & 0777);
         }
+        ::close(dstFd);
         return ok;
     }
 
@@ -764,7 +1074,20 @@ bool moveEntrySafe(const QString& src,
         }
     }
 
-    // Cross-filesystem move: verified copy first, remove source ONLY after full success.
+    // Cross-filesystem move: stage full copy into sibling temp dir BEFORE replacing dst.
+    const QString dstParent = QFileInfo(dst).absolutePath();
+    QTemporaryDir stageDir(dstParent + QStringLiteral("/.mavernix-mv-XXXXXX"));
+    if (!stageDir.isValid())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Could not create temporary staging folder.");
+        return false;
+    }
+    ::chmod(QFile::encodeName(stageDir.path()).constData(), 0700);
+    const QString staged = stageDir.filePath(QStringLiteral("payload"));
+    if (!copyEntrySafe(src, staged, cancelled, onProgress, errorOut))
+    {
+        return false;
+    }
     if (pathExistsNoFollow(dst))
     {
         if (!removeRecursivelySafe(dst, errorOut))
@@ -772,7 +1095,7 @@ bool moveEntrySafe(const QString& src,
             return false;
         }
     }
-    if (!copyEntrySafe(src, dst, cancelled, onProgress, errorOut))
+    if (!renameNoReplaceOps(staged, dst, nullptr, errorOut))
     {
         return false;
     }
@@ -785,7 +1108,10 @@ bool moveToTrashSafe(const QString& srcPath,
                      QString* errorOut)
 {
     const QString cleanedSrc = QDir::cleanPath(srcPath);
-    if (cleanedSrc == QLatin1String("/") || cleanedSrc == QDir::cleanPath(QDir::homePath()))
+    const QString trashRoot = QDir::cleanPath(QDir::homePath() + QStringLiteral("/.local/share/Trash"));
+    if (cleanedSrc == QLatin1String("/") || cleanedSrc == QDir::cleanPath(QDir::homePath()) ||
+        cleanedSrc == trashRoot || cleanedSrc == trashFilesDir() || cleanedSrc == trashInfoDir() ||
+        isDescendantOrSamePath(trashRoot, cleanedSrc))
     {
         if (errorOut) *errorOut = QStringLiteral("Refusing to move “%1” to Trash.").arg(cleanedSrc);
         return false;
@@ -885,7 +1211,7 @@ bool restoreFromTrashSafe(const QString& trashedFilePath,
     }
 
     const QString parentDir = QFileInfo(origPath).absolutePath();
-    if (!ensureDirMode(parentDir, 0755, errorOut))
+    if (!ensureParentDirsExistNoChmod(parentDir, errorOut))
     {
         return false;
     }
@@ -964,9 +1290,13 @@ bool renameEntrySafe(const QString& srcPath,
         if (errorOut) *errorOut = QStringLiteral("An item named “%1” already exists.").arg(newName);
         return false;
     }
-    if (::rename(QFile::encodeName(cleaned).constData(), QFile::encodeName(dst).constData()) != 0)
+    int rerr = 0;
+    if (!renameNoReplaceOps(cleaned, dst, &rerr, errorOut))
     {
-        if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), errno);
+        if (rerr == EEXIST && errorOut)
+        {
+            *errorOut = QStringLiteral("An item named “%1” already exists.").arg(newName);
+        }
         return false;
     }
     if (newPathOut) *newPathOut = dst;
@@ -1005,6 +1335,7 @@ FinderConflictDialog::FinderConflictDialog(const QString& itemName, const QStrin
         QStringLiteral("An item named “%1” already exists in “%2”. Do you want to replace it?")
             .arg(itemName, QFileInfo(destDir).fileName().isEmpty() ? destDir : QFileInfo(destDir).fileName()),
         this);
+    msg->setTextFormat(Qt::PlainText);
     msg->setWordWrap(true);
     root->addWidget(msg);
 
@@ -1048,12 +1379,14 @@ FinderProgressDialog::FinderProgressDialog(const QString& title, QWidget* parent
     root->setSpacing(8);
 
     m_titleLabel = new QLabel(title, this);
+    m_titleLabel->setTextFormat(Qt::PlainText);
     QFont f = m_titleLabel->font();
     f.setBold(true);
     m_titleLabel->setFont(f);
     root->addWidget(m_titleLabel);
 
     m_itemLabel = new QLabel(QStringLiteral("Preparing..."), this);
+    m_itemLabel->setTextFormat(Qt::PlainText);
     m_itemLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     root->addWidget(m_itemLabel);
 
@@ -1105,92 +1438,107 @@ void FinderProgressDialog::markDone()
 
 // --- Async Runner -------------------------------------------------------------
 
-FinderOpRunner::FinderOpRunner(FinderOpKind kind,
-                               QStringList sources,
-                               QString destDir,
-                               QWidget* parentWindow)
-    : QObject(parentWindow),
-      m_kind(kind),
-      m_sources(std::move(sources)),
-      m_destDir(QDir::cleanPath(std::move(destDir))),
-      m_parentWindow(parentWindow)
+namespace
 {
-    m_progress = new FinderProgressDialog(opTitle(kind), parentWindow);
-    connect(m_progress, &FinderProgressDialog::cancelRequested, this, &FinderOpRunner::cancel);
-}
 
-FinderOpRunner::~FinderOpRunner()
+FinderConflictChoice askConflictViaUi(const std::shared_ptr<FinderOpRunner::OpState>& state,
+                                      const QPointer<FinderOpRunner>& self,
+                                      const QString& itemName,
+                                      const QString& destDir,
+                                      bool* applyAllOut)
 {
-    if (m_thread && m_thread->isRunning())
     {
-        m_cancelled.store(true);
-        m_thread->wait(3000);
+        std::lock_guard<std::mutex> lock(state->conflictMutex);
+        state->conflictReady = false;
+        state->conflictChoice = FinderConflictChoice::Stop;
+        state->conflictApplyAll = false;
     }
-}
 
-void FinderOpRunner::start()
-{
-    m_progress->scheduleShow(200);
-    m_thread = QThread::create([this]() { executeWorker(); });
-    connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
-    m_thread->start();
-}
+    QCoreApplication* app = QCoreApplication::instance();
+    if (!app || state->cancelled.load())
+    {
+        if (applyAllOut) *applyAllOut = false;
+        return FinderConflictChoice::Stop;
+    }
 
-void FinderOpRunner::cancel()
-{
-    m_cancelled.store(true);
-}
-
-FinderConflictChoice FinderOpRunner::askConflictOnUi(const QString& itemName, const QString& destDir, bool* applyAllOut)
-{
-    FinderConflictChoice choice = FinderConflictChoice::Skip;
-    bool applyAll = false;
     QMetaObject::invokeMethod(
-        this,
-        [this, itemName, destDir, &choice, &applyAll]() {
-            FinderConflictDialog dlg(itemName, destDir, m_parentWindow);
+        app,
+        [state, self, itemName, destDir]() {
+            if (!self || state->cancelled.load())
+            {
+                std::lock_guard<std::mutex> lock(state->conflictMutex);
+                state->conflictChoice = FinderConflictChoice::Stop;
+                state->conflictApplyAll = false;
+                state->conflictReady = true;
+                state->conflictCv.notify_all();
+                return;
+            }
+            QWidget* parent = qobject_cast<QWidget*>(self->parent());
+            FinderConflictDialog dlg(itemName, destDir, parent);
             dlg.exec();
-            choice = dlg.choice();
-            applyAll = dlg.applyToAll();
-        },
-        Qt::BlockingQueuedConnection);
-    if (applyAllOut) *applyAllOut = applyAll;
-    return choice;
-}
-
-void FinderOpRunner::postProgress(const QString& item, int done, int total)
-{
-    QMetaObject::invokeMethod(
-        this,
-        [this, item, done, total]() {
-            if (m_progress) m_progress->setStatus(item, done, total);
+            {
+                std::lock_guard<std::mutex> lock(state->conflictMutex);
+                state->conflictChoice = dlg.choice();
+                state->conflictApplyAll = dlg.applyToAll();
+                state->conflictReady = true;
+            }
+            state->conflictCv.notify_all();
         },
         Qt::QueuedConnection);
+
+    std::unique_lock<std::mutex> lock(state->conflictMutex);
+    state->conflictCv.wait(lock, [&]() {
+        return state->conflictReady || state->cancelled.load();
+    });
+    if (state->cancelled.load())
+    {
+        if (applyAllOut) *applyAllOut = false;
+        return FinderConflictChoice::Stop;
+    }
+    if (applyAllOut) *applyAllOut = state->conflictApplyAll;
+    return state->conflictChoice;
 }
 
-void FinderOpRunner::executeWorker()
+void runOpWorker(const std::shared_ptr<FinderOpRunner::OpState>& state,
+                 const QPointer<FinderOpRunner>& self,
+                 const QPointer<FinderProgressDialog>& progress)
 {
+    auto postProgress = [&](const QString& item, int done, int total) {
+        if (QCoreApplication* app = QCoreApplication::instance())
+        {
+            QMetaObject::invokeMethod(
+                app,
+                [self, progress, item, done, total]() {
+                    if (self && progress)
+                    {
+                        progress->setStatus(item, done, total);
+                    }
+                },
+                Qt::QueuedConnection);
+        }
+    };
+
     bool ok = true;
     QString err;
     bool hasDefaultChoice = false;
     FinderConflictChoice defaultChoice = FinderConflictChoice::Skip;
 
-    const int total = qMax(1, static_cast<int>(m_sources.size()));
+    const int total = qMax(1, static_cast<int>(state->sources.size()));
     int done = 0;
 
     auto resolveDst = [&](const QString& src, const QString& targetDir, QString* outDst) -> bool {
         const QString base = QFileInfo(src).fileName();
         QString cand = targetDir + QLatin1Char('/') + base;
-        if (m_kind == FinderOpKind::Duplicate)
+        if (state->kind == FinderOpKind::Duplicate)
         {
             *outDst = targetDir + QLatin1Char('/') + uniqueAvailableName(targetDir, base);
             return true;
         }
         if (QDir::cleanPath(src) == QDir::cleanPath(cand))
         {
-            if (m_kind == FinderOpKind::Move)
+            if (state->kind == FinderOpKind::Move)
             {
-                return false; // moving onto itself is a no-op
+                return false;
             }
             *outDst = targetDir + QLatin1Char('/') + uniqueAvailableName(targetDir, base);
             return true;
@@ -1201,7 +1549,7 @@ void FinderOpRunner::executeWorker()
             if (!hasDefaultChoice)
             {
                 bool applyAll = false;
-                c = askConflictOnUi(base, targetDir, &applyAll);
+                c = askConflictViaUi(state, self, base, targetDir, &applyAll);
                 if (applyAll)
                 {
                     hasDefaultChoice = true;
@@ -1210,7 +1558,7 @@ void FinderOpRunner::executeWorker()
             }
             if (c == FinderConflictChoice::Stop)
             {
-                m_cancelled.store(true);
+                state->cancelled.store(true);
                 err = QStringLiteral("Operation stopped.");
                 ok = false;
                 return false;
@@ -1236,97 +1584,157 @@ void FinderOpRunner::executeWorker()
         return true;
     };
 
-    if (m_kind == FinderOpKind::EmptyTrash)
+    if (state->kind == FinderOpKind::EmptyTrash)
     {
-        ok = emptyTrashSafe(&m_cancelled, [&](const QString& name, qint64) {
+        ok = emptyTrashSafe(&state->cancelled, [&](const QString& name, qint64) {
             postProgress(name, done, total);
         }, &err);
     }
-    else if (m_kind == FinderOpKind::CompressZip)
+    else if (state->kind == FinderOpKind::CompressZip)
     {
-        if (m_sources.isEmpty())
+        if (state->sources.isEmpty())
         {
             ok = false;
             err = QStringLiteral("Nothing selected to compress.");
         }
         else
         {
-            const QString parentDir = QFileInfo(m_sources.first()).absolutePath();
-            const QString rawBase = (m_sources.size() == 1)
-                ? QFileInfo(m_sources.first()).fileName() + QStringLiteral(".zip")
+            const QString parentDir = QFileInfo(state->sources.first()).absolutePath();
+            const QString rawBase = (state->sources.size() == 1)
+                ? QFileInfo(state->sources.first()).fileName() + QStringLiteral(".zip")
                 : QStringLiteral("Archive.zip");
-            const QString zipName = uniqueAvailableName(parentDir, rawBase);
-            const QString zipPath = parentDir + QLatin1Char('/') + zipName;
-            postProgress(zipName, 0, 1);
+            postProgress(rawBase, 0, 1);
 
-            QStringList args = {QStringLiteral("-a"), QStringLiteral("-cf"), zipPath,
-                                QStringLiteral("-C"), parentDir, QStringLiteral("--")};
-            for (const QString& src : m_sources)
-            {
-                args.append(QFileInfo(src).fileName());
-            }
-            QProcess proc;
-            proc.start(QStringLiteral("bsdtar"), args);
-            if (!proc.waitForFinished(-1) || proc.exitCode() != 0)
+            QTemporaryDir tmpDir(parentDir + QStringLiteral("/.mavernix-zip-XXXXXX"));
+            if (!tmpDir.isValid())
             {
                 ok = false;
-                err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-                if (err.isEmpty()) err = QStringLiteral("Compression failed.");
+                err = QStringLiteral("Could not create temporary staging folder.");
+            }
+            else
+            {
+                ::chmod(QFile::encodeName(tmpDir.path()).constData(), 0700);
+                const QString tmpZip = tmpDir.filePath(QStringLiteral("archive.zip"));
+                QStringList args = {QStringLiteral("-a"), QStringLiteral("-cf"), tmpZip};
+                for (const QString& src : state->sources)
+                {
+                    const QFileInfo sfi(src);
+                    // Prefix with "./" to neutralize both "-" flags and bsdtar "@archive" syntax.
+                    args << QStringLiteral("-C") << sfi.absolutePath()
+                         << (QStringLiteral("./") + sfi.fileName());
+                }
+                if (!runCappedSubprocess(QStringLiteral("bsdtar"), args, 300000,
+                                         1024LL * 1024 * 1024, 300, nullptr, &state->cancelled))
+                {
+                    ok = false;
+                    err = state->cancelled.load()
+                        ? QStringLiteral("Operation cancelled.")
+                        : QStringLiteral("Compression failed.");
+                }
+                else
+                {
+                    QString finalPath;
+                    if (!placeUniqueNoReplaceOps(tmpZip, parentDir, rawBase, &finalPath, &err))
+                    {
+                        ok = false;
+                    }
+                }
             }
         }
     }
-    else if (m_kind == FinderOpKind::ExtractArchive)
+    else if (state->kind == FinderOpKind::ExtractArchive)
     {
-        for (const QString& archivePath : m_sources)
+        for (const QString& archivePath : state->sources)
         {
-            if (m_cancelled.load())
+            if (state->cancelled.load())
             {
                 ok = false;
                 err = QStringLiteral("Operation cancelled.");
                 break;
             }
             const QString archName = QFileInfo(archivePath).fileName();
+            struct stat stBefore{};
+            if (!archivePath.startsWith(QLatin1Char('/')) ||
+                ::lstat(QFile::encodeName(archivePath).constData(), &stBefore) != 0 ||
+                !S_ISREG(stBefore.st_mode))
+            {
+                ok = false;
+                err = QStringLiteral("Archive “%1” is not a regular file.").arg(archName);
+                break;
+            }
+
             postProgress(QStringLiteral("Inspecting %1...").arg(archName), done, total);
-
-            // Step 1: validate archive entries against Zip Slip & symlink escape.
-            QProcess listProc;
-            listProc.start(QStringLiteral("bsdtar"), {QStringLiteral("-tvf"), archivePath});
-            if (!listProc.waitForFinished(60000) || listProc.exitCode() != 0)
+            QByteArray listingBytes;
+            if (!runCappedSubprocess(QStringLiteral("bsdtar"),
+                                     {QStringLiteral("-tvf"), archivePath},
+                                     60000, 512LL * 1024 * 1024, 60,
+                                     &listingBytes, &state->cancelled, 16LL * 1024 * 1024))
             {
                 ok = false;
-                err = QString::fromUtf8(listProc.readAllStandardError()).trimmed();
-                if (err.isEmpty()) err = QStringLiteral("Could not inspect archive “%1”.").arg(archName);
+                err = state->cancelled.load()
+                    ? QStringLiteral("Operation cancelled.")
+                    : QStringLiteral("Could not inspect archive “%1”.").arg(archName);
                 break;
             }
-            const QString listing = QString::fromUtf8(listProc.readAllStandardOutput());
-            if (!validateArchiveListing(listing, &err))
+            if (!validateArchiveListing(QString::fromUtf8(listingBytes), &err))
             {
                 ok = false;
                 break;
             }
 
-            // Step 2: extract into a new unique sibling folder with safe ownership flags.
+            // Re-verify archive identity to close TOCTOU window between inspect and extract.
+            struct stat stAfter{};
+            if (::lstat(QFile::encodeName(archivePath).constData(), &stAfter) != 0 ||
+                !S_ISREG(stAfter.st_mode) ||
+                stAfter.st_dev != stBefore.st_dev || stAfter.st_ino != stBefore.st_ino)
+            {
+                ok = false;
+                err = QStringLiteral("Archive “%1” changed during inspection.").arg(archName);
+                break;
+            }
+
             const QString parentDir = QFileInfo(archivePath).absolutePath();
-            const QString folderName = uniqueAvailableName(parentDir, splitArchiveBaseName(archivePath));
-            const QString outDir = parentDir + QLatin1Char('/') + folderName;
-            if (!ensureDirMode(outDir, 0755, &err))
+            QTemporaryDir tmpStage(parentDir + QStringLiteral("/.mavernix-ext-XXXXXX"));
+            if (!tmpStage.isValid())
             {
                 ok = false;
+                err = QStringLiteral("Could not create temporary extraction folder.");
                 break;
             }
+            ::chmod(QFile::encodeName(tmpStage.path()).constData(), 0700);
+            const QString tmpOut = tmpStage.filePath(QStringLiteral("out"));
+            if (::mkdir(QFile::encodeName(tmpOut).constData(), 0700) != 0)
+            {
+                ok = false;
+                err = errnoString(QStringLiteral("Could not create extraction folder"), errno);
+                break;
+            }
+
             postProgress(QStringLiteral("Extracting %1...").arg(archName), done, total);
-            QProcess exProc;
-            exProc.start(QStringLiteral("bsdtar"), {
+            const QStringList exArgs = {
                 QStringLiteral("-xf"), archivePath,
-                QStringLiteral("-C"), outDir,
+                QStringLiteral("-C"), tmpOut,
                 QStringLiteral("--no-same-owner"),
                 QStringLiteral("--no-same-permissions"),
-            });
-            if (!exProc.waitForFinished(-1) || exProc.exitCode() != 0)
+                QStringLiteral("--no-acls"),
+                QStringLiteral("--no-xattrs"),
+                QStringLiteral("--no-fflags"),
+                QStringLiteral("--no-mac-metadata"),
+            };
+            if (!runCappedSubprocess(QStringLiteral("bsdtar"), exArgs, 300000,
+                                     1024LL * 1024 * 1024, 300, nullptr, &state->cancelled))
             {
                 ok = false;
-                err = QString::fromUtf8(exProc.readAllStandardError()).trimmed();
-                if (err.isEmpty()) err = QStringLiteral("Could not extract “%1”.").arg(archName);
+                err = state->cancelled.load()
+                    ? QStringLiteral("Operation cancelled.")
+                    : QStringLiteral("Could not extract “%1”.").arg(archName);
+                break;
+            }
+            const QString folderBase = splitArchiveBaseName(archivePath);
+            QString finalOut;
+            if (!placeUniqueNoReplaceOps(tmpOut, parentDir, folderBase, &finalOut, &err))
+            {
+                ok = false;
                 break;
             }
             done++;
@@ -1334,9 +1742,9 @@ void FinderOpRunner::executeWorker()
     }
     else
     {
-        for (const QString& src : m_sources)
+        for (const QString& src : state->sources)
         {
-            if (m_cancelled.load())
+            if (state->cancelled.load())
             {
                 ok = false;
                 if (err.isEmpty()) err = QStringLiteral("Operation cancelled.");
@@ -1349,15 +1757,15 @@ void FinderOpRunner::executeWorker()
                 postProgress(cur, done, total);
             };
 
-            if (m_kind == FinderOpKind::Copy || m_kind == FinderOpKind::Duplicate)
+            if (state->kind == FinderOpKind::Copy || state->kind == FinderOpKind::Duplicate)
             {
-                const QString targetDir = (m_kind == FinderOpKind::Duplicate)
+                const QString targetDir = (state->kind == FinderOpKind::Duplicate)
                     ? QFileInfo(src).absolutePath()
-                    : m_destDir;
+                    : state->destDir;
                 QString dst;
                 if (resolveDst(src, targetDir, &dst))
                 {
-                    if (!copyEntrySafe(src, dst, &m_cancelled, cb, &err))
+                    if (!copyEntrySafe(src, dst, &state->cancelled, cb, &err))
                     {
                         ok = false;
                         break;
@@ -1368,12 +1776,12 @@ void FinderOpRunner::executeWorker()
                     break;
                 }
             }
-            else if (m_kind == FinderOpKind::Move)
+            else if (state->kind == FinderOpKind::Move)
             {
                 QString dst;
-                if (resolveDst(src, m_destDir, &dst))
+                if (resolveDst(src, state->destDir, &dst))
                 {
-                    if (!moveEntrySafe(src, dst, &m_cancelled, cb, &err))
+                    if (!moveEntrySafe(src, dst, &state->cancelled, cb, &err))
                     {
                         ok = false;
                         break;
@@ -1384,23 +1792,23 @@ void FinderOpRunner::executeWorker()
                     break;
                 }
             }
-            else if (m_kind == FinderOpKind::MoveToTrash)
+            else if (state->kind == FinderOpKind::MoveToTrash)
             {
-                if (!moveToTrashSafe(src, &m_cancelled, cb, &err))
+                if (!moveToTrashSafe(src, &state->cancelled, cb, &err))
                 {
                     ok = false;
                     break;
                 }
             }
-            else if (m_kind == FinderOpKind::PutBack)
+            else if (state->kind == FinderOpKind::PutBack)
             {
-                if (!restoreFromTrashSafe(src, &m_cancelled, cb, &err))
+                if (!restoreFromTrashSafe(src, &state->cancelled, cb, &err))
                 {
                     ok = false;
                     break;
                 }
             }
-            else if (m_kind == FinderOpKind::DeleteImmediately)
+            else if (state->kind == FinderOpKind::DeleteImmediately)
             {
                 if (!removeRecursivelySafe(src, &err))
                 {
@@ -1412,19 +1820,72 @@ void FinderOpRunner::executeWorker()
         }
     }
 
-    QMetaObject::invokeMethod(
-        this,
-        [this, ok, err]() {
-            if (m_progress)
-            {
-                m_progress->markDone();
-                m_progress->deleteLater();
-                m_progress = nullptr;
-            }
-            emit finished(ok, err);
-            deleteLater();
-        },
-        Qt::QueuedConnection);
+    if (QCoreApplication* app = QCoreApplication::instance())
+    {
+        QMetaObject::invokeMethod(
+            app,
+            [self, progress, ok, err]() {
+                if (progress)
+                {
+                    progress->markDone();
+                    progress->deleteLater();
+                }
+                if (self)
+                {
+                    emit self->finished(ok, err);
+                    self->deleteLater();
+                }
+            },
+            Qt::QueuedConnection);
+    }
+}
+
+} // namespace
+
+FinderOpRunner::FinderOpRunner(FinderOpKind kind,
+                               QStringList sources,
+                               QString destDir,
+                               QWidget* parentWindow)
+    : QObject(parentWindow),
+      m_state(std::make_shared<OpState>()),
+      m_parentWindow(parentWindow)
+{
+    m_state->kind = kind;
+    m_state->sources = std::move(sources);
+    m_state->destDir = QDir::cleanPath(std::move(destDir));
+    m_progress = new FinderProgressDialog(opTitle(kind), parentWindow);
+    connect(m_progress, &FinderProgressDialog::cancelRequested, this, &FinderOpRunner::cancel);
+}
+
+FinderOpRunner::~FinderOpRunner()
+{
+    cancel();
+    if (m_thread && m_thread->isRunning())
+    {
+        m_thread->wait(3000);
+    }
+}
+
+void FinderOpRunner::start()
+{
+    m_progress->scheduleShow(200);
+    auto state = m_state;
+    QPointer<FinderOpRunner> self(this);
+    QPointer<FinderProgressDialog> progress(m_progress);
+    m_thread = QThread::create([state, self, progress]() {
+        runOpWorker(state, self, progress);
+    });
+    connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
+    m_thread->start();
+}
+
+void FinderOpRunner::cancel()
+{
+    if (m_state)
+    {
+        m_state->cancelled.store(true);
+        m_state->conflictCv.notify_all();
+    }
 }
 
 QString resolveFinderLaunchPath(const QString& rawArg)

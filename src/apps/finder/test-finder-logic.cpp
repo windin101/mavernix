@@ -21,6 +21,7 @@
 #include <QImage>
 #include <QMenuBar>
 #include <sys/stat.h>
+#include <unistd.h>
 
 class TestFinderLogic : public QObject
 {
@@ -1131,6 +1132,160 @@ class TestFinderLogic : public QObject
         QCOMPARE(loadFavoriteTagNames(tagsJson), (QStringList{QStringLiteral("Red"), QStringLiteral("Work"), QStringLiteral("Blue")}));
         QCOMPARE(pathsForTag(tagsJson, QStringLiteral("Work")), (QStringList{QDir::cleanPath(fp)}));
         QVERIFY(loadTagDefinitions(tagsJson).size() >= 8);
+    }
+
+    void archiveListingBlocksDelimiterInjectionChainsSpecialsAndMalformed()
+    {
+        QString err;
+        // Symlink delimiter injection
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("lrwxrwxrwx  0 0 0 0 Jan  1 00:00 foo -> a -> /etc/passwd\n"), &err));
+        // Hardlink delimiter injection
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("hrw-r--r--  0 0 0 0 Jan  1 00:00 foo link to a link to /etc/passwd\n"), &err));
+        // Chained symlink parent traversal
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("lrwxrwxrwx  0 0 0 0 Jan  1 00:00 a/b/link1 -> ../..\n"
+                           "-rw-r--r--  0 0 0 5 Jan  1 00:00 a/b/link1/pwn.txt\n"), &err));
+        // Special files: char device, block device, FIFO
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("crw-rw-rw-  0 0 0 1, 3 Jan  1 00:00 dev/null\n"), &err));
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("brw-rw----  0 0 0 8, 0 Jan  1 00:00 dev/sda\n"), &err));
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("prw-r--r--  0 0 0 0 Jan  1 00:00 myfifo\n"), &err));
+        // Fail-closed on malformed lines (<8 fields)
+        QVERIFY(!validateArchiveListing(QStringLiteral("garbage line\n"), &err));
+        // Control chars blocked
+        QVERIFY(!validateArchiveListing(
+            QStringLiteral("-rw-r--r--  0 0 0 1 Jan  1 00:00 bad\x01name\n"), &err));
+    }
+
+    void untrustedDesktopCatchesSymlinksAndDisguisedContent()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString evil = dir.filePath(QStringLiteral("evil.desktop"));
+        {
+            QFile f(evil);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Desktop Entry]\nType=Application\nExec=/bin/id\n");
+        }
+        const QString linkPath = dir.filePath(QStringLiteral("Invoice.pdf"));
+        QVERIFY(::symlink(QFile::encodeName(evil).constData(),
+                          QFile::encodeName(linkPath).constData()) == 0);
+        QVERIFY(isUntrustedDesktopFile(linkPath));
+
+        const QString noExt = dir.filePath(QStringLiteral("readme"));
+        {
+            QFile f(noExt);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Desktop Entry]\nType=Application\nExec=/bin/id\n");
+        }
+        QVERIFY(isUntrustedDesktopFile(noExt));
+
+        const QString kdelnk = dir.filePath(QStringLiteral("app.kdelnk"));
+        {
+            QFile f(kdelnk);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+        }
+        QVERIFY(isUntrustedDesktopFile(kdelnk));
+    }
+
+    void restoreFromTrashPreserves0700ParentAndGuardsTrashSelf()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString secretDir = dir.filePath(QStringLiteral("private"));
+        QVERIFY(::mkdir(QFile::encodeName(secretDir).constData(), 0700) == 0);
+        const QString origFile = secretDir + QStringLiteral("/secret.txt");
+        {
+            QFile f(origFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("topsecret");
+        }
+
+        // Trash the file and capture its trashed path by checking trashFilesDir()
+        const QStringList beforeList =
+            QDir(trashFilesDir()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+        const QSet<QString> before(beforeList.cbegin(), beforeList.cend());
+        QString err;
+        QVERIFY2(moveToTrashSafe(origFile, nullptr, {}, &err), qPrintable(err));
+        const QStringList afterList =
+            QDir(trashFilesDir()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+        const QSet<QString> after(afterList.cbegin(), afterList.cend());
+        const QSet<QString> diff = after - before;
+        QCOMPARE(diff.size(), 1);
+        const QString trashedPath = trashFilesDir() + QLatin1Char('/') + *diff.begin();
+
+        // Restore and verify 0700 mode was NOT loosened to 0755
+        QVERIFY2(restoreFromTrashSafe(trashedPath, nullptr, {}, &err), qPrintable(err));
+        struct stat st{};
+        QVERIFY(::lstat(QFile::encodeName(secretDir).constData(), &st) == 0);
+        QCOMPARE(static_cast<int>(st.st_mode & 0777), 0700);
+        QVERIFY(QFileInfo::exists(origFile));
+
+        // Refuse trashing Trash itself
+        QVERIFY(!moveToTrashSafe(trashFilesDir(), nullptr, {}, &err));
+        QVERIFY(!moveToTrashSafe(QDir::homePath() + QStringLiteral("/.local/share/Trash"), nullptr, {}, &err));
+    }
+
+    void copyRefusesSymlinkDstDirRenameNoReplaceAndDescendantSymlink()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString srcDir = dir.filePath(QStringLiteral("src"));
+        const QString victimDir = dir.filePath(QStringLiteral("victim"));
+        QVERIFY(QDir().mkpath(srcDir));
+        QVERIFY(QDir().mkpath(victimDir));
+        {
+            QFile f(srcDir + QStringLiteral("/a.txt"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("data");
+        }
+        const QString dstLink = dir.filePath(QStringLiteral("dst"));
+        QVERIFY(::symlink(QFile::encodeName(victimDir).constData(),
+                          QFile::encodeName(dstLink).constData()) == 0);
+        QString err;
+        QVERIFY(!copyEntrySafe(srcDir, dstLink, nullptr, {}, &err));
+        QVERIFY(!QFileInfo::exists(victimDir + QStringLiteral("/a.txt")));
+
+        // Symlink inside srcDir pointing back to srcDir -> isDescendantOrSamePath must catch it
+        const QString loopLink = srcDir + QStringLiteral("/loop");
+        QVERIFY(::symlink(QFile::encodeName(srcDir).constData(),
+                          QFile::encodeName(loopLink).constData()) == 0);
+        QVERIFY(isDescendantOrSamePath(loopLink, srcDir));
+
+        // renameEntrySafe refuses overwrite
+        const QString f1 = srcDir + QStringLiteral("/one.txt");
+        const QString f2 = srcDir + QStringLiteral("/two.txt");
+        for (const QString& p : {f1, f2})
+        {
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+        }
+        QString outPath;
+        QVERIFY(!renameEntrySafe(f1, QStringLiteral("two.txt"), &outPath, &err));
+        QVERIFY(QFileInfo::exists(f1));
+        QVERIFY(QFileInfo::exists(f2));
+    }
+
+    void tagsSanitizeCommasAndControlChars()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString tagsJson = dir.filePath(QStringLiteral("finder-tags.json"));
+        const QString fp = dir.filePath(QStringLiteral("note.txt"));
+        {
+            QFile f(fp);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+        }
+        QVERIFY(toggleTagForPaths(tagsJson, {fp}, QStringLiteral("Work,Urgent\nBad")));
+        const QStringList tags = loadAllTags(tagsJson).value(QDir::cleanPath(fp));
+        QCOMPARE(tags, (QStringList{QStringLiteral("WorkUrgentBad")}));
     }
 };
 

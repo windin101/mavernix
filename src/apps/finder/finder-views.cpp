@@ -3,8 +3,10 @@
 #include "finder-thumbs.hpp"
 
 #include <QAbstractItemView>
+#include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -22,7 +24,10 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <fcntl.h>
 #include <functional>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -553,6 +558,7 @@ FinderColumnView::FinderColumnView(QWidget* parent)
     pvLayout->addWidget(m_previewImage);
 
     m_previewName = new QLabel(m_previewPane);
+    m_previewName->setTextFormat(Qt::PlainText);
     m_previewName->setAlignment(Qt::AlignCenter);
     m_previewName->setWordWrap(true);
     QFont nf = m_previewName->font();
@@ -562,10 +568,12 @@ FinderColumnView::FinderColumnView(QWidget* parent)
     pvLayout->addWidget(m_previewName);
 
     m_previewKind = new QLabel(m_previewPane);
+    m_previewKind->setTextFormat(Qt::PlainText);
     m_previewKind->setAlignment(Qt::AlignCenter);
     pvLayout->addWidget(m_previewKind);
 
     m_previewMeta = new QLabel(m_previewPane);
+    m_previewMeta->setTextFormat(Qt::PlainText);
     m_previewMeta->setWordWrap(true);
     m_previewMeta->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     pvLayout->addWidget(m_previewMeta);
@@ -837,14 +845,40 @@ void FinderColumnView::showFilePreview(const FinderEntry& entry)
                 QImage img;
                 if (m_kind == PreviewKind::Image || m_kind == PreviewKind::Svg)
                 {
-                    QImageReader reader(m_path);
+                    const bool isSvg = (m_kind == PreviewKind::Svg);
+                    const bool isSvgz = m_path.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive);
+                    const qint64 maxBytes = isSvg ? (2LL * 1024 * 1024) : (20LL * 1024 * 1024);
+                    if (isSvgz || !m_path.startsWith(QLatin1Char('/')))
+                    {
+                        return;
+                    }
+                    const int fd = ::open(QFile::encodeName(m_path).constData(),
+                                          O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+                    if (fd < 0)
+                    {
+                        return;
+                    }
+                    struct stat st{};
+                    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+                        st.st_size <= 0 || st.st_size > maxBytes)
+                    {
+                        ::close(fd);
+                        return;
+                    }
+                    QFile file;
+                    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+                    {
+                        ::close(fd);
+                        return;
+                    }
+                    QImageReader reader(&file);
                     reader.setAutoTransform(true);
                     const QSize imgSize = reader.size();
                     if (!reader.canRead())
                     {
                         return;
                     }
-                    if (m_kind == PreviewKind::Svg)
+                    if (isSvg)
                     {
                         reader.setScaledSize((imgSize.isValid() && imgSize.width() > 0 && imgSize.height() > 0)
                                                  ? imgSize.scaled(QSize(220, 180), Qt::KeepAspectRatio)
@@ -866,25 +900,28 @@ void FinderColumnView::showFilePreview(const FinderEntry& entry)
                 {
                     img = extractVideoFrameToImage(m_path, 220, 4000);
                 }
-                if (img.isNull() || !m_view)
+                if (img.isNull())
                 {
                     return;
                 }
-                const quint64 g = m_gen;
-                QMetaObject::invokeMethod(
-                    m_view.data(),
-                    [view = m_view, g, img]() {
-                        if (!view || g != view->m_previewGen || !view->m_previewPane->isVisible())
-                        {
-                            return;
-                        }
-                        const QPixmap pm = QPixmap::fromImage(img);
-                        if (!pm.isNull())
-                        {
-                            view->m_previewImage->setPixmap(pm);
-                        }
-                    },
-                    Qt::QueuedConnection);
+                if (QCoreApplication* app = QCoreApplication::instance())
+                {
+                    const quint64 g = m_gen;
+                    QMetaObject::invokeMethod(
+                        app,
+                        [view = m_view, g, img]() {
+                            if (!view || g != view->m_previewGen || !view->m_previewPane->isVisible())
+                            {
+                                return;
+                            }
+                            const QPixmap pm = QPixmap::fromImage(img);
+                            if (!pm.isNull())
+                            {
+                                view->m_previewImage->setPixmap(pm);
+                            }
+                        },
+                        Qt::QueuedConnection);
+                }
             }
 
           private:

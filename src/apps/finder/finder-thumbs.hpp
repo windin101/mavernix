@@ -38,6 +38,7 @@ PreviewKind classifyPreviewPath(const QString& path, bool isDir, bool isSymlink)
 QString freedesktopThumbUri(const QString& filePath);
 QString freedesktopThumbPath(const QString& filePath, bool large = false);
 bool isThumbnailEligiblePath(const QString& path);
+bool isRegularNonSymlinkFile(const QString& path, qint64 maxBytes = 0);
 
 FolderStats calculateFolderStatsSafe(const QString& rootPath,
                                      const std::atomic_bool* cancel = nullptr,
@@ -62,7 +63,9 @@ bool runCappedSubprocess(const QString& executable,
                          int timeoutMs,
                          qint64 maxMemBytes,
                          int maxCpuSecs,
-                         QByteArray* stdoutOut = nullptr);
+                         QByteArray* stdoutOut = nullptr,
+                         std::atomic<bool>* cancelled = nullptr,
+                         qint64 maxStdoutBytes = 16LL * 1024 * 1024);
 
 QImage renderPdfPageToImage(const QString& pdfPath, int maxDim = 256, int timeoutMs = 5000);
 QImage extractVideoFrameToImage(const QString& videoPath, int maxDim = 256, int timeoutMs = 5000);
@@ -74,6 +77,7 @@ class FinderThumbnailManager : public QObject
 
   public:
     static FinderThumbnailManager* instance();
+    ~FinderThumbnailManager() override;
 
     QIcon cachedThumbnail(const QString& path, qint64 mtimeSecs, qint64 fileSize) const;
     void requestThumbnail(const QString& path, qint64 mtimeSecs, qint64 fileSize, bool large = true);

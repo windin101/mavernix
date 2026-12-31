@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 
 #include <errno.h>
+#include <sys/stat.h>
 #include <sys/xattr.h>
 
 namespace
@@ -22,6 +23,23 @@ namespace
 constexpr const char* kXattrTagsKey = "user.xdg.tags";
 constexpr const char* kDefinitionsKey = "_definitions";
 constexpr const char* kFavoritesKey = "_favorites";
+constexpr qint64 kMaxTagsJsonBytes = 4LL * 1024 * 1024;
+constexpr ssize_t kMaxXattrBytes = 64 * 1024;
+
+QString sanitizeTagName(const QString& raw)
+{
+    QString out;
+    out.reserve(raw.size());
+    for (const QChar ch : raw)
+    {
+        if (ch == QLatin1Char(',') || ch.unicode() < 0x20 || ch.unicode() == 0x7F)
+        {
+            continue;
+        }
+        out.append(ch);
+    }
+    return out.trimmed();
+}
 
 QJsonObject readJsonRoot(const QString& jsonPath)
 {
@@ -30,20 +48,34 @@ QJsonObject readJsonRoot(const QString& jsonPath)
     {
         return {};
     }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (file.size() > kMaxTagsJsonBytes)
+    {
+        return {};
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.read(kMaxTagsJsonBytes));
     return doc.isObject() ? doc.object() : QJsonObject{};
 }
 
 bool writeJsonRootAtomic(const QString& jsonPath, const QJsonObject& root)
 {
-    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
+    const QString parentDir = QFileInfo(jsonPath).absolutePath();
+    QDir().mkpath(parentDir);
+    if (parentDir.endsWith(QStringLiteral("/mavernix")))
+    {
+        ::chmod(QFile::encodeName(parentDir).constData(), 0700);
+    }
     QSaveFile file(jsonPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
         return false;
     }
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
+    if (!file.commit())
+    {
+        return false;
+    }
+    ::chmod(QFile::encodeName(jsonPath).constData(), 0600);
+    return true;
 }
 
 void ensureTagVisibleInDefinitions(const QString& jsonPath, const QString& tagName)
@@ -97,18 +129,23 @@ QStringList readTagsXattr(const QString& path)
         return {};
     }
     const QByteArray enc = QFile::encodeName(path);
-    char buf[1024];
-    const ssize_t n = ::lgetxattr(enc.constData(), kXattrTagsKey, buf, sizeof(buf) - 1);
+    const ssize_t needed = ::lgetxattr(enc.constData(), kXattrTagsKey, nullptr, 0);
+    if (needed <= 0 || needed > kMaxXattrBytes)
+    {
+        return {};
+    }
+    QByteArray buf(static_cast<int>(needed), '\0');
+    const ssize_t n = ::lgetxattr(enc.constData(), kXattrTagsKey, buf.data(), static_cast<size_t>(buf.size()));
     if (n <= 0)
     {
         return {};
     }
-    buf[n] = '\0';
+    buf.truncate(static_cast<int>(n));
     const QString raw = QString::fromUtf8(buf);
     QStringList out;
     for (const QString& part : raw.split(QLatin1Char(','), Qt::SkipEmptyParts))
     {
-        const QString t = part.trimmed();
+        const QString t = sanitizeTagName(part);
         if (!t.isEmpty() && !out.contains(t))
         {
             out.append(t);
@@ -123,8 +160,17 @@ void writeTagsXattrBestEffort(const QString& path, const QStringList& tags)
     {
         return;
     }
+    QStringList cleanTags;
+    for (const QString& raw : tags)
+    {
+        const QString t = sanitizeTagName(raw);
+        if (!t.isEmpty() && !cleanTags.contains(t))
+        {
+            cleanTags.append(t);
+        }
+    }
     const QByteArray enc = QFile::encodeName(path);
-    if (tags.isEmpty())
+    if (cleanTags.isEmpty())
     {
         if (::lremovexattr(enc.constData(), kXattrTagsKey) != 0)
         {
@@ -132,7 +178,11 @@ void writeTagsXattrBestEffort(const QString& path, const QStringList& tags)
         }
         return;
     }
-    const QByteArray val = tags.join(QLatin1Char(',')).toUtf8();
+    const QByteArray val = cleanTags.join(QLatin1Char(',')).toUtf8();
+    if (val.size() > kMaxXattrBytes)
+    {
+        return;
+    }
     if (::lsetxattr(enc.constData(), kXattrTagsKey, val.constData(), static_cast<size_t>(val.size()), 0) != 0)
     {
         Q_UNUSED(isIgnorableXattrError(errno));
@@ -217,12 +267,13 @@ bool saveTagDefinitions(const QString& jsonPath, const QVector<FinderTagDef>& de
     QJsonArray arr;
     for (const FinderTagDef& d : defs)
     {
-        if (d.name.trimmed().isEmpty())
+        const QString cleanName = sanitizeTagName(d.name);
+        if (cleanName.isEmpty())
         {
             continue;
         }
         QJsonObject obj;
-        obj.insert(QStringLiteral("name"), d.name.trimmed());
+        obj.insert(QStringLiteral("name"), cleanName);
         obj.insert(QStringLiteral("color"), d.color.name(QColor::HexRgb));
         obj.insert(QStringLiteral("has_color"), d.hasColor);
         obj.insert(QStringLiteral("visible_in_sidebar"), d.visibleInSidebar);
@@ -373,11 +424,11 @@ bool toggleTagForPaths(const QString& jsonPath,
                        const QString& tagName,
                        bool* nowAddedOut)
 {
-    if (paths.isEmpty() || tagName.trimmed().isEmpty())
+    const QString tag = sanitizeTagName(tagName);
+    if (paths.isEmpty() || tag.isEmpty())
     {
         return false;
     }
-    const QString tag = tagName.trimmed();
     QMap<QString, QStringList> map = loadAllTags(jsonPath);
 
     bool allHave = true;

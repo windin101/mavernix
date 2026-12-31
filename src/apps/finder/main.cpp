@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFont>
+#include <QThreadPool>
 
 #include "finder-ops.hpp"
 #include "finder-theme.hpp"
@@ -51,5 +52,7 @@ int main(int argc, char** argv)
         }
     }
     window.show();
-    return app.exec();
+    const int rc = app.exec();
+    QThreadPool::globalInstance()->waitForDone();
+    return rc;
 }

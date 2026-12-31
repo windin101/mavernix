@@ -2,6 +2,8 @@
 #include "finder-thumbs.hpp"
 
 #include <QCloseEvent>
+#include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -20,6 +22,10 @@
 #include <QThreadPool>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -120,6 +126,7 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
     m_visualLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_visualLabel->setMinimumSize(100, 100);
     m_visualMeta = new QLabel(m_visualPage);
+    m_visualMeta->setTextFormat(Qt::PlainText);
     m_visualMeta->setAlignment(Qt::AlignCenter);
     m_visualMeta->setFixedHeight(28);
     vLay->addWidget(m_visualLabel, 1);
@@ -155,6 +162,7 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
     m_infoIcon = new QLabel(m_infoPage);
     m_infoIcon->setAlignment(Qt::AlignCenter);
     m_infoName = new QLabel(m_infoPage);
+    m_infoName->setTextFormat(Qt::PlainText);
     m_infoName->setAlignment(Qt::AlignCenter);
     m_infoName->setWordWrap(true);
     QFont inf = m_infoName->font();
@@ -162,8 +170,10 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
     inf.setPixelSize(18);
     m_infoName->setFont(inf);
     m_infoKind = new QLabel(m_infoPage);
+    m_infoKind->setTextFormat(Qt::PlainText);
     m_infoKind->setAlignment(Qt::AlignCenter);
     m_infoMeta = new QLabel(m_infoPage);
+    m_infoMeta->setTextFormat(Qt::PlainText);
     m_infoMeta->setAlignment(Qt::AlignCenter);
     m_infoMeta->setWordWrap(true);
     m_infoMeta->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -392,31 +402,56 @@ void FinderQuickLookDialog::showCurrent()
               case PreviewKind::Image:
               case PreviewKind::Svg:
               {
-                  if (fi.size() > 0 && fi.size() <= kQuickLookMaxImageBytes)
+                  const bool isSvg = (m_kind == PreviewKind::Svg);
+                  const bool isSvgz = m_entry.fullPath.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive);
+                  const qint64 maxBytes = isSvg ? (2LL * 1024 * 1024) : kQuickLookMaxImageBytes;
+                  if (!isSvgz && m_entry.fullPath.startsWith(QLatin1Char('/')))
                   {
-                      QImageReader reader(m_entry.fullPath);
-                      reader.setAutoTransform(true);
-                      if (reader.canRead())
+                      const int fd = ::open(QFile::encodeName(m_entry.fullPath).constData(),
+                                            O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+                      if (fd >= 0)
                       {
-                          const QSize orig = reader.size();
-                          if (m_kind == PreviewKind::Svg)
+                          struct stat st{};
+                          if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                              st.st_size > 0 && st.st_size <= maxBytes)
                           {
-                              reader.setScaledSize((orig.isValid() && orig.width() > 0 && orig.height() > 0)
-                                                       ? orig.scaled(1200, 900, Qt::KeepAspectRatio)
-                                                       : QSize(960, 720));
-                              img = reader.read();
-                              meta = QStringLiteral("SVG · %1").arg(formatByteSize(m_entry.size));
+                              QFile file;
+                              if (file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+                              {
+                                  QImageReader reader(&file);
+                                  reader.setAutoTransform(true);
+                                  if (reader.canRead())
+                                  {
+                                      const QSize orig = reader.size();
+                                      if (isSvg)
+                                      {
+                                          reader.setScaledSize((orig.isValid() && orig.width() > 0 && orig.height() > 0)
+                                                                   ? orig.scaled(1200, 900, Qt::KeepAspectRatio)
+                                                                   : QSize(960, 720));
+                                          img = reader.read();
+                                          meta = QStringLiteral("SVG · %1").arg(formatByteSize(m_entry.size));
+                                      }
+                                      else if (orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
+                                               orig.width() <= kQuickLookMaxImageDim && orig.height() <= kQuickLookMaxImageDim)
+                                      {
+                                          reader.setScaledSize(orig.scaled(1200, 900, Qt::KeepAspectRatio));
+                                          img = reader.read();
+                                          meta = QStringLiteral("%1 · %2×%3 · %4")
+                                                     .arg(m_entry.kind)
+                                                     .arg(orig.width())
+                                                     .arg(orig.height())
+                                                     .arg(formatByteSize(m_entry.size));
+                                      }
+                                  }
+                              }
+                              else
+                              {
+                                  ::close(fd);
+                              }
                           }
-                          else if (orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
-                                   orig.width() <= kQuickLookMaxImageDim && orig.height() <= kQuickLookMaxImageDim)
+                          else
                           {
-                              reader.setScaledSize(orig.scaled(1200, 900, Qt::KeepAspectRatio));
-                              img = reader.read();
-                              meta = QStringLiteral("%1 · %2×%3 · %4")
-                                         .arg(m_entry.kind)
-                                         .arg(orig.width())
-                                         .arg(orig.height())
-                                         .arg(formatByteSize(m_entry.size));
+                              ::close(fd);
                           }
                       }
                   }
@@ -486,42 +521,45 @@ void FinderQuickLookDialog::showCurrent()
                 break;
             }
 
-            if (m_cancel->load(std::memory_order_relaxed) || !m_dlg)
+            if (m_cancel->load(std::memory_order_relaxed))
             {
                 return;
             }
 
-            QMetaObject::invokeMethod(
-                m_dlg.data(),
-                [dlg = m_dlg, gen = m_gen, entry = m_entry, kind = m_kind,
-                 img, meta, text, textTruncated, infoLines, useInfo]() {
-                    if (!dlg || gen != dlg->m_generation || !dlg->isVisible())
-                    {
-                        return;
-                    }
-                    if (useInfo)
-                    {
-                        dlg->showInfoCard(entry, infoLines);
-                    }
-                    else if (kind == PreviewKind::Text)
-                    {
-                        dlg->m_textView->setPlainText(text);
-                        dlg->m_textBanner->setVisible(textTruncated);
-                        dlg->m_stack->setCurrentIndex(2);
-                    }
-                    else if (!img.isNull())
-                    {
-                        dlg->m_currentPixmap = QPixmap::fromImage(img);
-                        dlg->m_visualMeta->setText(meta);
-                        dlg->m_stack->setCurrentIndex(1);
-                        dlg->updateVisualPixmap();
-                    }
-                    else
-                    {
-                        dlg->showInfoCard(entry, infoLines);
-                    }
-                },
-                Qt::QueuedConnection);
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                QMetaObject::invokeMethod(
+                    app,
+                    [dlg = m_dlg, gen = m_gen, entry = m_entry, kind = m_kind,
+                     img, meta, text, textTruncated, infoLines, useInfo]() {
+                        if (!dlg || gen != dlg->m_generation || !dlg->isVisible())
+                        {
+                            return;
+                        }
+                        if (useInfo)
+                        {
+                            dlg->showInfoCard(entry, infoLines);
+                        }
+                        else if (kind == PreviewKind::Text)
+                        {
+                            dlg->m_textView->setPlainText(text);
+                            dlg->m_textBanner->setVisible(textTruncated);
+                            dlg->m_stack->setCurrentIndex(2);
+                        }
+                        else if (!img.isNull())
+                        {
+                            dlg->m_currentPixmap = QPixmap::fromImage(img);
+                            dlg->m_visualMeta->setText(meta);
+                            dlg->m_stack->setCurrentIndex(1);
+                            dlg->updateVisualPixmap();
+                        }
+                        else
+                        {
+                            dlg->showInfoCard(entry, infoLines);
+                        }
+                    },
+                    Qt::QueuedConnection);
+            }
         }
 
       private:

@@ -6,7 +6,10 @@
 #include <QString>
 #include <QStringList>
 #include <atomic>
+#include <condition_variable>
 #include <functional>
+#include <memory>
+#include <mutex>
 
 class QCheckBox;
 class QLabel;
@@ -134,6 +137,19 @@ class FinderOpRunner : public QObject
     Q_OBJECT
 
   public:
+    struct OpState
+    {
+        FinderOpKind kind;
+        QStringList sources;
+        QString destDir;
+        std::atomic<bool> cancelled{false};
+        std::mutex conflictMutex;
+        std::condition_variable conflictCv;
+        bool conflictReady = false;
+        FinderConflictChoice conflictChoice = FinderConflictChoice::Skip;
+        bool conflictApplyAll = false;
+    };
+
     FinderOpRunner(FinderOpKind kind,
                    QStringList sources,
                    QString destDir,
@@ -147,15 +163,8 @@ class FinderOpRunner : public QObject
     void finished(bool ok, const QString& errorMessage);
 
   private:
-    FinderConflictChoice askConflictOnUi(const QString& itemName, const QString& destDir, bool* applyAllOut);
-    void executeWorker();
-    void postProgress(const QString& item, int done, int total);
-
-    FinderOpKind m_kind;
-    QStringList m_sources;
-    QString m_destDir;
+    std::shared_ptr<OpState> m_state;
     QWidget* m_parentWindow = nullptr;
     FinderProgressDialog* m_progress = nullptr;
     QThread* m_thread = nullptr;
-    std::atomic<bool> m_cancelled{false};
 };

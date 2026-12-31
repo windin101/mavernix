@@ -6,7 +6,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCollator>
+#include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QMap>
 #include <QMessageBox>
@@ -21,7 +23,10 @@
 #include <QThreadPool>
 #include <QUrl>
 #include <algorithm>
+#include <fcntl.h>
 #include <functional>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -169,17 +174,20 @@ class DirectoryLoadTask : public QRunnable
             }
         }
 
-        if (!m_target)
+        if (QCoreApplication* app = QCoreApplication::instance())
         {
-            return;
+            auto cb = std::move(m_onDone);
+            QMetaObject::invokeMethod(
+                app,
+                [target = m_target, cb = std::move(cb), results = std::move(results), freeBytes, error = std::move(error)]() mutable {
+                    if (!target)
+                    {
+                        return;
+                    }
+                    cb(std::move(results), freeBytes, std::move(error));
+                },
+                Qt::QueuedConnection);
         }
-        auto cb = std::move(m_onDone);
-        QMetaObject::invokeMethod(
-            m_target.data(),
-            [cb = std::move(cb), results = std::move(results), freeBytes, error = std::move(error)]() mutable {
-                cb(std::move(results), freeBytes, std::move(error));
-            },
-            Qt::QueuedConnection);
     }
 
   private:
@@ -331,16 +339,62 @@ QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QStr
 
 bool isUntrustedDesktopFile(const QString& filePath)
 {
-    if (!filePath.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive))
+    auto hasDesktopExt = [](const QString& p) {
+        return p.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive) ||
+               p.endsWith(QLatin1String(".kdelnk"), Qt::CaseInsensitive) ||
+               p.endsWith(QLatin1String(".directory"), Qt::CaseInsensitive);
+    };
+
+    const QFileInfo fi(filePath);
+    const QString canonFile = fi.exists() ? fi.canonicalFilePath() : QString();
+    bool isDesktop = hasDesktopExt(filePath) || (!canonFile.isEmpty() && hasDesktopExt(canonFile));
+
+    if (!isDesktop && fi.exists() && !fi.isDir())
+    {
+        const QString inspectPath = canonFile.isEmpty() ? filePath : canonFile;
+        const int fd = ::open(QFile::encodeName(inspectPath).constData(),
+                              O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0)
+        {
+            struct stat st{};
+            if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+            {
+                char buf[256];
+                const ssize_t n = ::read(fd, buf, sizeof(buf));
+                if (n > 0)
+                {
+                    QByteArray head(buf, static_cast<int>(n));
+                    if (head.startsWith("\xEF\xBB\xBF"))
+                    {
+                        head = head.mid(3);
+                    }
+                    const QByteArray trimmed = head.trimmed();
+                    if (trimmed.startsWith("[Desktop Entry]"))
+                    {
+                        isDesktop = true;
+                    }
+                    else
+                    {
+                        QMimeDatabase db;
+                        if (db.mimeTypeForData(head).name() == QLatin1String("application/x-desktop"))
+                        {
+                            isDesktop = true;
+                        }
+                    }
+                }
+            }
+            ::close(fd);
+        }
+    }
+
+    if (!isDesktop)
     {
         return false;
     }
 
-    const QFileInfo fi(filePath);
     QString dirPath;
     if (fi.exists())
     {
-        const QString canonFile = fi.canonicalFilePath();
         dirPath = canonFile.isEmpty() ? QDir::cleanPath(fi.absolutePath())
                                       : QDir::cleanPath(QFileInfo(canonFile).absolutePath());
     }
@@ -445,6 +499,7 @@ void openEntrySafely(const FinderEntry& entry, QWidget* parent)
     {
         QMessageBox box(parent);
         box.setIcon(QMessageBox::Warning);
+        box.setTextFormat(Qt::PlainText);
         box.setWindowTitle(QStringLiteral("Untrusted Application Launcher"));
         box.setText(QStringLiteral("“%1” is a desktop launcher outside your trusted application folders.")
                         .arg(entry.displayName));
@@ -463,7 +518,7 @@ void openEntrySafely(const FinderEntry& entry, QWidget* parent)
 
     QProcess proc;
     proc.setProgram(QStringLiteral("xdg-open"));
-    proc.setArguments({QUrl::fromLocalFile(entry.fullPath).toString()});
+    proc.setArguments({QString::fromLatin1(QUrl::fromLocalFile(entry.fullPath).toEncoded())});
     proc.setStandardInputFile(QProcess::nullDevice());
     proc.setStandardOutputFile(QProcess::nullDevice());
     proc.setStandardErrorFile(QProcess::nullDevice());
@@ -941,17 +996,24 @@ void FinderDirModel::startRecursiveSearch(const QString& rootPath, const QString
             QVector<FinderEntry> found = searchDirectoryRecursiveSafe(
                 m_root, m_query, m_showHidden, m_cancel.get(),
                 m_maxDepth, m_maxResults, m_maxVisited, &truncated);
-            if (m_cancel->load(std::memory_order_relaxed) || !m_target)
+            if (m_cancel->load(std::memory_order_relaxed))
             {
                 return;
             }
-            auto cb = std::move(m_onDone);
-            QMetaObject::invokeMethod(
-                m_target.data(),
-                [cb = std::move(cb), found = std::move(found), truncated]() mutable {
-                    cb(std::move(found), truncated);
-                },
-                Qt::QueuedConnection);
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                auto cb = std::move(m_onDone);
+                QMetaObject::invokeMethod(
+                    app,
+                    [target = m_target, cb = std::move(cb), found = std::move(found), truncated]() mutable {
+                        if (!target)
+                        {
+                            return;
+                        }
+                        cb(std::move(found), truncated);
+                    },
+                    Qt::QueuedConnection);
+            }
         }
 
       private:
@@ -1079,14 +1141,20 @@ void FinderDirModel::loadTaggedEntries(const QString& tagName, const QStringList
                 e.tags = tagsForPath(e.fullPath, tagMap);
                 results.push_back(std::move(e));
             }
-            if (!m_target) return;
-            auto cb = std::move(m_onDone);
-            QMetaObject::invokeMethod(
-                m_target.data(),
-                [cb = std::move(cb), results = std::move(results)]() mutable {
-                    cb(std::move(results));
-                },
-                Qt::QueuedConnection);
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                auto cb = std::move(m_onDone);
+                QMetaObject::invokeMethod(
+                    app,
+                    [target = m_target, cb = std::move(cb), results = std::move(results)]() mutable {
+                        if (!target)
+                        {
+                            return;
+                        }
+                        cb(std::move(results));
+                    },
+                    Qt::QueuedConnection);
+            }
         }
 
       private:

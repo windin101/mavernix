@@ -2,9 +2,12 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
@@ -142,21 +145,49 @@ bool writeThumbnailAtomically(const QString& destPath,
     return true;
 }
 
-QImage loadCachedThumbIfValid(const QString& thumbPath, qint64 mtimeSecs, qint64 fileSize)
+QImage loadCachedThumbIfValid(const QString& thumbPath,
+                               const QString& expectedUri,
+                               qint64 mtimeSecs,
+                               qint64 fileSize)
 {
-    QFileInfo fi(thumbPath);
-    if (!fi.exists() || !fi.isFile() || fi.isSymLink())
+    if (!isRegularNonSymlinkFile(thumbPath, 4LL * 1024 * 1024))
     {
         return {};
     }
-    QImageReader reader(thumbPath, "png");
+    const int fd = ::open(QFile::encodeName(thumbPath).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return {};
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 4LL * 1024 * 1024)
+    {
+        ::close(fd);
+        return {};
+    }
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+    {
+        ::close(fd);
+        return {};
+    }
+    QImageReader reader(&file, "png");
     if (!reader.canRead())
     {
         return {};
     }
+    const QSize imgSize = reader.size();
+    if (!imgSize.isValid() || imgSize.width() <= 0 || imgSize.height() <= 0 ||
+        imgSize.width() > 512 || imgSize.height() > 512)
+    {
+        return {};
+    }
+    const QString savedUri = reader.text(QStringLiteral("Thumb::URI"));
     const QString savedMTime = reader.text(QStringLiteral("Thumb::MTime"));
     const QString savedSize = reader.text(QStringLiteral("Thumb::Size"));
-    if (savedMTime != QString::number(mtimeSecs) || savedSize != QString::number(fileSize))
+    if (savedUri != expectedUri ||
+        savedMTime != QString::number(mtimeSecs) ||
+        savedSize != QString::number(fileSize))
     {
         return {};
     }
@@ -165,12 +196,34 @@ QImage loadCachedThumbIfValid(const QString& thumbPath, qint64 mtimeSecs, qint64
 
 QImage decodeLocalImageBounded(const QString& path, bool isSvg, int targetDim)
 {
-    const QFileInfo fi(path);
-    if (!fi.exists() || !fi.isFile() || fi.isSymLink() || fi.size() <= 0 || fi.size() > kMaxImageThumbBytes)
+    if (!path.startsWith(QLatin1Char('/')))
     {
         return {};
     }
-    QImageReader reader(path);
+    // Disallow compressed .svgz in-process (gzip bombs bypass compressed size checks).
+    if (path.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive))
+    {
+        return {};
+    }
+    const qint64 maxBytes = isSvg ? (2LL * 1024 * 1024) : kMaxImageThumbBytes;
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return {};
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > maxBytes)
+    {
+        ::close(fd);
+        return {};
+    }
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+    {
+        ::close(fd);
+        return {};
+    }
+    QImageReader reader(&file);
     reader.setAutoTransform(true);
     if (!reader.canRead())
     {
@@ -289,50 +342,56 @@ class ThumbnailTask : public QRunnable
     void run() override
     {
         QImage result;
-        const int targetDim = m_large ? 256 : 128;
-        const QString thumbPath = freedesktopThumbPath(m_path, m_large);
-        const QString uri = freedesktopThumbUri(m_path);
-
-        result = loadCachedThumbIfValid(thumbPath, m_mtimeSecs, m_fileSize);
-        if (result.isNull())
+        if (isRegularNonSymlinkFile(m_path))
         {
-            const PreviewKind kind = classifyPreviewPath(m_path, false, false);
-            if (kind == PreviewKind::Image)
-            {
-                result = decodeLocalImageBounded(m_path, false, targetDim);
-            }
-            else if (kind == PreviewKind::Svg)
-            {
-                result = decodeLocalImageBounded(m_path, true, targetDim);
-            }
-            else if (kind == PreviewKind::Pdf && m_fileSize > 0 && m_fileSize <= kMaxPdfThumbBytes)
-            {
-                result = renderPdfPageToImage(m_path, targetDim, 5000);
-            }
-            else if (kind == PreviewKind::Video && m_fileSize > 0 && m_fileSize <= kMaxVideoThumbBytes)
-            {
-                result = extractVideoFrameToImage(m_path, targetDim, 5000);
-            }
+            const int targetDim = m_large ? 256 : 128;
+            const QString thumbPath = freedesktopThumbPath(m_path, m_large);
+            const QString uri = freedesktopThumbUri(m_path);
 
-            if (!result.isNull())
+            result = loadCachedThumbIfValid(thumbPath, uri, m_mtimeSecs, m_fileSize);
+            if (result.isNull())
             {
-                writeThumbnailAtomically(thumbPath, result, uri, m_mtimeSecs, m_fileSize);
+                const PreviewKind kind = classifyPreviewPath(m_path, false, false);
+                if (kind == PreviewKind::Image)
+                {
+                    result = decodeLocalImageBounded(m_path, false, targetDim);
+                }
+                else if (kind == PreviewKind::Svg)
+                {
+                    result = decodeLocalImageBounded(m_path, true, targetDim);
+                }
+                else if (kind == PreviewKind::Pdf && m_fileSize > 0 && m_fileSize <= kMaxPdfThumbBytes)
+                {
+                    result = renderPdfPageToImage(m_path, targetDim, 5000);
+                }
+                else if (kind == PreviewKind::Video && m_fileSize > 0 && m_fileSize <= kMaxVideoThumbBytes)
+                {
+                    result = extractVideoFrameToImage(m_path, targetDim, 5000);
+                }
+
+                if (!result.isNull())
+                {
+                    writeThumbnailAtomically(thumbPath, result, uri, m_mtimeSecs, m_fileSize);
+                }
             }
         }
 
-        if (!m_mgr)
+        if (QCoreApplication* app = QCoreApplication::instance())
         {
-            return;
+            auto cb = std::move(m_onDone);
+            const QString key = m_key;
+            const QString path = m_path;
+            QMetaObject::invokeMethod(
+                app,
+                [mgr = m_mgr, cb = std::move(cb), key, path, result]() {
+                    if (!mgr)
+                    {
+                        return;
+                    }
+                    cb(key, path, result);
+                },
+                Qt::QueuedConnection);
         }
-        auto cb = std::move(m_onDone);
-        const QString key = m_key;
-        const QString path = m_path;
-        QMetaObject::invokeMethod(
-            m_mgr.data(),
-            [cb = std::move(cb), key, path, result]() {
-                cb(key, path, result);
-            },
-            Qt::QueuedConnection);
     }
 
   private:
@@ -524,9 +583,16 @@ FolderStats calculateFolderStatsSafe(const QString& rootPath,
         const QString curDir = std::move(stack.back());
         stack.pop_back();
 
-        DIR* dir = ::opendir(QFile::encodeName(curDir).constData());
+        const int dfd = ::open(QFile::encodeName(curDir).constData(),
+                               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dfd < 0)
+        {
+            continue;
+        }
+        DIR* dir = ::fdopendir(dfd);
         if (!dir)
         {
+            ::close(dfd);
             continue;
         }
         while (struct dirent* ent = ::readdir(dir))
@@ -550,7 +616,7 @@ FolderStats calculateFolderStatsSafe(const QString& rootPath,
                 ? QStringLiteral("/") + QFile::decodeName(name)
                 : curDir + QLatin1Char('/') + QFile::decodeName(name);
             struct stat st{};
-            if (::lstat(QFile::encodeName(childPath).constData(), &st) != 0)
+            if (::fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
             {
                 continue;
             }
@@ -693,9 +759,16 @@ QVector<FinderEntry> searchDirectoryRecursiveSafe(const QString& rootPath,
             break;
         }
         const QueueItem cur = queue[head++];
-        DIR* dir = ::opendir(QFile::encodeName(cur.path).constData());
+        const int dfd = ::open(QFile::encodeName(cur.path).constData(),
+                               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dfd < 0)
+        {
+            continue;
+        }
+        DIR* dir = ::fdopendir(dfd);
         if (!dir)
         {
+            ::close(dfd);
             continue;
         }
         while (struct dirent* ent = ::readdir(dir))
@@ -727,7 +800,7 @@ QVector<FinderEntry> searchDirectoryRecursiveSafe(const QString& rootPath,
                 : cur.path + QLatin1Char('/') + name;
 
             struct stat st{};
-            if (::lstat(QFile::encodeName(fullPath).constData(), &st) != 0)
+            if (::fstatat(dfd, rawName, &st, AT_SYMLINK_NOFOLLOW) != 0)
             {
                 continue;
             }
@@ -789,12 +862,36 @@ QVector<FinderEntry> searchDirectoryRecursiveSafe(const QString& rootPath,
     return results;
 }
 
+bool isRegularNonSymlinkFile(const QString& path, qint64 maxBytes)
+{
+    if (!path.startsWith(QLatin1Char('/')))
+    {
+        return false;
+    }
+    struct stat st{};
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0)
+    {
+        return false;
+    }
+    if (!S_ISREG(st.st_mode))
+    {
+        return false;
+    }
+    if (maxBytes > 0 && (st.st_size <= 0 || st.st_size > maxBytes))
+    {
+        return false;
+    }
+    return true;
+}
+
 bool runCappedSubprocess(const QString& executable,
                          const QStringList& args,
                          int timeoutMs,
                          qint64 maxMemBytes,
                          int maxCpuSecs,
-                         QByteArray* stdoutOut)
+                         QByteArray* stdoutOut,
+                         std::atomic<bool>* cancelled,
+                         qint64 maxStdoutBytes)
 {
     const QString execPath = QStandardPaths::findExecutable(executable);
     if (execPath.isEmpty())
@@ -805,6 +902,10 @@ bool runCappedSubprocess(const QString& executable,
     QProcess proc;
     proc.setStandardInputFile(QProcess::nullDevice());
     proc.setStandardErrorFile(QProcess::nullDevice());
+    if (!stdoutOut)
+    {
+        proc.setStandardOutputFile(QProcess::nullDevice());
+    }
 
     const QString prlimitPath = QStandardPaths::findExecutable(QStringLiteral("prlimit"));
     if (!prlimitPath.isEmpty() && maxMemBytes > 0 && maxCpuSecs > 0)
@@ -826,21 +927,63 @@ bool runCappedSubprocess(const QString& executable,
     {
         return false;
     }
-    if (!proc.waitForFinished(timeoutMs))
+
+    QByteArray captured;
+    const qint64 stdoutCap = qMax<qint64>(1, maxStdoutBytes);
+    QElapsedTimer timer;
+    timer.start();
+
+    auto drainStdout = [&]() -> bool {
+        if (!stdoutOut)
+        {
+            return true;
+        }
+        while (proc.bytesAvailable() > 0)
+        {
+            const qint64 avail = proc.bytesAvailable();
+            if (captured.size() + avail > stdoutCap)
+            {
+                return false;
+            }
+            captured.append(proc.read(avail));
+        }
+        return true;
+    };
+
+    while (proc.state() != QProcess::NotRunning)
     {
-        proc.kill();
-        proc.waitForFinished(500);
+        if ((cancelled && cancelled->load(std::memory_order_relaxed)) ||
+            (timeoutMs > 0 && timer.elapsed() >= timeoutMs))
+        {
+            proc.kill();
+            proc.waitForFinished(500);
+            return false;
+        }
+        if (!drainStdout())
+        {
+            proc.kill();
+            proc.waitForFinished(500);
+            return false;
+        }
+        proc.waitForFinished(100);
+    }
+    if (!drainStdout())
+    {
         return false;
     }
     if (stdoutOut)
     {
-        *stdoutOut = proc.readAllStandardOutput();
+        *stdoutOut = std::move(captured);
     }
     return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 }
 
 QImage renderPdfPageToImage(const QString& pdfPath, int maxDim, int timeoutMs)
 {
+    if (!isRegularNonSymlinkFile(pdfPath))
+    {
+        return {};
+    }
     QTemporaryDir tmpDir;
     if (!tmpDir.isValid())
     {
@@ -873,6 +1016,10 @@ QImage renderPdfPageToImage(const QString& pdfPath, int maxDim, int timeoutMs)
 
 QImage extractVideoFrameToImage(const QString& videoPath, int maxDim, int timeoutMs)
 {
+    if (!isRegularNonSymlinkFile(videoPath))
+    {
+        return {};
+    }
     QTemporaryDir tmpDir;
     if (!tmpDir.isValid())
     {
@@ -888,6 +1035,7 @@ QImage extractVideoFrameToImage(const QString& videoPath, int maxDim, int timeou
             QStringLiteral("-nostdin"),
             QStringLiteral("-hide_banner"),
             QStringLiteral("-loglevel"), QStringLiteral("error"),
+            QStringLiteral("-protocol_whitelist"), QStringLiteral("file"),
             QStringLiteral("-ss"), seekTime,
             QStringLiteral("-i"), videoPath,
             QStringLiteral("-frames:v"), QStringLiteral("1"),
@@ -917,9 +1065,14 @@ QImage extractVideoFrameToImage(const QString& videoPath, int maxDim, int timeou
 
 QStringList probeMediaSummary(const QString& mediaPath, int timeoutMs)
 {
+    if (!isRegularNonSymlinkFile(mediaPath))
+    {
+        return {};
+    }
     QByteArray raw;
     const QStringList args = {
         QStringLiteral("-v"), QStringLiteral("error"),
+        QStringLiteral("-protocol_whitelist"), QStringLiteral("file"),
         QStringLiteral("-show_entries"),
         QStringLiteral("format=duration,bit_rate,format_long_name:stream=codec_type,codec_name,width,height,sample_rate,channels"),
         QStringLiteral("-of"), QStringLiteral("json"),
@@ -1012,6 +1165,11 @@ FinderThumbnailManager::FinderThumbnailManager(QObject* parent)
 {
     m_pool.setMaxThreadCount(2);
     m_memCache.setMaxCost(400);
+}
+
+FinderThumbnailManager::~FinderThumbnailManager()
+{
+    m_pool.waitForDone();
 }
 
 QString FinderThumbnailManager::makeCacheKey(const QString& path, qint64 mtimeSecs, qint64 fileSize)

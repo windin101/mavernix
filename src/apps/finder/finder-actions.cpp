@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -24,10 +25,12 @@
 #include <QPushButton>
 #include <QRunnable>
 #include <QSaveFile>
+#include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTransform>
 #include <QVBoxLayout>
 
+#include <cstdio>
 #include <cstring>
 #include <errno.h>
 #include <fcntl.h>
@@ -61,30 +64,136 @@ bool verifyRegularNoFollow(const QString& path, qint64 maxBytes, QString* errorO
     return true;
 }
 
-} // namespace
-
-bool rotateImageFileSafe(const QString& path, int degreesClockwise, QString* errorOut)
+bool renameNoReplace(const QString& src, const QString& dst, int* errnoOut = nullptr, QString* errorOut = nullptr)
 {
-    if (!verifyRegularNoFollow(path, kMaxQuickActionImageBytes, errorOut))
+    const QByteArray srcEnc = QFile::encodeName(src);
+    const QByteArray dstEnc = QFile::encodeName(dst);
+#ifdef RENAME_NOREPLACE
+    if (::renameat2(AT_FDCWD, srcEnc.constData(), AT_FDCWD, dstEnc.constData(), RENAME_NOREPLACE) == 0)
     {
+        return true;
+    }
+    const int err = errno;
+    if (err != ENOSYS && err != EINVAL && err != EOPNOTSUPP)
+    {
+        if (errnoOut) *errnoOut = err;
+        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(err));
         return false;
     }
-    QImageReader reader(path);
+#endif
+    if (::link(srcEnc.constData(), dstEnc.constData()) != 0)
+    {
+        const int err2 = errno;
+        if (errnoOut) *errnoOut = err2;
+        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(err2));
+        return false;
+    }
+    ::unlink(srcEnc.constData());
+    return true;
+}
+
+bool placeUniqueNoReplace(const QString& tmpPath,
+                          const QString& parentDir,
+                          const QString& desiredBaseName,
+                          QString* createdPathOut,
+                          QString* errorOut)
+{
+    for (int attempt = 0; attempt < 16; ++attempt)
+    {
+        const QString destName = uniqueAvailableName(parentDir, desiredBaseName);
+        const QString destPath = QDir::cleanPath(parentDir + QLatin1Char('/') + destName);
+        int err = 0;
+        if (renameNoReplace(tmpPath, destPath, &err, errorOut))
+        {
+            if (createdPathOut) *createdPathOut = destPath;
+            return true;
+        }
+        if (err != EEXIST)
+        {
+            return false;
+        }
+    }
+    if (errorOut) *errorOut = QStringLiteral("Could not allocate a unique output file name.");
+    return false;
+}
+
+bool readImageNoFollow(const QString& srcPath,
+                       qint64 maxBytes,
+                       QImage* imgOut,
+                       QByteArray* formatOut,
+                       QString* errorOut)
+{
+    if (!srcPath.startsWith(QLatin1Char('/')))
+    {
+        if (errorOut) *errorOut = QStringLiteral("Path must be absolute.");
+        return false;
+    }
+    const int fd = ::open(QFile::encodeName(srcPath).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(errno));
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    {
+        ::close(fd);
+        if (errorOut) *errorOut = QStringLiteral("Operation only supports regular files.");
+        return false;
+    }
+    if (maxBytes > 0 && st.st_size > maxBytes)
+    {
+        ::close(fd);
+        if (errorOut) *errorOut = QStringLiteral("File is too large for this action.");
+        return false;
+    }
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+    {
+        ::close(fd);
+        if (errorOut) *errorOut = QStringLiteral("Cannot open image file.");
+        return false;
+    }
+    QImageReader reader(&file);
     reader.setAutoTransform(true);
     const QSize sz = reader.size();
-    if (!reader.canRead() || !sz.isValid() || sz.width() > kMaxQuickActionImageDim || sz.height() > kMaxQuickActionImageDim)
+    if (!reader.canRead() || !sz.isValid() || sz.width() <= 0 || sz.height() <= 0 ||
+        sz.width() > kMaxQuickActionImageDim || sz.height() > kMaxQuickActionImageDim)
     {
         if (errorOut) *errorOut = QStringLiteral("Cannot read image file.");
         return false;
     }
-    const QByteArray fmt = reader.format().toLower();
+    if (formatOut) *formatOut = reader.format().toLower();
     const QImage img = reader.read();
     if (img.isNull())
     {
         if (errorOut) *errorOut = QStringLiteral("Failed to decode image.");
         return false;
     }
+    if (imgOut) *imgOut = img;
+    return true;
+}
+
+} // namespace
+
+bool rotateImageFileSafe(const QString& path, int degreesClockwise, QString* errorOut)
+{
+    if (path.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive))
+    {
+        if (errorOut) *errorOut = QStringLiteral("Compressed SVG files cannot be rotated directly.");
+        return false;
+    }
+    QImage img;
+    QByteArray fmt;
+    if (!readImageNoFollow(path, kMaxQuickActionImageBytes, &img, &fmt, errorOut))
+    {
+        return false;
+    }
     const QImage rotated = img.transformed(QTransform().rotate(degreesClockwise), Qt::SmoothTransformation);
+    if (!verifyRegularNoFollow(path, kMaxQuickActionImageBytes, errorOut))
+    {
+        return false;
+    }
     QSaveFile out(path);
     if (!out.open(QIODevice::WriteOnly))
     {
@@ -120,8 +229,9 @@ bool convertImageFileSafe(const QString& srcPath,
                           QString* createdPathOut,
                           QString* errorOut)
 {
-    if (!verifyRegularNoFollow(srcPath, kMaxQuickActionImageBytes, errorOut))
+    if (srcPath.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive))
     {
+        if (errorOut) *errorOut = QStringLiteral("Compressed SVG files cannot be converted directly.");
         return false;
     }
     const QString ext = targetExt.trimmed().toLower();
@@ -136,28 +246,25 @@ bool convertImageFileSafe(const QString& srcPath,
         return false;
     }
 
-    QImageReader reader(srcPath);
-    reader.setAutoTransform(true);
-    const QSize sz = reader.size();
-    if (!reader.canRead() || !sz.isValid() || sz.width() > kMaxQuickActionImageDim || sz.height() > kMaxQuickActionImageDim)
+    QImage img;
+    if (!readImageNoFollow(srcPath, kMaxQuickActionImageBytes, &img, nullptr, errorOut))
     {
-        if (errorOut) *errorOut = QStringLiteral("Cannot read image file.");
-        return false;
-    }
-    const QImage img = reader.read();
-    if (img.isNull())
-    {
-        if (errorOut) *errorOut = QStringLiteral("Failed to decode image.");
         return false;
     }
 
     const QFileInfo fi(srcPath);
     const QString parentDir = fi.absolutePath();
-    const QString destName = uniqueAvailableName(parentDir, fi.completeBaseName() + QLatin1Char('.') + ext);
-    const QString destPath = QDir::cleanPath(parentDir + QLatin1Char('/') + destName);
+    QTemporaryDir tmpDir(parentDir + QStringLiteral("/.mavernix-qa-XXXXXX"));
+    if (!tmpDir.isValid())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Could not create temporary staging folder.");
+        return false;
+    }
+    ::chmod(QFile::encodeName(tmpDir.path()).constData(), 0700);
+    const QString tmpPath = tmpDir.filePath(QStringLiteral("out.") + ext);
 
-    QSaveFile out(destPath);
-    if (!out.open(QIODevice::WriteOnly))
+    QFile out(tmpPath);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
         if (errorOut) *errorOut = out.errorString();
         return false;
@@ -169,33 +276,37 @@ bool convertImageFileSafe(const QString& srcPath,
     }
     if (!writer.write(img))
     {
-        out.cancelWriting();
         if (errorOut) *errorOut = writer.errorString();
         return false;
     }
-    if (!out.commit())
-    {
-        if (errorOut) *errorOut = out.errorString();
-        return false;
-    }
-    if (createdPathOut) *createdPathOut = destPath;
-    return true;
+    out.close();
+
+    return placeUniqueNoReplace(tmpPath, parentDir, fi.completeBaseName() + QLatin1Char('.') + ext,
+                                createdPathOut, errorOut);
 }
 
 bool convertVideoToMp4Safe(const QString& srcPath, QString* createdPathOut, QString* errorOut)
 {
-    if (!verifyRegularNoFollow(srcPath, 0, errorOut))
+    if (!isRegularNonSymlinkFile(srcPath))
     {
+        if (errorOut) *errorOut = QStringLiteral("Operation only supports regular files.");
         return false;
     }
     const QFileInfo fi(srcPath);
     const QString parentDir = fi.absolutePath();
-    const QString tmpPath = QDir(parentDir).filePath(
-        QStringLiteral(".mavernix-mp4-%1.mp4").arg(QCoreApplication::applicationPid()));
+    QTemporaryDir tmpDir(parentDir + QStringLiteral("/.mavernix-qa-XXXXXX"));
+    if (!tmpDir.isValid())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Could not create temporary staging folder.");
+        return false;
+    }
+    ::chmod(QFile::encodeName(tmpDir.path()).constData(), 0700);
+    const QString tmpPath = tmpDir.filePath(QStringLiteral("out.mp4"));
     const QStringList args = {
         QStringLiteral("-nostdin"),
         QStringLiteral("-hide_banner"),
         QStringLiteral("-loglevel"), QStringLiteral("error"),
+        QStringLiteral("-protocol_whitelist"), QStringLiteral("file"),
         QStringLiteral("-threads"), QStringLiteral("2"),
         QStringLiteral("-i"), srcPath,
         QStringLiteral("-c:v"), QStringLiteral("libx264"),
@@ -210,37 +321,35 @@ bool convertVideoToMp4Safe(const QString& srcPath, QString* createdPathOut, QStr
         QStringLiteral("ffmpeg"), args, 120000, 2560LL * 1024 * 1024, 120);
     if (!ok || !QFileInfo::exists(tmpPath) || QFileInfo(tmpPath).size() == 0)
     {
-        QFile::remove(tmpPath);
         if (errorOut) *errorOut = QStringLiteral("ffmpeg conversion to MP4 failed.");
         return false;
     }
-    const QString destName = uniqueAvailableName(parentDir, fi.completeBaseName() + QStringLiteral(".mp4"));
-    const QString destPath = QDir::cleanPath(parentDir + QLatin1Char('/') + destName);
-    if (::rename(QFile::encodeName(tmpPath).constData(), QFile::encodeName(destPath).constData()) != 0)
-    {
-        const int err = errno;
-        QFile::remove(tmpPath);
-        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(err));
-        return false;
-    }
-    if (createdPathOut) *createdPathOut = destPath;
-    return true;
+    return placeUniqueNoReplace(tmpPath, parentDir, fi.completeBaseName() + QStringLiteral(".mp4"),
+                                createdPathOut, errorOut);
 }
 
 bool extractAudioMp3Safe(const QString& srcPath, QString* createdPathOut, QString* errorOut)
 {
-    if (!verifyRegularNoFollow(srcPath, 0, errorOut))
+    if (!isRegularNonSymlinkFile(srcPath))
     {
+        if (errorOut) *errorOut = QStringLiteral("Operation only supports regular files.");
         return false;
     }
     const QFileInfo fi(srcPath);
     const QString parentDir = fi.absolutePath();
-    const QString tmpPath = QDir(parentDir).filePath(
-        QStringLiteral(".mavernix-mp3-%1.mp3").arg(QCoreApplication::applicationPid()));
+    QTemporaryDir tmpDir(parentDir + QStringLiteral("/.mavernix-qa-XXXXXX"));
+    if (!tmpDir.isValid())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Could not create temporary staging folder.");
+        return false;
+    }
+    ::chmod(QFile::encodeName(tmpDir.path()).constData(), 0700);
+    const QString tmpPath = tmpDir.filePath(QStringLiteral("out.mp3"));
     const QStringList args = {
         QStringLiteral("-nostdin"),
         QStringLiteral("-hide_banner"),
         QStringLiteral("-loglevel"), QStringLiteral("error"),
+        QStringLiteral("-protocol_whitelist"), QStringLiteral("file"),
         QStringLiteral("-i"), srcPath,
         QStringLiteral("-vn"),
         QStringLiteral("-c:a"), QStringLiteral("libmp3lame"),
@@ -252,21 +361,11 @@ bool extractAudioMp3Safe(const QString& srcPath, QString* createdPathOut, QStrin
         QStringLiteral("ffmpeg"), args, 60000, 1024LL * 1024 * 1024, 60);
     if (!ok || !QFileInfo::exists(tmpPath) || QFileInfo(tmpPath).size() == 0)
     {
-        QFile::remove(tmpPath);
         if (errorOut) *errorOut = QStringLiteral("ffmpeg audio extraction failed.");
         return false;
     }
-    const QString destName = uniqueAvailableName(parentDir, fi.completeBaseName() + QStringLiteral(".mp3"));
-    const QString destPath = QDir::cleanPath(parentDir + QLatin1Char('/') + destName);
-    if (::rename(QFile::encodeName(tmpPath).constData(), QFile::encodeName(destPath).constData()) != 0)
-    {
-        const int err = errno;
-        QFile::remove(tmpPath);
-        if (errorOut) *errorOut = QString::fromLocal8Bit(std::strerror(err));
-        return false;
-    }
-    if (createdPathOut) *createdPathOut = destPath;
-    return true;
+    return placeUniqueNoReplace(tmpPath, parentDir, fi.completeBaseName() + QStringLiteral(".mp3"),
+                                createdPathOut, errorOut);
 }
 
 FileChecksums computeFileChecksumsSafe(const QString& path, const std::atomic_bool* cancel)
@@ -405,11 +504,13 @@ FinderChecksumDialog::FinderChecksumDialog(const QString& path, QWidget* parent)
     root->setSpacing(10);
 
     m_headerLabel = new QLabel(name, this);
+    m_headerLabel->setTextFormat(Qt::PlainText);
     QFont hf = m_headerLabel->font();
     hf.setBold(true);
     hf.setPixelSize(14);
     m_headerLabel->setFont(hf);
     m_sizeLabel = new QLabel(QStringLiteral("Calculating…"), this);
+    m_sizeLabel->setTextFormat(Qt::PlainText);
     root->addWidget(m_headerLabel);
     root->addWidget(m_sizeLabel);
 
@@ -444,6 +545,7 @@ FinderChecksumDialog::FinderChecksumDialog(const QString& path, QWidget* parent)
     root->addLayout(form);
 
     m_statusLabel = new QLabel(this);
+    m_statusLabel->setTextFormat(Qt::PlainText);
     m_statusLabel->setWordWrap(true);
     root->addWidget(m_statusLabel);
 
@@ -463,25 +565,28 @@ FinderChecksumDialog::FinderChecksumDialog(const QString& path, QWidget* parent)
         void run() override
         {
             const FileChecksums r = computeFileChecksumsSafe(m_path, m_cancel.get());
-            if (m_cancel->load(std::memory_order_relaxed) || !m_dlg)
+            if (m_cancel->load(std::memory_order_relaxed))
             {
                 return;
             }
-            QMetaObject::invokeMethod(
-                m_dlg.data(),
-                [dlg = m_dlg, r]() {
-                    if (!dlg) return;
-                    if (!r.ok)
-                    {
-                        dlg->m_sizeLabel->setText(QStringLiteral("Failed"));
-                        dlg->m_statusLabel->setText(r.error);
-                        return;
-                    }
-                    dlg->m_sizeLabel->setText(QStringLiteral("%1 (%2 bytes)").arg(formatByteSize(r.bytes)).arg(r.bytes));
-                    dlg->m_shaEdit->setText(r.sha256);
-                    dlg->m_md5Edit->setText(r.md5);
-                },
-                Qt::QueuedConnection);
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                QMetaObject::invokeMethod(
+                    app,
+                    [dlg = m_dlg, r]() {
+                        if (!dlg) return;
+                        if (!r.ok)
+                        {
+                            dlg->m_sizeLabel->setText(QStringLiteral("Failed"));
+                            dlg->m_statusLabel->setText(r.error);
+                            return;
+                        }
+                        dlg->m_sizeLabel->setText(QStringLiteral("%1 (%2 bytes)").arg(formatByteSize(r.bytes)).arg(r.bytes));
+                        dlg->m_shaEdit->setText(r.sha256);
+                        dlg->m_md5Edit->setText(r.md5);
+                    },
+                    Qt::QueuedConnection);
+            }
         }
 
       private:

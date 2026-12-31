@@ -925,8 +925,9 @@ void FinderPrefsDialog::refreshFavoriteWell()
 void FinderPrefsDialog::addTag()
 {
     bool ok = false;
-    const QString name = QInputDialog::getText(
-        this, QStringLiteral("New Tag"), QStringLiteral("Tag name:"), QLineEdit::Normal, QString(), &ok).trimmed();
+    QString rawName = QInputDialog::getText(
+        this, QStringLiteral("New Tag"), QStringLiteral("Tag name:"), QLineEdit::Normal, QString(), &ok);
+    const QString name = rawName.remove(QLatin1Char(',')).trimmed();
     if (!ok || name.isEmpty())
     {
         return;
@@ -984,8 +985,9 @@ void FinderPrefsDialog::renameSelectedTag()
     }
     const QString oldName = m_tagDefs[row].name;
     bool ok = false;
-    const QString newName = QInputDialog::getText(
-        this, QStringLiteral("Rename Tag"), QStringLiteral("New name:"), QLineEdit::Normal, oldName, &ok).trimmed();
+    QString rawNew = QInputDialog::getText(
+        this, QStringLiteral("Rename Tag"), QStringLiteral("New name:"), QLineEdit::Normal, oldName, &ok);
+    const QString newName = rawNew.trimmed().remove(QLatin1Char(',')).trimmed();
     if (!ok || newName.isEmpty() || newName == oldName)
     {
         return;

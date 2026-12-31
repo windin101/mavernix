@@ -32,6 +32,47 @@
 #include <QVBoxLayout>
 #include <functional>
 #include <memory>
+#include <sys/stat.h>
+
+namespace
+{
+
+constexpr qint64 kMaxFinderConfigBytes = 4LL * 1024 * 1024;
+
+QJsonObject readConfigJsonObject(const QString& jsonPath)
+{
+    QFile file(jsonPath);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxFinderConfigBytes)
+    {
+        return {};
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.read(kMaxFinderConfigBytes));
+    return doc.isObject() ? doc.object() : QJsonObject{};
+}
+
+bool writeConfigJsonObjectAtomic(const QString& jsonPath, const QJsonObject& root)
+{
+    const QString parentDir = QFileInfo(jsonPath).absolutePath();
+    QDir().mkpath(parentDir);
+    if (parentDir.endsWith(QStringLiteral("/mavernix")))
+    {
+        ::chmod(QFile::encodeName(parentDir).constData(), 0700);
+    }
+    QSaveFile file(jsonPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        return false;
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!file.commit())
+    {
+        return false;
+    }
+    ::chmod(QFile::encodeName(jsonPath).constData(), 0600);
+    return true;
+}
+
+} // namespace
 
 namespace
 {
@@ -942,12 +983,7 @@ QString finderConfigJsonPath()
 
 QStringList loadPinnedFavorites(const QString& jsonPath)
 {
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        return {};
-    }
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject root = readConfigJsonObject(jsonPath);
     const QJsonArray arr = root.value(QStringLiteral("pinned_favorites")).toArray();
     QStringList out;
     for (const QJsonValue& v : arr)
@@ -963,19 +999,7 @@ QStringList loadPinnedFavorites(const QString& jsonPath)
 
 bool savePinnedFavorites(const QString& jsonPath, const QStringList& paths)
 {
-    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
-    QJsonObject root;
-    {
-        QFile existing(jsonPath);
-        if (existing.open(QIODevice::ReadOnly))
-        {
-            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
-            if (doc.isObject())
-            {
-                root = doc.object();
-            }
-        }
-    }
+    QJsonObject root = readConfigJsonObject(jsonPath);
     QJsonArray arr;
     QStringList seen;
     for (const QString& p : paths)
@@ -988,24 +1012,12 @@ bool savePinnedFavorites(const QString& jsonPath, const QStringList& paths)
         }
     }
     root.insert(QStringLiteral("pinned_favorites"), arr);
-
-    QSaveFile file(jsonPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        return false;
-    }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
+    return writeConfigJsonObjectAtomic(jsonPath, root);
 }
 
 QStringList loadFavoritesOrder(const QString& jsonPath)
 {
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        return {};
-    }
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject root = readConfigJsonObject(jsonPath);
     const QJsonArray arr = root.value(QStringLiteral("favorites_order")).toArray();
     QStringList out;
     for (const QJsonValue& v : arr)
@@ -1021,19 +1033,7 @@ QStringList loadFavoritesOrder(const QString& jsonPath)
 
 bool saveFavoritesOrder(const QString& jsonPath, const QStringList& orderedPaths)
 {
-    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
-    QJsonObject root;
-    {
-        QFile existing(jsonPath);
-        if (existing.open(QIODevice::ReadOnly))
-        {
-            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
-            if (doc.isObject())
-            {
-                root = doc.object();
-            }
-        }
-    }
+    QJsonObject root = readConfigJsonObject(jsonPath);
     QJsonArray arr;
     QStringList seen;
     for (const QString& p : orderedPaths)
@@ -1046,14 +1046,7 @@ bool saveFavoritesOrder(const QString& jsonPath, const QStringList& orderedPaths
         }
     }
     root.insert(QStringLiteral("favorites_order"), arr);
-
-    QSaveFile file(jsonPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        return false;
-    }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
+    return writeConfigJsonObjectAtomic(jsonPath, root);
 }
 
 QStringList buildOrderedFavorites(const QStringList& defaultPaths,
@@ -1130,17 +1123,12 @@ QStringList reorderFavoritePath(const QStringList& currentOrder,
 FinderWindowPrefs loadFinderWindowPrefs(const QString& jsonPath)
 {
     FinderWindowPrefs prefs;
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly))
+    const QJsonObject root = readConfigJsonObject(jsonPath);
+    if (root.isEmpty())
     {
         return prefs;
     }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-    {
-        return prefs;
-    }
-    const QJsonObject win = doc.object().value(QStringLiteral("window")).toObject();
+    const QJsonObject win = root.value(QStringLiteral("window")).toObject();
     if (win.isEmpty())
     {
         return prefs;
@@ -1184,19 +1172,7 @@ FinderWindowPrefs loadFinderWindowPrefs(const QString& jsonPath)
 
 bool saveFinderWindowPrefs(const QString& jsonPath, const FinderWindowPrefs& prefs)
 {
-    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
-    QJsonObject root;
-    {
-        QFile existing(jsonPath);
-        if (existing.open(QIODevice::ReadOnly))
-        {
-            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
-            if (doc.isObject())
-            {
-                root = doc.object();
-            }
-        }
-    }
+    QJsonObject root = readConfigJsonObject(jsonPath);
     QJsonObject win;
     win.insert(QStringLiteral("width"), qBound(700, prefs.width, 3840));
     win.insert(QStringLiteral("height"), qBound(440, prefs.height, 2160));
@@ -1230,25 +1206,13 @@ bool saveFinderWindowPrefs(const QString& jsonPath, const FinderWindowPrefs& pre
     }
     win.insert(QStringLiteral("hidden_sidebar_keys"), hiddenArr);
     root.insert(QStringLiteral("window"), win);
-
-    QSaveFile file(jsonPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        return false;
-    }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
+    return writeConfigJsonObjectAtomic(jsonPath, root);
 }
 
 QMap<QString, QString> loadCustomLabels(const QString& jsonPath)
 {
     QMap<QString, QString> out;
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        return out;
-    }
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject root = readConfigJsonObject(jsonPath);
     const QJsonObject obj = root.value(QStringLiteral("custom_labels")).toObject();
     for (auto it = obj.cbegin(); it != obj.cend(); ++it)
     {
@@ -1269,19 +1233,7 @@ bool saveCustomLabel(const QString& jsonPath, const QString& path, const QString
     {
         return false;
     }
-    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
-    QJsonObject root;
-    {
-        QFile existing(jsonPath);
-        if (existing.open(QIODevice::ReadOnly))
-        {
-            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
-            if (doc.isObject())
-            {
-                root = doc.object();
-            }
-        }
-    }
+    QJsonObject root = readConfigJsonObject(jsonPath);
     QJsonObject labels = root.value(QStringLiteral("custom_labels")).toObject();
     const QString trimmed = label.trimmed();
     if (trimmed.isEmpty())
@@ -1293,14 +1245,7 @@ bool saveCustomLabel(const QString& jsonPath, const QString& path, const QString
         labels.insert(key, trimmed);
     }
     root.insert(QStringLiteral("custom_labels"), labels);
-
-    QSaveFile file(jsonPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        return false;
-    }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return file.commit();
+    return writeConfigJsonObjectAtomic(jsonPath, root);
 }
 
 QString displayLabelForPath(const QString& path,
@@ -1989,7 +1934,7 @@ void FinderSidebar::removePinnedFavorite(const QString& path)
 
 void FinderSidebar::ejectDevice(const QString& device, const QString& mountName)
 {
-    if (device.isEmpty())
+    if (!device.startsWith(QStringLiteral("/dev/")) || device.contains(QStringLiteral("..")))
     {
         return;
     }
@@ -1998,10 +1943,12 @@ void FinderSidebar::ejectDevice(const QString& device, const QString& mountName)
     if (!proc.waitForFinished(10000) || proc.exitCode() != 0)
     {
         const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-        QMessageBox::warning(
-            this,
-            QStringLiteral("Could Not Eject"),
-            QStringLiteral("“%1” could not be ejected.\n%2").arg(mountName, err));
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setTextFormat(Qt::PlainText);
+        box.setWindowTitle(QStringLiteral("Could Not Eject"));
+        box.setText(QStringLiteral("“%1” could not be ejected.\n%2").arg(mountName, err));
+        box.exec();
         return;
     }
     refreshMounts();
