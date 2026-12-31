@@ -877,10 +877,14 @@ void SetupWindow::refreshSummary()
             "<b>Dock magnification:</b> %6<br>"
             "<b>Dock notification badges:</b> %7<br>"
             "<b>Desktop widgets:</b> %8")
-            .arg(prettyThemeName(c.desktopTheme), prettyThemeName(c.accentName),
-                 c.dockApps.isEmpty() ? QStringLiteral("None added") : c.dockApps.join(QStringLiteral(", ")),
-                 mailLine, googleLine, c.dockMagnification ? QStringLiteral("On") : QStringLiteral("Off"),
-                 c.dockBadges ? QStringLiteral("On") : QStringLiteral("Off"), prettyThemeName(c.widgetPreset));
+            .arg(prettyThemeName(c.desktopTheme).toHtmlEscaped(),
+                 prettyThemeName(c.accentName).toHtmlEscaped(),
+                 (c.dockApps.isEmpty() ? QStringLiteral("None added") : c.dockApps.join(QStringLiteral(", "))).toHtmlEscaped(),
+                 mailLine.toHtmlEscaped(),
+                 googleLine.toHtmlEscaped(),
+                 c.dockMagnification ? QStringLiteral("On") : QStringLiteral("Off"),
+                 c.dockBadges ? QStringLiteral("On") : QStringLiteral("Off"),
+                 prettyThemeName(c.widgetPreset).toHtmlEscaped());
     m_summaryLabel->setText(html);
 }
 

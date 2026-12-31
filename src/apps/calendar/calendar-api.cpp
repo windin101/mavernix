@@ -23,6 +23,8 @@ QNetworkRequest authorizedJsonRequest(const QUrl& url, const QString& accessToke
     QNetworkRequest req{url};
     req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    req.setTransferTimeout(15000);
     return req;
 }
 

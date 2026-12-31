@@ -386,9 +386,17 @@ bool GoogleTokenStore::saveUpdatedToken(const QString& accessToken, const QStrin
         if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
                                      QStringLiteral("Mavernix Google Account"), secretPayload))
         {
+            QJsonObject stripped = SecretStoreUtil::stripOAuthSecrets(m_oauthJson);
+            stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
             return writePrivateAtomicFile(
                 oauthFilePath(),
-                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Indented));
+                QJsonDocument(stripped).toJson(QJsonDocument::Indented));
+        }
+        // Refuse silent plaintext downgrade if credentials were previously keyring-backed.
+        if (m_oauthJson.value(QStringLiteral("secret_storage")).toString() == QLatin1String("secret-service") ||
+            qEnvironmentVariable("MAVERNIX_DISABLE_SECRET_SERVICE") != QLatin1String("1"))
+        {
+            return false;
         }
     }
     return writePrivateAtomicFile(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
@@ -431,9 +439,12 @@ void GoogleTokenStore::ensureValidToken(QNetworkAccessManager& network, TokenCal
     }
 
     const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
-    if (!isSafeHttpsUrl(tokenUrl))
+    const QString tokenHost = tokenUrl.host().toLower();
+    if (!isSafeHttpsUrl(tokenUrl) ||
+        (tokenHost != QLatin1String("oauth2.googleapis.com") &&
+         tokenHost != QLatin1String("accounts.google.com")))
     {
-        done(false, QString(), QStringLiteral("Invalid OAuth token URL (HTTPS required)."));
+        done(false, QString(), QStringLiteral("Invalid OAuth token URL (Google HTTPS endpoint required)."));
         return;
     }
 

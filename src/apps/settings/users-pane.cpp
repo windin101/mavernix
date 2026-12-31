@@ -466,8 +466,19 @@ void UsersPane::applyFullName()
     }
     const QString next = full_name_edit->text().trimmed();
     const QString uname = accounts[0].username;
-    if (next == accounts[0].full_name || uname.isEmpty())
+    static const QRegularExpression kUserRe(QStringLiteral("^[a-z_][a-z0-9_-]*\\$?$"));
+    const bool validName = next.size() <= 128 &&
+                           !next.contains(QLatin1Char(':')) &&
+                           !next.contains(QLatin1Char(',')) &&
+                           !next.contains(QLatin1Char('\n')) &&
+                           !next.contains(QLatin1Char('\r'));
+    if (!validName || next == accounts[0].full_name || !kUserRe.match(uname).hasMatch())
     {
+        return;
+    }
+    if (getpwuid(getuid()) == nullptr)
+    {
+        problem_label->setText(QStringLiteral("Could not verify current user identity."));
         return;
     }
     problem_label->clear();
@@ -497,5 +508,7 @@ void UsersPane::applyFullName()
         }
         updateNameButton();
     });
-    proc->start(QStringLiteral("pkexec"), {QStringLiteral("usermod"), QStringLiteral("-c"), next, uname});
+    const QString absUsermod = QStringLiteral("/usr/sbin/usermod");
+    const QString usermodBin = QFile::exists(absUsermod) ? absUsermod : QStringLiteral("usermod");
+    proc->start(QStringLiteral("pkexec"), {usermodBin, QStringLiteral("-c"), next, QStringLiteral("--"), uname});
 }

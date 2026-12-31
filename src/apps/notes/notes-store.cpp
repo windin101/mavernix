@@ -306,8 +306,7 @@ QString NotesStore::uniqueFileName(const QString& targetDir, const QString& base
 
 bool NotesStore::writeFileAtomically(const QString& path, const QByteArray& bytes) const
 {
-    const bool isMeta = QFileInfo(path).fileName() == QLatin1String(kMetaFileName);
-    const mode_t mode = isMeta ? 0600 : 0644;
+    const mode_t mode = 0600;
 
     int fd = -1;
     QByteArray tmpNative;
@@ -325,10 +324,7 @@ bool NotesStore::writeFileAtomically(const QString& path, const QByteArray& byte
 
     if (fd >= 0)
     {
-        if (isMeta)
-        {
-            ::fchmod(fd, 0600);
-        }
+        ::fchmod(fd, 0600);
         const char* ptr = bytes.constData();
         qint64 remaining = bytes.size();
         bool ok = true;
@@ -367,10 +363,7 @@ bool NotesStore::writeFileAtomically(const QString& path, const QByteArray& byte
     {
         return false;
     }
-    if (isMeta)
-    {
-        ::fchmod(directFd, 0600);
-    }
+    ::fchmod(directFd, 0600);
     const char* ptr = bytes.constData();
     qint64 remaining = bytes.size();
     bool ok = true;
@@ -509,13 +502,24 @@ void NotesStore::reload()
     scanFolder(m_rootDir, QString(), false, scanned);
 
     QDir root(m_rootDir);
-    const QFileInfoList subdirs = root.entryInfoList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+    const QString rootCanon = QFileInfo(m_rootDir).canonicalFilePath();
+    const QFileInfoList subdirs =
+        root.entryInfoList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks);
     for (const QFileInfo& info : subdirs)
     {
+        if (info.isSymLink())
+        {
+            continue;
+        }
+        const QString subCanon = info.canonicalFilePath();
+        if (rootCanon.isEmpty() || subCanon.isEmpty() || !subCanon.startsWith(rootCanon + QLatin1Char('/')))
+        {
+            continue;
+        }
         const QString dirName = info.fileName();
         if (dirName == QLatin1String(kTrashDirName))
         {
-            scanFolder(info.absoluteFilePath(), QString(), true, scanned);
+            scanFolder(subCanon, QString(), true, scanned);
             continue;
         }
         if (dirName.startsWith(QLatin1Char('.')))
@@ -523,7 +527,7 @@ void NotesStore::reload()
             continue;
         }
         customFolders.append(dirName);
-        scanFolder(info.absoluteFilePath(), dirName, false, scanned);
+        scanFolder(subCanon, dirName, false, scanned);
     }
 
     customFolders.sort(Qt::CaseInsensitive);

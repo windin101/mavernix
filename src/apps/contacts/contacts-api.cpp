@@ -294,6 +294,8 @@ void ContactsClient::refresh()
 
         QNetworkRequest req{QUrl(QLatin1String(kPeopleConnectionsUrl))};
         req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        req.setTransferTimeout(15000);
         QNetworkReply* reply = m_network.get(req);
         connect(reply, &QNetworkReply::finished, this, [this, reply]() {
             reply->deleteLater();

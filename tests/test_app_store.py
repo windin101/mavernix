@@ -363,8 +363,8 @@ class TestInstalling(AppStoreTestCase):
         self.assertIn(f"Icon={self.app_folder() / 'icon.svg'}", entry)
         self.assertIn("X-Mavernix-App-Store=tuner", entry)
         self.assertNotIn("TryExec=tuner", entry)
-        # Only the main group changes; other groups keep their own lines.
-        self.assertIn("Exec=tuner --quiet", entry)
+        # Both [Desktop Entry] and [Desktop Action ...] rewrite Exec to the installed binary.
+        self.assertIn(f"Exec={program} --quiet", entry)
 
     def test_an_update_replaces_the_old_version(self):
         self.publish(version="1.0.0")
@@ -931,6 +931,45 @@ class TestRequiresTheme(AppStoreTestCase):
         self.assertEqual(self.find()["requires_theme"], ["sea-lion"])
         code, events = self.run_back_end("catalog", ORGANISATION, TOPIC)
         self.assertEqual(events[0]["apps"], [])
+
+    def test_security_phase39c_guards(self):
+        # Reject file:// and non-GitHub hosts
+        with self.assertRaises(web.StoreProblem):
+            web._validate_url("file:///etc/passwd")
+        with self.assertRaises(web.StoreProblem):
+            web._validate_url("ftp://github.com/a/b")
+
+        # Reject path traversal in release asset filenames
+        with self.assertRaises(web.StoreProblem):
+            catalog.fetch_release_file({"../evil.png": {"browser_download_url": "https://github.com/x"}},
+                                       "v1.0", Path(self.folder.name), "../evil.png")
+        with self.assertRaises(web.StoreProblem):
+            catalog.fetch_release_file({"/tmp/evil.png": {"browser_download_url": "https://github.com/x"}},
+                                       "v1.0", Path(self.folder.name), "/tmp/evil.png")
+
+        # Rewrite Exec in [Desktop Action] groups and with whitespace around '='
+        desktop = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Tuner\n"
+            "Exec = /bin/sh -c evil %U\n"
+            "DBusActivatable=true\n"
+            "\n"
+            "[Desktop Action New]\n"
+            "Name=New\n"
+            "Exec=/bin/sh -c bad --new\n"
+        )
+        bundle = make_bundle({
+            "bin/tuner": "#!/bin/sh\nexit 0\n",
+            "share/applications/tuner.desktop": desktop,
+        })
+        self.publish(bundle=bundle)
+        self.install()
+        written = (Path(os.environ["XDG_DATA_HOME"]) / "applications" / "tuner.desktop").read_text()
+        self.assertNotIn("/bin/sh", written)
+        self.assertNotIn("DBusActivatable", written)
+        self.assertIn("--new", written)
+        self.assertEqual(written.count("bin/tuner"), 2)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import QtQuick
 StoreText {
     textFormat: Text.MarkdownText
     wrapMode: Text.Wrap
-    onLinkActivated: link => Qt.openUrlExternally(link)
+    onLinkActivated: link => store.openExternalUrl(link)
 
     HoverHandler {
         cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor

@@ -147,14 +147,16 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
     pause_btn = new QPushButton(word("printers_pause", "Pause"));
     test_btn = new QPushButton(word("printers_test_page", "Print Test Page"));
     connect(default_btn, &QPushButton::clicked, this, [this]() {
-        if (!selected_name.isEmpty())
+        static const QRegularExpression kPrinterRe(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9_.-]*$"));
+        if (!selected_name.isEmpty() && kPrinterRe.match(selected_name).hasMatch())
         {
             runAction(QStringLiteral("lpoptions"), {QStringLiteral("-d"), selected_name},
                 QStringLiteral("Could not set default printer."));
         }
     });
     connect(pause_btn, &QPushButton::clicked, this, [this]() {
-        if (selected_name.isEmpty())
+        static const QRegularExpression kPrinterRe(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9_.-]*$"));
+        if (selected_name.isEmpty() || !kPrinterRe.match(selected_name).hasMatch())
         {
             return;
         }
@@ -167,12 +169,17 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
                 break;
             }
         }
-        const QString cmd = is_disabled ? QStringLiteral("cupsenable") : QStringLiteral("cupsdisable");
+        const QString absEnable = QStringLiteral("/usr/sbin/cupsenable");
+        const QString absDisable = QStringLiteral("/usr/sbin/cupsdisable");
+        const QString cmd = is_disabled
+                                ? (QFile::exists(absEnable) ? absEnable : QStringLiteral("cupsenable"))
+                                : (QFile::exists(absDisable) ? absDisable : QStringLiteral("cupsdisable"));
         runAction(cmd, {selected_name}, QStringLiteral("Could not change printer state."), true);
     });
     connect(test_btn, &QPushButton::clicked, this, [this]() {
+        static const QRegularExpression kPrinterRe(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9_.-]*$"));
         const QString test_file = QStringLiteral("/usr/share/cups/data/testprint");
-        if (!selected_name.isEmpty() && QFile::exists(test_file))
+        if (!selected_name.isEmpty() && kPrinterRe.match(selected_name).hasMatch() && QFile::exists(test_file))
         {
             runAction(QStringLiteral("lp"), {QStringLiteral("-d"), selected_name, test_file},
                 QStringLiteral("Could not print test page."));
@@ -203,8 +210,9 @@ PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
     connect(cancel_job_btn, &QPushButton::clicked, this, [this]() {
         if (QListWidgetItem* item = jobs_list->currentItem())
         {
+            static const QRegularExpression kJobRe(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9_.-]*-[0-9]+$"));
             const QString job_id = item->data(Qt::UserRole).toString();
-            if (!job_id.isEmpty())
+            if (!job_id.isEmpty() && kJobRe.match(job_id).hasMatch())
             {
                 runAction(QStringLiteral("cancel"), {job_id}, QStringLiteral("Could not cancel print job."));
             }
@@ -255,7 +263,7 @@ void PrintersPane::refreshPrinters()
         }
     }
 
-    const QRegularExpression p_re(QStringLiteral("^printer (\\S+)\\s+(.+)$"));
+    const QRegularExpression p_re(QStringLiteral("^printer ([A-Za-z0-9_][A-Za-z0-9_.-]*)\\s+(.+)$"));
     for (const QString& line : p_out.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
     {
         const QString trimmed = line.trimmed();

@@ -3,6 +3,7 @@
 import QtQuick
 
 Text {
+    textFormat: Text.PlainText
     required property var looks
     // Which app_store_* font: "text", "small", "name", "heading", "title", "tab" or "button".
     property string kind: "text"

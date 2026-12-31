@@ -182,6 +182,26 @@ class TestGoogleAccount : public QObject
         QVERIFY(GoogleAccountUtil::isMountPointInProcMounts(QStringLiteral("/home/leeo/Google Drive/"), raw));
         QVERIFY(!GoogleAccountUtil::isMountPointInProcMounts(QStringLiteral("/home/leeo/Other Drive"), raw));
     }
+
+    void testRejectsNonGoogleOAuthHostsAndNewlinesInSystemdUnit()
+    {
+        GoogleAccountUtil::ClientCredentials creds;
+        QString err;
+        const QByteArray evilAuth =
+            "{\"client_id\":\"id1\",\"client_secret\":\"s1\",\"auth_uri\":\"https://evil.example/auth\"}";
+        QVERIFY(!GoogleAccountUtil::parseClientSecretJson(evilAuth, creds, err));
+
+        const QByteArray evilToken =
+            "{\"client_id\":\"id1\",\"client_secret\":\"s1\",\"token_uri\":\"https://evil.example/token\"}";
+        QVERIFY(!GoogleAccountUtil::parseClientSecretJson(evilToken, creds, err));
+
+        const QString unit = GoogleAccountUtil::generateDriveUnitFile(
+            QStringLiteral("/usr/bin/rclone"),
+            QStringLiteral("/home/user/Drive\nExecStart=/bin/sh -c evil"),
+            QStringLiteral("/home/user/.config/mavernix/rclone.conf"), true);
+        QVERIFY(!unit.contains(QStringLiteral("\nExecStart=/bin/sh")));
+        QCOMPARE(unit.count(QStringLiteral("\nExecStart=")), 1);
+    }
 };
 
 QTEST_MAIN(TestGoogleAccount)

@@ -166,6 +166,7 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
 
     // --- Status / Error Banner ---
     status_banner = new QLabel;
+    status_banner->setTextFormat(Qt::PlainText);
     status_banner->setWordWrap(true);
     status_banner->setVisible(false);
     status_banner->setContentsMargins(10, 6, 10, 6);

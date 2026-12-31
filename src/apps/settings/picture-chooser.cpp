@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTimer>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -1704,10 +1705,27 @@ void PictureChooser::importHeicQueue(const QStringList& heicFiles)
 
         const QString src = remaining->takeFirst();
         auto* proc = new QProcess(this);
-        proc->start(helper, {src, QStringLiteral("--output-dir"), dynamicDirPath(), QStringLiteral("--static-dir"),
-                                 importedDirPath()});
+        auto* watchdog = new QTimer(proc);
+        watchdog->setSingleShot(true);
+        connect(watchdog, &QTimer::timeout, proc, [proc]() {
+            if (proc->state() != QProcess::NotRunning)
+            {
+                proc->kill();
+            }
+        });
+        connect(proc, &QProcess::errorOccurred, this,
+            [proc, watchdog, src, errors, stepFn](QProcess::ProcessError) {
+                if (proc->state() == QProcess::NotRunning && watchdog->isActive())
+                {
+                    watchdog->stop();
+                    errors->append(QStringLiteral("%1: failed to launch importer.").arg(QFileInfo(src).fileName()));
+                    proc->deleteLater();
+                    (*stepFn)();
+                }
+            });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, src, errors, firstDynamic, firstStatic, stepFn](int exitCode, QProcess::ExitStatus status) {
+            [this, proc, watchdog, src, errors, firstDynamic, firstStatic, stepFn](int exitCode, QProcess::ExitStatus status) {
+                watchdog->stop();
                 const QByteArray out = proc->readAllStandardOutput();
                 const QByteArray errOut = proc->readAllStandardError();
                 proc->deleteLater();
@@ -1747,6 +1765,10 @@ void PictureChooser::importHeicQueue(const QStringList& heicFiles)
                 }
                 (*stepFn)();
             });
+        watchdog->start(90000);
+        proc->start(helper, {QStringLiteral("--output-dir"), dynamicDirPath(),
+                             QStringLiteral("--static-dir"), importedDirPath(),
+                             QStringLiteral("--"), src});
     };
 
     (*stepFn)();

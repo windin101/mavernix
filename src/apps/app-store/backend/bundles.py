@@ -301,11 +301,27 @@ def _remove_app(name, record):
     shutil.rmtree(apps_folder() / name)
 
 
+MAX_TAR_MEMBERS = 10000
+MAX_TAR_BYTES = 1024 * 1024 * 1024
+
+
 def _unpack(archive, folder, name, renamed_to=None):
     """Unpacks the bundle, whose files all sit in a folder called NAME, into
     `folder`, as folder/NAME or, if given, folder/renamed_to."""
     with tarfile.open(archive) as bundle:
-        top_folders = {Path(member.name).parts[0] for member in bundle.getmembers()}
+        members = bundle.getmembers()
+        if len(members) > MAX_TAR_MEMBERS:
+            raise web.StoreProblem(f"The download holds too many files ({len(members)}).")
+        total_bytes = 0
+        top_folders = set()
+        for member in members:
+            parts = Path(member.name).parts
+            if not parts:
+                continue
+            top_folders.add(parts[0])
+            total_bytes += max(0, member.size)
+            if total_bytes > MAX_TAR_BYTES:
+                raise web.StoreProblem("The download expands beyond the maximum allowed size.")
         if top_folders != {name}:
             raise web.StoreProblem(f"The download should hold one folder, {name}, but holds {sorted(top_folders)}.")
         # The "data" filter refuses anything that would land outside the folder,
@@ -314,8 +330,11 @@ def _unpack(archive, folder, name, renamed_to=None):
             bundle.extractall(folder, filter="data")
         except tarfile.FilterError as error:
             raise web.StoreProblem(f"The download holds a file the App Store won't unpack: {error}.") from error
+    extracted = folder / name
+    if extracted.is_symlink() or not extracted.is_dir():
+        raise web.StoreProblem("The download did not extract a valid application folder.")
     if renamed_to is not None:
-        (folder / name).rename(folder / renamed_to)
+        extracted.rename(folder / renamed_to)
 
 
 def _swap_in(new_folder, folder):
@@ -329,7 +348,20 @@ def _swap_in(new_folder, folder):
 
 def _entry_path(app):
     # Named like the bundle's own entry: the dock matches windows to entries by that name.
-    return data_folder() / "applications" / Path(app["desktop_entry"]).name
+    entry_name = Path(app["desktop_entry"]).name
+    if not entry_name.endswith(".desktop"):
+        raise web.StoreProblem(f"Invalid desktop entry filename: {entry_name}")
+    return data_folder() / "applications" / entry_name
+
+
+def _shadows_system_desktop_entry(entry_name):
+    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+    for base in data_dirs:
+        if not base:
+            continue
+        if (Path(base) / "applications" / entry_name).exists():
+            return True
+    return False
 
 
 def _write_desktop_entry(app):
@@ -343,28 +375,39 @@ def _write_desktop_entry(app):
     # program keeps its path from version to version.
     if entry.is_file() and f"{STORE_KEY}={app['name']}" not in entry.read_text().splitlines():
         return
+    if not entry.is_file() and _shadows_system_desktop_entry(entry.name):
+        raise web.StoreProblem(f"Refusing to shadow system desktop entry {entry.name}.")
 
     lines = []
     in_main_group = False
+    in_action_group = False
     for line in (folder / "bundle" / app["desktop_entry"]).read_text().splitlines():
-        if line.startswith("["):
-            in_main_group = line.strip() == "[Desktop Entry]"
-        elif in_main_group and line.startswith("Exec="):
-            # Keep the arguments (%U and the like); only the program changes.
-            arguments = shlex.split(line.removeprefix("Exec="))[1:]
-            line = "Exec=" + " ".join(_exec_quote(argument) for argument in [command, *arguments])
-        elif in_main_group and line.startswith("Icon=") and app.get("icon_name"):
-            # A name in the icon theme: the theme's icon where it has one, the
-            # listing's (put into hicolor by _write_theme_icon) where not.
-            line = f"Icon={app['icon_name']}"
-        elif in_main_group and line.startswith("Icon=") and icon:
-            # Without an icon in the listing, the entry keeps its own.
-            line = f"Icon={icon}"
-        elif in_main_group and line.startswith("TryExec="):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_main_group = (stripped == "[Desktop Entry]")
+            in_action_group = stripped.startswith("[Desktop Action ")
+            lines.append(line)
+            if in_main_group:
+                lines.append(f"{STORE_KEY}={app['name']}")
             continue
+        if "=" in line and not stripped.startswith("#"):
+            raw_key, raw_val = line.split("=", 1)
+            key = raw_key.strip()
+            val = raw_val.strip()
+            if (in_main_group or in_action_group) and key == "Exec":
+                # Keep the arguments (%U and the like); only the program changes.
+                try:
+                    arguments = shlex.split(val)[1:]
+                except ValueError:
+                    arguments = []
+                line = "Exec=" + " ".join(_exec_quote(argument) for argument in [command, *arguments])
+            elif in_main_group and key == "Icon" and app.get("icon_name"):
+                line = f"Icon={app['icon_name']}"
+            elif in_main_group and key == "Icon" and icon:
+                line = f"Icon={icon}"
+            elif (in_main_group or in_action_group) and key in ("TryExec", "DBusActivatable"):
+                continue
         lines.append(line)
-        if line.strip() == "[Desktop Entry]":
-            lines.append(f"{STORE_KEY}={app['name']}")
 
     entry.parent.mkdir(parents=True, exist_ok=True)
     entry.write_text("\n".join(lines) + "\n")

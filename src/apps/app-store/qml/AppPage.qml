@@ -199,7 +199,7 @@ Flickable {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: Qt.openUrlExternally(page.app.repository)
+                onClicked: store.openExternalUrl(page.app.repository)
             }
         }
     }

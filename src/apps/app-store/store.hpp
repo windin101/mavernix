@@ -61,6 +61,7 @@ class Store : public QObject
     // Markdown, such as a release's notes, as plain text, for a line that has
     // room only for the start of it.
     Q_INVOKABLE QString plainText(const QString& markdown) const;
+    Q_INVOKABLE void openExternalUrl(const QString& url) const;
 
   signals:
     void appsChanged();

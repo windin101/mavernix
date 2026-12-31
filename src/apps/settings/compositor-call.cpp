@@ -26,17 +26,24 @@ QByteArray compositor_message(const QString& method, const QJsonObject& data)
 
 bool take_compositor_answer(QByteArray& received, QByteArray& json)
 {
+    static constexpr quint64 kMaxMessageBytes = 16ULL * 1024 * 1024;
     if (received.size() < length_prefix_bytes)
     {
         return false;
     }
-    const quint32 length = qFromLittleEndian<quint32>(received.constData());
-    if (received.size() < qsizetype(length_prefix_bytes + length))
+    const quint64 length = qFromLittleEndian<quint32>(received.constData());
+    if (length > kMaxMessageBytes)
+    {
+        received.clear();
+        return false;
+    }
+    const qsizetype total = qsizetype(quint64(length_prefix_bytes) + length);
+    if (received.size() < total)
     {
         return false;
     }
-    json = received.mid(length_prefix_bytes, length);
-    received.remove(0, length_prefix_bytes + length);
+    json = received.mid(length_prefix_bytes, qsizetype(length));
+    received.remove(0, total);
     return true;
 }
 

@@ -128,6 +128,24 @@ class TestNotesStore : public QObject
         QVERIFY(QFile::link(target, dir.filePath(QStringLiteral("linked.md"))));
         store.reload();
         QVERIFY(store.notes().isEmpty());
+
+        // Symlinked subdirectory must be skipped and notes must be mode 0600.
+        QTemporaryDir outsideDir;
+        QVERIFY(outsideDir.isValid());
+        {
+            QFile of(outsideDir.filePath(QStringLiteral("outside-note.md")));
+            QVERIFY(of.open(QIODevice::WriteOnly));
+            of.write("# Outside\nsecret");
+        }
+        QVERIFY(QFile::link(outsideDir.path(), dir.filePath(QStringLiteral("symdir"))));
+        store.reload();
+        QVERIFY(store.notes().isEmpty());
+
+        const QString created = store.createNote(QString(), QStringLiteral("# Private\nbody"));
+        QVERIFY(!created.isEmpty());
+        const QFileDevice::Permissions perms = QFileInfo(dir.filePath(created)).permissions();
+        QVERIFY(!(perms & QFileDevice::ReadGroup));
+        QVERIFY(!(perms & QFileDevice::ReadOther));
     }
 };
 

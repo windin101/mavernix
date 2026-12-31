@@ -10,6 +10,8 @@
 #include <QFileInfo>
 #include <QTimeZone>
 #include <QHostAddress>
+#include <QBuffer>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
@@ -44,6 +46,36 @@ constexpr qint64 kMaxAvatarBytes = 4 * 1024 * 1024;
 bool isHttpsUrl(const QUrl& url)
 {
     return url.isValid() && !url.host().isEmpty() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0;
+}
+
+bool isAllowedGoogleAuthUrl(const QUrl& url)
+{
+    return isHttpsUrl(url) &&
+           url.host().compare(QLatin1String("accounts.google.com"), Qt::CaseInsensitive) == 0;
+}
+
+bool isAllowedGoogleTokenUrl(const QUrl& url)
+{
+    if (!isHttpsUrl(url))
+    {
+        return false;
+    }
+    const QString host = url.host().toLower();
+    return host == QLatin1String("oauth2.googleapis.com") ||
+           host == QLatin1String("accounts.google.com");
+}
+
+bool isAllowedGoogleAvatarUrl(const QUrl& url)
+{
+    if (!isHttpsUrl(url))
+    {
+        return false;
+    }
+    const QString host = url.host().toLower();
+    return host.endsWith(QLatin1String(".googleusercontent.com")) ||
+           host == QLatin1String("googleusercontent.com") ||
+           host.endsWith(QLatin1String(".ggpht.com")) ||
+           host == QLatin1String("ggpht.com");
 }
 
 QString stripNewlines(QString s)
@@ -162,7 +194,7 @@ QString encodedFolderUrl(const QString& folderPath)
 
 QString escapeSystemdArg(const QString& value)
 {
-    QString out = value;
+    QString out = stripNewlines(value);
     out.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
     out.replace(QLatin1Char('"'), QStringLiteral("\\\""));
     out.replace(QLatin1Char('%'), QStringLiteral("%%"));
@@ -239,9 +271,9 @@ bool parseClientSecretJson(const QByteArray& raw, ClientCredentials& out, QStrin
     {
         out.authUri = QLatin1String(kDefaultAuthUri);
     }
-    if (!isHttpsUrl(QUrl(out.authUri)))
+    if (!isAllowedGoogleAuthUrl(QUrl(out.authUri)))
     {
-        error = QStringLiteral("auth_uri must be a valid HTTPS URL.");
+        error = QStringLiteral("auth_uri must be a valid https://accounts.google.com URL.");
         return false;
     }
     out.tokenUri = obj.value(QStringLiteral("token_uri")).toString().trimmed();
@@ -249,9 +281,9 @@ bool parseClientSecretJson(const QByteArray& raw, ClientCredentials& out, QStrin
     {
         out.tokenUri = QLatin1String(kDefaultTokenUri);
     }
-    if (!isHttpsUrl(QUrl(out.tokenUri)))
+    if (!isAllowedGoogleTokenUrl(QUrl(out.tokenUri)))
     {
-        error = QStringLiteral("token_uri must be a valid HTTPS URL.");
+        error = QStringLiteral("token_uri must be a valid Google OAuth HTTPS URL.");
         return false;
     }
     error.clear();
@@ -741,9 +773,26 @@ bool GoogleAccountManager::saveState(QString& error)
         if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
                                      QStringLiteral("Mavernix Google Account"), secretPayload))
         {
-            const QByteArray metaPayload =
-                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(obj)).toJson(QJsonDocument::Indented);
+            QJsonObject metaObj = SecretStoreUtil::stripOAuthSecrets(obj);
+            metaObj.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
+            const QByteArray metaPayload = QJsonDocument(metaObj).toJson(QJsonDocument::Indented);
             return GoogleAccountUtil::writePrivateFile(stateFilePath(), metaPayload, error);
+        }
+        bool wasInKeyring = false;
+        {
+            QFile prev(stateFilePath());
+            if (prev.open(QIODevice::ReadOnly))
+            {
+                const QJsonObject prevObj = QJsonDocument::fromJson(prev.read(256 * 1024)).object();
+                wasInKeyring = (prevObj.value(QStringLiteral("secret_storage")).toString() ==
+                                QLatin1String("secret-service"));
+            }
+        }
+        if (wasInKeyring || qEnvironmentVariable("MAVERNIX_DISABLE_SECRET_SERVICE") != QLatin1String("1"))
+        {
+            error = QStringLiteral(
+                "Could not store credentials in System Keyring; refusing to downgrade to plaintext.");
+            return false;
         }
     }
 
@@ -818,10 +867,10 @@ void GoogleAccountManager::startSignIn()
     const QString challenge = GoogleAccountUtil::computeCodeChallenge(m_pendingVerifier);
     const QUrl authUrl = GoogleAccountUtil::buildAuthUrl(m_state.creds, m_pendingRedirectUri, m_pendingState, challenge,
                                                          m_state.scopes);
-    if (!isHttpsUrl(authUrl))
+    if (!isAllowedGoogleAuthUrl(authUrl))
     {
         cancelSignIn();
-        emit errorOccurred(QStringLiteral("OAuth authorization URL must use HTTPS."));
+        emit errorOccurred(QStringLiteral("OAuth authorization URL must use https://accounts.google.com."));
         return;
     }
 
@@ -895,6 +944,15 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
             }
         }
 
+        if (m_server == nullptr || m_pendingState.isEmpty())
+        {
+            const QByteArray gone("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            socket->write(gone);
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
+
         QString code;
         QString state;
         QString error;
@@ -904,19 +962,15 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
             socket->write(buildLoopbackHtmlResponse(false, error));
             socket->flush();
             socket->disconnectFromHost();
-            cancelSignIn();
-            emit errorOccurred(error);
             return;
         }
 
-        if (state != m_pendingState)
+        if (m_pendingState.isEmpty() || state != m_pendingState)
         {
-            const QString mismatch = QStringLiteral("OAuth state mismatch; sign-in aborted.");
+            const QString mismatch = QStringLiteral("OAuth state mismatch.");
             socket->write(buildLoopbackHtmlResponse(false, mismatch));
             socket->flush();
             socket->disconnectFromHost();
-            cancelSignIn();
-            emit errorOccurred(mismatch);
             return;
         }
 
@@ -946,10 +1000,10 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
 void GoogleAccountManager::exchangeAuthCode(const QString& code, const QString& redirectUri, const QString& verifier)
 {
     const QUrl tokenUrl(m_state.creds.tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_state.creds.tokenUri);
-    if (!isHttpsUrl(tokenUrl))
+    if (!isAllowedGoogleTokenUrl(tokenUrl))
     {
         setSignInProgress(false, QString());
-        emit errorOccurred(QStringLiteral("OAuth token URL must use HTTPS."));
+        emit errorOccurred(QStringLiteral("OAuth token URL must be a valid Google endpoint."));
         return;
     }
     QNetworkRequest req{tokenUrl};
@@ -1034,9 +1088,9 @@ void GoogleAccountManager::ensureValidAccessToken(std::function<void(bool ok)> d
     }
 
     const QUrl tokenUrl(m_state.creds.tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_state.creds.tokenUri);
-    if (!isHttpsUrl(tokenUrl))
+    if (!isAllowedGoogleTokenUrl(tokenUrl))
     {
-        emit errorOccurred(QStringLiteral("OAuth token URL must use HTTPS."));
+        emit errorOccurred(QStringLiteral("OAuth token URL must be a valid Google endpoint."));
         done(false);
         return;
     }
@@ -1106,12 +1160,13 @@ void GoogleAccountManager::fetchUserInfo()
 {
     QNetworkRequest req{QUrl(QStringLiteral("https://www.googleapis.com/oauth2/v3/userinfo"))};
     req.setRawHeader("Authorization", QByteArray("Bearer ") + m_state.accessToken.toUtf8());
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(10000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        const QByteArray raw = reply->readAll();
-        const bool ok = (reply->error() == QNetworkReply::NoError);
+        const QByteArray raw = reply->read(1024 * 1024 + 1);
+        const bool ok = (reply->error() == QNetworkReply::NoError) && raw.size() <= 1024 * 1024;
         reply->deleteLater();
         if (!ok)
         {
@@ -1148,12 +1203,13 @@ void GoogleAccountManager::fetchDriveQuota()
     QNetworkRequest req{
         QUrl(QStringLiteral("https://www.googleapis.com/drive/v3/about?fields=storageQuota,user"))};
     req.setRawHeader("Authorization", QByteArray("Bearer ") + m_state.accessToken.toUtf8());
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(10000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        const QByteArray raw = reply->readAll();
-        const bool ok = (reply->error() == QNetworkReply::NoError);
+        const QByteArray raw = reply->read(1024 * 1024 + 1);
+        const bool ok = (reply->error() == QNetworkReply::NoError) && raw.size() <= 1024 * 1024;
         reply->deleteLater();
         if (!ok)
         {
@@ -1171,7 +1227,7 @@ void GoogleAccountManager::fetchDriveQuota()
 void GoogleAccountManager::fetchAvatar(const QString& urlStr)
 {
     const QUrl parsed(urlStr);
-    if (!isHttpsUrl(parsed))
+    if (!isAllowedGoogleAvatarUrl(parsed))
     {
         return;
     }
@@ -1219,10 +1275,21 @@ void GoogleAccountManager::fetchAvatar(const QString& urlStr)
         {
             return;
         }
-        QPixmap pm;
-        if (pm.loadFromData(*buf))
+        QBuffer imgBuf(buf.get());
+        if (!imgBuf.open(QIODevice::ReadOnly))
         {
-            emit avatarLoaded(pm);
+            return;
+        }
+        QImageReader reader(&imgBuf);
+        const QByteArray fmt = reader.format().toLower();
+        if (fmt != "png" && fmt != "jpeg" && fmt != "jpg" && fmt != "webp")
+        {
+            return;
+        }
+        const QImage img = reader.read();
+        if (!img.isNull())
+        {
+            emit avatarLoaded(QPixmap::fromImage(img));
         }
     });
 }

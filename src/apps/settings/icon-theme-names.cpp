@@ -31,11 +31,17 @@ const QString last_theme = QStringLiteral("hicolor");
 QStringList read_theme(const QString& theme, QSet<QString>& names)
 {
     QStringList parents;
+    if (theme.isEmpty() || theme == QLatin1String(".") || theme == QLatin1String("..") ||
+        theme.contains(QLatin1Char('/')) || theme.contains(QLatin1Char('\\')))
+    {
+        return parents;
+    }
     for (const QString& search_path : QIcon::themeSearchPaths())
     {
         const QDir theme_folder(search_path + QLatin1Char('/') + theme);
+        const QString theme_canon = QFileInfo(theme_folder.absolutePath()).canonicalFilePath();
         const QString index_file = theme_folder.filePath(QStringLiteral("index.theme"));
-        if (!QFileInfo::exists(index_file))
+        if (theme_canon.isEmpty() || !QFileInfo::exists(index_file))
         {
             continue;
         }
@@ -44,6 +50,11 @@ QStringList read_theme(const QString& theme, QSet<QString>& names)
         const QSettings index(index_file, QSettings::IniFormat);
         for (const QString& parent : index.value(QStringLiteral("Icon Theme/Inherits")).toStringList())
         {
+            if (parent.isEmpty() || parent == QLatin1String(".") || parent == QLatin1String("..") ||
+                parent.contains(QLatin1Char('/')) || parent.contains(QLatin1Char('\\')))
+            {
+                continue;
+            }
             if (!parents.contains(parent))
             {
                 parents.append(parent);
@@ -56,7 +67,17 @@ QStringList read_theme(const QString& theme, QSet<QString>& names)
         folders += index.value(QStringLiteral("Icon Theme/ScaledDirectories")).toStringList();
         for (const QString& folder : folders)
         {
-            const QDir icon_folder(theme_folder.filePath(folder));
+            if (folder.isEmpty() || folder.startsWith(QLatin1Char('/')) || folder.contains(QStringLiteral("..")))
+            {
+                continue;
+            }
+            const QString cand = theme_folder.filePath(folder);
+            const QString cand_canon = QFileInfo(cand).canonicalFilePath();
+            if (cand_canon.isEmpty() || !cand_canon.startsWith(theme_canon + QLatin1Char('/')))
+            {
+                continue;
+            }
+            const QDir icon_folder(cand_canon);
             for (const QFileInfo& file : icon_folder.entryInfoList(icon_file_patterns, QDir::Files))
             {
                 // "org.kde.dolphin.svg" names the icon "org.kde.dolphin".

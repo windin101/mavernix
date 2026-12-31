@@ -88,7 +88,7 @@ bool writeAtomicMode(const QString& path, const QByteArray& bytes, mode_t mode)
 
 const char* const kWrapperScript =
     "#!/usr/bin/env python3\n"
-    "import json, os, re, shutil, subprocess, sys, tempfile\n"
+    "import json, os, re, shlex, shutil, subprocess, sys, tempfile\n"
     "from pathlib import Path\n"
     "\n"
     "ACCENT_HEX = {\n"
@@ -204,7 +204,7 @@ const char* const kWrapperScript =
     "        body = (\n"
     "            \"#!/bin/sh\\n\"\n"
     "            \"unset MAILCRAFT_GOOGLE_CLIENT_ID MAILCRAFT_GOOGLE_CLIENT_SECRET\\n\"\n"
-    "            f\"SHIM_DIR='{shim_str}'\\n\"\n"
+    "            f\"SHIM_DIR={shlex.quote(shim_str)}\\n\"\n"
     "            \"NEW_PATH=\\\"\\\"\\n\"\n"
     "            \"OLD_IFS=\\\"$IFS\\\"; IFS=:\\n\"\n"
     "            \"for d in $PATH; do\\n\"\n"
@@ -213,7 +213,7 @@ const char* const kWrapperScript =
     "            \"done\\n\"\n"
     "            \"IFS=\\\"$OLD_IFS\\\"\\n\"\n"
     "            \"export PATH=\\\"$NEW_PATH\\\"\\n\"\n"
-    "            f\"exec '{real}' \\\"$@\\\"\\n\"\n"
+    "            f\"exec {shlex.quote(str(real))} \\\"$@\\\"\\n\"\n"
     "        )\n"
     "        target = shim_dir / tool\n"
     "        try:\n"
@@ -497,6 +497,14 @@ bool MailcraftInstaller::writeWrapperAndDesktop()
         return false;
     }
 
+    QString execQuoted = wrapperPath;
+    if (execQuoted.contains(QLatin1Char(' ')) || execQuoted.contains(QLatin1Char('"')) ||
+        execQuoted.contains(QLatin1Char('\\')))
+    {
+        execQuoted.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+        execQuoted.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+        execQuoted = QLatin1Char('"') + execQuoted + QLatin1Char('"');
+    }
     const QString desktopPath = appsDir + QStringLiteral("/io.github.zidan44.MailCraft.desktop");
     const QByteArray desktopBytes =
         QStringLiteral(
@@ -506,7 +514,7 @@ bool MailcraftInstaller::writeWrapperAndDesktop()
             "GenericName=Mail\n"
             "Comment=Read, write and organise your email\n"
             "Exec=%1 %U\n"
-            "TryExec=%1\n"
+            "TryExec=%2\n"
             "Icon=internet-mail\n"
             "Terminal=false\n"
             "StartupNotify=false\n"
@@ -514,7 +522,7 @@ bool MailcraftInstaller::writeWrapperAndDesktop()
             "Categories=Network;Email;Office;\n"
             "Keywords=email;mail;e-mail;imap;smtp;inbox;outlook;\n"
             "MimeType=x-scheme-handler/mailto;message/rfc822;application/vnd.ms-outlook;text/calendar;text/vcard;text/x-vcard;text/directory;\n")
-            .arg(wrapperPath)
+            .arg(execQuoted, wrapperPath)
             .toUtf8();
     if (!writeAtomicMode(desktopPath, desktopBytes, 0644))
     {

@@ -22,6 +22,39 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 APPLE_TAGS = ("solar", "h24", "apr")
+MAX_HEIC_BYTES = 256 * 1024 * 1024
+MAX_XMP_BYTES = 1024 * 1024
+MAX_FRAMES = 64
+
+
+def extract_xmp_from_file(path, max_xmp_bytes=MAX_XMP_BYTES):
+    """Scans a file in bounded chunks for an <x:xmpmeta>...</x:xmpmeta> block."""
+    start_tag = b"<x:xmpmeta"
+    end_tag = b"</x:xmpmeta>"
+    carry = b""
+    capturing = False
+    collected = bytearray()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(256 * 1024):
+            if not capturing:
+                data = carry + chunk
+                idx = data.find(start_tag)
+                if idx >= 0:
+                    capturing = True
+                    tail = data[idx:]
+                    end_idx = tail.find(end_tag)
+                    if end_idx >= 0:
+                        return tail[:end_idx + len(end_tag)].decode("utf-8", errors="replace")
+                    collected.extend(tail[:max_xmp_bytes])
+                carry = data[-len(start_tag):]
+            else:
+                collected.extend(chunk)
+                end_idx = collected.find(end_tag)
+                if end_idx >= 0:
+                    return bytes(collected[:end_idx + len(end_tag)]).decode("utf-8", errors="replace")
+                if len(collected) > max_xmp_bytes:
+                    return ""
+    return ""
 
 
 def _slugify(name):
@@ -49,8 +82,8 @@ def _extract_apple_tag_value(xmp_text, tag_name):
         return "".join(match.group(1).split())
 
     elem_re = re.compile(
-        rf"<apple_desktop:{tag_name}[^>]*>(.*?)</apple_desktop:{tag_name}>",
-        re.IGNORECASE | re.DOTALL,
+        rf"<apple_desktop:{tag_name}[^>]*>([^<]*)</apple_desktop:{tag_name}>",
+        re.IGNORECASE,
     )
     match = elem_re.search(xmp_text)
     if match:
@@ -182,12 +215,14 @@ def _atomic_write_json(path, payload):
 
 
 def import_heic(heic_path, output_root, imported_static_dir):
-    heic_path = Path(heic_path)
+    heic_path = Path(heic_path).resolve()
     output_root = Path(output_root)
     imported_static_dir = Path(imported_static_dir)
 
     if not heic_path.is_file():
         return {"ok": False, "error": f"File not found: {heic_path}"}
+    if heic_path.stat().st_size > MAX_HEIC_BYTES:
+        return {"ok": False, "error": f"File exceeds {MAX_HEIC_BYTES // (1024 * 1024)} MiB limit."}
     if shutil.which("heif-convert") is None:
         return {"ok": False, "error": "heif-convert is not installed (install libheif)."}
 
@@ -197,11 +232,15 @@ def import_heic(heic_path, output_root, imported_static_dir):
     with tempfile.TemporaryDirectory(prefix=".import-", dir=str(output_root)) as tmp_dir:
         tmp_path = Path(tmp_dir)
         out_base = tmp_path / "frame.jpg"
-        proc = subprocess.run(
-            ["heif-convert", "-q", "92", "--with-xmp", str(heic_path), str(out_base)],
-            capture_output=True,
-            text=True,
-        )
+        try:
+            proc = subprocess.run(
+                ["heif-convert", "-q", "92", "--with-xmp", str(heic_path), str(out_base)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "heif-convert timed out."}
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip() or f"exit code {proc.returncode}"
             return {"ok": False, "error": f"heif-convert failed: {detail}"}
@@ -211,33 +250,45 @@ def import_heic(heic_path, output_root, imported_static_dir):
         )
         if not frames:
             return {"ok": False, "error": "No image frames could be extracted from the HEIC file."}
+        if len(frames) > MAX_FRAMES:
+            return {"ok": False, "error": f"HEIC contains too many frames ({len(frames)} > {MAX_FRAMES})."}
 
         display_name = re.sub(r"[_]+", " ", heic_path.stem).strip() or heic_path.stem
         slug = _slugify(heic_path.stem)
 
         if len(frames) == 1:
             dst = _unique_path(imported_static_dir, slug, ".jpg")
-            shutil.copy2(frames[0], dst)
+            fd = os.open(str(dst), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            with open(frames[0], "rb") as src_f, os.fdopen(fd, "wb") as dst_f:
+                shutil.copyfileobj(src_f, dst_f)
             return {"ok": True, "kind": "static", "path": str(dst), "name": display_name}
 
-        # Prefer emitted .xmp sidecar(s), fall back to scanning raw .heic bytes.
+        # Prefer emitted .xmp sidecar(s), fall back to bounded scan of raw .heic bytes.
         meta = None
         for xmp_file in sorted(tmp_path.glob("*.xmp")):
             try:
-                meta = parse_apple_desktop_xmp(xmp_file.read_text(encoding="utf-8", errors="replace"))
+                if xmp_file.stat().st_size <= MAX_XMP_BYTES:
+                    meta = parse_apple_desktop_xmp(xmp_file.read_text(encoding="utf-8", errors="replace"))
             except OSError:
                 meta = None
             if meta is not None:
                 break
         if meta is None:
             try:
-                raw_xmp = extract_xmp_from_bytes(heic_path.read_bytes())
+                raw_xmp = extract_xmp_from_file(heic_path)
                 meta = parse_apple_desktop_xmp(raw_xmp)
             except OSError:
                 meta = None
 
-        pack_dir = _unique_path(output_root, slug)
-        pack_dir.mkdir(parents=True, exist_ok=True)
+        for _attempt in range(64):
+            pack_dir = _unique_path(output_root, slug)
+            try:
+                pack_dir.mkdir(parents=False, exist_ok=False)
+                break
+            except FileExistsError:
+                continue
+        else:
+            return {"ok": False, "error": "Could not allocate a unique dynamic wallpaper folder."}
         try:
             renamed_names = []
             for idx, src_frame in enumerate(frames):

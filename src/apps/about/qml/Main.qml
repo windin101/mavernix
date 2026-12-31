@@ -698,6 +698,7 @@ Window {
                                     width: parent.width
 
                                     Text {
+                                        textFormat: Text.PlainText
                                         width: parent.width * 0.52
                                         elide: Text.ElideRight
                                         text: modelData.name || "Storage"
@@ -743,6 +744,7 @@ Window {
                                     width: parent.width
 
                                     Text {
+                                        textFormat: Text.PlainText
                                         width: modelData.model !== "" && modelData.model !== modelData.name
                                             ? parent.width * 0.65
                                             : parent.width

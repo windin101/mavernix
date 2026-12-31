@@ -286,9 +286,15 @@ def find_apps(organisation, topic):
 def fetch_release_file(assets, tag, folder, file_name):
     """The file `file_name` of a release (`assets` by name, `tag` for the words
     of a problem), kept in `folder`; fetched if it isn't there yet."""
+    if not isinstance(file_name, str) or not file_name or file_name.startswith("."):
+        raise web.StoreProblem(f"release {tag} has unsafe filename {file_name!r}")
+    if "/" in file_name or "\\" in file_name or ".." in file_name or Path(file_name).name != file_name:
+        raise web.StoreProblem(f"release {tag} has unsafe filename {file_name!r}")
     if file_name not in assets:
         raise web.StoreProblem(f"release {tag} has no {file_name}")
-    kept = folder / file_name
+    kept = (folder / file_name).resolve()
+    if not kept.is_relative_to(folder.resolve()):
+        raise web.StoreProblem(f"release {tag} asset path escapes cache directory: {file_name!r}")
     if not kept.is_file():
         web.download(assets[file_name]["browser_download_url"], kept)
     return kept
@@ -323,6 +329,8 @@ def release_details(release, bundle):
 def describe_app(repository):
     """What the store shows of one repository: its listing, and what its latest release brings."""
     name = repository["name"]
+    if not SAFE_NAME.fullmatch(name):
+        raise web.StoreProblem(f"its repository name {name!r} is not safe")
     try:
         release = web.get_json(f"repos/{repository['full_name']}/releases/latest")
     except web.StoreProblem as problem:

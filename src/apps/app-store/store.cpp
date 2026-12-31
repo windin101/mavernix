@@ -1,12 +1,14 @@
 #include "store.hpp"
 
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTextDocument>
+#include <QUrl>
 
 // The back end, as installed (meson defines BACKEND_DIRECTORY).
 static const QString back_end = QStringLiteral(BACKEND_DIRECTORY "/app_store.py");
@@ -169,6 +171,30 @@ QString Store::plainText(const QString& markdown) const
     QTextDocument document;
     document.setMarkdown(markdown);
     return document.toPlainText();
+}
+
+void Store::openExternalUrl(const QString& url) const
+{
+    const QString trimmed = url.trimmed();
+    if (trimmed.isEmpty())
+    {
+        return;
+    }
+    for (const QChar ch : trimmed)
+    {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7F)
+        {
+            return;
+        }
+    }
+    const QUrl parsed(trimmed, QUrl::StrictMode);
+    const QString scheme = parsed.scheme().toLower();
+    if (!parsed.isValid() || parsed.host().isEmpty() ||
+        (scheme != QLatin1String("https") && scheme != QLatin1String("http")))
+    {
+        return;
+    }
+    QDesktopServices::openUrl(parsed);
 }
 
 void Store::queue(const Job& job)
