@@ -24,6 +24,7 @@ constexpr int kPollIntervalMs = 5 * 60 * 1000;
 constexpr int kReminderIntervalMs = 60 * 1000;
 constexpr int kMaxCalendars = 8;
 constexpr int kMaxSpanDays = 60;
+constexpr qint64 kMaxApiResponseBytes = 10 * 1024 * 1024;
 
 } // namespace
 
@@ -496,6 +497,7 @@ void GoogleCalendar::fetchCalendarList(int batchId, const QString& accessToken)
         QUrl(QStringLiteral("https://www.googleapis.com/calendar/v3/users/me/calendarList")), accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -571,6 +573,7 @@ void GoogleCalendar::fetchMicrosoftCalendarList(int batchId)
             QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/calendars?$top=20&$select=id,hexColor")),
             accessToken, 12000);
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             const QByteArray raw = reply->readAll();
             const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -630,6 +633,7 @@ void GoogleCalendar::fetchEventsForCalendar(int batchId, const CalendarRef& cal,
     QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -661,6 +665,7 @@ void GoogleCalendar::fetchMicrosoftEventsForCalendar(int batchId, const Calendar
     req.setRawHeader("Prefer", "outlook.timezone=\"UTC\"");
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -819,6 +824,7 @@ void GoogleCalendar::createQuickEvent(const QString& title, const QString& dateI
                 QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/events")), accessToken, 12000);
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
             QNetworkReply* reply = m_network.post(req, payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -853,6 +859,7 @@ void GoogleCalendar::createQuickEvent(const QString& title, const QString& dateI
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
 
             QNetworkReply* reply = m_network.post(req, payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -912,5 +919,5 @@ void GoogleCalendar::sendNotification(const QString& title, const QString& body)
         return;
     }
     iface.asyncCall(QStringLiteral("Notify"), QStringLiteral("Calendar"), static_cast<uint>(0),
-                    QStringLiteral("office-calendar"), title, body, QStringList(), QVariantMap(), 8000);
+                    QStringLiteral("office-calendar"), title, body.toHtmlEscaped(), QStringList(), QVariantMap(), 8000);
 }

@@ -304,21 +304,9 @@ bool GoogleTokenStore::calendarEnabled() const
 
 bool GoogleTokenStore::setCalendarEnabled(bool enabled)
 {
-    OAuthCommon::ScopedFileLock lock(oauthFilePath());
-    QFile file(oauthFilePath());
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        return false;
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    file.close();
-    if (!doc.isObject())
-    {
-        return false;
-    }
-    QJsonObject diskObj = doc.object();
-    diskObj.insert(QStringLiteral("calendar_enabled"), enabled);
-    if (!OAuthCommon::writePrivateAtomicFile(oauthFilePath(), QJsonDocument(diskObj).toJson(QJsonDocument::Indented)))
+    if (!OAuthCommon::updateOAuthBoolFieldLocked(oauthFilePath(), QLatin1String(kSecretService),
+                                                 QLatin1String(kSecretAccount), QLatin1String(kSecretLabel),
+                                                 QStringLiteral("calendar_enabled"), enabled, nullptr))
     {
         return false;
     }
@@ -471,6 +459,7 @@ void GoogleTokenStore::ensureValidToken(QNetworkAccessManager& network, TokenCal
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
 
     QNetworkReply* reply = network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError err = reply->error();

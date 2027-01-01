@@ -1,4 +1,5 @@
 #include "calendar-api.hpp"
+#include "oauth-common.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -20,6 +21,7 @@ const char* const kGraphCalendarBaseUrl = "https://graph.microsoft.com/v1.0/me";
 const char* const kDefaultColor = "#0a84ff";
 const char* const kDefaultMsColor = "#0078d4";
 constexpr int kMaxCalendars = 12;
+constexpr qint64 kMaxApiResponseBytes = 10 * 1024 * 1024;
 
 QString mapMicrosoftNamedColor(const QString& name)
 {
@@ -291,6 +293,10 @@ int parseAlarmTriggerMinutes(const QString& value)
 
 QNetworkRequest authorizedJsonRequest(const QUrl& url, const QString& accessToken)
 {
+    if (!url.isValid() || url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0)
+    {
+        return QNetworkRequest();
+    }
     QNetworkRequest req{url};
     req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
@@ -1304,6 +1310,7 @@ void CalendarClient::fetchGoogleCalendars(int batchId, const QString& timeMin, c
                 QStringLiteral("%1/users/me/calendarList?maxResults=50").arg(QLatin1String(kCalendarBaseUrl)));
             QNetworkRequest req = authorizedJsonRequest(url, accessToken);
             QNetworkReply* reply = m_network.get(req);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, timeMin, timeMax]() {
                 reply->deleteLater();
                 if (batchId != m_batchId) return;
@@ -1350,6 +1357,7 @@ void CalendarClient::fetchMicrosoftCalendars(int batchId, const QString& timeMin
                                .arg(QLatin1String(kGraphCalendarBaseUrl)));
             QNetworkRequest req = authorizedJsonRequest(url, accessToken);
             QNetworkReply* reply = m_network.get(req);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, timeMin, timeMax]() {
                 reply->deleteLater();
                 if (batchId != m_batchId) return;
@@ -1407,6 +1415,7 @@ void CalendarClient::fetchEventsForCalendar(int batchId, const CalendarApiUtil::
         }
         QNetworkRequest req = authorizedJsonRequest(url, accessToken);
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
             reply->deleteLater();
             if (batchId != m_batchId)
@@ -1452,6 +1461,7 @@ void CalendarClient::fetchMicrosoftEventsForCalendar(int batchId, const Calendar
         QNetworkRequest req = authorizedJsonRequest(url, accessToken);
         req.setRawHeader("Prefer", "outlook.timezone=\"UTC\"");
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
             reply->deleteLater();
             if (batchId != m_batchId) return;
@@ -1521,28 +1531,33 @@ void CalendarClient::finalizeBatch()
     emit statusChanged(status);
 }
 
-void CalendarClient::createEvent(const QString& calendarId, const CalendarApiUtil::EventDraft& draft)
+void CalendarClient::createEvent(const QString& calendarId, const CalendarApiUtil::EventDraft& draft,
+                                 bool refreshAfter, std::function<void(bool ok)> done)
 {
     const QByteArray payload = CalendarApiUtil::isMicrosoftCalendarId(calendarId)
                                    ? CalendarApiUtil::buildMicrosoftEventPayload(draft)
                                    : CalendarApiUtil::buildEventPayload(draft);
-    createEvent(calendarId, payload);
+    createEvent(calendarId, payload, refreshAfter, std::move(done));
 }
 
-void CalendarClient::createEvent(const QString& calendarId, const QByteArray& payload)
+void CalendarClient::createEvent(const QString& calendarId, const QByteArray& payload,
+                                 bool refreshAfter, std::function<void(bool ok)> done)
 {
     if (calendarId.isEmpty())
     {
+        if (done) done(false);
         return;
     }
     if (CalendarApiUtil::isMicrosoftCalendarId(calendarId))
     {
         const QString rawCalId = CalendarApiUtil::stripMicrosoftCalendarPrefix(calendarId);
         m_msTokenStore.ensureValidToken(
-            m_network, [this, rawCalId, payload](bool ok, const QString& accessToken, const QString& error) {
+            m_network, [this, rawCalId, payload, refreshAfter, done = std::move(done)](
+                           bool ok, const QString& accessToken, const QString& error) mutable {
                 if (!ok)
                 {
                     emit errorOccurred(error);
+                    if (done) done(false);
                     return;
                 }
                 const QString encodedCal = QString::fromUtf8(QUrl::toPercentEncoding(rawCalId));
@@ -1550,7 +1565,8 @@ void CalendarClient::createEvent(const QString& calendarId, const QByteArray& pa
                     QStringLiteral("%1/calendars/%2/events").arg(QLatin1String(kGraphCalendarBaseUrl), encodedCal));
                 QNetworkRequest req = authorizedJsonRequest(url, accessToken);
                 QNetworkReply* reply = m_network.post(req, payload);
-                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
+                connect(reply, &QNetworkReply::finished, this, [this, reply, refreshAfter, done = std::move(done)]() {
                     const QByteArray body = reply->readAll();
                     reply->deleteLater();
                     if (reply->error() != QNetworkReply::NoError)
@@ -1560,20 +1576,24 @@ void CalendarClient::createEvent(const QString& calendarId, const QByteArray& pa
                                                 .value(QStringLiteral("message")).toString();
                         emit errorOccurred(QStringLiteral("Could not create Microsoft event: %1")
                                                .arg(msg.isEmpty() ? reply->errorString() : msg));
+                        if (done) done(false);
                         return;
                     }
                     emit statusChanged(QStringLiteral("Event created."));
-                    refreshRange(m_rangeStart, m_rangeEnd, true);
+                    if (done) done(true);
+                    if (refreshAfter) refreshRange(m_rangeStart, m_rangeEnd, true);
                 });
             });
         return;
     }
 
     m_tokenStore.ensureValidToken(
-        m_network, [this, calendarId, payload](bool ok, const QString& accessToken, const QString& error) {
+        m_network, [this, calendarId, payload, refreshAfter, done = std::move(done)](
+                       bool ok, const QString& accessToken, const QString& error) mutable {
             if (!ok)
             {
                 emit errorOccurred(error);
+                if (done) done(false);
                 return;
             }
             const QString encodedCal = QString::fromUtf8(QUrl::toPercentEncoding(calendarId));
@@ -1581,15 +1601,18 @@ void CalendarClient::createEvent(const QString& calendarId, const QByteArray& pa
                 QStringLiteral("%1/calendars/%2/events").arg(QLatin1String(kCalendarBaseUrl), encodedCal));
             QNetworkRequest req = authorizedJsonRequest(url, accessToken);
             QNetworkReply* reply = m_network.post(req, payload);
-            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, refreshAfter, done = std::move(done)]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
                 {
                     emit errorOccurred(QStringLiteral("Could not create event: %1").arg(reply->errorString()));
+                    if (done) done(false);
                     return;
                 }
                 emit statusChanged(QStringLiteral("Event created."));
-                refreshRange(m_rangeStart, m_rangeEnd, true);
+                if (done) done(true);
+                if (refreshAfter) refreshRange(m_rangeStart, m_rangeEnd, true);
             });
         });
 }

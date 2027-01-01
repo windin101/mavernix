@@ -38,7 +38,28 @@ const char* const kUnitName = "mavernix-onedrive.service";
 constexpr int kSignInTimeoutMs = 5 * 60 * 1000;
 constexpr int kLoopbackSocketTimeoutMs = 10 * 1000;
 constexpr int kMaxLoopbackRequestBytes = 16 * 1024;
+constexpr int kMaxActiveLoopbackSockets = 8;
 constexpr qint64 kMaxAvatarBytes = 4 * 1024 * 1024;
+
+bool isAllowedLoopbackHost(const QByteArray& rawRequest, quint16 port)
+{
+    const QList<QByteArray> lines = rawRequest.split('\n');
+    for (int i = 1; i < lines.size(); ++i)
+    {
+        const QByteArray line = lines.at(i).trimmed();
+        if (line.isEmpty())
+        {
+            break;
+        }
+        if (line.toLower().startsWith("host:"))
+        {
+            const QByteArray host = line.mid(5).trimmed().toLower();
+            const QByteArray p = QByteArray::number(port);
+            return host == ("localhost:" + p) || host == ("127.0.0.1:" + p) || host == ("[::1]:" + p);
+        }
+    }
+    return false;
+}
 
 bool isAllowedMicrosoftTokenUrl(const QUrl& url)
 {
@@ -52,6 +73,7 @@ QByteArray buildHttpResponse(int statusCode, const QByteArray& reason, const QBy
     return "HTTP/1.1 " + QByteArray::number(statusCode) + " " + reason +
            "\r\nContent-Type: text/html; charset=utf-8\r\n"
            "X-Content-Type-Options: nosniff\r\n"
+           "Referrer-Policy: no-referrer\r\n"
            "Cache-Control: no-store\r\n"
            "Connection: close\r\n"
            "Content-Length: " +
@@ -181,7 +203,7 @@ bool parseLoopbackCallback(const QByteArray& httpRequest, QString& codeOut, QStr
     const int lineEnd = httpRequest.indexOf("\r\n");
     const QByteArray firstLine = lineEnd >= 0 ? httpRequest.left(lineEnd) : httpRequest;
     const QList<QByteArray> parts = firstLine.split(' ');
-    if (parts.size() < 2 || parts.at(0) != "GET")
+    if (parts.size() < 2 || parts.at(0) != "GET" || !parts.at(1).startsWith('/'))
     {
         errorOut = QStringLiteral("Invalid HTTP callback request.");
         return false;
@@ -525,26 +547,49 @@ void MicrosoftAccountManager::startSignIn()
 
     cancelSignIn();
 
-    m_server4 = new QTcpServer(this);
-    if (!m_server4->listen(QHostAddress::LocalHost, 0))
+    quint16 port = 0;
+    QString bindErr;
+    for (int attempt = 0; attempt < 5; ++attempt)
     {
-        const QString err = m_server4->errorString();
+        m_server4 = new QTcpServer(this);
+        if (!m_server4->listen(QHostAddress::LocalHost, 0))
+        {
+            bindErr = m_server4->errorString();
+            closeLoopbackServers();
+            emit errorOccurred(QStringLiteral("Could not start local OAuth callback server: %1").arg(bindErr));
+            return;
+        }
+        port = m_server4->serverPort();
+
+        m_server6 = new QTcpServer(this);
+        if (m_server6->listen(QHostAddress::LocalHostIPv6, port))
+        {
+            break;
+        }
+        const auto err6 = m_server6->serverError();
+        m_server6->deleteLater();
+        m_server6 = nullptr;
+        if (err6 != QAbstractSocket::AddressInUseError)
+        {
+            break;
+        }
+        // Retry ephemeral port if another listener holds [::1]:port.
         closeLoopbackServers();
-        emit errorOccurred(QStringLiteral("Could not start local OAuth callback server: %1").arg(err));
+        port = 0;
+    }
+    if (!m_server4 || port == 0)
+    {
+        closeLoopbackServers();
+        emit errorOccurred(QStringLiteral("Could not bind a free loopback port for Microsoft sign-in."));
         return;
     }
-    const quint16 port = m_server4->serverPort();
     connect(m_server4, &QTcpServer::newConnection, this, [this]() {
         while (m_server4 && m_server4->hasPendingConnections())
         {
             handleLoopbackConnection(m_server4->nextPendingConnection());
         }
     });
-
-    // Best-effort IPv6 loopback listener on the same port so http://localhost works
-    // whether the browser resolves localhost to 127.0.0.1 or ::1.
-    m_server6 = new QTcpServer(this);
-    if (m_server6->listen(QHostAddress::LocalHostIPv6, port))
+    if (m_server6)
     {
         connect(m_server6, &QTcpServer::newConnection, this, [this]() {
             while (m_server6 && m_server6->hasPendingConnections())
@@ -552,11 +597,6 @@ void MicrosoftAccountManager::startSignIn()
                 handleLoopbackConnection(m_server6->nextPendingConnection());
             }
         });
-    }
-    else
-    {
-        m_server6->deleteLater();
-        m_server6 = nullptr;
     }
 
     m_pendingRedirectUri = QStringLiteral("http://localhost:%1").arg(port);
@@ -592,6 +632,13 @@ void MicrosoftAccountManager::handleLoopbackConnection(QTcpSocket* socket)
     {
         return;
     }
+    if (m_activeLoopbackSockets >= kMaxActiveLoopbackSockets)
+    {
+        socket->abort();
+        socket->deleteLater();
+        return;
+    }
+    ++m_activeLoopbackSockets;
     auto buffer = std::make_shared<QByteArray>();
     auto handled = std::make_shared<bool>(false);
     auto* timeout = new QTimer(socket);
@@ -600,7 +647,10 @@ void MicrosoftAccountManager::handleLoopbackConnection(QTcpSocket* socket)
     connect(timeout, &QTimer::timeout, socket, [socket]() { socket->abort(); });
     timeout->start();
 
-    connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
+        m_activeLoopbackSockets = qMax(0, m_activeLoopbackSockets - 1);
+        socket->deleteLater();
+    });
     connect(socket, &QTcpSocket::readyRead, this, [this, socket, buffer, handled, timeout]() {
         if (*handled)
         {
@@ -620,8 +670,30 @@ void MicrosoftAccountManager::handleLoopbackConnection(QTcpSocket* socket)
             return;
         }
 
-        // Ignore favicon requests without aborting sign-in.
-        if (buffer->startsWith("GET /favicon.ico"))
+        const quint16 boundPort = m_server4 ? m_server4->serverPort() : 0;
+        if (boundPort == 0 || !isAllowedLoopbackHost(*buffer, boundPort))
+        {
+            *handled = true;
+            timeout->stop();
+            socket->write(buildHttpResponse(400, "Bad Request", "Invalid Host header."));
+            socket->disconnectFromHost();
+            return;
+        }
+
+        // Ignore unrelated browser requests (e.g. /favicon.ico, /robots.txt) without aborting sign-in.
+        const int lineEnd = buffer->indexOf("\r\n");
+        const QByteArray firstLine = lineEnd >= 0 ? buffer->left(lineEnd) : *buffer;
+        const QList<QByteArray> parts = firstLine.split(' ');
+        if (parts.size() < 2 || parts.at(0) != "GET" || !parts.at(1).startsWith('/'))
+        {
+            *handled = true;
+            timeout->stop();
+            socket->write(buildHttpResponse(400, "Bad Request", "Invalid HTTP request."));
+            socket->disconnectFromHost();
+            return;
+        }
+        const QUrl reqUrl(QStringLiteral("http://localhost") + QString::fromUtf8(parts.at(1)));
+        if (reqUrl.path() != QLatin1String("/") && reqUrl.path() != QLatin1String("/callback"))
         {
             *handled = true;
             timeout->stop();
@@ -643,20 +715,16 @@ void MicrosoftAccountManager::handleLoopbackConnection(QTcpSocket* socket)
                 "<html><body style='font-family:sans-serif;padding:2em'><h2>Microsoft sign-in failed</h2><p>" +
                     err.toHtmlEscaped().toUtf8() + "</p><p>You can close this tab.</p></body></html>"));
             socket->disconnectFromHost();
-            cancelSignIn();
-            emit errorOccurred(QStringLiteral("Microsoft sign-in failed: %1").arg(err));
             return;
         }
 
-        if (!OAuthCommon::constantTimeEquals(state.toUtf8(), m_pendingState.toUtf8()))
+        if (m_pendingState.isEmpty() || !OAuthCommon::constantTimeEquals(state.toUtf8(), m_pendingState.toUtf8()))
         {
             socket->write(buildHttpResponse(
                 400, "Bad Request",
                 "<html><body style='font-family:sans-serif;padding:2em'><h2>Security check failed</h2>"
                 "<p>State mismatch. Please retry sign-in from System Settings.</p></body></html>"));
             socket->disconnectFromHost();
-            cancelSignIn();
-            emit errorOccurred(QStringLiteral("Microsoft sign-in rejected due to OAuth state mismatch."));
             return;
         }
 
@@ -699,6 +767,7 @@ void MicrosoftAccountManager::exchangeAuthCode(const QString& code, const QStrin
     QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, QString(), 15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     QNetworkReply* reply = m_network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError err = reply->error();
@@ -813,6 +882,7 @@ void MicrosoftAccountManager::ensureValidAccessToken(std::function<void(bool ok)
     QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, QString(), 15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     QNetworkReply* reply = m_network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError err = reply->error();
@@ -882,6 +952,7 @@ void MicrosoftAccountManager::fetchUserProfile()
         QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName")),
         m_state.accessToken, 10000);
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray body = reply->read(1024 * 1024 + 1);
         const bool ok = (reply->error() == QNetworkReply::NoError) && body.size() <= 1024 * 1024;
@@ -909,6 +980,7 @@ void MicrosoftAccountManager::fetchDriveInfo(std::function<void(bool ok)> done)
         QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType,quota")),
         m_state.accessToken, 10000);
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
         const QByteArray body = reply->read(1024 * 1024 + 1);
         const bool ok = (reply->error() == QNetworkReply::NoError) && body.size() <= 1024 * 1024;
@@ -1065,10 +1137,13 @@ void MicrosoftAccountManager::syncRcloneConfig(bool removeRemote)
     QString err;
     if (!OAuthCommon::writeEncryptedRcloneConfig(
             rcloneConfigPath(), QLatin1String(kRcloneSecretService), QLatin1String(kSecretAccount),
-            QStringLiteral("Mavernix OneDrive rclone config"), section, m_rcloneEncrypted, &err) &&
-        !err.isEmpty())
+            QStringLiteral("Mavernix OneDrive rclone config"), section, m_rcloneEncrypted, &err))
     {
-        emit errorOccurred(err);
+        if (!err.isEmpty())
+        {
+            emit errorOccurred(err);
+        }
+        return;
     }
     syncUnitIfNeeded();
 }

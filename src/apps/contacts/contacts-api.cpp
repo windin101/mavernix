@@ -1,7 +1,10 @@
 #include "contacts-api.hpp"
 #include "google-token.hpp"
+#include "oauth-common.hpp"
 
+#include <QBuffer>
 #include <QDate>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -18,7 +21,34 @@ namespace
 {
 
 constexpr qint64 kMaxPhotoBytes = 4 * 1024 * 1024;
+constexpr qint64 kMaxApiResponseBytes = 10 * 1024 * 1024;
 constexpr int kMaxPages = 10;
+
+bool isAllowedGooglePhotoUrl(const QUrl& u)
+{
+    if (!u.isValid() || u.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0 ||
+        !u.userInfo().isEmpty() || (u.port() != -1 && u.port() != 443))
+    {
+        return false;
+    }
+    const QString host = u.host().toLower();
+    return host == QLatin1String("googleusercontent.com") ||
+           host.endsWith(QLatin1String(".googleusercontent.com")) ||
+           host == QLatin1String("ggpht.com") ||
+           host.endsWith(QLatin1String(".ggpht.com"));
+}
+
+bool isAllowedMicrosoftPhotoUrl(const QUrl& u)
+{
+    if (!u.isValid() || u.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0 ||
+        !u.userInfo().isEmpty() || (u.port() != -1 && u.port() != 443))
+    {
+        return false;
+    }
+    return u.host().compare(QLatin1String("graph.microsoft.com"), Qt::CaseInsensitive) == 0 &&
+           u.path().startsWith(QLatin1String("/v1.0/me/contacts/"), Qt::CaseInsensitive) &&
+           u.path().endsWith(QLatin1String("/photo/$value"), Qt::CaseInsensitive);
+}
 
 const char* const kPeopleBaseUrl = "https://people.googleapis.com/v1";
 const char* const kGraphContactsBaseUrl = "https://graph.microsoft.com/v1.0/me";
@@ -104,6 +134,10 @@ bool containsIgnoreCase(const QStringList& values, const QString& needle)
 
 QNetworkRequest authorizedPeopleRequest(const QUrl& url, const QString& accessToken, bool jsonBody = false)
 {
+    if (!url.isValid() || url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0)
+    {
+        return QNetworkRequest();
+    }
     QNetworkRequest req(url);
     req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
     if (jsonBody)
@@ -823,7 +857,9 @@ QString extractMicrosoftNextLink(const QByteArray& raw)
         return QString();
     }
     const QUrl u(next);
-    if (!isSafeHttpsUrl(u) || u.host().compare(QLatin1String("graph.microsoft.com"), Qt::CaseInsensitive) != 0)
+    if (!isSafeHttpsUrl(u) || !u.userInfo().isEmpty() || (u.port() != -1 && u.port() != 443) ||
+        u.host().compare(QLatin1String("graph.microsoft.com"), Qt::CaseInsensitive) != 0 ||
+        !u.path().startsWith(QLatin1String("/v1.0/me/contacts"), Qt::CaseInsensitive))
     {
         return QString();
     }
@@ -1263,6 +1299,7 @@ void ContactsClient::fetchGroups(int generation, const QString& accessToken)
 {
     const QUrl url(QStringLiteral("%1/contactGroups?pageSize=200").arg(QLatin1String(kPeopleBaseUrl)));
     QNetworkReply* reply = m_network.get(authorizedPeopleRequest(url, accessToken));
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation]() {
         reply->deleteLater();
         if (generation != m_syncGeneration) return;
@@ -1278,6 +1315,7 @@ void ContactsClient::fetchMicrosoftFolders(int generation, const QString& access
 {
     const QUrl url(QStringLiteral("%1/contactFolders?$top=100").arg(QLatin1String(kGraphContactsBaseUrl)));
     QNetworkReply* reply = m_network.get(authorizedPeopleRequest(url, accessToken));
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation]() {
         reply->deleteLater();
         if (generation != m_syncGeneration) return;
@@ -1304,6 +1342,7 @@ void ContactsClient::fetchConnectionsPage(int generation, const QString& accessT
     url.setQuery(q);
 
     QNetworkReply* reply = m_network.get(authorizedPeopleRequest(url, accessToken));
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation, accessToken, pageCount]() {
         reply->deleteLater();
         if (generation != m_syncGeneration) return;
@@ -1329,6 +1368,7 @@ void ContactsClient::fetchMicrosoftContactsPage(int generation, const QString& a
                                                 const QUrl& url, int pageCount)
 {
     QNetworkReply* reply = m_network.get(authorizedPeopleRequest(url, accessToken));
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation, accessToken, pageCount]() {
         const QByteArray raw = reply->readAll();
         reply->deleteLater();
@@ -1380,6 +1420,7 @@ void ContactsClient::createContact(const ContactsApiUtil::ContactDetail& draft,
                                                 .arg(QLatin1String(kGraphContactsBaseUrl),
                                                      encodeSegment(targetFolderRaw)));
                 QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
                 connect(reply, &QNetworkReply::finished, this, [this, reply, onCreated, refreshAfter]() {
                     const QByteArray body = reply->readAll();
                     reply->deleteLater();
@@ -1413,6 +1454,7 @@ void ContactsClient::createContact(const ContactsApiUtil::ContactDetail& draft,
             }
             const QUrl url(QStringLiteral("%1/people:createContact").arg(QLatin1String(kPeopleBaseUrl)));
             QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply, onCreated, refreshAfter]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
@@ -1615,6 +1657,7 @@ void ContactsClient::createGroup(const QString& name, ContactsApiUtil::ContactPr
                 if (!ok) { emit errorOccurred(error); return; }
                 const QUrl url(QStringLiteral("%1/contactFolders").arg(QLatin1String(kGraphContactsBaseUrl)));
                 QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
                 connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                     const QByteArray body = reply->readAll();
                     reply->deleteLater();
@@ -1647,6 +1690,7 @@ void ContactsClient::createGroup(const QString& name, ContactsApiUtil::ContactPr
             }
             const QUrl url(QStringLiteral("%1/contactGroups").arg(QLatin1String(kPeopleBaseUrl)));
             QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
@@ -1712,6 +1756,7 @@ void ContactsClient::renameGroup(const QString& groupId, const QString& newName,
             const QUrl url(QStringLiteral("%1/contactGroups/%2")
                                .arg(QLatin1String(kPeopleBaseUrl), encodeSegment(groupId)));
             QNetworkReply* reply = m_network.put(authorizedPeopleRequest(url, accessToken, true), payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
@@ -1805,6 +1850,7 @@ void ContactsClient::modifyGroupMembership(const QString& groupId, const QString
             const QUrl url(QStringLiteral("%1/contactGroups/%2/members:modify")
                                .arg(QLatin1String(kPeopleBaseUrl), encodeSegment(groupId)));
             QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply, add]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
@@ -1841,6 +1887,7 @@ void ContactsClient::updateContactPhoto(const QString& resourceId, const QByteAr
                 req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
                 req.setTransferTimeout(15000);
                 QNetworkReply* reply = m_network.put(req, imageBytes);
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
                 connect(reply, &QNetworkReply::finished, this, [this, reply, photoUrlStr]() {
                     const QByteArray body = reply->readAll();
                     reply->deleteLater();
@@ -1940,10 +1987,14 @@ void ContactsClient::deleteContactPhoto(const QString& resourceId)
         });
 }
 
-void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPixmap& pixmap)> done)
+void ContactsClient::fetchPhoto(const QString& url, ContactsApiUtil::ContactProvider provider,
+                                std::function<void(const QPixmap& pixmap)> done)
 {
+    if (!done) return;
     const QUrl parsed(url);
-    if (url.isEmpty() || !isSafeHttpsUrl(parsed))
+    const bool isMs = (provider == ContactsApiUtil::ContactProvider::Microsoft);
+    const bool allowed = isMs ? isAllowedMicrosoftPhotoUrl(parsed) : isAllowedGooglePhotoUrl(parsed);
+    if (url.isEmpty() || !allowed)
     {
         done(QPixmap());
         return;
@@ -1954,14 +2005,42 @@ void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPi
         return;
     }
 
-    auto startFetch = [this, url, parsed, done = std::move(done)](const QString& bearerToken) mutable {
-        QNetworkRequest req{parsed};
-        if (!bearerToken.isEmpty())
+    auto decodeBoundedImage = [](const QByteArray& data) -> QPixmap {
+        QByteArray copy = data;
+        QBuffer imgBuf(&copy);
+        if (!imgBuf.open(QIODevice::ReadOnly))
+        {
+            return QPixmap();
+        }
+        QImageReader reader(&imgBuf);
+        const QByteArray fmt = reader.format().toLower();
+        const QSize sz = reader.size();
+        if ((fmt != "png" && fmt != "jpeg" && fmt != "jpg" && fmt != "webp") ||
+            !sz.isValid() || sz.width() <= 0 || sz.height() <= 0 ||
+            sz.width() > 4096 || sz.height() > 4096)
+        {
+            return QPixmap();
+        }
+        const QImage img = reader.read();
+        return img.isNull() ? QPixmap() : QPixmap::fromImage(img);
+    };
+
+    auto donePtr = std::make_shared<std::function<void(const QPixmap&)>>(std::move(done));
+    auto fetchHop = std::make_shared<std::function<void(const QUrl&, const QString&, int)>>();
+    *fetchHop = [this, url, isMs, decodeBoundedImage, donePtr, fetchHop](
+                    const QUrl& target, const QString& bearerToken, int hopsLeft) {
+        if (isMs ? !isAllowedMicrosoftPhotoUrl(target) : !isAllowedGooglePhotoUrl(target))
+        {
+            (*donePtr)(QPixmap());
+            return;
+        }
+        QNetworkRequest req{target};
+        if (isMs && !bearerToken.isEmpty())
         {
             req.setRawHeader("Authorization", "Bearer " + bearerToken.toUtf8());
         }
         req.setTransferTimeout(10000);
-        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         QNetworkReply* reply = m_network.get(req);
         auto buf = std::make_shared<QByteArray>();
         auto tooLarge = std::make_shared<bool>(false);
@@ -1983,7 +2062,25 @@ void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPi
                 reply->abort();
             }
         });
-        connect(reply, &QNetworkReply::finished, this, [this, reply, url, buf, tooLarge, done = std::move(done)]() {
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, url, isMs, target, bearerToken, hopsLeft, buf, tooLarge,
+                 decodeBoundedImage, donePtr, fetchHop]() {
+            const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QVariant redirVar = reply->attribute(QNetworkRequest::RedirectionTargetAttribute);
+            if (!isMs && statusCode >= 300 && statusCode < 400 && redirVar.isValid() && hopsLeft > 0)
+            {
+                const QUrl next = target.resolved(redirVar.toUrl());
+                reply->deleteLater();
+                if (isAllowedGooglePhotoUrl(next))
+                {
+                    (*fetchHop)(next, QString(), hopsLeft - 1);
+                }
+                else
+                {
+                    (*donePtr)(QPixmap());
+                }
+                return;
+            }
             if (!*tooLarge)
             {
                 buf->append(reply->readAll());
@@ -1993,13 +2090,12 @@ void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPi
                     buf->clear();
                 }
             }
-            const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            const bool ok = !*tooLarge && reply->error() == QNetworkReply::NoError;
+            const bool ok = !*tooLarge && reply->error() == QNetworkReply::NoError && !buf->isEmpty();
             reply->deleteLater();
             QPixmap pix;
             if (ok)
             {
-                pix.loadFromData(*buf);
+                pix = decodeBoundedImage(*buf);
                 if (!pix.isNull())
                 {
                     m_photoCache.insert(url, pix);
@@ -2009,21 +2105,23 @@ void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPi
             {
                 m_photoCache.insert(url, QPixmap());
             }
-            done(pix);
+            (*donePtr)(pix);
         });
     };
 
-    if (parsed.host().compare(QLatin1String("graph.microsoft.com"), Qt::CaseInsensitive) == 0)
+    if (isMs)
     {
-        m_msTokenStore.ensureValidToken(m_network, [startFetch = std::move(startFetch)](bool ok, const QString& tok, const QString&) mutable {
-            if (!ok)
-            {
-                return;
-            }
-            startFetch(tok);
-        });
+        m_msTokenStore.ensureValidToken(
+            m_network, [parsed, donePtr, fetchHop](bool ok, const QString& tok, const QString&) {
+                if (!ok || tok.isEmpty())
+                {
+                    (*donePtr)(QPixmap());
+                    return;
+                }
+                (*fetchHop)(parsed, tok, 0);
+            });
         return;
     }
 
-    startFetch(QString());
+    (*fetchHop)(parsed, QString(), 2);
 }

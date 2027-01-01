@@ -131,13 +131,33 @@ QString extractTypeLabel(const QString& paramsUpper, const QString& fallback)
     return best.isEmpty() ? fallback : best;
 }
 
+QString sanitizeVCardToken(const QString& raw, const QString& fallback)
+{
+    QString out;
+    out.reserve(raw.size());
+    for (const QChar ch : raw.trimmed())
+    {
+        if ((ch >= QLatin1Char('A') && ch <= QLatin1Char('Z')) ||
+            (ch >= QLatin1Char('a') && ch <= QLatin1Char('z')) ||
+            (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
+            ch == QLatin1Char('-'))
+        {
+            out.append(ch);
+        }
+        else if (ch == QLatin1Char(' '))
+        {
+            out.append(QLatin1Char('-'));
+        }
+    }
+    return out.isEmpty() ? fallback : out;
+}
+
 QString normalizeTypeParam(const QString& label)
 {
     QString s = label.trimmed().toUpper();
     if (s == QLatin1String("MOBILE")) return QStringLiteral("CELL");
     if (s == QLatin1String("HOME PAGE")) return QStringLiteral("HOMEPAGE");
-    s.replace(QLatin1Char(' '), QLatin1Char('-'));
-    return s.isEmpty() ? QStringLiteral("OTHER") : s;
+    return sanitizeVCardToken(s, QStringLiteral("OTHER"));
 }
 
 QString formatAddress(const ContactsApiUtil::PostalAddress& pa)
@@ -314,7 +334,7 @@ QByteArray serializeVCard(const ContactsApiUtil::ContactDetail& c)
     for (const auto& im : c.imHandles)
     {
         if (im.username.trimmed().isEmpty()) continue;
-        const QString proto = im.protocol.trimmed().isEmpty() ? QStringLiteral("jabber") : im.protocol.trimmed().toLower();
+        const QString proto = sanitizeVCardToken(im.protocol.toLower(), QStringLiteral("jabber")).toLower();
         lines.append(QStringLiteral("IMPP;TYPE=%1:%2:%3").arg(normalizeTypeParam(im.label), proto, escapeVCard(im.username.trimmed())));
     }
 
@@ -339,6 +359,12 @@ QByteArray serializeVCards(const QList<ContactsApiUtil::ContactDetail>& contacts
 
 QList<ContactsApiUtil::ContactDetail> parseVCards(const QByteArray& raw)
 {
+    constexpr qsizetype kMaxVCardBytes = 8 * 1024 * 1024;
+    constexpr int kMaxVCardCount = 1000;
+    if (raw.isEmpty() || raw.size() > kMaxVCardBytes)
+    {
+        return {};
+    }
     QString text = QString::fromUtf8(raw);
     text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
@@ -368,6 +394,10 @@ QList<ContactsApiUtil::ContactDetail> parseVCards(const QByteArray& raw)
         if (trimmed.isEmpty()) continue;
         if (trimmed.compare(QStringLiteral("BEGIN:VCARD"), Qt::CaseInsensitive) == 0)
         {
+            if (out.size() >= kMaxVCardCount)
+            {
+                break;
+            }
             inCard = true;
             c = ContactsApiUtil::ContactDetail{};
             continue;

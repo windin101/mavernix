@@ -58,7 +58,7 @@ void sendDesktopNotification(const QString& title, const QString& body)
         return;
     }
     iface.asyncCall(QStringLiteral("Notify"), QStringLiteral("Reminders"), static_cast<uint>(0),
-                    QStringLiteral("task-due"), title, body, QStringList(), QVariantMap(), 8000);
+                    QStringLiteral("task-due"), title, body.toHtmlEscaped(), QStringList(), QVariantMap(), 8000);
 }
 
 } // namespace

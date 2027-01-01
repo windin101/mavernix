@@ -158,9 +158,17 @@ bool lookupSecret(const QString& service, const QString& account, QString& secre
 
 bool clearSecret(const QString& service, const QString& account, QString* errorOut)
 {
-    if (isDisabledByEnv() || !isAvailable())
+    if (isDisabledByEnv())
     {
         return true;
+    }
+    if (!isAvailable())
+    {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("System Keyring is unavailable.");
+        }
+        return false;
     }
 
     const QByteArray svcUtf8 = service.toUtf8();

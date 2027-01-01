@@ -445,6 +445,15 @@ class TestContactsApi : public QObject
 
         QVERIFY(!ContactsApiUtil::extractMicrosoftNextLink(raw).isEmpty());
         QVERIFY(ContactsApiUtil::extractMicrosoftNextLink("{\"@odata.nextLink\":\"https://evil.example/x\"}").isEmpty());
+        QVERIFY(ContactsApiUtil::extractMicrosoftNextLink(
+                    "{\"@odata.nextLink\":\"https://graph.microsoft.com:8443/v1.0/me/contacts?$skip=10\"}")
+                    .isEmpty());
+        QVERIFY(ContactsApiUtil::extractMicrosoftNextLink(
+                    "{\"@odata.nextLink\":\"https://user@graph.microsoft.com/v1.0/me/contacts?$skip=10\"}")
+                    .isEmpty());
+        QVERIFY(ContactsApiUtil::extractMicrosoftNextLink(
+                    "{\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/messages\"}")
+                    .isEmpty());
 
         const auto folders = ContactsApiUtil::parseMicrosoftContactFoldersJson(
             "{\"value\":[{\"id\":\"F1\",\"displayName\":\"Work\"}]}");
@@ -484,6 +493,31 @@ class TestContactsApi : public QObject
         const QStringList cats = obj.value(QStringLiteral("categories")).toVariant().toStringList();
         QVERIFY(cats.contains(QStringLiteral("Work")));
         QVERIFY(cats.contains(QStringLiteral("Starred")));
+    }
+
+    void vcardSanitizationAndCaps()
+    {
+        ContactsApiUtil::ContactDetail c;
+        c.name = QStringLiteral("Eve");
+        c.typedPhones = {{QStringLiteral("mobile\r\nEMAIL:evil@x"), QStringLiteral("555-0100")}};
+        c.imHandles = {{QStringLiteral("home;X=1"), QStringLiteral("xmpp\r\nNOTE:bad"), QStringLiteral("eve@example.com")}};
+        const QByteArray vcf = ContactsVCardUtil::serializeVCards({c});
+        QVERIFY(!vcf.contains("EMAIL:evil@x"));
+        QVERIFY(!vcf.contains("NOTE:bad"));
+        QVERIFY(!vcf.contains("X=1"));
+
+        QByteArray manyCards;
+        manyCards.reserve(1050 * 48);
+        for (int i = 0; i < 1050; ++i)
+        {
+            manyCards += "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:User ";
+            manyCards += QByteArray::number(i);
+            manyCards += "\r\nEND:VCARD\r\n";
+        }
+        QCOMPARE(ContactsVCardUtil::parseVCards(manyCards).size(), 1000);
+
+        const QByteArray oversized(8 * 1024 * 1024 + 1, 'A');
+        QVERIFY(ContactsVCardUtil::parseVCards(oversized).isEmpty());
     }
 };
 

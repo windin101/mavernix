@@ -140,8 +140,10 @@ class CalendarClient : public QObject
     QDate rangeEnd() const { return m_rangeEnd; }
 
     void refreshRange(const QDate& startDate, const QDate& endDate, bool force = false);
-    void createEvent(const QString& calendarId, const QByteArray& payload);
-    void createEvent(const QString& calendarId, const CalendarApiUtil::EventDraft& draft);
+    void createEvent(const QString& calendarId, const QByteArray& payload,
+                     bool refreshAfter = true, std::function<void(bool ok)> done = {});
+    void createEvent(const QString& calendarId, const CalendarApiUtil::EventDraft& draft,
+                     bool refreshAfter = true, std::function<void(bool ok)> done = {});
     void updateEvent(const QString& calendarId, const QString& eventId, const QByteArray& payload);
     void updateEvent(const QString& calendarId, const QString& eventId, const CalendarApiUtil::EventDraft& draft);
     void deleteEvent(const QString& calendarId, const QString& eventId);

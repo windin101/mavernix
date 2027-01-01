@@ -92,6 +92,8 @@ void TestMicrosoftAccount::parsesLoopbackCallbacks()
         "GET /other?code=abc&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n", code, state, err));
     QVERIFY(!MicrosoftAccountUtil::parseLoopbackCallback(
         "GET /?code=onlycode HTTP/1.1\r\nHost: localhost\r\n\r\n", code, state, err));
+    QVERIFY(!MicrosoftAccountUtil::parseLoopbackCallback(
+        "GET @evil/callback?code=1&state=2 HTTP/1.1\r\nHost: localhost\r\n\r\n", code, state, err));
 }
 
 void TestMicrosoftAccount::parsesProfileAndDriveJson()

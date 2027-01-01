@@ -72,7 +72,7 @@ void sendDesktopNotification(const QString& title, const QString& body)
         return;
     }
     iface.asyncCall(QStringLiteral("Notify"), QStringLiteral("Calendar"), static_cast<uint>(0),
-                    QStringLiteral("office-calendar"), title, body, QStringList(), QVariantMap(), 8000);
+                    QStringLiteral("office-calendar"), title, body.toHtmlEscaped(), QStringList(), QVariantMap(), 8000);
 }
 
 } // namespace

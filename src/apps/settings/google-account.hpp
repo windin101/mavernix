@@ -134,4 +134,5 @@ class GoogleAccountManager : public QObject
     QTimer m_drivePollTimer;
     QTimer m_signInTimeoutTimer;
     bool m_rcloneEncrypted = false;
+    int m_activeLoopbackSockets = 0;
 };

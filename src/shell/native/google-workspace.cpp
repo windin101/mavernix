@@ -18,6 +18,7 @@ namespace
 constexpr int kTasksPollMs = 5 * 60 * 1000;
 constexpr int kContactsPollMs = 15 * 60 * 1000;
 constexpr int kMaxTaskLists = 6;
+constexpr qint64 kMaxApiResponseBytes = 10 * 1024 * 1024;
 
 const char* const kAvatarColors[] = {
     "#0a84ff", "#30d158", "#ff9f0a", "#bf5af2", "#ff375f", "#64d2ff", "#5e5ce6", "#ffd60a",
@@ -561,6 +562,7 @@ void GoogleWorkspace::fetchTaskLists(int batchId, const QString& accessToken)
         12000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -610,6 +612,7 @@ void GoogleWorkspace::fetchMicrosoftTaskLists(int batchId)
         QNetworkRequest req = OAuthCommon::makeHardenedRequest(
             QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists?$top=20")), accessToken, 12000);
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             const QByteArray raw = reply->readAll();
             const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -647,6 +650,7 @@ void GoogleWorkspace::fetchTasksForList(int batchId, const GoogleWorkspaceUtil::
     QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -673,6 +677,7 @@ void GoogleWorkspace::fetchMicrosoftTasksForList(int batchId, const GoogleWorksp
     QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -852,6 +857,7 @@ void GoogleWorkspace::createTask(const QString& listId, const QString& title, co
                 accessToken, 12000);
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
             QNetworkReply* reply = m_network.post(req, payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -885,6 +891,7 @@ void GoogleWorkspace::createTask(const QString& listId, const QString& title, co
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
 
             QNetworkReply* reply = m_network.post(req, payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -949,6 +956,7 @@ void GoogleWorkspace::fetchContacts(int batchId, const QString& accessToken)
     QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
@@ -984,6 +992,7 @@ void GoogleWorkspace::fetchMicrosoftContacts(int batchId)
         const QUrl url(QStringLiteral("https://graph.microsoft.com/v1.0/me/contacts?$top=100"));
         QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
             const QByteArray raw = reply->readAll();
             const bool netOk = (reply->error() == QNetworkReply::NoError);

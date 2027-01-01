@@ -1,4 +1,5 @@
 #include "reminders-api.hpp"
+#include "oauth-common.hpp"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -23,6 +24,7 @@ namespace
 
 const char* const kTasksBaseUrl = "https://tasks.googleapis.com/tasks/v1";
 const char* const kGraphTodoBaseUrl = "https://graph.microsoft.com/v1.0/me/todo";
+constexpr qint64 kMaxApiResponseBytes = 10 * 1024 * 1024;
 
 QString stripSimpleHtml(QString text)
 {
@@ -93,6 +95,10 @@ void updateTaskDueMeta(RemindersApiUtil::Task& task, const QDate& today)
 
 QNetworkRequest authorizedJsonRequest(const QUrl& url, const QString& accessToken)
 {
+    if (!url.isValid() || url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0)
+    {
+        return QNetworkRequest();
+    }
     QNetworkRequest req{url};
     req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
@@ -610,6 +616,7 @@ void RemindersClient::fetchGoogleLists(int batchId)
         const QUrl url(QStringLiteral("%1/users/@me/lists?maxResults=100").arg(QLatin1String(kTasksBaseUrl)));
         QNetworkRequest req = authorizedJsonRequest(url, accessToken);
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             reply->deleteLater();
             if (batchId != m_batchId) return;
@@ -649,6 +656,7 @@ void RemindersClient::fetchMicrosoftLists(int batchId)
         const QUrl url(QStringLiteral("%1/lists?$top=100").arg(QLatin1String(kGraphTodoBaseUrl)));
         QNetworkRequest req = authorizedJsonRequest(url, accessToken);
         QNetworkReply* reply = m_network.get(req);
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             const QByteArray body = reply->readAll();
             reply->deleteLater();
@@ -683,6 +691,7 @@ void RemindersClient::fetchTasksForList(int batchId, const RemindersApiUtil::Tas
                        .arg(QLatin1String(kTasksBaseUrl), encodedId));
     QNetworkRequest req = authorizedJsonRequest(url, accessToken);
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
         reply->deleteLater();
         if (batchId != m_batchId)
@@ -709,6 +718,7 @@ void RemindersClient::fetchMicrosoftTasksForList(int batchId, const RemindersApi
                        .arg(QLatin1String(kGraphTodoBaseUrl), encodedId));
     QNetworkRequest req = authorizedJsonRequest(url, accessToken);
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
         const QByteArray body = reply->readAll();
         reply->deleteLater();
@@ -823,6 +833,7 @@ void RemindersClient::createTask(const QString& listId, const QString& title, co
                               title, notes.trimmed().isEmpty() ? QString() : notes.trimmed(), dueDateIso);
                 QNetworkRequest req = authorizedJsonRequest(url, accessToken);
                 QNetworkReply* reply = m_network.post(req, payload);
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
                 connect(reply, &QNetworkReply::finished, this,
                         [this, reply, isChecklist, effectiveParent, onCreated, refreshAfter]() {
                             const QByteArray body = reply->readAll();
@@ -879,6 +890,7 @@ void RemindersClient::createTask(const QString& listId, const QString& title, co
             const QByteArray payload = RemindersApiUtil::buildTaskPayload(
                 title, notes.trimmed().isEmpty() ? QString() : notes.trimmed(), dueDateIso);
             QNetworkReply* reply = m_network.post(req, payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply, onCreated, refreshAfter]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
@@ -1186,6 +1198,7 @@ void RemindersClient::createList(const QString& title, RemindersApiUtil::TaskPro
                 QNetworkRequest req = authorizedJsonRequest(url, accessToken);
                 QJsonObject body{{QStringLiteral("displayName"), trimmed}};
                 QNetworkReply* reply = m_network.post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
                 connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                     const QByteArray resp = reply->readAll();
                     reply->deleteLater();
@@ -1220,6 +1233,7 @@ void RemindersClient::createList(const QString& title, RemindersApiUtil::TaskPro
         QJsonObject body;
         body.insert(QStringLiteral("title"), trimmed);
         QNetworkReply* reply = m_network.post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+        OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply]() {
             reply->deleteLater();
             if (reply->error() != QNetworkReply::NoError)
@@ -1369,6 +1383,7 @@ void RemindersClient::moveTaskToList(const QString& sourceListId, const QString&
                     copy.title, copy.notes, copy.dueDate,
                     copy.completed ? QStringLiteral("completed") : QStringLiteral("notStarted"));
                 QNetworkReply* reply = m_network.post(authorizedJsonRequest(createUrl, accessToken), payload);
+                OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
                 connect(reply, &QNetworkReply::finished, this, [this, reply, copy, targetListId, deleteSource]() {
                     const QByteArray body = reply->readAll();
                     reply->deleteLater();
@@ -1401,6 +1416,7 @@ void RemindersClient::moveTaskToList(const QString& sourceListId, const QString&
                 copy.title, copy.notes, copy.dueDate,
                 copy.completed ? QStringLiteral("completed") : QStringLiteral("needsAction"));
             QNetworkReply* reply = m_network.post(authorizedJsonRequest(createUrl, accessToken), payload);
+            OAuthCommon::attachResponseSizeLimit(reply, kMaxApiResponseBytes);
             connect(reply, &QNetworkReply::finished, this, [this, reply, copy, targetListId, deleteSource]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)

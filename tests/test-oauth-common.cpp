@@ -160,6 +160,86 @@ class TestOAuthCommon : public QObject
         QVERIFY(!gStore.calendarEnabled());
         QVERIFY(!mStore.tasksEnabled());
     }
+
+    void phase50cHardening()
+    {
+        // escapeSystemdArg must double $, escape \ and ", and double %
+        QCOMPARE(OAuthCommon::escapeSystemdArg(QStringLiteral("/tmp/a$b\\c\"d%e")),
+                 QStringLiteral("/tmp/a$$b\\\\c\\\"d%%e"));
+
+        // makeHardenedRequest must refuse non-HTTPS URLs when sending a bearer token
+        const QNetworkRequest httpReq =
+            OAuthCommon::makeHardenedRequest(QUrl(QStringLiteral("http://example.com/api")),
+                                             QStringLiteral("tok_secret"), 5000);
+        QVERIFY(!httpReq.url().isValid() || httpReq.url().isEmpty());
+        QVERIFY(httpReq.rawHeader("Authorization").isEmpty());
+
+        // readPrivateFileBounded rejects symlinks and oversized files
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString regularPath = dir.filePath(QStringLiteral("small.txt"));
+        QVERIFY(OAuthCommon::writePrivateAtomicFile(regularPath, QByteArrayLiteral("hello")));
+        QByteArray out;
+        QVERIFY(OAuthCommon::readPrivateFileBounded(regularPath, 5, out));
+        QCOMPARE(out, QByteArrayLiteral("hello"));
+        QVERIFY(!OAuthCommon::readPrivateFileBounded(regularPath, 4, out));
+
+        const QString linkPath = dir.filePath(QStringLiteral("link.txt"));
+        QVERIFY(QFile::link(regularPath, linkPath));
+        QVERIFY(!OAuthCommon::readPrivateFileBounded(linkPath, 64, out));
+
+        // saveOAuthStateProtected refuses to downgrade a keyring-backed file to plaintext
+        // when Secret Service is disabled, and tags fresh plaintext writes with "file".
+        struct EnvGuard
+        {
+            const char* name;
+            bool hadValue;
+            QByteArray oldValue;
+            EnvGuard(const char* n, const char* val)
+                : name(n), hadValue(qEnvironmentVariableIsSet(n)), oldValue(qgetenv(n))
+            {
+                qputenv(name, val);
+            }
+            ~EnvGuard()
+            {
+                if (hadValue)
+                {
+                    qputenv(name, oldValue);
+                }
+                else
+                {
+                    qunsetenv(name);
+                }
+            }
+        } disableKeyring("MAVERNIX_DISABLE_SECRET_SERVICE", "1");
+
+        const QString existingKeyringPath = dir.filePath(QStringLiteral("keyring-backed.json"));
+        QJsonObject keyringMarker;
+        keyringMarker.insert(QStringLiteral("email"), QStringLiteral("lee@example.com"));
+        keyringMarker.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
+        QVERIFY(OAuthCommon::writePrivateAtomicFile(
+            existingKeyringPath, QJsonDocument(keyringMarker).toJson(QJsonDocument::Indented)));
+
+        QJsonObject replacement;
+        replacement.insert(QStringLiteral("email"), QStringLiteral("lee@example.com"));
+        replacement.insert(QStringLiteral("access_token"), QStringLiteral("tok"));
+        replacement.insert(QStringLiteral("refresh_token"), QStringLiteral("ref"));
+        QString err;
+        QVERIFY(!OAuthCommon::saveOAuthStateProtected(
+            existingKeyringPath, QStringLiteral("test-svc"), QStringLiteral("default"),
+            QStringLiteral("Test"), replacement, &err));
+        QVERIFY(!err.isEmpty());
+
+        const QString freshPlainPath = dir.filePath(QStringLiteral("fresh-plain.json"));
+        err.clear();
+        QVERIFY(OAuthCommon::saveOAuthStateProtected(
+            freshPlainPath, QStringLiteral("test-svc"), QStringLiteral("default"),
+            QStringLiteral("Test"), replacement, &err));
+        QByteArray savedRaw;
+        QVERIFY(OAuthCommon::readPrivateFileBounded(freshPlainPath, 4096, savedRaw));
+        const QJsonObject savedObj = QJsonDocument::fromJson(savedRaw).object();
+        QCOMPARE(savedObj.value(QStringLiteral("secret_storage")).toString(), QStringLiteral("file"));
+    }
 };
 
 QTEST_MAIN(TestOAuthCommon)

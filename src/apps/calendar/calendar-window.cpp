@@ -33,12 +33,55 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QSaveFile>
+
+namespace
+{
+
+QMessageBox::StandardButton askPlainQuestion(QWidget* parent, const QString& title, const QString& text)
+{
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Question);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(title);
+    box.setText(text);
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
+    return static_cast<QMessageBox::StandardButton>(box.exec());
+}
+
+QString sanitizeExportFileName(const QString& title, const QString& fallback)
+{
+    QString out;
+    out.reserve(title.size());
+    for (const QChar ch : title)
+    {
+        if (ch == QLatin1Char('/') || ch == QLatin1Char('\\') || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+        {
+            out.append(QLatin1Char('_'));
+        }
+        else
+        {
+            out.append(ch);
+        }
+    }
+    out.replace(QLatin1String(".."), QStringLiteral("_"));
+    out = out.simplified();
+    if (out.isEmpty())
+    {
+        return fallback;
+    }
+    return out.left(80);
+}
+
+} // namespace
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -3133,8 +3176,8 @@ void CalendarWindow::deleteEventWithConfirm(const CalendarApiUtil::CalendarEvent
     if (!ev.writable) return;
     if (m_prefs.askBeforeSendingChanges)
     {
-        if (QMessageBox::question(this, QStringLiteral("Delete Event"),
-                                  QStringLiteral("Delete \u201C%1\u201D?").arg(ev.title)) != QMessageBox::Yes)
+        if (askPlainQuestion(this, QStringLiteral("Delete Event"),
+                             QStringLiteral("Delete \u201C%1\u201D?").arg(ev.title)) != QMessageBox::Yes)
         {
             return;
         }
@@ -3207,13 +3250,15 @@ void CalendarWindow::importIcsFile()
                              QStringLiteral("Could not open \u201C%1\u201D.").arg(path));
         return;
     }
-    if (file.size() > 4 * 1024 * 1024)
+    constexpr qint64 kMaxIcsBytes = 4 * 1024 * 1024;
+    const QByteArray rawIcs = file.read(kMaxIcsBytes + 1);
+    if (rawIcs.size() > kMaxIcsBytes)
     {
         QMessageBox::warning(this, QStringLiteral("Import Failed"),
                              QStringLiteral("The selected .ics file exceeds the 4 MiB limit."));
         return;
     }
-    const auto drafts = CalendarApiUtil::parseIcsEvents(file.readAll());
+    const auto drafts = CalendarApiUtil::parseIcsEvents(rawIcs);
     if (drafts.isEmpty())
     {
         QMessageBox::information(this, QStringLiteral("Import .ics"),
@@ -3267,36 +3312,72 @@ void CalendarWindow::importIcsFile()
     }
 
     const int limit = qMin(static_cast<int>(drafts.size()), 50);
-    if (QMessageBox::question(this, QStringLiteral("Confirm Import"),
-                              QStringLiteral("Import %1 event(s) from this file?").arg(limit)) != QMessageBox::Yes)
+    if (askPlainQuestion(this, QStringLiteral("Confirm Import"),
+                         QStringLiteral("Import %1 event(s) from this file?").arg(limit)) != QMessageBox::Yes)
     {
         return;
     }
 
-    for (int i = 0; i < limit; ++i)
-    {
-        m_client.createEvent(targetCalId, drafts.at(i));
-    }
+    QPointer<CalendarWindow> self(this);
+    auto batch = std::make_shared<QList<CalendarApiUtil::EventDraft>>(drafts.mid(0, limit));
+    auto nextIdx = std::make_shared<int>(0);
+    auto step = std::make_shared<std::function<void()>>();
+    *step = [self, targetCalId, batch, nextIdx, step]() {
+        if (!self)
+        {
+            *step = nullptr;
+            return;
+        }
+        const int idx = *nextIdx;
+        if (idx >= batch->size())
+        {
+            self->m_statusLabel->setText(QStringLiteral("Imported %1 event(s).").arg(batch->size()));
+            *step = nullptr;
+            return;
+        }
+        *nextIdx = idx + 1;
+        const bool isLast = (idx == batch->size() - 1);
+        self->m_client.createEvent(targetCalId, batch->at(idx), isLast, [self, batch, step, isLast](bool) {
+            if (!self)
+            {
+                *step = nullptr;
+                return;
+            }
+            if (isLast)
+            {
+                self->m_statusLabel->setText(QStringLiteral("Imported %1 event(s).").arg(batch->size()));
+                *step = nullptr;
+            }
+            else
+            {
+                (*step)();
+            }
+        });
+    };
     m_statusLabel->setText(QStringLiteral("Importing %1 event(s)\u2026").arg(limit));
+    (*step)();
 }
 
 void CalendarWindow::exportSingleEventToIcs(const CalendarApiUtil::CalendarEvent& ev)
 {
+    const QString suggested = sanitizeExportFileName(ev.title, QStringLiteral("event")) + QStringLiteral(".ics");
     const QString path = QFileDialog::getSaveFileName(
-        this, QStringLiteral("Export Event as .ics"), QStringLiteral("%1.ics").arg(ev.title),
+        this, QStringLiteral("Export Event as .ics"), suggested,
         QStringLiteral("iCalendar Files (*.ics)"));
     if (path.isEmpty())
     {
         return;
     }
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    const QByteArray payload = CalendarApiUtil::exportEventToIcs(ev);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        file.write(payload) != payload.size() || !file.commit())
     {
+        file.cancelWriting();
         QMessageBox::warning(this, QStringLiteral("Export Failed"),
                              QStringLiteral("Could not write \u201C%1\u201D.").arg(path));
         return;
     }
-    file.write(CalendarApiUtil::exportEventToIcs(ev));
     m_statusLabel->setText(QStringLiteral("Exported event to %1").arg(path));
 }
 
@@ -3328,14 +3409,16 @@ void CalendarWindow::exportVisibleEventsToIcs()
     {
         return;
     }
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    const QByteArray payload = CalendarApiUtil::exportEventsToIcs(visible);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        file.write(payload) != payload.size() || !file.commit())
     {
+        file.cancelWriting();
         QMessageBox::warning(this, QStringLiteral("Export Failed"),
                              QStringLiteral("Could not write \u201C%1\u201D.").arg(path));
         return;
     }
-    file.write(CalendarApiUtil::exportEventsToIcs(visible));
     m_statusLabel->setText(QStringLiteral("Exported %1 event(s) to %2").arg(visible.size()).arg(path));
 }
 
@@ -3602,8 +3685,8 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
         deleteBtn->setStyleSheet(QStringLiteral("color: #ff3b30;"));
         connect(deleteBtn, &QPushButton::clicked, dialog, [dialog, this, existingCopy]() {
             if (!m_prefs.askBeforeSendingChanges ||
-                QMessageBox::question(dialog, QStringLiteral("Delete Event"),
-                                      QStringLiteral("Delete \u201C%1\u201D?").arg(existingCopy.title)) == QMessageBox::Yes)
+                askPlainQuestion(dialog, QStringLiteral("Delete Event"),
+                                 QStringLiteral("Delete \u201C%1\u201D?").arg(existingCopy.title)) == QMessageBox::Yes)
             {
                 m_client.deleteEvent(existingCopy.calendarId, existingCopy.id);
                 dialog->close();

@@ -217,6 +217,7 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
         textCol->addWidget(titleLbl);
 
         subtitleOut = new QLabel(QStringLiteral("Not signed in"), btn);
+        subtitleOut->setTextFormat(Qt::PlainText);
         subtitleOut->setFont(scaled_font(subtitleOut->font(), small_words_scale));
         subtitleOut->setAttribute(Qt::WA_TransparentForMouseEvents);
         textCol->addWidget(subtitleOut);
@@ -269,12 +270,14 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     info_col->setSpacing(2);
 
     name_label = new QLabel(QStringLiteral("Google Account"));
+    name_label->setTextFormat(Qt::PlainText);
     QFont name_font = SettingsUI::adjustedFont(name_label->font(), 2);
     name_font.setBold(true);
     name_label->setFont(name_font);
     info_col->addWidget(name_label);
 
     email_label = new QLabel(QStringLiteral("Sign in to sync Drive, Calendar, Tasks, and Contacts"));
+    email_label->setTextFormat(Qt::PlainText);
     email_label->setWordWrap(true);
     email_label->setFont(scaled_font(email_label->font(), small_words_scale));
     info_col->addWidget(email_label);
@@ -490,12 +493,14 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     ms_info_col->setSpacing(2);
 
     ms_name_label = new QLabel(QStringLiteral("Microsoft Account"));
+    ms_name_label->setTextFormat(Qt::PlainText);
     QFont ms_name_font = SettingsUI::adjustedFont(ms_name_label->font(), 2);
     ms_name_font.setBold(true);
     ms_name_label->setFont(ms_name_font);
     ms_info_col->addWidget(ms_name_label);
 
     ms_email_label = new QLabel(QStringLiteral("Sign in to sync OneDrive, Calendar, Reminders, and Contacts"));
+    ms_email_label->setTextFormat(Qt::PlainText);
     ms_email_label->setWordWrap(true);
     ms_email_label->setFont(scaled_font(ms_email_label->font(), small_words_scale));
     ms_info_col->addWidget(ms_email_label);

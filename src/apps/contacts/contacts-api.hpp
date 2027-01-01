@@ -148,7 +148,8 @@ class ContactsClient : public QObject
     const QList<ContactsApiUtil::ContactGroup>& groups() const { return m_groups; }
 
     void refresh();
-    void fetchPhoto(const QString& url, std::function<void(const QPixmap& pixmap)> done);
+    void fetchPhoto(const QString& url, ContactsApiUtil::ContactProvider provider,
+                    std::function<void(const QPixmap& pixmap)> done);
 
     void createContact(const ContactsApiUtil::ContactDetail& draft,
                        std::function<void(const QString& newResourceId)> onCreated = {},

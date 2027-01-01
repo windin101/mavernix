@@ -94,10 +94,35 @@ QByteArray buildLoopbackHtmlResponse(bool success, const QString& detail)
     QByteArray response;
     response.append(success ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 400 Bad Request\r\n");
     response.append("Content-Type: text/html; charset=utf-8\r\n");
+    response.append("X-Content-Type-Options: nosniff\r\n");
+    response.append("Referrer-Policy: no-referrer\r\n");
+    response.append("Cache-Control: no-store\r\n");
     response.append("Connection: close\r\n");
     response.append("Content-Length: " + QByteArray::number(htmlBytes.size()) + "\r\n\r\n");
     response.append(htmlBytes);
     return response;
+}
+
+constexpr int kMaxActiveLoopbackSockets = 8;
+
+bool isAllowedLoopbackHost(const QByteArray& rawRequest, quint16 port)
+{
+    const QList<QByteArray> lines = rawRequest.split('\n');
+    for (int i = 1; i < lines.size(); ++i)
+    {
+        const QByteArray line = lines.at(i).trimmed();
+        if (line.isEmpty())
+        {
+            break;
+        }
+        if (line.toLower().startsWith("host:"))
+        {
+            const QByteArray host = line.mid(5).trimmed().toLower();
+            const QByteArray p = QByteArray::number(port);
+            return host == ("127.0.0.1:" + p) || host == ("localhost:" + p) || host == ("[::1]:" + p);
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -479,8 +504,16 @@ bool GoogleAccountManager::importClientJsonFile(const QString& path, QString& er
         return false;
     }
 
+    constexpr qint64 kMaxClientJsonBytes = 256 * 1024;
+    const QByteArray raw = file.read(kMaxClientJsonBytes + 1);
+    if (raw.size() > kMaxClientJsonBytes)
+    {
+        error = QStringLiteral("OAuth JSON file exceeds the 256 KiB limit.");
+        return false;
+    }
+
     GoogleAccountUtil::ClientCredentials parsed;
-    if (!GoogleAccountUtil::parseClientSecretJson(file.readAll(), parsed, error))
+    if (!GoogleAccountUtil::parseClientSecretJson(raw, parsed, error))
     {
         return false;
     }
@@ -573,9 +606,23 @@ void GoogleAccountManager::cancelSignIn()
 
 void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
 {
+    if (!socket)
+    {
+        return;
+    }
+    if (m_activeLoopbackSockets >= kMaxActiveLoopbackSockets)
+    {
+        socket->abort();
+        socket->deleteLater();
+        return;
+    }
+    ++m_activeLoopbackSockets;
     auto buffer = std::make_shared<QByteArray>();
     auto handled = std::make_shared<bool>(false);
-    connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
+        m_activeLoopbackSockets = qMax(0, m_activeLoopbackSockets - 1);
+        socket->deleteLater();
+    });
     QTimer::singleShot(kLoopbackSocketTimeoutMs, socket, [socket]() { socket->disconnectFromHost(); });
     connect(socket, &QTcpSocket::readyRead, this, [this, socket, buffer, handled]() {
         if (*handled)
@@ -597,27 +644,39 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
         }
         *handled = true;
 
-        // Ignore unrelated browser probes (e.g. /favicon.ico) without aborting sign-in.
-        const int lineEnd = buffer->indexOf('\n');
-        const QByteArray firstLine = (lineEnd >= 0 ? buffer->left(lineEnd) : *buffer).trimmed();
-        const QList<QByteArray> parts = firstLine.split(' ');
-        if (parts.size() >= 2 && parts[0] == "GET")
-        {
-            const QUrl reqUrl(QString::fromUtf8(parts[1]));
-            if (reqUrl.path() != QLatin1String("/callback"))
-            {
-                const QByteArray notFound("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                socket->write(notFound);
-                socket->flush();
-                socket->disconnectFromHost();
-                return;
-            }
-        }
-
         if (m_server == nullptr || m_pendingState.isEmpty())
         {
             const QByteArray gone("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             socket->write(gone);
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
+
+        if (!isAllowedLoopbackHost(*buffer, m_server->serverPort()))
+        {
+            socket->write(buildLoopbackHtmlResponse(false, QStringLiteral("Invalid Host header.")));
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
+
+        // Ignore unrelated browser probes (e.g. /favicon.ico) without aborting sign-in.
+        const int lineEnd = buffer->indexOf('\n');
+        const QByteArray firstLine = (lineEnd >= 0 ? buffer->left(lineEnd) : *buffer).trimmed();
+        const QList<QByteArray> parts = firstLine.split(' ');
+        if (parts.size() < 2 || parts[0] != "GET" || !parts[1].startsWith('/'))
+        {
+            socket->write(buildLoopbackHtmlResponse(false, QStringLiteral("Invalid HTTP request.")));
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
+        const QUrl reqUrl(QStringLiteral("http://127.0.0.1") + QString::fromUtf8(parts[1]));
+        if (reqUrl.path() != QLatin1String("/callback"))
+        {
+            const QByteArray notFound("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            socket->write(notFound);
             socket->flush();
             socket->disconnectFromHost();
             return;
@@ -690,6 +749,7 @@ void GoogleAccountManager::exchangeAuthCode(const QString& code, const QString& 
     body.addQueryItem(QStringLiteral("code_verifier"), verifier);
 
     QNetworkReply* reply = m_network.post(req, body.query(QUrl::FullyEncoded).toUtf8());
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray raw = reply->readAll();
         const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -776,6 +836,7 @@ void GoogleAccountManager::ensureValidAccessToken(std::function<void(bool ok)> d
     body.addQueryItem(QStringLiteral("grant_type"), QStringLiteral("refresh_token"));
 
     QNetworkReply* reply = m_network.post(req, body.query(QUrl::FullyEncoded).toUtf8());
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
         const QByteArray raw = reply->readAll();
         const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -835,6 +896,7 @@ void GoogleAccountManager::fetchUserInfo()
     req.setTransferTimeout(10000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray raw = reply->read(1024 * 1024 + 1);
         const bool ok = (reply->error() == QNetworkReply::NoError) && raw.size() <= 1024 * 1024;
@@ -878,6 +940,7 @@ void GoogleAccountManager::fetchDriveQuota()
     req.setTransferTimeout(10000);
 
     QNetworkReply* reply = m_network.get(req);
+    OAuthCommon::attachResponseSizeLimit(reply, 256 * 1024);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray raw = reply->read(1024 * 1024 + 1);
         const bool ok = (reply->error() == QNetworkReply::NoError) && raw.size() <= 1024 * 1024;
@@ -902,67 +965,93 @@ void GoogleAccountManager::fetchAvatar(const QString& urlStr)
     {
         return;
     }
-    QNetworkRequest req{parsed};
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setTransferTimeout(10000);
 
-    QNetworkReply* reply = m_network.get(req);
-    auto buf = std::make_shared<QByteArray>();
-    auto tooLarge = std::make_shared<bool>(false);
-    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
-        if (*tooLarge)
+    auto fetchHop = std::make_shared<std::function<void(const QUrl&, int)>>();
+    *fetchHop = [this, fetchHop](const QUrl& target, int hopsLeft) {
+        if (!isAllowedGoogleAvatarUrl(target))
         {
             return;
         }
-        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
-        if (lenVar.isValid() && lenVar.toLongLong() > kMaxAvatarBytes)
-        {
-            *tooLarge = true;
-            buf->clear();
-            reply->abort();
-            return;
-        }
-        buf->append(reply->readAll());
-        if (buf->size() > kMaxAvatarBytes)
-        {
-            *tooLarge = true;
-            buf->clear();
-            reply->abort();
-        }
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, buf, tooLarge]() {
-        if (!*tooLarge)
-        {
+        QNetworkRequest req{target};
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        req.setTransferTimeout(10000);
+
+        QNetworkReply* reply = m_network.get(req);
+        auto buf = std::make_shared<QByteArray>();
+        auto tooLarge = std::make_shared<bool>(false);
+        connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+            if (*tooLarge)
+            {
+                return;
+            }
+            const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+            if (lenVar.isValid() && lenVar.toLongLong() > kMaxAvatarBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+                reply->abort();
+                return;
+            }
             buf->append(reply->readAll());
             if (buf->size() > kMaxAvatarBytes)
             {
                 *tooLarge = true;
                 buf->clear();
+                reply->abort();
             }
-        }
-        const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError) && !buf->isEmpty();
-        reply->deleteLater();
-        if (!ok)
-        {
-            return;
-        }
-        QBuffer imgBuf(buf.get());
-        if (!imgBuf.open(QIODevice::ReadOnly))
-        {
-            return;
-        }
-        QImageReader reader(&imgBuf);
-        const QByteArray fmt = reader.format().toLower();
-        if (fmt != "png" && fmt != "jpeg" && fmt != "jpg" && fmt != "webp")
-        {
-            return;
-        }
-        const QImage img = reader.read();
-        if (!img.isNull())
-        {
-            emit avatarLoaded(QPixmap::fromImage(img));
-        }
-    });
+        });
+        connect(reply, &QNetworkReply::finished, this, [this, reply, buf, tooLarge, fetchHop, target, hopsLeft]() {
+            const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QVariant redirVar = reply->attribute(QNetworkRequest::RedirectionTargetAttribute);
+            if (statusCode >= 300 && statusCode < 400 && redirVar.isValid() && hopsLeft > 0)
+            {
+                const QUrl next = target.resolved(redirVar.toUrl());
+                reply->deleteLater();
+                if (isAllowedGoogleAvatarUrl(next))
+                {
+                    (*fetchHop)(next, hopsLeft - 1);
+                }
+                return;
+            }
+            if (!*tooLarge)
+            {
+                buf->append(reply->readAll());
+                if (buf->size() > kMaxAvatarBytes)
+                {
+                    *tooLarge = true;
+                    buf->clear();
+                }
+            }
+            const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError) && !buf->isEmpty();
+            reply->deleteLater();
+            if (!ok)
+            {
+                return;
+            }
+            QBuffer imgBuf(buf.get());
+            if (!imgBuf.open(QIODevice::ReadOnly))
+            {
+                return;
+            }
+            QImageReader reader(&imgBuf);
+            const QByteArray fmt = reader.format().toLower();
+            if (fmt != "png" && fmt != "jpeg" && fmt != "jpg" && fmt != "webp")
+            {
+                return;
+            }
+            const QSize sz = reader.size();
+            if (!sz.isValid() || sz.width() <= 0 || sz.height() <= 0 || sz.width() > 4096 || sz.height() > 4096)
+            {
+                return;
+            }
+            const QImage img = reader.read();
+            if (!img.isNull())
+            {
+                emit avatarLoaded(QPixmap::fromImage(img));
+            }
+        });
+    };
+    (*fetchHop)(parsed, 2);
 }
 
 void GoogleAccountManager::syncRcloneConfig(bool removeRemote)
@@ -1028,10 +1117,14 @@ void GoogleAccountManager::syncRcloneConfig(bool removeRemote)
     QString err;
     if (!OAuthCommon::writeEncryptedRcloneConfig(
             rcloneConfigPath(), QLatin1String(kRcloneSecretService), QLatin1String(kSecretAccount),
-            QStringLiteral("Mavernix Google Drive rclone config"), section, m_rcloneEncrypted, &err) &&
-        !err.isEmpty())
+            QStringLiteral("Mavernix Google Drive rclone config"), section, m_rcloneEncrypted, &err))
     {
-        emit errorOccurred(err);
+        if (!err.isEmpty())
+        {
+            emit errorOccurred(err);
+        }
+        cleanLegacyRclone();
+        return;
     }
     cleanLegacyRclone();
     syncUnitIfNeeded();

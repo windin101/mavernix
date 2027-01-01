@@ -34,6 +34,24 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+
+namespace
+{
+
+QMessageBox::StandardButton askPlainQuestion(QWidget* parent, const QString& title, const QString& text)
+{
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Question);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(title);
+    box.setText(text);
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
+    return static_cast<QMessageBox::StandardButton>(box.exec());
+}
+
+} // namespace
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1229,8 +1247,8 @@ void RemindersWindow::setupMenuBar()
     connect(m_actDeleteTask, &QAction::triggered, this, [this]() {
         if (const auto* t = findTask(m_selectedTaskListId, m_selectedTaskId))
         {
-            if (QMessageBox::question(this, QStringLiteral("Delete Reminder"),
-                                      QStringLiteral("Delete \u201C%1\u201D?").arg(t->title)) == QMessageBox::Yes)
+            if (askPlainQuestion(this, QStringLiteral("Delete Reminder"),
+                                 QStringLiteral("Delete \u201C%1\u201D?").arg(t->title)) == QMessageBox::Yes)
             {
                 m_client.deleteTask(t->listId, t->id);
             }
@@ -1927,8 +1945,8 @@ void RemindersWindow::setupInspectorPanel()
     connect(m_inspDeleteBtn, &QPushButton::clicked, this, [this]() {
         const auto* t = findTask(m_inspectorListId, m_inspectorTaskId);
         if (!t) return;
-        if (QMessageBox::question(this, QStringLiteral("Delete Reminder"),
-                                  QStringLiteral("Delete \u201C%1\u201D?").arg(t->title)) == QMessageBox::Yes)
+        if (askPlainQuestion(this, QStringLiteral("Delete Reminder"),
+                             QStringLiteral("Delete \u201C%1\u201D?").arg(t->title)) == QMessageBox::Yes)
         {
             const QString lId = t->listId;
             const QString tId = t->id;
@@ -4340,8 +4358,8 @@ void RemindersWindow::showTaskContextMenu(const RemindersApiUtil::Task& task, co
     else if (moveMap.contains(chosen)) m_client.moveTaskToList(task.listId, task.id, moveMap.value(chosen));
     else if (chosen == delAct)
     {
-        if (QMessageBox::question(this, QStringLiteral("Delete Reminder"),
-                                  QStringLiteral("Delete \u201C%1\u201D?").arg(task.title)) == QMessageBox::Yes)
+        if (askPlainQuestion(this, QStringLiteral("Delete Reminder"),
+                             QStringLiteral("Delete \u201C%1\u201D?").arg(task.title)) == QMessageBox::Yes)
         {
             m_client.deleteTask(task.listId, task.id);
         }
@@ -4402,8 +4420,8 @@ void RemindersWindow::showListContextMenu(const RemindersApiUtil::TaskList& list
     else if (chosen == clearAct) m_client.clearCompleted(list.id);
     else if (chosen == delAct)
     {
-        if (QMessageBox::question(this, QStringLiteral("Delete List"),
-                                  QStringLiteral("Delete \u201C%1\u201D and all its reminders?").arg(list.title)) == QMessageBox::Yes)
+        if (askPlainQuestion(this, QStringLiteral("Delete List"),
+                             QStringLiteral("Delete \u201C%1\u201D and all its reminders?").arg(list.title)) == QMessageBox::Yes)
         {
             m_client.deleteList(list.id);
         }

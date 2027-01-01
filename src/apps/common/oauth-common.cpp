@@ -7,7 +7,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QNetworkReply>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -48,18 +50,71 @@ QByteArray unescapeMountField(const QByteArray& field)
     return out;
 }
 
+constexpr qint64 kMaxOAuthStateBytes = 256 * 1024;
+
+bool ensurePrivateDirMode0700(const QString& dirPath)
+{
+    if (!QDir().mkpath(dirPath))
+    {
+        return false;
+    }
+    if (dirPath.endsWith(QStringLiteral("/mavernix")) || dirPath.contains(QStringLiteral("/mavernix/")))
+    {
+        const QByteArray dirEnc = QFile::encodeName(dirPath);
+        const int dirFd = ::open(dirEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dirFd < 0)
+        {
+            return false;
+        }
+        struct stat st{};
+        const bool ok = (::fstat(dirFd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == ::getuid());
+        if (ok)
+        {
+            ::fchmod(dirFd, 0700);
+        }
+        ::close(dirFd);
+        return ok;
+    }
+    return true;
+}
+
+void wipeAndUnlink(const QString& path)
+{
+    const QByteArray enc = QFile::encodeName(path);
+    const int fd = ::open(enc.constData(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0)
+    {
+        struct stat st{};
+        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= 4 * 1024 * 1024)
+        {
+            char zeros[4096];
+            std::memset(zeros, 0, sizeof(zeros));
+            qint64 rem = st.st_size;
+            while (rem > 0)
+            {
+                const ssize_t chunk = static_cast<ssize_t>(qMin<qint64>(rem, sizeof(zeros)));
+                const ssize_t n = ::write(fd, zeros, static_cast<size_t>(chunk));
+                if (n <= 0) break;
+                rem -= n;
+            }
+            ::fsync(fd);
+        }
+        ::close(fd);
+    }
+    ::unlink(enc.constData());
+}
+
 bool loadOAuthStateMergedUnlocked(const QString& oauthPath, const QString& secretService, const QString& secretAccount,
                                   const QString& secretLabel, QJsonObject& outObj)
 {
     outObj = QJsonObject();
-    QFile file(oauthPath);
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    QByteArray raw;
+    if (!readPrivateFileBounded(oauthPath, kMaxOAuthStateBytes, raw))
     {
         return false;
     }
 
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    file.close();
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
     if (!doc.isObject())
     {
         return false;
@@ -97,7 +152,21 @@ bool saveOAuthStateProtectedUnlocked(const QString& oauthPath, const QString& se
                                      const QString& secretAccount, const QString& secretLabel,
                                      const QJsonObject& fullObj, QString* errorOut)
 {
-    if (SecretStore::isAvailable())
+    bool wasInKeyring =
+        (fullObj.value(QStringLiteral("secret_storage")).toString() == QLatin1String("secret-service"));
+    if (!wasInKeyring)
+    {
+        QByteArray prevRaw;
+        if (readPrivateFileBounded(oauthPath, kMaxOAuthStateBytes, prevRaw))
+        {
+            const QJsonObject prevObj = QJsonDocument::fromJson(prevRaw).object();
+            wasInKeyring = (prevObj.value(QStringLiteral("secret_storage")).toString() ==
+                            QLatin1String("secret-service"));
+        }
+    }
+
+    const bool keyringAvailable = SecretStore::isAvailable();
+    if (keyringAvailable)
     {
         const QString secretPayload =
             QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(fullObj)).toJson(QJsonDocument::Compact));
@@ -107,35 +176,20 @@ bool saveOAuthStateProtectedUnlocked(const QString& oauthPath, const QString& se
             stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
             return writePrivateAtomicFile(oauthPath, QJsonDocument(stripped).toJson(QJsonDocument::Indented), errorOut);
         }
+    }
 
-        bool wasInKeyring =
-            (fullObj.value(QStringLiteral("secret_storage")).toString() == QLatin1String("secret-service"));
-        if (!wasInKeyring)
+    if (wasInKeyring || (keyringAvailable && qEnvironmentVariable("MAVERNIX_DISABLE_SECRET_SERVICE") != QLatin1String("1")))
+    {
+        if (errorOut)
         {
-            QFile prev(oauthPath);
-            if (prev.open(QIODevice::ReadOnly))
-            {
-                const QJsonObject prevObj = QJsonDocument::fromJson(prev.read(256 * 1024)).object();
-                wasInKeyring = (prevObj.value(QStringLiteral("secret_storage")).toString() ==
-                                QLatin1String("secret-service"));
-            }
+            *errorOut = QStringLiteral(
+                "System Keyring unavailable or failed; refusing to downgrade credentials to plaintext.");
         }
-        if (wasInKeyring || qEnvironmentVariable("MAVERNIX_DISABLE_SECRET_SERVICE") != QLatin1String("1"))
-        {
-            if (errorOut)
-            {
-                *errorOut = QStringLiteral(
-                    "Could not store credentials in System Keyring; refusing to downgrade to plaintext.");
-            }
-            return false;
-        }
+        return false;
     }
 
     QJsonObject diskObj = fullObj;
-    if (!diskObj.contains(QStringLiteral("secret_storage")))
-    {
-        diskObj.insert(QStringLiteral("secret_storage"), QStringLiteral("file"));
-    }
+    diskObj.insert(QStringLiteral("secret_storage"), QStringLiteral("file"));
     return writePrivateAtomicFile(oauthPath, QJsonDocument(diskObj).toJson(QJsonDocument::Indented), errorOut);
 }
 
@@ -145,7 +199,7 @@ ScopedFileLock::ScopedFileLock(const QString& lockTargetPath, int maxWaitMs)
 {
     const QString lockPath = lockTargetPath + QStringLiteral(".lock");
     const QFileInfo info(lockPath);
-    if (!QDir().mkpath(info.absolutePath()))
+    if (!ensurePrivateDirMode0700(info.absolutePath()))
     {
         return;
     }
@@ -194,7 +248,9 @@ ScopedFileLock::~ScopedFileLock()
 bool writeAtomicWithMode(const QString& path, const QByteArray& data, mode_t mode, QString* errorOut)
 {
     const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
+    const bool dirOk = (mode == 0600) ? ensurePrivateDirMode0700(info.absolutePath())
+                                      : QDir().mkpath(info.absolutePath());
+    if (!dirOk)
     {
         if (errorOut)
         {
@@ -285,10 +341,66 @@ bool writePrivateAtomicFile(const QString& path, const QByteArray& data, QString
     return writeAtomicWithMode(path, data, 0600, errorOut);
 }
 
+bool readPrivateFileBounded(const QString& path, qint64 maxBytes, QByteArray& out)
+{
+    out.clear();
+    if (maxBytes <= 0)
+    {
+        return false;
+    }
+    const QByteArray native = QFile::encodeName(path);
+    const int fd = ::open(native.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > maxBytes)
+    {
+        ::close(fd);
+        return false;
+    }
+    out.reserve(static_cast<int>(st.st_size));
+    char buf[8192];
+    for (;;)
+    {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            if (out.size() + static_cast<qint64>(n) > maxBytes)
+            {
+                out.clear();
+                ::close(fd);
+                return false;
+            }
+            out.append(buf, static_cast<int>(n));
+            continue;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        out.clear();
+        ::close(fd);
+        return false;
+    }
+    ::close(fd);
+    return true;
+}
+
 bool loadOAuthStateMerged(const QString& oauthPath, const QString& secretService, const QString& secretAccount,
                           const QString& secretLabel, QJsonObject& outObj)
 {
     ScopedFileLock lock(oauthPath);
+    if (!lock.isLocked())
+    {
+        outObj = QJsonObject();
+        return false;
+    }
     return loadOAuthStateMergedUnlocked(oauthPath, secretService, secretAccount, secretLabel, outObj);
 }
 
@@ -296,6 +408,14 @@ bool saveOAuthStateProtected(const QString& oauthPath, const QString& secretServ
                              const QString& secretLabel, const QJsonObject& fullObj, QString* errorOut)
 {
     ScopedFileLock lock(oauthPath);
+    if (!lock.isLocked())
+    {
+        if (errorOut)
+        {
+            *errorOut = QStringLiteral("Could not lock OAuth credential file.");
+        }
+        return false;
+    }
     return saveOAuthStateProtectedUnlocked(oauthPath, secretService, secretAccount, secretLabel, fullObj, errorOut);
 }
 
@@ -304,6 +424,10 @@ bool updateOAuthTokenLocked(const QString& oauthPath, const QString& secretServi
                             qint64 expiryEpoch, QJsonObject* mergedOut)
 {
     ScopedFileLock lock(oauthPath);
+    if (!lock.isLocked())
+    {
+        return false;
+    }
     QJsonObject latest;
     loadOAuthStateMergedUnlocked(oauthPath, secretService, secretAccount, secretLabel, latest);
     latest.insert(QStringLiteral("access_token"), accessToken);
@@ -318,6 +442,38 @@ bool updateOAuthTokenLocked(const QString& oauthPath, const QString& secretServi
     if (mergedOut)
     {
         *mergedOut = latest;
+    }
+    return ok;
+}
+
+bool updateOAuthBoolFieldLocked(const QString& oauthPath, const QString& secretService, const QString& secretAccount,
+                                const QString& secretLabel, const QString& key, bool value, QJsonObject* mergedOut)
+{
+    Q_UNUSED(secretService);
+    Q_UNUSED(secretAccount);
+    Q_UNUSED(secretLabel);
+
+    ScopedFileLock lock(oauthPath);
+    if (!lock.isLocked())
+    {
+        return false;
+    }
+    QByteArray raw;
+    if (!readPrivateFileBounded(oauthPath, kMaxOAuthStateBytes, raw))
+    {
+        return false;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return false;
+    }
+    QJsonObject diskObj = doc.object();
+    diskObj.insert(key, value);
+    const bool ok = writePrivateAtomicFile(oauthPath, QJsonDocument(diskObj).toJson(QJsonDocument::Indented));
+    if (ok && mergedOut)
+    {
+        *mergedOut = diskObj;
     }
     return ok;
 }
@@ -360,9 +516,35 @@ QNetworkRequest makeHardenedRequest(const QUrl& url, const QString& bearerToken,
     req.setTransferTimeout(timeoutMs);
     if (!bearerToken.isEmpty())
     {
+        if (!url.isValid() || url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0)
+        {
+            req.setUrl(QUrl());
+            return req;
+        }
         req.setRawHeader("Authorization", "Bearer " + bearerToken.toUtf8());
     }
     return req;
+}
+
+void attachResponseSizeLimit(QNetworkReply* reply, qint64 maxBytes)
+{
+    if (!reply || maxBytes <= 0)
+    {
+        return;
+    }
+    QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, [reply, maxBytes]() {
+        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (lenVar.isValid() && lenVar.toLongLong() > maxBytes)
+        {
+            reply->abort();
+        }
+    });
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply, maxBytes](qint64 received, qint64 total) {
+        if (received > maxBytes || (total > 0 && total > maxBytes))
+        {
+            reply->abort();
+        }
+    });
 }
 
 QString stripNewlines(QString s)
@@ -398,6 +580,7 @@ QString escapeSystemdArg(QString s)
     s.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
     s.replace(QLatin1Char('"'), QStringLiteral("\\\""));
     s.replace(QLatin1Char('%'), QStringLiteral("%%"));
+    s.replace(QLatin1Char('$'), QStringLiteral("$$"));
     return s;
 }
 
@@ -532,57 +715,98 @@ bool writeEncryptedRcloneConfig(const QString& rcloneConfigPath, const QString& 
                                 const QString& secretAccount, const QString& secretLabel,
                                 const QString& plainSection, bool& encryptedOut, QString* errorOut)
 {
-    const QString rcloneBin = QStandardPaths::findExecutable(QStringLiteral("rclone"));
-    const QString secretToolBin = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
+    QByteArray existingRaw;
+    const bool wasEncrypted = readPrivateFileBounded(rcloneConfigPath, kMaxOAuthStateBytes, existingRaw) &&
+                              existingRaw.contains("RCLONE_ENCRYPT_V0");
 
-    if (SecretStore::isAvailable() && !rcloneBin.isEmpty() && !secretToolBin.isEmpty())
+    auto findBin = [](const QString& name) -> QString {
+        const QString usr = QStringLiteral("/usr/bin/") + name;
+        if (QFileInfo(usr).isExecutable())
+        {
+            return usr;
+        }
+        return QStandardPaths::findExecutable(name);
+    };
+
+    const bool keyringAvailable = SecretStore::isAvailable();
+    if (keyringAvailable || wasEncrypted)
     {
+        const QString rcloneBin = findBin(QStringLiteral("rclone"));
+        const QString secretToolBin = findBin(QStringLiteral("secret-tool"));
+        if (!keyringAvailable || rcloneBin.isEmpty() || secretToolBin.isEmpty())
+        {
+            if (errorOut)
+            {
+                *errorOut = QStringLiteral(
+                    "System Keyring, rclone, or secret-tool unavailable; refusing to write plaintext rclone config.");
+            }
+            return false;
+        }
+
         QString pass;
         if (!SecretStore::lookupSecret(secretService, secretAccount, pass))
         {
             pass = generateCodeVerifier();
             if (!SecretStore::storeSecret(secretService, secretAccount, secretLabel, pass))
             {
-                pass.clear();
+                if (errorOut)
+                {
+                    *errorOut = QStringLiteral(
+                        "Could not store rclone encryption key in System Keyring; refusing plaintext fallback.");
+                }
+                return false;
             }
         }
 
-        if (!pass.isEmpty())
+        const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        const QString tmpBase = runtimeDir.isEmpty() ? QFileInfo(rcloneConfigPath).absolutePath()
+                                                     : (runtimeDir + QStringLiteral("/mavernix"));
+        if (!ensurePrivateDirMode0700(tmpBase))
         {
-            const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-            const QString tmpBase = runtimeDir.isEmpty() ? QFileInfo(rcloneConfigPath).absolutePath()
-                                                         : (runtimeDir + QStringLiteral("/mavernix"));
-            const quint64 randVal = QRandomGenerator::system()->generate64();
-            const QString tmpPlain =
-                QStringLiteral("%1/rclone-stage-%2.conf").arg(tmpBase).arg(randVal, 16, 16, QLatin1Char('0'));
-            QString stageErr;
-            if (writeAtomicWithMode(tmpPlain, plainSection.toUtf8(), 0600, &stageErr))
+            if (errorOut)
             {
-                const QString pwCmd = QStringLiteral("%1 lookup service %2 account %3")
-                                          .arg(secretToolBin, secretService, secretAccount);
-                QProcess enc;
-                enc.start(rcloneBin, {QStringLiteral("--config"), tmpPlain, QStringLiteral("--password-command"),
-                                      pwCmd, QStringLiteral("config"), QStringLiteral("encryption"),
-                                      QStringLiteral("set")});
-                if (enc.waitForFinished(15000) && enc.exitStatus() == QProcess::NormalExit && enc.exitCode() == 0)
-                {
-                    QFile staged(tmpPlain);
-                    if (staged.open(QIODevice::ReadOnly))
-                    {
-                        const QByteArray encrypted = staged.readAll();
-                        staged.close();
-                        ::unlink(QFile::encodeName(tmpPlain).constData());
-                        if (!encrypted.isEmpty() &&
-                            writePrivateAtomicFile(rcloneConfigPath, encrypted, errorOut))
-                        {
-                            encryptedOut = true;
-                            return true;
-                        }
-                    }
-                }
-                ::unlink(QFile::encodeName(tmpPlain).constData());
+                *errorOut = QStringLiteral("Could not secure rclone staging directory.");
             }
+            return false;
         }
+        const quint64 randVal = QRandomGenerator::system()->generate64();
+        const QString tmpPlain =
+            QStringLiteral("%1/rclone-stage-%2.conf").arg(tmpBase).arg(randVal, 16, 16, QLatin1Char('0'));
+        QString stageErr;
+        if (!writeAtomicWithMode(tmpPlain, plainSection.toUtf8(), 0600, &stageErr))
+        {
+            if (errorOut)
+            {
+                *errorOut = stageErr;
+            }
+            return false;
+        }
+
+        const QString pwCmd = QStringLiteral("%1 lookup service %2 account %3")
+                                  .arg(secretToolBin, secretService, secretAccount);
+        QProcess enc;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("RCLONE_PASSWORD_COMMAND"), pwCmd);
+        enc.setProcessEnvironment(env);
+        enc.start(rcloneBin, {QStringLiteral("--config"), tmpPlain, QStringLiteral("config"),
+                              QStringLiteral("encryption"), QStringLiteral("set")});
+        const bool encOk = enc.waitForFinished(15000) && enc.exitStatus() == QProcess::NormalExit &&
+                           enc.exitCode() == 0;
+        QByteArray encrypted;
+        const bool readOk = encOk && readPrivateFileBounded(tmpPlain, kMaxOAuthStateBytes, encrypted) &&
+                            encrypted.contains("RCLONE_ENCRYPT_V0");
+        wipeAndUnlink(tmpPlain);
+        if (readOk && writePrivateAtomicFile(rcloneConfigPath, encrypted, errorOut))
+        {
+            encryptedOut = true;
+            return true;
+        }
+        if (errorOut && errorOut->isEmpty())
+        {
+            *errorOut = QStringLiteral(
+                "rclone config encryption failed; refusing to downgrade rclone config to plaintext.");
+        }
+        return false;
     }
 
     encryptedOut = false;

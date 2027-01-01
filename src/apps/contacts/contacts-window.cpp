@@ -41,6 +41,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -56,9 +57,33 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 
 namespace
 {
+
+QMessageBox::StandardButton askPlainQuestion(QWidget* parent, const QString& title, const QString& text)
+{
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Question);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(title);
+    box.setText(text);
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
+    return static_cast<QMessageBox::StandardButton>(box.exec());
+}
+
+void showPlainWarning(QWidget* parent, const QString& title, const QString& text)
+{
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Warning);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(title);
+    box.setText(text);
+    box.setStandardButtons(QMessageBox::Ok);
+    box.exec();
+}
 
 QColor alphaColor(const QColor& base, double alpha)
 {
@@ -1454,7 +1479,7 @@ void ContactsWindow::rebuildContactList()
             const QString resId = c.resourceId;
             const QString initials = c.initials;
             const QString colorHex = c.color;
-            m_client.fetchPhoto(c.photoUrl, [safeList, resId, initials, colorHex](const QPixmap& pix) {
+            m_client.fetchPhoto(c.photoUrl, c.provider, [safeList, resId, initials, colorHex](const QPixmap& pix) {
                 if (!safeList || pix.isNull()) return;
                 for (int i = 0; i < safeList->count(); ++i)
                 {
@@ -1644,7 +1669,7 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
         const QString initials = contact.initials;
         const QString colorHex = contact.color;
         QPointer<QLabel> safeAvatar(avatarLabel);
-        m_client.fetchPhoto(contact.photoUrl, [this, safeAvatar, expectedId, initials, colorHex, avatarSize, liveAsyncAvatar](const QPixmap& pix) {
+        m_client.fetchPhoto(contact.photoUrl, contact.provider, [this, safeAvatar, expectedId, initials, colorHex, avatarSize, liveAsyncAvatar](const QPixmap& pix) {
             if (!safeAvatar || pix.isNull()) return;
             if (liveAsyncAvatar && m_activeResourceId != expectedId) return;
             safeAvatar->setPixmap(renderCircularAvatar(pix, initials, colorHex, avatarSize));
@@ -2175,10 +2200,12 @@ void ContactsWindow::promptChoosePhoto()
         QMessageBox::warning(this, QStringLiteral("Photo Error"), QStringLiteral("Could not read selected file."));
         return;
     }
-    const QByteArray bytes = file.readAll();
-    if (bytes.size() > 4 * 1024 * 1024)
+    constexpr qint64 kMaxPhotoBytes = 4 * 1024 * 1024;
+    const QByteArray bytes = file.read(kMaxPhotoBytes + 1);
+    if (bytes.size() > kMaxPhotoBytes)
     {
-        QMessageBox::warning(this, QStringLiteral("Photo Too Large"), QStringLiteral("Please choose an image smaller than 4 MB."));
+        showPlainWarning(this, QStringLiteral("Photo Too Large"),
+                         QStringLiteral("Please choose an image smaller than 4 MB."));
         return;
     }
     collectEditorDraft();
@@ -2389,7 +2416,7 @@ void ContactsWindow::rebuildInlineEditor()
     if (m_pendingPhotoBytes.isEmpty() && !m_pendingPhotoDelete && !m_editDraft.photoUrl.isEmpty())
     {
         QPointer<QLabel> safeAv(avLbl);
-        m_client.fetchPhoto(m_editDraft.photoUrl, [safeAv, initText, initCol](const QPixmap& pix) {
+        m_client.fetchPhoto(m_editDraft.photoUrl, m_editDraft.provider, [safeAv, initText, initCol](const QPixmap& pix) {
             if (!safeAv || pix.isNull()) return;
             safeAv->setPixmap(renderCircularAvatar(pix, initText, initCol, 84));
         });
@@ -2790,8 +2817,8 @@ void ContactsWindow::commitInlineEdit()
     {
         if (!isSafeHttpUrl(QUrl(lv.value, QUrl::StrictMode)))
         {
-            QMessageBox::warning(this, QStringLiteral("Invalid URL"),
-                                 QStringLiteral("URL \u201C%1\u201D must start with http:// or https://.").arg(lv.value));
+            showPlainWarning(this, QStringLiteral("Invalid URL"),
+                             QStringLiteral("URL \u201C%1\u201D must start with http:// or https://.").arg(lv.value));
             return;
         }
     }
@@ -2923,7 +2950,7 @@ void ContactsWindow::promptRenameGroup(const ContactsApiUtil::ContactGroup& grou
 
 void ContactsWindow::deleteGroup(const ContactsApiUtil::ContactGroup& group)
 {
-    if (QMessageBox::question(
+    if (askPlainQuestion(
             this, QStringLiteral("Delete List"),
             QStringLiteral("Delete list \u201C%1\u201D? Contacts inside it will not be deleted.").arg(group.name)) ==
         QMessageBox::Yes)
@@ -3179,20 +3206,24 @@ void ContactsWindow::importVCardFile()
         QMessageBox::warning(this, QStringLiteral("Import Error"), QStringLiteral("Could not open selected file."));
         return;
     }
-    if (file.size() > 16 * 1024 * 1024)
+    constexpr qint64 kMaxVCardFileBytes = 8 * 1024 * 1024;
+    const QByteArray raw = file.read(kMaxVCardFileBytes + 1);
+    if (raw.size() > kMaxVCardFileBytes)
     {
-        QMessageBox::warning(this, QStringLiteral("File Too Large"), QStringLiteral("vCard file exceeds 16 MB limit."));
+        showPlainWarning(this, QStringLiteral("File Too Large"), QStringLiteral("vCard file exceeds 8 MB limit."));
         return;
     }
-    const auto imported = ContactsVCardUtil::parseVCards(file.readAll());
-    if (imported.isEmpty())
+    const auto parsed = ContactsVCardUtil::parseVCards(raw);
+    if (parsed.isEmpty())
     {
         QMessageBox::information(this, QStringLiteral("Import vCard"),
                                  QStringLiteral("No valid contacts found in the selected file."));
         return;
     }
-    if (QMessageBox::question(this, QStringLiteral("Import vCard"),
-                              QStringLiteral("Import %1 contact(s) into Google Contacts?").arg(imported.size())) !=
+    constexpr int kMaxImportBatch = 250;
+    const auto imported = parsed.mid(0, kMaxImportBatch);
+    if (askPlainQuestion(this, QStringLiteral("Import vCard"),
+                         QStringLiteral("Import %1 contact(s) into Google Contacts?").arg(imported.size())) !=
         QMessageBox::Yes)
     {
         return;
@@ -3201,22 +3232,53 @@ void ContactsWindow::importVCardFile()
     m_store.lastImportIds.clear();
     ContactsStoreUtil::saveStore(m_store);
 
-    const int total = imported.size();
-    for (int i = 0; i < total; ++i)
-    {
-        const bool isLast = (i == total - 1);
-        m_client.createContact(
-            imported[i],
-            [this](const QString& newId) {
-                if (!m_store.lastImportIds.contains(newId))
+    QPointer<ContactsWindow> self(this);
+    auto batch = std::make_shared<QList<ContactsApiUtil::ContactDetail>>(imported);
+    auto nextIdx = std::make_shared<int>(0);
+    auto step = std::make_shared<std::function<void()>>();
+    *step = [self, batch, nextIdx, step]() {
+        if (!self)
+        {
+            *step = nullptr;
+            return;
+        }
+        const int idx = *nextIdx;
+        if (idx >= batch->size())
+        {
+            ContactsStoreUtil::saveStore(self->m_store);
+            self->m_statusLabel->setText(QStringLiteral("Imported %1 contact(s).").arg(batch->size()));
+            *step = nullptr;
+            return;
+        }
+        *nextIdx = idx + 1;
+        const bool isLast = (idx == batch->size() - 1);
+        self->m_client.createContact(
+            batch->at(idx),
+            [self, batch, step, isLast](const QString& newId) {
+                if (!self)
                 {
-                    m_store.lastImportIds.append(newId);
-                    ContactsStoreUtil::saveStore(m_store);
+                    *step = nullptr;
+                    return;
+                }
+                if (!newId.isEmpty() && !self->m_store.lastImportIds.contains(newId))
+                {
+                    self->m_store.lastImportIds.append(newId);
+                }
+                if (isLast)
+                {
+                    ContactsStoreUtil::saveStore(self->m_store);
+                    self->m_statusLabel->setText(QStringLiteral("Imported %1 contact(s).").arg(batch->size()));
+                    *step = nullptr;
+                }
+                else
+                {
+                    (*step)();
                 }
             },
             isLast);
-    }
-    m_statusLabel->setText(QStringLiteral("Importing %1 contact(s)\u2026").arg(total));
+    };
+    m_statusLabel->setText(QStringLiteral("Importing %1 contact(s)\u2026").arg(imported.size()));
+    (*step)();
 }
 
 void ContactsWindow::exportSingleVCard(const ContactsApiUtil::ContactDetail& contact)
@@ -3375,9 +3437,9 @@ void ContactsWindow::promptFindDuplicates()
         const auto* a = findContact(cur->data(Qt::UserRole).toString());
         const auto* b = findContact(cur->data(Qt::UserRole + 1).toString());
         if (!a || !b) return;
-        if (QMessageBox::question(&dlg, QStringLiteral("Merge Contacts"),
-                                  QStringLiteral("Merge \u201C%1\u201D into \u201C%2\u201D and delete the duplicate?")
-                                      .arg(b->name, a->name)) == QMessageBox::Yes)
+        if (askPlainQuestion(&dlg, QStringLiteral("Merge Contacts"),
+                             QStringLiteral("Merge \u201C%1\u201D into \u201C%2\u201D and delete the duplicate?")
+                                 .arg(b->name, a->name)) == QMessageBox::Yes)
         {
             executeMergePair(*a, *b);
             dlg.accept();
@@ -3432,7 +3494,9 @@ void ContactsWindow::promptMergeWithContact(const ContactsApiUtil::ContactDetail
         return;
     }
     applyFinderComboPalette(targetCombo, m_theme);
-    form->addRow(QStringLiteral("Merge into \u201C%1\u201D:").arg(primary.name), targetCombo);
+    auto* mergeLbl = new QLabel(QStringLiteral("Merge into \u201C%1\u201D:").arg(primary.name), &dlg);
+    mergeLbl->setTextFormat(Qt::PlainText);
+    form->addRow(mergeLbl, targetCombo);
     lay->addLayout(form);
 
     auto* preview = new QLabel(&dlg);
@@ -3492,8 +3556,8 @@ void ContactsWindow::goToMyCard()
 
 void ContactsWindow::deleteContactWithConfirm(const ContactsApiUtil::ContactDetail& contact)
 {
-    if (QMessageBox::question(this, QStringLiteral("Delete Contact"),
-                              QStringLiteral("Delete \u201C%1\u201D?").arg(contact.name)) == QMessageBox::Yes)
+    if (askPlainQuestion(this, QStringLiteral("Delete Contact"),
+                         QStringLiteral("Delete \u201C%1\u201D?").arg(contact.name)) == QMessageBox::Yes)
     {
         m_client.deleteContact(contact.resourceId);
     }
