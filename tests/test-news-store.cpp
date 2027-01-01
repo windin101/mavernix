@@ -24,6 +24,9 @@ class TestNewsStore : public QObject
     void testRankArticlesDiversityAndBlocking();
     void testStatePersistenceAndOfflineSaved();
     void testOpmlExportImportRoundTrip();
+    void testPodcastParsingAndChannelArtwork();
+    void testSportsLeagueFiltering();
+    void testNotificationCollectionAndSeeding();
 };
 
 void TestNewsStore::testUrlValidation()
@@ -279,6 +282,9 @@ void TestNewsStore::testStatePersistenceAndOfflineSaved()
         s1.saveStory(art, r);
         s1.recordHistory(art);
         s1.setReaderPrefs(19, false, QStringLiteral("sepia"));
+        s1.setChannelNotifyEnabled(QStringLiteral("nz-stuff"), true);
+        s1.setSportsLeagueFollowed(QStringLiteral("Rugby"), true);
+        s1.setSportsLeagueFollowed(QStringLiteral("F1"), true);
     }
 
     const QFileInfo fi(dataDir + QStringLiteral("/state.json"));
@@ -297,6 +303,9 @@ void TestNewsStore::testStatePersistenceAndOfflineSaved()
     QVERIFY(!s2.state().readerSerif);
     QCOMPARE(s2.state().readerTheme, QStringLiteral("sepia"));
     QCOMPARE(s2.state().customChannels.size(), 1);
+    QVERIFY(s2.isChannelNotifyEnabled(QStringLiteral("nz-stuff")));
+    QVERIFY(s2.isSportsLeagueFollowed(QStringLiteral("Rugby")));
+    QVERIFY(s2.isSportsLeagueFollowed(QStringLiteral("F1")));
 }
 
 void TestNewsStore::testOpmlExportImportRoundTrip()
@@ -315,6 +324,113 @@ void TestNewsStore::testOpmlExportImportRoundTrip()
     QCOMPARE(parsed[0].name, QStringLiteral("Irish Example"));
     QCOMPARE(parsed[0].feedUrl, QStringLiteral("https://irish.example/rss.xml"));
     QCOMPARE(parsed[0].countryCode, QStringLiteral("IE"));
+}
+
+void TestNewsStore::testPodcastParsingAndChannelArtwork()
+{
+    const QByteArray xml =
+        QByteArrayLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                          "<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">"
+                          "<channel>"
+                          "<title>Daily Briefing</title>"
+                          "<itunes:image href=\"https://cdn.example.nz/show-cover.jpg\" />"
+                          "<item>"
+                          "<title>Evening Edition</title>"
+                          "<link>https://example.nz/ep/1</link>"
+                          "<description>Headlines from today.</description>"
+                          "<enclosure url=\"https://cdn.example.nz/ep1.mp3\" type=\"audio/mpeg\" length=\"12345\" />"
+                          "<itunes:duration>14:32</itunes:duration>"
+                          "<pubDate>Fri, 01 Jan 2027 06:00:00 +0000</pubDate>"
+                          "</item>"
+                          "</channel></rss>");
+
+    NewsChannel ch;
+    ch.id = QStringLiteral("nz-pod");
+    ch.name = QStringLiteral("Daily Briefing");
+    ch.countryCode = QStringLiteral("NZ");
+    ch.topic = QStringLiteral("Audio");
+    ch.isAudio = true;
+
+    const QVector<NewsArticle> eps = parseFeedXml(xml, ch, 10);
+    QCOMPARE(eps.size(), 1);
+    QCOMPARE(eps[0].audioUrl, QStringLiteral("https://cdn.example.nz/ep1.mp3"));
+    QCOMPARE(eps[0].duration, QStringLiteral("14:32"));
+    QCOMPARE(eps[0].imageUrl, QStringLiteral("https://cdn.example.nz/show-cover.jpg"));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    NewsStore store(dir.path() + QStringLiteral("/d"), dir.path() + QStringLiteral("/c"));
+    const QVector<NewsChannel> audioCh = store.activeAudioChannels();
+    QVERIFY(audioCh.size() >= 3);
+    for (const NewsChannel& c : audioCh)
+    {
+        QVERIFY(c.isAudio);
+        QVERIFY(isSafeHttpUrl(c.feedUrl));
+    }
+}
+
+void TestNewsStore::testSportsLeagueFiltering()
+{
+    NewsArticle rugby;
+    rugby.title = QStringLiteral("All Blacks announce squad ahead of Eden Park test");
+    NewsArticle cricket;
+    cricket.title = QStringLiteral("Black Caps chase down target in ODI thriller");
+    NewsArticle f1;
+    f1.title = QStringLiteral("Verstappen takes pole at Melbourne Grand Prix");
+    NewsArticle football;
+    football.title = QStringLiteral("Premier League title race heats up");
+    NewsArticle leagueOnly;
+    leagueOnly.title = QStringLiteral("Warriors sign new halfback in rugby league deal");
+
+    QVERIFY(matchesSportsLeague(rugby, QStringLiteral("Rugby")));
+    QVERIFY(!matchesSportsLeague(rugby, QStringLiteral("Cricket")));
+    QVERIFY(matchesSportsLeague(cricket, QStringLiteral("Cricket")));
+    QVERIFY(matchesSportsLeague(f1, QStringLiteral("F1")));
+    QVERIFY(matchesSportsLeague(football, QStringLiteral("Football")));
+    QVERIFY(matchesSportsLeague(leagueOnly, QStringLiteral("NRL")));
+    QVERIFY(!matchesSportsLeague(leagueOnly, QStringLiteral("Rugby")));
+}
+
+void TestNewsStore::testNotificationCollectionAndSeeding()
+{
+    auto mk = [](const QString& id, const QString& ch, const QString& title, qint64 ts) {
+        NewsArticle a;
+        a.id = id;
+        a.channelId = ch;
+        a.channelName = ch;
+        a.title = title;
+        a.timestamp = ts;
+        return a;
+    };
+
+    const QVector<NewsArticle> batch1 = {
+        mk(QStringLiteral("a1"), QStringLiteral("nz-stuff"), QStringLiteral("Old story"), 100),
+        mk(QStringLiteral("a2"), QStringLiteral("uk-bbc"), QStringLiteral("Unwatched"), 200),
+    };
+    QSet<QString> notified;
+    const QSet<QString> enabled = {QStringLiteral("nz-stuff")};
+
+    // First refresh seeds silently with zero notifications.
+    const QVector<NewsNotificationItem> seeded = collectNewNotifications(batch1, notified, enabled, true, 3);
+    QVERIFY(seeded.isEmpty());
+    QVERIFY(notified.contains(QStringLiteral("a1")));
+
+    // Second refresh surfaces only unseen items from opted-in channels.
+    const QVector<NewsArticle> batch2 = {
+        mk(QStringLiteral("a1"), QStringLiteral("nz-stuff"), QStringLiteral("Old story"), 100),
+        mk(QStringLiteral("a3"), QStringLiteral("nz-stuff"), QStringLiteral("New 1"), 300),
+        mk(QStringLiteral("a4"), QStringLiteral("nz-stuff"), QStringLiteral("New 2"), 350),
+        mk(QStringLiteral("a5"), QStringLiteral("nz-stuff"), QStringLiteral("New 3"), 400),
+        mk(QStringLiteral("a6"), QStringLiteral("uk-bbc"), QStringLiteral("Ignored"), 500),
+    };
+    const QVector<NewsNotificationItem> alerts = collectNewNotifications(batch2, notified, enabled, false, 2);
+    QCOMPARE(alerts.size(), 2);
+    QCOMPARE(alerts[0].articleId, QStringLiteral("a5"));
+    QCOMPARE(alerts[1].articleId, QStringLiteral("a4"));
+
+    // Repeating same batch yields zero duplicates.
+    const QVector<NewsNotificationItem> repeat = collectNewNotifications(batch2, notified, enabled, false, 2);
+    QVERIFY(repeat.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestNewsStore)

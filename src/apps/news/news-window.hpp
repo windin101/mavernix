@@ -12,14 +12,17 @@
 #include <QVector>
 
 class QAction;
+class QAudioOutput;
 class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QMediaPlayer;
 class QPlainTextEdit;
 class QPushButton;
 class QScrollArea;
+class QSlider;
 class QStackedWidget;
 class QTextBrowser;
 class QTimer;
@@ -42,6 +45,8 @@ class NewsWindow : public QMainWindow
     {
         Today,
         TopStories,
+        Audio,
+        Sports,
         Saved,
         History,
         Topic,
@@ -74,6 +79,8 @@ class NewsWindow : public QMainWindow
     // Feed rendering
     void rebuildFeedView();
     QWidget* makeCountryFilterBar(QWidget* parent);
+    QWidget* makeSportsFilterBar(QWidget* parent);
+    QWidget* makeAudioEpisodeCard(const NewsBackend::NewsArticle& episode, QWidget* parent);
     QWidget* makeHeroCard(const NewsBackend::NewsArticle& article, QWidget* parent);
     QWidget* makeCompactTopCard(const NewsBackend::NewsArticle& article, QWidget* parent);
     QWidget* makeStoryCard(const NewsBackend::NewsArticle& article, QWidget* parent);
@@ -105,8 +112,16 @@ class NewsWindow : public QMainWindow
     void hideErrorBanner();
     void copyErrorsToClipboard();
 
-    // Regions & Sources modal
-    void openRegionsSourcesDialog(int initialTab = 0);
+    // Regions & Sources, Notifications, Sports Leagues, and Audio Player
+    void openRegionsSourcesDialog(int initialTab = 0, const QString& presetTopic = QString());
+    void openNotificationsDialog();
+    void openSportsLeaguesDialog();
+    void ensureAudioPlayer();
+    void playAudioEpisode(const NewsBackend::NewsArticle& episode);
+    void stopAndHideAudioBar();
+    void updateAudioPlayButton();
+    void updateAudioTimeLabel(qint64 posMs, qint64 durMs);
+    void cycleAudioSpeed();
 
     int activeGridColumns() const;
 
@@ -117,6 +132,7 @@ class NewsWindow : public QMainWindow
     QVector<NavState> m_history;
     int m_historyIndex = -1;
     QString m_countryFilter; // empty = All enabled countries
+    QString m_sportsFilter;  // empty = All Sports, "__my__" = My Sports, else league name
     QString m_activeSearchQuery;
     int m_feedShownCount = 24;
     int m_lastGridCols = 3;
@@ -153,6 +169,7 @@ class NewsWindow : public QMainWindow
     QPushButton* m_fwdBtn = nullptr;
     QLabel* m_toolbarTitle = nullptr;
     QPushButton* m_sourcesBtn = nullptr;
+    QPushButton* m_notifyBtn = nullptr;
     QPushButton* m_refreshBtn = nullptr;
 
     QFrame* m_errorCard = nullptr;
@@ -186,6 +203,25 @@ class NewsWindow : public QMainWindow
     QTextBrowser* m_readerBrowser = nullptr;
     QLabel* m_readerLoadingLabel = nullptr;
 
+    // Persistent Audio Player bar
+    QFrame* m_audioBar = nullptr;
+    QLabel* m_audioArt = nullptr;
+    QLabel* m_audioTitle = nullptr;
+    QLabel* m_audioSubtitle = nullptr;
+    QLabel* m_audioError = nullptr;
+    QPushButton* m_audioPlayBtn = nullptr;
+    QSlider* m_audioSlider = nullptr;
+    QLabel* m_audioTime = nullptr;
+    QPushButton* m_audioSpeedBtn = nullptr;
+    QPushButton* m_audioMuteBtn = nullptr;
+    QMediaPlayer* m_audioPlayer = nullptr;
+    QAudioOutput* m_audioOutput = nullptr;
+    NewsBackend::NewsArticle m_activeEpisode;
+    bool m_hasActiveEpisode = false;
+    bool m_audioSeeking = false;
+    int m_audioSpeedIdx = 0;
+
     QTimer* m_searchDebounce = nullptr;
     QTimer* m_resizeDebounce = nullptr;
+    QTimer* m_autoRefreshTimer = nullptr;
 };

@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QAudioOutput>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -22,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMediaPlayer>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -33,6 +35,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTextBrowser>
@@ -56,12 +59,28 @@ constexpr int kRoleColor = Qt::UserRole + 3;
 constexpr int kItemHeader = 0;
 constexpr int kItemToday = 1;
 constexpr int kItemTopStories = 2;
-constexpr int kItemSaved = 3;
-constexpr int kItemHistory = 4;
-constexpr int kItemTopic = 5;
-constexpr int kItemChannel = 6;
+constexpr int kItemAudio = 3;
+constexpr int kItemSports = 4;
+constexpr int kItemSaved = 5;
+constexpr int kItemHistory = 6;
+constexpr int kItemTopic = 7;
+constexpr int kItemChannel = 8;
 
 constexpr int kFeedPageSize = 24;
+
+QString formatDurationMs(qint64 ms)
+{
+    if (ms < 0) ms = 0;
+    const qint64 secs = ms / 1000;
+    const qint64 hrs = secs / 3600;
+    const qint64 mins = (secs % 3600) / 60;
+    const qint64 rem = secs % 60;
+    if (hrs > 0)
+    {
+        return QStringLiteral("%1:%2:%3").arg(hrs).arg(mins, 2, 10, QLatin1Char('0')).arg(rem, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1:%2").arg(mins, 2, 10, QLatin1Char('0')).arg(rem, 2, 10, QLatin1Char('0'));
+}
 
 void clearLayout(QLayout* layout)
 {
@@ -253,6 +272,17 @@ QPixmap paintNewsGlyph(const QString& id, const QColor& color, int sizePx = 18)
         p.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(QColor(color.red(), color.green(), color.blue(), 60));
         p.drawPath(flask);
+    }
+    else if (id == QLatin1String("Audio"))
+    {
+        // Headphones glyph
+        p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(3.0, 2.8, 12.0, 12.0), 0, 180 * 16);
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawRoundedRect(QRectF(2.4, 8.8, 3.6, 6.2), 1.4, 1.4);
+        p.drawRoundedRect(QRectF(12.0, 8.8, 3.6, 6.2), 1.4, 1.4);
     }
     else if (id == QLatin1String("Sports"))
     {
@@ -501,6 +531,14 @@ NewsWindow::NewsWindow(NewsBackend::NewsStore* store, const QString& initialView
     {
         navigateTo({ViewKind::TopStories, QString()}, true);
     }
+    else if (viewLower == QLatin1String("audio"))
+    {
+        navigateTo({ViewKind::Audio, QString()}, true);
+    }
+    else if (viewLower == QLatin1String("sports"))
+    {
+        navigateTo({ViewKind::Sports, QString()}, true);
+    }
     else if (viewLower == QLatin1String("saved"))
     {
         navigateTo({ViewKind::Saved, QString()}, true);
@@ -522,6 +560,16 @@ NewsWindow::NewsWindow(NewsBackend::NewsStore* store, const QString& initialView
 
     if (m_store)
     {
+        m_autoRefreshTimer = new QTimer(this);
+        m_autoRefreshTimer->setInterval(15 * 60 * 1000);
+        connect(m_autoRefreshTimer, &QTimer::timeout, this, [this]() {
+            if (m_store && !m_store->isRefreshing())
+            {
+                m_store->refreshAll();
+            }
+        });
+        m_autoRefreshTimer->start();
+
         QTimer::singleShot(150, this, [this]() {
             if (m_store && !m_store->isRefreshing())
             {
@@ -595,6 +643,8 @@ void NewsWindow::buildUi()
         const QString key = item->data(kRoleKey).toString();
         if (kind == kItemToday) navigateTo({ViewKind::Today, QString()});
         else if (kind == kItemTopStories) navigateTo({ViewKind::TopStories, QString()});
+        else if (kind == kItemAudio) navigateTo({ViewKind::Audio, QString()});
+        else if (kind == kItemSports) navigateTo({ViewKind::Sports, QString()});
         else if (kind == kItemSaved) navigateTo({ViewKind::Saved, QString()});
         else if (kind == kItemHistory) navigateTo({ViewKind::History, QString()});
         else if (kind == kItemTopic) navigateTo({ViewKind::Topic, key});
@@ -653,6 +703,11 @@ void NewsWindow::buildUi()
     m_toolbarTitle->setFont(ttf);
     tbLay->addWidget(m_toolbarTitle);
     tbLay->addStretch(1);
+
+    m_notifyBtn = new QPushButton(QStringLiteral("Notifications\u2026"), m_toolbar);
+    m_notifyBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_notifyBtn, &QPushButton::clicked, this, &NewsWindow::openNotificationsDialog);
+    tbLay->addWidget(m_notifyBtn);
 
     m_sourcesBtn = new QPushButton(QStringLiteral("Regions && Sources\u2026"), m_toolbar);
     m_sourcesBtn->setCursor(Qt::PointingHandCursor);
@@ -916,6 +971,115 @@ void NewsWindow::buildUi()
     m_stack->addWidget(m_readerPage);
 
     rightV->addWidget(m_stack, 1);
+
+    // --- Persistent Bottom Audio Briefing Player Bar ---
+    m_audioBar = new QFrame(rightCol);
+    m_audioBar->setObjectName(QStringLiteral("newsAudioBar"));
+    m_audioBar->setVisible(false);
+    auto* abLay = new QHBoxLayout(m_audioBar);
+    abLay->setContentsMargins(14, 8, 14, 8);
+    abLay->setSpacing(10);
+
+    m_audioArt = new QLabel(m_audioBar);
+    m_audioArt->setFixedSize(40, 40);
+    m_audioArt->setAlignment(Qt::AlignCenter);
+    abLay->addWidget(m_audioArt);
+
+    auto* metaV = new QVBoxLayout();
+    metaV->setSpacing(1);
+    m_audioTitle = new ElidedLabel(QString(), m_audioBar);
+    QFont atf = m_audioTitle->font();
+    atf.setBold(true);
+    atf.setPixelSize(12);
+    m_audioTitle->setFont(atf);
+    metaV->addWidget(m_audioTitle);
+
+    m_audioSubtitle = new ElidedLabel(QString(), m_audioBar);
+    m_audioSubtitle->setStyleSheet(QStringLiteral("font-size: 11px;"));
+    metaV->addWidget(m_audioSubtitle);
+
+    m_audioError = new ElidedLabel(QString(), m_audioBar);
+    m_audioError->setStyleSheet(QStringLiteral("color: #ff3b30; font-size: 11px;"));
+    m_audioError->setVisible(false);
+    metaV->addWidget(m_audioError);
+    abLay->addLayout(metaV, 2);
+
+    auto* back15Btn = new QPushButton(QStringLiteral("-15s"), m_audioBar);
+    back15Btn->setFixedWidth(48);
+    back15Btn->setCursor(Qt::PointingHandCursor);
+    connect(back15Btn, &QPushButton::clicked, this, [this]() {
+        if (m_audioPlayer) m_audioPlayer->setPosition(qMax<qint64>(0, m_audioPlayer->position() - 15000));
+    });
+    abLay->addWidget(back15Btn);
+
+    m_audioPlayBtn = new QPushButton(QStringLiteral("Play"), m_audioBar);
+    m_audioPlayBtn->setObjectName(QStringLiteral("newsPrimaryBtn"));
+    m_audioPlayBtn->setFixedWidth(68);
+    m_audioPlayBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_audioPlayBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_audioPlayer) return;
+        if (m_audioPlayer->playbackState() == QMediaPlayer::PlayingState)
+        {
+            m_audioPlayer->pause();
+        }
+        else
+        {
+            m_audioPlayer->play();
+        }
+    });
+    abLay->addWidget(m_audioPlayBtn);
+
+    auto* fwd15Btn = new QPushButton(QStringLiteral("+15s"), m_audioBar);
+    fwd15Btn->setFixedWidth(48);
+    fwd15Btn->setCursor(Qt::PointingHandCursor);
+    connect(fwd15Btn, &QPushButton::clicked, this, [this]() {
+        if (m_audioPlayer)
+        {
+            const qint64 dur = m_audioPlayer->duration();
+            const qint64 next = m_audioPlayer->position() + 15000;
+            m_audioPlayer->setPosition(dur > 0 ? qMin(dur, next) : next);
+        }
+    });
+    abLay->addWidget(fwd15Btn);
+
+    m_audioSlider = new QSlider(Qt::Horizontal, m_audioBar);
+    m_audioSlider->setRange(0, 0);
+    m_audioSlider->setMinimumWidth(120);
+    connect(m_audioSlider, &QSlider::sliderPressed, this, [this]() { m_audioSeeking = true; });
+    connect(m_audioSlider, &QSlider::sliderReleased, this, [this]() {
+        m_audioSeeking = false;
+        if (m_audioPlayer) m_audioPlayer->setPosition(m_audioSlider->value());
+    });
+    abLay->addWidget(m_audioSlider, 3);
+
+    m_audioTime = new QLabel(QStringLiteral("00:00 / 00:00"), m_audioBar);
+    m_audioTime->setStyleSheet(QStringLiteral("font-size: 11px;"));
+    m_audioTime->setMinimumWidth(84);
+    m_audioTime->setAlignment(Qt::AlignCenter);
+    abLay->addWidget(m_audioTime);
+
+    m_audioSpeedBtn = new QPushButton(QStringLiteral("1\u00D7"), m_audioBar);
+    m_audioSpeedBtn->setFixedWidth(48);
+    m_audioSpeedBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_audioSpeedBtn, &QPushButton::clicked, this, &NewsWindow::cycleAudioSpeed);
+    abLay->addWidget(m_audioSpeedBtn);
+
+    m_audioMuteBtn = new QPushButton(QStringLiteral("Mute"), m_audioBar);
+    m_audioMuteBtn->setCheckable(true);
+    m_audioMuteBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_audioMuteBtn, &QPushButton::clicked, this, [this](bool muted) {
+        if (m_audioOutput) m_audioOutput->setMuted(muted);
+        m_audioMuteBtn->setText(muted ? QStringLiteral("Muted") : QStringLiteral("Mute"));
+    });
+    abLay->addWidget(m_audioMuteBtn);
+
+    auto* closeAudioBtn = new QPushButton(QStringLiteral("\u00D7"), m_audioBar);
+    closeAudioBtn->setFixedSize(26, 26);
+    closeAudioBtn->setToolTip(QStringLiteral("Stop and close player"));
+    connect(closeAudioBtn, &QPushButton::clicked, this, &NewsWindow::stopAndHideAudioBar);
+    abLay->addWidget(closeAudioBtn);
+
+    rightV->addWidget(m_audioBar);
     rootH->addWidget(rightCol, 1);
 }
 
@@ -1003,6 +1167,15 @@ void NewsWindow::wireStoreSignals()
             m_readerLoading = false;
             showReaderError(error);
         });
+    connect(m_store, &NewsBackend::NewsStore::newNotificationsReady, this,
+        [](const QVector<NewsBackend::NewsNotificationItem>& items) {
+            for (const auto& item : items)
+            {
+                NewsBackend::sendDesktopNotification(
+                    item.channelName.isEmpty() ? QStringLiteral("News") : item.channelName,
+                    item.title);
+            }
+        });
 }
 
 void NewsWindow::paintEvent(QPaintEvent* event)
@@ -1082,6 +1255,7 @@ void NewsWindow::applyTheme(const FinderThemeSpec& spec)
             "QPushButton#newsMoreBtn:hover { background-color: %12; color: %2; }"
             "QFrame#newsErrorCard { background-color: %22; border: 1px solid #ff3b30; border-radius: 10px; }"
             "QFrame#newsNoticeCard { background-color: %23; border: 1px solid %4; border-radius: 10px; }"
+            "QFrame#newsAudioBar { background-color: %23; border-top: 1px solid %4; }"
             "QPlainTextEdit { background-color: %24; color: %2; border: 1px solid %4; border-radius: 6px; padding: 6px; }"
             "QScrollArea { background: transparent; border: none; }")
             .arg(winBg, textCss, sbBg, divCss)
@@ -1145,6 +1319,8 @@ void NewsWindow::rebuildSidebar()
     const int savedCount = m_store ? m_store->state().savedStories.size() : 0;
     addRow(QStringLiteral("Today"), kItemToday, QStringLiteral("today"));
     addRow(QStringLiteral("Top Stories"), kItemTopStories, QStringLiteral("top"));
+    addRow(QStringLiteral("Audio"), kItemAudio, QStringLiteral("Audio"));
+    addRow(QStringLiteral("Sports"), kItemSports, QStringLiteral("Sports"));
     addRow(savedCount > 0 ? QStringLiteral("Saved Stories (%1)").arg(savedCount) : QStringLiteral("Saved Stories"),
         kItemSaved, QStringLiteral("saved"));
     addRow(QStringLiteral("History"), kItemHistory, QStringLiteral("history"));
@@ -1153,6 +1329,7 @@ void NewsWindow::rebuildSidebar()
         kItemHeader, QString());
     for (const QString& topic : NewsBackend::standardTopics())
     {
+        if (topic == QLatin1String("Sports")) continue;
         if (m_store && m_store->state().blockedTopics.contains(topic))
         {
             continue;
@@ -1233,6 +1410,8 @@ void NewsWindow::updateSidebarSelection()
         bool match = false;
         if (nav.kind == ViewKind::Today && kind == kItemToday) match = true;
         else if (nav.kind == ViewKind::TopStories && kind == kItemTopStories) match = true;
+        else if (nav.kind == ViewKind::Audio && kind == kItemAudio) match = true;
+        else if (nav.kind == ViewKind::Sports && kind == kItemSports) match = true;
         else if (nav.kind == ViewKind::Saved && kind == kItemSaved) match = true;
         else if (nav.kind == ViewKind::History && kind == kItemHistory) match = true;
         else if (nav.kind == ViewKind::Topic && kind == kItemTopic && key == nav.key) match = true;
@@ -1335,6 +1514,43 @@ QVector<NewsBackend::NewsArticle> NewsWindow::filteredArticlesForView(const NavS
     if (!m_store) return {};
     const qint64 now = QDateTime::currentSecsSinceEpoch();
 
+    if (nav.kind == ViewKind::Audio)
+    {
+        return m_store->audioEpisodes();
+    }
+    if (nav.kind == ViewKind::Sports)
+    {
+        const QVector<NewsBackend::NewsArticle> pool = m_store->sportsArticles();
+        if (m_sportsFilter.isEmpty())
+        {
+            return pool;
+        }
+        QVector<NewsBackend::NewsArticle> out;
+        if (m_sportsFilter == QLatin1String("__my__"))
+        {
+            const QSet<QString> followed = m_store->state().followedSportsLeagues;
+            for (const auto& a : pool)
+            {
+                for (const QString& league : followed)
+                {
+                    if (NewsBackend::matchesSportsLeague(a, league))
+                    {
+                        out.append(a);
+                        break;
+                    }
+                }
+            }
+            return out;
+        }
+        for (const auto& a : pool)
+        {
+            if (NewsBackend::matchesSportsLeague(a, m_sportsFilter))
+            {
+                out.append(a);
+            }
+        }
+        return out;
+    }
     if (nav.kind == ViewKind::Saved)
     {
         QVector<NewsBackend::NewsArticle> out;
@@ -1707,6 +1923,8 @@ void NewsWindow::rebuildFeedView()
 
     QString viewTitle = QStringLiteral("Today");
     if (nav.kind == ViewKind::TopStories) viewTitle = QStringLiteral("Top Stories");
+    else if (nav.kind == ViewKind::Audio) viewTitle = QStringLiteral("Audio");
+    else if (nav.kind == ViewKind::Sports) viewTitle = QStringLiteral("Sports");
     else if (nav.kind == ViewKind::Saved) viewTitle = QStringLiteral("Saved Stories");
     else if (nav.kind == ViewKind::History) viewTitle = QStringLiteral("History");
     else if (nav.kind == ViewKind::Topic) viewTitle = nav.key;
@@ -1746,7 +1964,32 @@ void NewsWindow::rebuildFeedView()
         hdrRow->addSpacing(8);
         hdrRow->addWidget(dateLbl);
     }
-    hdrRow->addStretch(1);
+    if (nav.kind == ViewKind::Audio)
+    {
+        auto* subLbl = new QLabel(QStringLiteral("Open daily news briefings & podcasts"), host);
+        subLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 13px;").arg(mutedCss));
+        hdrRow->addSpacing(8);
+        hdrRow->addWidget(subLbl, 0, Qt::AlignVCenter);
+        hdrRow->addStretch(1);
+        auto* addPodBtn = new QPushButton(QStringLiteral("Add Podcast Feed\u2026"), host);
+        addPodBtn->setCursor(Qt::PointingHandCursor);
+        connect(addPodBtn, &QPushButton::clicked, this, [this]() {
+            openRegionsSourcesDialog(1, QStringLiteral("Audio"));
+        });
+        hdrRow->addWidget(addPodBtn);
+    }
+    else if (nav.kind == ViewKind::Sports)
+    {
+        hdrRow->addStretch(1);
+        auto* leaguesBtn = new QPushButton(QStringLiteral("Follow Leagues\u2026"), host);
+        leaguesBtn->setCursor(Qt::PointingHandCursor);
+        connect(leaguesBtn, &QPushButton::clicked, this, &NewsWindow::openSportsLeaguesDialog);
+        hdrRow->addWidget(leaguesBtn);
+    }
+    else
+    {
+        hdrRow->addStretch(1);
+    }
 
     if (nav.kind == ViewKind::History && !items.isEmpty())
     {
@@ -1792,6 +2035,10 @@ void NewsWindow::rebuildFeedView()
     {
         m_feedLayout->addWidget(makeCountryFilterBar(host));
     }
+    else if (nav.kind == ViewKind::Sports)
+    {
+        m_feedLayout->addWidget(makeSportsFilterBar(host));
+    }
 
     if (items.isEmpty())
     {
@@ -1802,6 +2049,14 @@ void NewsWindow::rebuildFeedView()
         if (m_store && m_store->isRefreshing())
         {
             empty->setText(QStringLiteral("Loading headlines from your selected regions\u2026"));
+        }
+        else if (nav.kind == ViewKind::Audio)
+        {
+            empty->setText(QStringLiteral("No audio briefings loaded yet. Click Refresh or add a custom podcast RSS feed."));
+        }
+        else if (nav.kind == ViewKind::Sports)
+        {
+            empty->setText(QStringLiteral("No sports stories match this filter. Try switching to All Sports or enabling UK/CA/AU/NZ sources."));
         }
         else if (nav.kind == ViewKind::Saved)
         {
@@ -1816,6 +2071,22 @@ void NewsWindow::rebuildFeedView()
             empty->setText(QStringLiteral("No stories match this view. Try enabling more countries in Regions & Sources or clicking Refresh."));
         }
         m_feedLayout->addWidget(empty);
+        m_feedLayout->addStretch(1);
+        return;
+    }
+
+    if (nav.kind == ViewKind::Audio)
+    {
+        const int audioCols = activeGridColumns() >= 3 ? 2 : 1;
+        const int showCount = qMin(items.size(), m_feedShownCount);
+        auto* grid = new QGridLayout();
+        grid->setSpacing(14);
+        for (int c = 0; c < audioCols; ++c) grid->setColumnStretch(c, 1);
+        for (int i = 0; i < showCount; ++i)
+        {
+            grid->addWidget(makeAudioEpisodeCard(items[i], host), i / audioCols, i % audioCols);
+        }
+        m_feedLayout->addLayout(grid);
         m_feedLayout->addStretch(1);
         return;
     }
@@ -1914,6 +2185,11 @@ void NewsWindow::updateThumbLabelsForUrl(const QString& url)
     if (!m_store) return;
     const QPixmap pix = m_store->cachedThumbnail(url);
     if (pix.isNull()) return;
+
+    if (m_hasActiveEpisode && m_activeEpisode.imageUrl == url && m_audioArt)
+    {
+        applyCroppedPixmap(m_audioArt, pix, 40, 40, 6, true);
+    }
 
     if (m_hasReaderArticle && m_readerArticle.imageUrl == url && m_readerHeroImage)
     {
@@ -2288,7 +2564,7 @@ void NewsWindow::copyErrorsToClipboard()
     }
 }
 
-void NewsWindow::openRegionsSourcesDialog(int initialTab)
+void NewsWindow::openRegionsSourcesDialog(int initialTab, const QString& presetTopic)
 {
     if (!m_store) return;
 
@@ -2386,7 +2662,6 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab)
         const QString codeFilter = filterCombo->currentData().toString();
         for (const auto& ch : m_store->allChannels())
         {
-            if (ch.isAudio) continue;
             if (!codeFilter.isEmpty() && ch.countryCode != codeFilter) continue;
             auto* row = new QHBoxLayout();
             auto* cb = new QCheckBox(QStringLiteral("%1  [%2 \u00B7 %3]").arg(ch.name, ch.countryCode, ch.topic), chListHost);
@@ -2429,6 +2704,12 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab)
     auto* topicCombo = new QComboBox(addBox);
     topicCombo->addItem(QStringLiteral("Top Stories"));
     for (const QString& t : NewsBackend::standardTopics()) topicCombo->addItem(t);
+    topicCombo->addItem(QStringLiteral("Audio"));
+    if (!presetTopic.isEmpty())
+    {
+        const int idx = topicCombo->findText(presetTopic, Qt::MatchFixedString);
+        if (idx >= 0) topicCombo->setCurrentIndex(idx);
+    }
     applyFinderComboPalette(topicCombo, m_theme);
     auto* addErr = new QLabel(addBox);
     addErr->setStyleSheet(QStringLiteral("color: #ff3b30; font-size: 11px;"));
@@ -2559,5 +2840,447 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab)
     {
         rebuildSidebar();
         m_store->refreshAll();
+    }
+}
+
+QWidget* NewsWindow::makeSportsFilterBar(QWidget* parent)
+{
+    auto* wrap = new QWidget(parent);
+    auto* flow = new QGridLayout(wrap);
+    flow->setContentsMargins(0, 0, 0, 4);
+    flow->setHorizontalSpacing(6);
+    flow->setVerticalSpacing(6);
+
+    const bool hasFollowed = m_store && !m_store->state().followedSportsLeagues.isEmpty();
+    if (m_sportsFilter == QLatin1String("__my__") && !hasFollowed)
+    {
+        m_sportsFilter.clear();
+    }
+
+    QVector<QPair<QString, QString>> chips;
+    chips.append({QStringLiteral("All Sports"), QString()});
+    if (hasFollowed)
+    {
+        chips.append({QStringLiteral("My Sports"), QStringLiteral("__my__")});
+    }
+    for (const QString& league : NewsBackend::standardSportsLeagues())
+    {
+        chips.append({league, league});
+    }
+
+    const int perRow = qMax(5, (width() - (m_sidebarVisible ? 232 : 0)) / 92);
+    for (int i = 0; i < chips.size(); ++i)
+    {
+        const QString label = chips[i].first;
+        const QString key = chips[i].second;
+        auto* btn = new QPushButton(label, wrap);
+        btn->setObjectName(QStringLiteral("newsChipBtn"));
+        btn->setCheckable(true);
+        btn->setChecked(m_sportsFilter == key);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            m_sportsFilter = key;
+            m_feedShownCount = kFeedPageSize;
+            rebuildFeedView();
+        });
+        flow->addWidget(btn, i / perRow, i % perRow);
+    }
+    flow->setColumnStretch(perRow, 1);
+    return wrap;
+}
+
+QWidget* NewsWindow::makeAudioEpisodeCard(const NewsBackend::NewsArticle& episode, QWidget* parent)
+{
+    const int rad = m_theme.era == FinderEra::LiquidGlass ? 13 : qMax(6, m_theme.controlRadius + 2);
+    const bool isPlayingThis = m_hasActiveEpisode && m_activeEpisode.id == episode.id &&
+                               m_audioPlayer && m_audioPlayer->playbackState() == QMediaPlayer::PlayingState;
+    auto* card = new StoryCardFrame(
+        [this, episode]() { playAudioEpisode(episode); },
+        [this, episode](const QPoint& globalPos) {
+            QMenu menu(this);
+            menu.setStyleSheet(finderMenuStylesheet(m_theme));
+            menu.addAction(QStringLiteral("Play Episode"), this, [this, episode]() { playAudioEpisode(episode); });
+            if (NewsBackend::isSafeHttpUrl(episode.link))
+            {
+                menu.addAction(QStringLiteral("Open Show Page in Browser"), this,
+                    [this, episode]() { openUrlSafely(episode.link); });
+            }
+            if (!episode.audioUrl.isEmpty())
+            {
+                menu.addAction(QStringLiteral("Copy Audio URL"), this,
+                    [this, episode]() { copyTextToClipboard(episode.audioUrl); });
+            }
+            menu.exec(globalPos);
+        },
+        parent);
+    card->setObjectName(QStringLiteral("newsAudioCard"));
+    card->setStyleSheet(cardStyleSheet(m_theme, QStringLiteral("newsAudioCard"), rad));
+
+    auto* h = new QHBoxLayout(card);
+    h->setContentsMargins(12, 12, 12, 12);
+    h->setSpacing(12);
+
+    auto* art = new QLabel(card);
+    art->setFixedSize(76, 76);
+    art->setAlignment(Qt::AlignCenter);
+    registerThumbWidget(episode.imageUrl, art, 76, 76, episode.brandColor, episode.channelName, true);
+    if (!episode.imageUrl.isEmpty() && m_store)
+    {
+        const QPixmap cached = m_store->cachedThumbnail(episode.imageUrl);
+        if (!cached.isNull())
+        {
+            applyCroppedPixmap(art, cached, 76, 76, 10, true);
+        }
+        else
+        {
+            art->setPixmap(paintPlaceholderBanner(episode.channelName, episode.brandColor, 76, 76, 10, true));
+            m_store->requestThumbnail(episode.imageUrl);
+        }
+    }
+    else
+    {
+        art->setPixmap(paintPlaceholderBanner(episode.channelName, episode.brandColor, 76, 76, 10, true));
+    }
+    h->addWidget(art, 0, Qt::AlignTop);
+
+    auto* v = new QVBoxLayout();
+    v->setSpacing(4);
+    v->addWidget(makePublisherRow(episode, card));
+
+    auto* title = new WrappedCardLabel(episode.title, card);
+    QFont tf = title->font();
+    tf.setBold(true);
+    tf.setPixelSize(14);
+    title->setFont(tf);
+    v->addWidget(title);
+
+    if (!episode.summary.isEmpty())
+    {
+        QString snip = episode.summary;
+        if (snip.length() > 140) snip = snip.left(137).trimmed() + QStringLiteral("\u2026");
+        auto* sum = new WrappedCardLabel(snip, card);
+        sum->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(finderCssColor(m_theme.mutedText)));
+        v->addWidget(sum);
+    }
+
+    v->addStretch(1);
+    auto* foot = new QHBoxLayout();
+    QStringList meta;
+    const QString age = NewsBackend::formatAge(episode.timestamp, QDateTime::currentSecsSinceEpoch());
+    if (!age.isEmpty()) meta.append(age);
+    if (!episode.duration.isEmpty()) meta.append(episode.duration);
+    auto* metaLbl = new ElidedLabel(meta.join(QStringLiteral(" \u00B7 ")), card);
+    metaLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(finderCssColor(m_theme.mutedText)));
+    foot->addWidget(metaLbl, 1);
+
+    auto* playBtn = new QPushButton(isPlayingThis ? QStringLiteral("Playing") : QStringLiteral("Play"), card);
+    playBtn->setObjectName(QStringLiteral("newsPrimaryBtn"));
+    playBtn->setEnabled(!episode.audioUrl.isEmpty());
+    playBtn->setCursor(Qt::PointingHandCursor);
+    connect(playBtn, &QPushButton::clicked, this, [this, episode]() { playAudioEpisode(episode); });
+    foot->addWidget(playBtn);
+    v->addLayout(foot);
+
+    h->addLayout(v, 1);
+    return card;
+}
+
+void NewsWindow::ensureAudioPlayer()
+{
+    if (m_audioPlayer && m_audioOutput)
+    {
+        return;
+    }
+    m_audioOutput = new QAudioOutput(this);
+    m_audioOutput->setVolume(1.0f);
+    m_audioPlayer = new QMediaPlayer(this);
+    m_audioPlayer->setAudioOutput(m_audioOutput);
+
+    connect(m_audioPlayer, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState) {
+        updateAudioPlayButton();
+        if (m_historyIndex >= 0 && m_history[m_historyIndex].kind == ViewKind::Audio)
+        {
+            rebuildFeedView();
+        }
+    });
+    connect(m_audioPlayer, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
+        if (!m_audioSeeking && m_audioSlider)
+        {
+            m_audioSlider->setValue(static_cast<int>(qMin<qint64>(pos, m_audioSlider->maximum())));
+        }
+        updateAudioTimeLabel(pos, m_audioPlayer ? m_audioPlayer->duration() : 0);
+    });
+    connect(m_audioPlayer, &QMediaPlayer::durationChanged, this, [this](qint64 dur) {
+        if (m_audioSlider)
+        {
+            m_audioSlider->setRange(0, static_cast<int>(qMax<qint64>(0, dur)));
+        }
+        updateAudioTimeLabel(m_audioPlayer ? m_audioPlayer->position() : 0, dur);
+    });
+    connect(m_audioPlayer, &QMediaPlayer::errorOccurred, this,
+        [this](QMediaPlayer::Error /*err*/, const QString& msg) {
+            if (m_audioError)
+            {
+                m_audioError->setText(msg.isEmpty() ? QStringLiteral("Playback error.") : msg);
+                m_audioError->setVisible(true);
+            }
+        });
+}
+
+void NewsWindow::playAudioEpisode(const NewsBackend::NewsArticle& episode)
+{
+    if (!NewsBackend::isSafeHttpUrl(episode.audioUrl))
+    {
+        if (m_audioBar && m_audioError)
+        {
+            m_audioBar->setVisible(true);
+            m_audioTitle->setText(episode.title);
+            m_audioSubtitle->setText(episode.channelName);
+            m_audioError->setText(QStringLiteral("Episode has no valid http/https audio URL."));
+            m_audioError->setVisible(true);
+        }
+        return;
+    }
+
+    ensureAudioPlayer();
+    const bool sameEpisode = m_hasActiveEpisode && m_activeEpisode.id == episode.id;
+    if (sameEpisode)
+    {
+        if (m_audioPlayer->playbackState() == QMediaPlayer::PlayingState)
+        {
+            m_audioPlayer->pause();
+        }
+        else
+        {
+            m_audioPlayer->play();
+        }
+        return;
+    }
+
+    m_activeEpisode = episode;
+    m_hasActiveEpisode = true;
+    m_audioBar->setVisible(true);
+    m_audioTitle->setText(episode.title);
+    m_audioSubtitle->setText(QStringLiteral("%1 \u00B7 %2").arg(episode.channelName, episode.countryCode));
+    m_audioError->clear();
+    m_audioError->setVisible(false);
+
+    if (m_store && !episode.imageUrl.isEmpty())
+    {
+        const QPixmap cached = m_store->cachedThumbnail(episode.imageUrl);
+        if (!cached.isNull())
+        {
+            applyCroppedPixmap(m_audioArt, cached, 40, 40, 6, true);
+        }
+        else
+        {
+            m_audioArt->setPixmap(paintPlaceholderBanner(episode.channelName, episode.brandColor, 40, 40, 6, true));
+            m_store->requestThumbnail(episode.imageUrl);
+        }
+    }
+    else
+    {
+        m_audioArt->setPixmap(paintPlaceholderBanner(episode.channelName, episode.brandColor, 40, 40, 6, true));
+    }
+
+    m_audioSlider->setRange(0, 0);
+    m_audioSlider->setValue(0);
+    updateAudioTimeLabel(0, 0);
+    m_audioPlayer->setSource(QUrl(episode.audioUrl));
+    m_audioPlayer->play();
+    updateAudioPlayButton();
+}
+
+void NewsWindow::stopAndHideAudioBar()
+{
+    if (m_audioPlayer)
+    {
+        m_audioPlayer->stop();
+        m_audioPlayer->setSource(QUrl());
+    }
+    m_hasActiveEpisode = false;
+    if (m_audioBar) m_audioBar->setVisible(false);
+    if (m_historyIndex >= 0 && m_history[m_historyIndex].kind == ViewKind::Audio)
+    {
+        rebuildFeedView();
+    }
+}
+
+void NewsWindow::updateAudioPlayButton()
+{
+    if (!m_audioPlayBtn || !m_audioPlayer) return;
+    m_audioPlayBtn->setText(
+        m_audioPlayer->playbackState() == QMediaPlayer::PlayingState
+            ? QStringLiteral("Pause")
+            : QStringLiteral("Play"));
+}
+
+void NewsWindow::updateAudioTimeLabel(qint64 posMs, qint64 durMs)
+{
+    if (!m_audioTime) return;
+    m_audioTime->setText(QStringLiteral("%1 / %2").arg(formatDurationMs(posMs), formatDurationMs(durMs)));
+}
+
+void NewsWindow::cycleAudioSpeed()
+{
+    static const qreal kSpeeds[] = {1.0, 1.25, 1.5, 2.0};
+    m_audioSpeedIdx = (m_audioSpeedIdx + 1) % 4;
+    const qreal rate = kSpeeds[m_audioSpeedIdx];
+    if (m_audioPlayer)
+    {
+        m_audioPlayer->setPlaybackRate(rate);
+    }
+    if (m_audioSpeedBtn)
+    {
+        m_audioSpeedBtn->setText(QStringLiteral("%1\u00D7").arg(rate));
+    }
+}
+
+void NewsWindow::openNotificationsDialog()
+{
+    if (!m_store) return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Notifications"));
+    dlg.resize(520, 520);
+    dlg.setStyleSheet(finderDialogStylesheet(m_theme) + finderScrollBarStylesheet(m_theme));
+
+    auto* root = new QVBoxLayout(&dlg);
+    root->setContentsMargins(16, 16, 16, 14);
+    root->setSpacing(10);
+
+    auto* hdr = new QLabel(
+        QStringLiteral("Choose which channels send desktop notifications when new headlines arrive (checked every 15 minutes while News is open)."),
+        &dlg);
+    hdr->setWordWrap(true);
+    hdr->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(finderCssColor(m_theme.mutedText)));
+    root->addWidget(hdr);
+
+    auto* scroll = new QScrollArea(&dlg);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* host = new QWidget(scroll);
+    auto* listLay = new QVBoxLayout(host);
+    listLay->setContentsMargins(2, 2, 2, 2);
+    listLay->setSpacing(6);
+
+    auto addSectionHeader = [&](const QString& text) {
+        auto* lbl = new QLabel(text, host);
+        QFont f = lbl->font();
+        f.setBold(true);
+        f.setPixelSize(12);
+        lbl->setFont(f);
+        lbl->setStyleSheet(QStringLiteral("padding-top: 6px;"));
+        listLay->addWidget(lbl);
+    };
+
+    auto addChannelRow = [&](const NewsBackend::NewsChannel& ch) {
+        auto* row = new QHBoxLayout();
+        row->setSpacing(10);
+        auto* badge = new QLabel(host);
+        badge->setPixmap(paintChannelBadge(ch.name, ch.brandColor, 22));
+        badge->setFixedSize(22, 22);
+        row->addWidget(badge);
+
+        auto* nameLbl = new QLabel(QStringLiteral("%1  (%2)").arg(ch.name, ch.countryCode), host);
+        row->addWidget(nameLbl, 1);
+
+        auto* cb = new QCheckBox(QStringLiteral("Notify"), host);
+        cb->setChecked(m_store->isChannelNotifyEnabled(ch.id));
+        connect(cb, &QCheckBox::toggled, &dlg, [this, id = ch.id](bool on) {
+            m_store->setChannelNotifyEnabled(id, on);
+        });
+        row->addWidget(cb);
+        listLay->addLayout(row);
+    };
+
+    QVector<NewsBackend::NewsChannel> followed;
+    QVector<NewsBackend::NewsChannel> others;
+    for (const auto& ch : m_store->allChannels())
+    {
+        if (ch.isAudio) continue;
+        if (ch.followed) followed.append(ch);
+        else others.append(ch);
+    }
+
+    if (!followed.isEmpty())
+    {
+        addSectionHeader(QStringLiteral("Channels You Follow"));
+        for (const auto& ch : followed) addChannelRow(ch);
+    }
+    if (!others.isEmpty())
+    {
+        addSectionHeader(QStringLiteral("More Channels"));
+        for (const auto& ch : others) addChannelRow(ch);
+    }
+    listLay->addStretch(1);
+    scroll->setWidget(host);
+    root->addWidget(scroll, 1);
+
+    auto* statusLbl = new QLabel(&dlg);
+    statusLbl->setWordWrap(true);
+    statusLbl->setStyleSheet(QStringLiteral("font-size: 11px; color: %1;").arg(finderCssColor(m_theme.mutedText)));
+    root->addWidget(statusLbl);
+
+    auto* foot = new QHBoxLayout();
+    auto* testBtn = new QPushButton(QStringLiteral("Send Test Notification"), &dlg);
+    connect(testBtn, &QPushButton::clicked, &dlg, [statusLbl]() {
+        const bool ok = NewsBackend::sendDesktopNotification(
+            QStringLiteral("Mavernix News"),
+            QStringLiteral("Desktop notifications are enabled for selected channels."));
+        statusLbl->setText(ok ? QStringLiteral("Test notification sent.")
+                              : QStringLiteral("Notification daemon (org.freedesktop.Notifications) is unavailable."));
+    });
+    foot->addWidget(testBtn);
+    foot->addStretch(1);
+    auto* doneBtn = new QPushButton(QStringLiteral("Done"), &dlg);
+    doneBtn->setObjectName(QStringLiteral("newsPrimaryBtn"));
+    connect(doneBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    foot->addWidget(doneBtn);
+    root->addLayout(foot);
+
+    dlg.exec();
+}
+
+void NewsWindow::openSportsLeaguesDialog()
+{
+    if (!m_store) return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Follow Sports Leagues"));
+    dlg.resize(380, 420);
+    dlg.setStyleSheet(finderDialogStylesheet(m_theme) + finderScrollBarStylesheet(m_theme));
+
+    auto* root = new QVBoxLayout(&dlg);
+    root->setContentsMargins(16, 16, 16, 14);
+    root->setSpacing(10);
+
+    auto* info = new QLabel(
+        QStringLiteral("Select leagues or sports to include in your My Sports filter."),
+        &dlg);
+    info->setWordWrap(true);
+    info->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(finderCssColor(m_theme.mutedText)));
+    root->addWidget(info);
+
+    for (const QString& league : NewsBackend::standardSportsLeagues())
+    {
+        auto* cb = new QCheckBox(league, &dlg);
+        cb->setChecked(m_store->isSportsLeagueFollowed(league));
+        connect(cb, &QCheckBox::toggled, &dlg, [this, league](bool on) {
+            m_store->setSportsLeagueFollowed(league, on);
+        });
+        root->addWidget(cb);
+    }
+    root->addStretch(1);
+
+    auto* doneBtn = new QPushButton(QStringLiteral("Done"), &dlg);
+    doneBtn->setObjectName(QStringLiteral("newsPrimaryBtn"));
+    connect(doneBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    root->addWidget(doneBtn, 0, Qt::AlignRight);
+
+    dlg.exec();
+    if (m_historyIndex >= 0 && m_history[m_historyIndex].kind == ViewKind::Sports)
+    {
+        rebuildFeedView();
     }
 }

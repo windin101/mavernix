@@ -20,7 +20,7 @@ executable(
         mavernix_controls_res,
     ],
     include_directories: include_directories('../finder'),
-    dependencies: [qt_widgets],
+    dependencies: [qt_widgets, qt_notes_media],
     install: true,
     install_dir: mavernix_bindir,
 )

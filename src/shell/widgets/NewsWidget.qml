@@ -1,6 +1,7 @@
 // News widget backed by Shell.Native FeedReader (RSS 2.0 / Atom).
 
 import QtQuick
+import Quickshell
 import Shell.Native
 import "WidgetLayout.js" as WidgetLayout
 
@@ -54,12 +55,21 @@ Item {
         Row {
             width: parent.width
             Text {
+                id: newsTitle
                 anchors.verticalCenter: parent.verticalCenter
                 text: (!newsRoot.previewMode && reader.error !== "") ? ("News · " + reader.error) : "News"
                 color: (!newsRoot.previewMode && reader.error !== "") ? "#ff453a" : (newsRoot.dimmed ? newsRoot.fgPrimary : "#ff453a")
                 font.family: newsRoot.family
                 font.pixelSize: 13
                 font.bold: true
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: !newsRoot.previewMode
+                    acceptedButtons: Qt.LeftButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Quickshell.execDetached(["mavernix-news"])
+                }
             }
             Item { width: Math.max(0, parent.width - parent.children[0].implicitWidth - refBtn.width); height: 1 }
             Rectangle {

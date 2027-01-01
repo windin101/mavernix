@@ -2,6 +2,8 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDBusInterface>
+#include <QDBusPendingCall>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -499,6 +501,163 @@ QStringList standardTopics()
     };
 }
 
+QStringList standardSportsLeagues()
+{
+    return {
+        QStringLiteral("Rugby"),
+        QStringLiteral("Cricket"),
+        QStringLiteral("Football"),
+        QStringLiteral("F1"),
+        QStringLiteral("Tennis"),
+        QStringLiteral("NBA"),
+        QStringLiteral("NHL"),
+        QStringLiteral("AFL"),
+        QStringLiteral("NRL"),
+        QStringLiteral("GAA"),
+    };
+}
+
+bool matchesSportsLeague(const NewsArticle& article, const QString& league)
+{
+    const QString key = league.trimmed().toLower();
+    if (key.isEmpty())
+    {
+        return true;
+    }
+    const QString hay = (QStringLiteral(" ") + article.title + QStringLiteral(" ") +
+                         article.summary + QStringLiteral(" ") +
+                         article.categories.join(QLatin1Char(' ')) + QStringLiteral(" "))
+                            .toLower();
+
+    QStringList terms;
+    if (key == QLatin1String("rugby"))
+    {
+        terms = {QStringLiteral("rugby union"), QStringLiteral("all blacks"), QStringLiteral("super rugby"),
+            QStringLiteral("six nations"), QStringLiteral("wallabies"), QStringLiteral("springboks"),
+            QStringLiteral("black ferns"), QStringLiteral(" rugby ")};
+        if (hay.contains(QLatin1String("rugby league")) && !hay.contains(QLatin1String("rugby union")) &&
+            !hay.contains(QLatin1String("all blacks")))
+        {
+            return false;
+        }
+    }
+    else if (key == QLatin1String("cricket"))
+    {
+        terms = {QStringLiteral("cricket"), QStringLiteral("black caps"), QStringLiteral("blackcaps"),
+            QStringLiteral("ashes"), QStringLiteral(" ipl "), QStringLiteral("test match"),
+            QStringLiteral(" t20 "), QStringLiteral(" odi ")};
+    }
+    else if (key == QLatin1String("football"))
+    {
+        terms = {QStringLiteral("football"), QStringLiteral("premier league"), QStringLiteral("champions league"),
+            QStringLiteral("fifa"), QStringLiteral("soccer"), QStringLiteral("fa cup"),
+            QStringLiteral("world cup"), QStringLiteral("a-league")};
+    }
+    else if (key == QLatin1String("f1"))
+    {
+        terms = {QStringLiteral("formula 1"), QStringLiteral("formula one"), QStringLiteral(" f1 "),
+            QStringLiteral("grand prix"), QStringLiteral("verstappen"), QStringLiteral("hamilton"),
+            QStringLiteral("ferrari"), QStringLiteral("mclaren")};
+    }
+    else if (key == QLatin1String("tennis"))
+    {
+        terms = {QStringLiteral("tennis"), QStringLiteral("wimbledon"), QStringLiteral("australian open"),
+            QStringLiteral("us open"), QStringLiteral("roland garros"), QStringLiteral(" atp "),
+            QStringLiteral(" wta ")};
+    }
+    else if (key == QLatin1String("nba"))
+    {
+        terms = {QStringLiteral(" nba "), QStringLiteral("basketball"), QStringLiteral("nba playoffs")};
+    }
+    else if (key == QLatin1String("nhl"))
+    {
+        terms = {QStringLiteral(" nhl "), QStringLiteral("ice hockey"), QStringLiteral("hockey"),
+            QStringLiteral("stanley cup"), QStringLiteral("maple leafs"), QStringLiteral("canadiens"),
+            QStringLiteral("oilers")};
+    }
+    else if (key == QLatin1String("afl"))
+    {
+        terms = {QStringLiteral(" afl "), QStringLiteral("aussie rules"), QStringLiteral("australian rules")};
+    }
+    else if (key == QLatin1String("nrl"))
+    {
+        terms = {QStringLiteral(" nrl "), QStringLiteral("warriors"), QStringLiteral("state of origin"),
+            QStringLiteral("rugby league")};
+    }
+    else if (key == QLatin1String("gaa"))
+    {
+        terms = {QStringLiteral(" gaa "), QStringLiteral("gaelic"), QStringLiteral("hurling"),
+            QStringLiteral("all-ireland")};
+    }
+    else
+    {
+        terms = {key};
+    }
+
+    for (const QString& term : terms)
+    {
+        if (hay.contains(term))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+QVector<NewsNotificationItem> collectNewNotifications(const QVector<NewsArticle>& articles,
+    QSet<QString>& notifiedIds, const QSet<QString>& notifyChannelIds,
+    bool seedOnly, int maxPerBatch)
+{
+    QVector<NewsArticle> sorted = articles;
+    std::sort(sorted.begin(), sorted.end(), [](const NewsArticle& a, const NewsArticle& b) {
+        return a.timestamp > b.timestamp;
+    });
+
+    QVector<NewsNotificationItem> out;
+    for (const NewsArticle& a : sorted)
+    {
+        if (a.id.isEmpty() || !notifyChannelIds.contains(a.channelId))
+        {
+            continue;
+        }
+        if (notifiedIds.contains(a.id))
+        {
+            continue;
+        }
+        notifiedIds.insert(a.id);
+        if (!seedOnly && out.size() < maxPerBatch)
+        {
+            out.append({a.id, a.channelName, a.title, a.summary, a.link});
+        }
+    }
+
+    if (notifiedIds.size() > 1000)
+    {
+        // Keep the set bounded so state.json never grows unboundedly.
+        QStringList keep = notifiedIds.values();
+        while (keep.size() > 800)
+        {
+            keep.removeFirst();
+        }
+        notifiedIds = QSet<QString>(keep.begin(), keep.end());
+    }
+    return out;
+}
+
+bool sendDesktopNotification(const QString& title, const QString& body)
+{
+    QDBusInterface iface(QStringLiteral("org.freedesktop.Notifications"),
+        QStringLiteral("/org/freedesktop/Notifications"),
+        QStringLiteral("org.freedesktop.Notifications"));
+    if (!iface.isValid())
+    {
+        return false;
+    }
+    iface.asyncCall(QStringLiteral("Notify"), QStringLiteral("News"), static_cast<uint>(0),
+        QStringLiteral("internet-news-reader"), title, body, QStringList(), QVariantMap(), 8000);
+    return true;
+}
+
 QVector<NewsChannel> builtInChannels()
 {
     return {
@@ -749,9 +908,11 @@ QVector<NewsArticle> parseFeedXml(const QByteArray& xml, const NewsChannel& chan
     bool inItem = false;
     bool isAtom = false;
     bool inAuthor = false;
+    bool inChannelImage = false;
     int itemIndex = 0;
 
     NewsArticle cur;
+    QString channelImageUrl;
     QString bestImgUrl;
     int bestImgScore = -1;
     QString rawDesc;
@@ -795,13 +956,32 @@ QVector<NewsArticle> parseFeedXml(const QByteArray& xml, const NewsChannel& chan
 
             if (!inItem)
             {
+                const QXmlStreamAttributes chAttrs = r.attributes();
+                if (qname == QLatin1String("itunes:image"))
+                {
+                    const QString href = decodeHtmlEntities(chAttrs.value(QLatin1String("href")).toString()).trimmed();
+                    if (channelImageUrl.isEmpty() && isSafeHttpUrl(href))
+                    {
+                        channelImageUrl = href;
+                    }
+                }
+                else if (name == QLatin1String("image"))
+                {
+                    inChannelImage = true;
+                }
+                currentText.clear();
                 continue;
             }
 
             currentText.clear();
             const QXmlStreamAttributes attrs = r.attributes();
 
-            if (name == QLatin1String("author"))
+            if (qname == QLatin1String("itunes:image"))
+            {
+                const QString href = attrs.value(QLatin1String("href")).toString().trimmed();
+                considerImageCandidate(href, 1200, bestImgUrl, bestImgScore);
+            }
+            else if (name == QLatin1String("author"))
             {
                 inAuthor = true;
             }
@@ -880,7 +1060,7 @@ QVector<NewsArticle> parseFeedXml(const QByteArray& xml, const NewsChannel& chan
         }
         else if (tok == QXmlStreamReader::Characters)
         {
-            if (inItem)
+            if (inItem || inChannelImage)
             {
                 currentText += r.text().toString();
             }
@@ -892,6 +1072,19 @@ QVector<NewsArticle> parseFeedXml(const QByteArray& xml, const NewsChannel& chan
 
             if (!inItem)
             {
+                if (inChannelImage && name == QLatin1String("url"))
+                {
+                    const QString imgUrl = decodeHtmlEntities(currentText.trimmed());
+                    if (channelImageUrl.isEmpty() && isSafeHttpUrl(imgUrl))
+                    {
+                        channelImageUrl = imgUrl;
+                    }
+                }
+                else if (name == QLatin1String("image"))
+                {
+                    inChannelImage = false;
+                }
+                currentText.clear();
                 continue;
             }
 
@@ -905,6 +1098,10 @@ QVector<NewsArticle> parseFeedXml(const QByteArray& xml, const NewsChannel& chan
                 if (bestImgUrl.isEmpty())
                 {
                     bestImgUrl = extractFirstImgFromHtml(rawDesc);
+                }
+                if (bestImgUrl.isEmpty() && !channelImageUrl.isEmpty())
+                {
+                    bestImgUrl = channelImageUrl;
                 }
                 cur.imageUrl = bestImgUrl;
                 cur.summary = stripHtml(!rawDesc.isEmpty() ? rawDesc : rawContent);
@@ -1515,6 +1712,58 @@ QVector<NewsChannel> NewsStore::activeNewsChannels() const
     return out;
 }
 
+QVector<NewsChannel> NewsStore::activeAudioChannels() const
+{
+    QVector<NewsChannel> out;
+    for (const NewsChannel& c : allChannels())
+    {
+        if (c.isAudio && !m_state.blockedChannelIds.contains(c.id) &&
+            !m_state.unfollowedChannelIds.contains(c.id))
+        {
+            out.append(c);
+        }
+    }
+    return out;
+}
+
+QVector<NewsArticle> NewsStore::audioEpisodes() const
+{
+    QVector<NewsArticle> out = m_audioEpisodes;
+    std::sort(out.begin(), out.end(), [](const NewsArticle& a, const NewsArticle& b) {
+        return a.timestamp > b.timestamp;
+    });
+    return out;
+}
+
+QVector<NewsArticle> NewsStore::sportsArticles() const
+{
+    QSet<QString> sportsChannelIds;
+    for (const NewsChannel& c : allChannels())
+    {
+        if (c.isSports || c.topic.compare(QStringLiteral("Sports"), Qt::CaseInsensitive) == 0)
+        {
+            sportsChannelIds.insert(c.id);
+        }
+    }
+    QVector<NewsArticle> out;
+    for (const NewsArticle& a : m_articles)
+    {
+        if (m_state.blockedChannelIds.contains(a.channelId))
+        {
+            continue;
+        }
+        if (sportsChannelIds.contains(a.channelId) ||
+            a.topic.compare(QStringLiteral("Sports"), Qt::CaseInsensitive) == 0)
+        {
+            out.append(a);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const NewsArticle& a, const NewsArticle& b) {
+        return a.timestamp > b.timestamp;
+    });
+    return out;
+}
+
 bool NewsStore::isCountryEnabled(const QString& code) const
 {
     return m_state.enabledCountries.contains(code.trimmed().toUpper());
@@ -1591,6 +1840,18 @@ bool NewsStore::loadState()
     {
         s.blockedTopics.insert(v.toString());
     }
+    for (const QJsonValue& v : root.value(QStringLiteral("notifyChannelIds")).toArray())
+    {
+        s.notifyChannelIds.insert(v.toString());
+    }
+    for (const QJsonValue& v : root.value(QStringLiteral("notifiedArticleIds")).toArray())
+    {
+        s.notifiedArticleIds.insert(v.toString());
+    }
+    for (const QJsonValue& v : root.value(QStringLiteral("followedSportsLeagues")).toArray())
+    {
+        s.followedSportsLeagues.insert(v.toString());
+    }
 
     const QJsonObject chAff = root.value(QStringLiteral("channelAffinity")).toObject();
     for (auto it = chAff.cbegin(); it != chAff.cend(); ++it)
@@ -1663,6 +1924,9 @@ bool NewsStore::saveState() const
     root.insert(QStringLiteral("extraFollowedChannelIds"), setToArr(m_state.extraFollowedChannelIds));
     root.insert(QStringLiteral("blockedChannelIds"), setToArr(m_state.blockedChannelIds));
     root.insert(QStringLiteral("blockedTopics"), setToArr(m_state.blockedTopics));
+    root.insert(QStringLiteral("notifyChannelIds"), setToArr(m_state.notifyChannelIds));
+    root.insert(QStringLiteral("notifiedArticleIds"), setToArr(m_state.notifiedArticleIds));
+    root.insert(QStringLiteral("followedSportsLeagues"), setToArr(m_state.followedSportsLeagues));
 
     QJsonArray customArr;
     for (const NewsChannel& c : m_state.customChannels)
@@ -1731,6 +1995,9 @@ void NewsStore::pruneChannelArticles(const QString& channelId)
     m_articles.erase(std::remove_if(m_articles.begin(), m_articles.end(),
                          [&](const NewsArticle& a) { return a.channelId == channelId; }),
         m_articles.end());
+    m_audioEpisodes.erase(std::remove_if(m_audioEpisodes.begin(), m_audioEpisodes.end(),
+                              [&](const NewsArticle& a) { return a.channelId == channelId; }),
+        m_audioEpisodes.end());
 }
 
 void NewsStore::setCountryEnabled(const QString& code, bool enabled)
@@ -1812,6 +2079,57 @@ void NewsStore::setTopicBlocked(const QString& topic, bool blocked)
     emit stateChanged();
 }
 
+void NewsStore::setChannelNotifyEnabled(const QString& channelId, bool enabled)
+{
+    if (enabled)
+    {
+        m_state.notifyChannelIds.insert(channelId);
+        // Seed currently loaded articles for this channel so enabling alerts doesn't spam existing headlines.
+        if (m_articlesByChannel.contains(channelId))
+        {
+            for (const NewsArticle& a : m_articlesByChannel.value(channelId))
+            {
+                if (!a.id.isEmpty())
+                {
+                    m_state.notifiedArticleIds.insert(a.id);
+                }
+            }
+        }
+    }
+    else
+    {
+        m_state.notifyChannelIds.remove(channelId);
+    }
+    saveState();
+    emit stateChanged();
+}
+
+bool NewsStore::isChannelNotifyEnabled(const QString& channelId) const
+{
+    return m_state.notifyChannelIds.contains(channelId);
+}
+
+void NewsStore::setSportsLeagueFollowed(const QString& league, bool followed)
+{
+    const QString clean = league.trimmed();
+    if (clean.isEmpty()) return;
+    if (followed)
+    {
+        m_state.followedSportsLeagues.insert(clean);
+    }
+    else
+    {
+        m_state.followedSportsLeagues.remove(clean);
+    }
+    saveState();
+    emit stateChanged();
+}
+
+bool NewsStore::isSportsLeagueFollowed(const QString& league) const
+{
+    return m_state.followedSportsLeagues.contains(league.trimmed());
+}
+
 bool NewsStore::addCustomChannel(const QString& name, const QString& feedUrl,
     const QString& countryCode, const QString& topic, QString* errorOut)
 {
@@ -1843,6 +2161,7 @@ bool NewsStore::addCustomChannel(const QString& name, const QString& feedUrl,
     c.brandColor = QColor(0x0a, 0x84, 0xff);
     c.builtIn = false;
     c.isSports = (c.topic.compare(QStringLiteral("Sports"), Qt::CaseInsensitive) == 0);
+    c.isAudio = (c.topic.compare(QStringLiteral("Audio"), Qt::CaseInsensitive) == 0);
     c.followed = true;
     m_state.customChannels.append(c);
     m_state.unfollowedChannelIds.remove(c.id);
@@ -2033,7 +2352,18 @@ void NewsStore::setReaderPrefs(int fontSize, bool serif, const QString& theme)
 
 void NewsStore::refreshAll()
 {
-    fetchChannels(activeNewsChannels(), true);
+    QVector<NewsChannel> combined = activeNewsChannels();
+    QSet<QString> seen;
+    for (const NewsChannel& c : combined) seen.insert(c.id);
+    for (const NewsChannel& c : activeAudioChannels())
+    {
+        if (!seen.contains(c.id))
+        {
+            combined.append(c);
+            seen.insert(c.id);
+        }
+    }
+    fetchChannels(combined, true);
 }
 
 void NewsStore::retryFailed()
@@ -2049,11 +2379,21 @@ void NewsStore::retryFailed()
         return;
     }
     QVector<NewsChannel> retryList;
+    QSet<QString> seen;
     for (const NewsChannel& c : activeNewsChannels())
     {
-        if (failedIds.contains(c.id))
+        if (failedIds.contains(c.id) && !seen.contains(c.id))
         {
             retryList.append(c);
+            seen.insert(c.id);
+        }
+    }
+    for (const NewsChannel& c : activeAudioChannels())
+    {
+        if (failedIds.contains(c.id) && !seen.contains(c.id))
+        {
+            retryList.append(c);
+            seen.insert(c.id);
         }
     }
     fetchChannels(retryList, false);
@@ -2177,13 +2517,38 @@ void NewsStore::fetchChannels(const QVector<NewsChannel>& channels, bool replace
 void NewsStore::finishRefreshBatch()
 {
     m_refreshing = false;
-    QVector<NewsArticle> combined;
+    QSet<QString> audioChannelIds;
+    for (const NewsChannel& c : allChannels())
+    {
+        if (c.isAudio) audioChannelIds.insert(c.id);
+    }
+    QVector<NewsArticle> combinedNews;
+    QVector<NewsArticle> combinedAudio;
     for (auto it = m_articlesByChannel.cbegin(); it != m_articlesByChannel.cend(); ++it)
     {
-        combined += it.value();
+        if (audioChannelIds.contains(it.key()))
+        {
+            combinedAudio += it.value();
+        }
+        else
+        {
+            combinedNews += it.value();
+        }
     }
-    m_articles = combined;
+    m_articles = combinedNews;
+    m_audioEpisodes = combinedAudio;
+
+    const bool seedOnly = !m_hasCompletedInitialRefresh;
+    m_hasCompletedInitialRefresh = true;
+    const QVector<NewsNotificationItem> alerts = collectNewNotifications(
+        m_articles, m_state.notifiedArticleIds, m_state.notifyChannelIds, seedOnly, 3);
+    saveState();
+
     emit refreshFinished(m_articles.size(), m_lastErrors);
+    if (!alerts.isEmpty())
+    {
+        emit newNotificationsReady(alerts);
+    }
     scheduleOgImageDiscovery();
 }
 

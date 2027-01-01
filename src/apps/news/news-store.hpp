@@ -101,6 +101,15 @@ struct NewsFetchError
     qint64 timestamp = 0;
 };
 
+struct NewsNotificationItem
+{
+    QString articleId;
+    QString channelName;
+    QString title;
+    QString summary;
+    QString link;
+};
+
 struct NewsState
 {
     QSet<QString> enabledCountries;
@@ -109,6 +118,9 @@ struct NewsState
     QVector<NewsChannel> customChannels;
     QSet<QString> blockedChannelIds;
     QSet<QString> blockedTopics;
+    QSet<QString> notifyChannelIds;
+    QSet<QString> notifiedArticleIds;
+    QSet<QString> followedSportsLeagues;
     QHash<QString, int> channelAffinity;
     QHash<QString, int> topicAffinity;
     QVector<SavedStoryRecord> savedStories;
@@ -123,6 +135,12 @@ QVector<NewsCountry> builtInCountries();
 QString countryDisplayName(const QString& code);
 QString countryShortLabel(const QString& code);
 QStringList standardTopics();
+QStringList standardSportsLeagues();
+bool matchesSportsLeague(const NewsArticle& article, const QString& league);
+QVector<NewsNotificationItem> collectNewNotifications(const QVector<NewsArticle>& articles,
+    QSet<QString>& notifiedIds, const QSet<QString>& notifyChannelIds,
+    bool seedOnly, int maxPerBatch = 3);
+bool sendDesktopNotification(const QString& title, const QString& body);
 QVector<NewsChannel> builtInChannels();
 NewsState defaultState();
 
@@ -161,11 +179,14 @@ class NewsStore : public QObject
     const NewsState& state() const { return m_state; }
     QVector<NewsChannel> allChannels() const;
     QVector<NewsChannel> activeNewsChannels() const;
+    QVector<NewsChannel> activeAudioChannels() const;
     bool isChannelFollowed(const NewsChannel& channel) const;
     bool isCountryEnabled(const QString& code) const;
     QStringList enabledCountryCodesOrdered() const;
 
     const QVector<NewsArticle>& articles() const { return m_articles; }
+    QVector<NewsArticle> audioEpisodes() const;
+    QVector<NewsArticle> sportsArticles() const;
     const QVector<NewsFetchError>& lastErrors() const { return m_lastErrors; }
     bool isRefreshing() const { return m_refreshing; }
 
@@ -178,6 +199,10 @@ class NewsStore : public QObject
     void setChannelFollowed(const QString& channelId, bool followed);
     void setChannelBlocked(const QString& channelId, bool blocked);
     void setTopicBlocked(const QString& topic, bool blocked);
+    void setChannelNotifyEnabled(const QString& channelId, bool enabled);
+    bool isChannelNotifyEnabled(const QString& channelId) const;
+    void setSportsLeagueFollowed(const QString& league, bool followed);
+    bool isSportsLeagueFollowed(const QString& league) const;
     bool addCustomChannel(const QString& name, const QString& feedUrl,
         const QString& countryCode, const QString& topic, QString* errorOut = nullptr);
     bool removeCustomChannel(const QString& channelId);
@@ -215,6 +240,7 @@ class NewsStore : public QObject
     void articleImageDiscovered(const QString& articleId, const QString& imageUrl);
     void readerReady(const QString& articleId, const NewsBackend::NewsReaderContent& content);
     void readerFailed(const QString& articleId, const NewsBackend::NewsFetchError& error);
+    void newNotificationsReady(const QVector<NewsBackend::NewsNotificationItem>& items);
 
   private:
     void fetchChannels(const QVector<NewsChannel>& channels, bool replaceExisting);
@@ -229,11 +255,13 @@ class NewsStore : public QObject
     QString m_cacheDir;
     NewsState m_state;
     QVector<NewsArticle> m_articles;
+    QVector<NewsArticle> m_audioEpisodes;
     QHash<QString, QVector<NewsArticle>> m_articlesByChannel;
     QVector<NewsFetchError> m_lastErrors;
 
     QNetworkAccessManager m_net;
     bool m_refreshing = false;
+    bool m_hasCompletedInitialRefresh = false;
     int m_refreshBatchId = 0;
     int m_pendingFeeds = 0;
 
@@ -253,3 +281,4 @@ class NewsStore : public QObject
 
 Q_DECLARE_METATYPE(NewsBackend::NewsFetchError)
 Q_DECLARE_METATYPE(NewsBackend::NewsReaderContent)
+Q_DECLARE_METATYPE(NewsBackend::NewsNotificationItem)
