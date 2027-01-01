@@ -507,9 +507,13 @@ PanelWindow {
         return windowPictures.isComing(window.appId, window.title, sameNamedBefore(window))
     }
 
-    // The theme's own picture for an icon name (dock.icons), else the icon
-    // theme's, else the icon named `fallback` if one is given.
+    // The active icon theme's picture for an icon name, else the theme's own
+    // fallback (dock.icons), else the icon named `fallback` if one is given.
     function iconPicture(name, fallback) {
+        const themed = themeIcons.find(name)
+        if (themed !== "") {
+            return themed
+        }
         const own = (looks.icons ?? ({}))[name]
         if (own !== undefined) {
             return "file://" + themeDirectory + "/" + own

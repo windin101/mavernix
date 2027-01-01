@@ -48,6 +48,12 @@ APPS: list[tuple[str, str, list[str]]] = [
     ("google-chrome", "google-chrome", ["chrome", "google-chrome-stable", "com.google.Chrome"]),
 ]
 
+# Era-scoped icons: only rendered & installed for the specified eras so newer
+# themes keep their genuine Apple icons untouched.
+ERA_SCOPED_APPS: list[tuple[str, str, list[str], tuple[str, ...]]] = [
+    ("launchpad-retro", "view-app-grid", ["com.apple.launchpad.launcher"], ("tiger", "snow-leopard")),
+]
+
 ADOBE_SPECS = {
     "photocraft": {
         "letters": "Ps",
@@ -1524,6 +1530,108 @@ def render_chrome(era: str) -> str:
     return svg_wrap(body, defs)
 
 
+def render_launchpad_retro(era: str) -> str:
+    """Period-authentic Launchpad rocket icons for Tiger (Aqua) and Snow Leopard (aluminium)."""
+    if era == "tiger":
+        # Brushed-silver Safari-style bezel + glowing Aqua sapphire gel dome + glossy silver rocket.
+        defs = (
+            '<linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#f8fbff"/><stop offset="32%" stop-color="#cfd6e2"/>'
+            '<stop offset="56%" stop-color="#7c8796"/><stop offset="82%" stop-color="#b8c2d0"/>'
+            '<stop offset="100%" stop-color="#e4eaf2"/></linearGradient>'
+            '<linearGradient id="dome" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#7ad4ff"/><stop offset="46%" stop-color="#1e82eb"/><stop offset="100%" stop-color="#093c8f"/></linearGradient>'
+            '<linearGradient id="gel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>'
+            '<stop offset="55%" stop-color="#ffffff" stop-opacity="0.14"/>'
+            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
+            '<linearGradient id="rocket" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="55%" stop-color="#e6ecf5"/><stop offset="100%" stop-color="#a8b4c4"/></linearGradient>'
+            '<linearGradient id="fin" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#dce4ef"/><stop offset="100%" stop-color="#8b97a8"/></linearGradient>'
+            '<linearGradient id="flame" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff07a"/><stop offset="48%" stop-color="#ff991f"/><stop offset="100%" stop-color="#e83b14"/></linearGradient>'
+            '<linearGradient id="port" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#5cc2ff"/><stop offset="100%" stop-color="#0b4694"/></linearGradient>'
+            '<clipPath id="orb"><circle cx="0" cy="0" r="91"/></clipPath>'
+            + shadow_filter("sh", dy=7, std=7, opacity=0.42)
+            + shadow_filter("rsh", dy=3, std=3, opacity=0.38)
+        )
+        body = (
+            '<g transform="translate(128,128)">'
+            '<g filter="url(#sh)">'
+            '<circle cx="0" cy="0" r="105" fill="url(#bezel)" stroke="#4c5563" stroke-width="2"/>'
+            '<circle cx="0" cy="0" r="91" fill="url(#dome)"/>'
+            '</g>'
+            '<g clip-path="url(#orb)">'
+            '<ellipse cx="0" cy="-46" rx="70" ry="38" fill="url(#gel)"/>'
+            '<ellipse cx="0" cy="66" rx="44" ry="18" fill="#6cc8ff" opacity="0.24"/>'
+            '</g>'
+            '<g transform="translate(0,2) rotate(45)" filter="url(#rsh)">'
+            # Exhaust flame
+            '<path d="M -9,34 Q 0,68 9,34 Q 0,42 -9,34 Z" fill="url(#flame)"/>'
+            # Swept side fins
+            '<path d="M -18,12 C -32,18 -38,34 -34,42 C -26,38 -18,32 -14,28 Z" fill="url(#fin)" stroke="#687385" stroke-width="1"/>'
+            '<path d="M 18,12 C 32,18 38,34 34,42 C 26,38 18,32 14,28 Z" fill="url(#fin)" stroke="#687385" stroke-width="1"/>'
+            # Main rocket fuselage
+            '<path d="M 0,-56 C 22,-34 25,-2 18,32 L -18,32 C -25,-2 -22,-34 0,-56 Z" fill="url(#rocket)" stroke="#6c7787" stroke-width="1.2"/>'
+            # Center ridge tail fin
+            '<path d="M -3,20 L 0,38 L 3,20 Z" fill="#9ba6b5"/>'
+            # Recessed Aqua glass porthole
+            '<circle cx="0" cy="-14" r="11" fill="#6e7a8c"/>'
+            '<circle cx="0" cy="-14" r="8.2" fill="url(#port)"/>'
+            '<ellipse cx="-2.5" cy="-17" rx="3.4" ry="2.2" fill="#ffffff" opacity="0.72"/>'
+            '</g>'
+            '<circle cx="0" cy="0" r="91" fill="none" stroke="#000" stroke-opacity="0.22" stroke-width="1.2"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    # snow-leopard: glossy brushed-aluminium medallion + 3D graphite rocket & Aqua-blue porthole.
+    defs = (
+        '<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#f9fbfd"/><stop offset="45%" stop-color="#d5dbe4"/><stop offset="100%" stop-color="#929baa"/></linearGradient>'
+        '<linearGradient id="alu_rim" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#a6afbd"/><stop offset="100%" stop-color="#5d6675"/></linearGradient>'
+        '<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.52"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
+        '<linearGradient id="rocket" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0%" stop-color="#5e6773"/><stop offset="55%" stop-color="#333842"/><stop offset="100%" stop-color="#1b1f26"/></linearGradient>'
+        '<linearGradient id="port" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#87dcff"/><stop offset="55%" stop-color="#2286e8"/><stop offset="100%" stop-color="#0f4994"/></linearGradient>'
+        '<clipPath id="disc"><circle cx="0" cy="0" r="98"/></clipPath>'
+        + shadow_filter("sh", dy=7, std=7, opacity=0.38)
+        + shadow_filter("rsh", dy=2, std=2, opacity=0.28)
+    )
+    body = (
+        '<g transform="translate(128,128)">'
+        '<g filter="url(#sh)">'
+        '<circle cx="0" cy="0" r="103" fill="url(#alu_rim)" stroke="#4d5563" stroke-width="1.5"/>'
+        '<circle cx="0" cy="0" r="97" fill="url(#alu)"/>'
+        '</g>'
+        '<g clip-path="url(#disc)">'
+        '<ellipse cx="0" cy="-54" rx="82" ry="44" fill="url(#sheen)"/>'
+        '</g>'
+        '<g transform="translate(0,2) rotate(45)" filter="url(#rsh)">'
+        # Sculpted graphite exhaust teardrop
+        '<path d="M -8,36 Q 0,64 8,36 Q 0,44 -8,36 Z" fill="url(#rocket)"/>'
+        # Side fins
+        '<path d="M -18,12 C -32,18 -38,34 -34,42 C -26,38 -18,32 -14,28 Z" fill="url(#rocket)"/>'
+        '<path d="M 18,12 C 32,18 38,34 34,42 C 26,38 18,32 14,28 Z" fill="url(#rocket)"/>'
+        # Fuselage
+        '<path d="M 0,-56 C 22,-34 25,-2 18,32 L -18,32 C -25,-2 -22,-34 0,-56 Z" fill="url(#rocket)"/>'
+        # Subtle metallic highlight along left curve
+        '<path d="M -2,-50 C -17,-31 -20,-4 -14,26" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="2.2" stroke-linecap="round"/>'
+        # Aqua glass porthole
+        '<circle cx="0" cy="-14" r="11" fill="#181b21"/>'
+        '<circle cx="0" cy="-14" r="8.2" fill="url(#port)"/>'
+        '<ellipse cx="-2.5" cy="-17" rx="3.2" ry="2.0" fill="#ffffff" opacity="0.68"/>'
+        '</g>'
+        '</g>'
+    )
+    return svg_wrap(body, defs)
+
+
 def render_svg(app: str, era: str) -> str:
     if app in ADOBE_SPECS:
         return render_adobe(app, era)
@@ -1545,6 +1653,8 @@ def render_svg(app: str, era: str) -> str:
         return render_news(era)
     if app == "google-chrome":
         return render_chrome(era)
+    if app == "launchpad-retro":
+        return render_launchpad_retro(era)
     raise ValueError(f"unknown app: {app}")
 
 
@@ -1616,6 +1726,24 @@ def install_into_theme(theme_dir: Path, era: str, masters: dict[tuple[str, str],
                 if link_path.is_symlink() or link_path.is_file():
                     link_path.unlink()
                 os.symlink(out_png.name, link_path)
+        for app_key, primary_stem, symlinks, allowed_eras in ERA_SCOPED_APPS:
+            if era not in allowed_eras:
+                continue
+            master = masters[(app_key, era)]
+            out_png = target_dir / f"{primary_stem}.png"
+            if out_png.is_symlink():
+                out_png.unlink()
+            if size == 512:
+                shutil.copy2(master, out_png)
+            else:
+                with Image.open(master) as im:
+                    im.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS).save(out_png, optimize=True)
+            written += 1
+            for sym in symlinks:
+                link_path = target_dir / f"{sym}.png"
+                if link_path.is_symlink() or link_path.is_file():
+                    link_path.unlink()
+                os.symlink(out_png.name, link_path)
     return written
 
 
@@ -1651,6 +1779,9 @@ def main() -> None:
         for era in ERAS:
             for app_key, _stem, _syms in APPS:
                 tasks.append((app_key, era, str(td_path / f"{era}_{app_key}.png")))
+            for app_key, _stem, _syms, allowed_eras in ERA_SCOPED_APPS:
+                if era in allowed_eras:
+                    tasks.append((app_key, era, str(td_path / f"{era}_{app_key}.png")))
         print(f"Rendering {len(tasks)} master 512x512 icons across {len(ERAS)} eras...")
         masters: dict[tuple[str, str], Path] = {}
         workers = min(len(tasks), max(2, min(12, os.cpu_count() or 4)))
