@@ -57,6 +57,9 @@ ICON_MAP: dict[str, list[tuple[str, list[str]]]] = {
     "notes": [
         ("apps", ["mavernix-notes", "accessories-notes", "notes", "accessories-text-editor", "knotes"]),
     ],
+    "news": [
+        ("apps", ["mavernix-news", "internet-news-reader", "news"]),
+    ],
     "system settings": [
         ("apps", ["mavernix-settings", "preferences-system", "system-settings", "systemsettings", "gnome-control-center", "preferences-desktop"]),
     ],

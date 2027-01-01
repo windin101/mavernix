@@ -654,7 +654,7 @@ bool sendDesktopNotification(const QString& title, const QString& body)
         return false;
     }
     iface.asyncCall(QStringLiteral("Notify"), QStringLiteral("News"), static_cast<uint>(0),
-        QStringLiteral("internet-news-reader"), title, body, QStringList(), QVariantMap(), 8000);
+        QStringLiteral("mavernix-news"), title, body, QStringList(), QVariantMap(), 8000);
     return true;
 }
 

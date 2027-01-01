@@ -44,6 +44,7 @@ APPS: list[tuple[str, str, list[str]]] = [
     ("stability-matrix", "stability-matrix", ["stabilitymatrix", "stabilitymatrix-macos"]),
     ("vscode", "vscode", ["code", "com.microsoft.VSCode", "visual-studio-code", "com.visualstudio.code"]),
     ("antigravity", "antigravity", ["antigravity-ide"]),
+    ("mavernix-news", "mavernix-news", ["internet-news-reader", "news"]),
 ]
 
 ADOBE_SPECS = {
@@ -1083,6 +1084,160 @@ def render_antigravity(era: str) -> str:
     return svg_wrap(body, defs)
 
 
+def news_mark_svg(x: float, y: float, size: float, fill: str, clip_id: str,
+                  rx_ratio: float = 0.065, extra_attr: str = "") -> str:
+    """Exact 3-piece Apple News 'N' ribbon mark scaled into (x, y, size, size)."""
+    r = size * rx_ratio
+    diag = (
+        f"M 0,0 L {0.266 * size:.2f},0 L {size:.2f},{0.734 * size:.2f} "
+        f"L {size:.2f},{size:.2f} L {0.734 * size:.2f},{size:.2f} L 0,{0.266 * size:.2f} Z"
+    )
+    top_right = (
+        f"M {0.558 * size:.2f},0 L {size:.2f},0 L {size:.2f},{0.442 * size:.2f} "
+        f"Q {0.815 * size:.2f},{0.185 * size:.2f} {0.558 * size:.2f},0 Z"
+    )
+    bot_left = (
+        f"M 0,{0.558 * size:.2f} Q {0.185 * size:.2f},{0.815 * size:.2f} "
+        f"{0.442 * size:.2f},{size:.2f} L 0,{size:.2f} Z"
+    )
+    return (
+        f'<clipPath id="{clip_id}"><rect x="0" y="0" width="{size:.2f}" height="{size:.2f}" rx="{r:.2f}" ry="{r:.2f}"/></clipPath>'
+        f'<g transform="translate({x:.2f},{y:.2f})" clip-path="url(#{clip_id})"{extra_attr}>'
+        f'<path d="{diag}" fill="{fill}"/>'
+        f'<path d="{top_right}" fill="{fill}"/>'
+        f'<path d="{bot_left}" fill="{fill}"/>'
+        '</g>'
+    )
+
+
+def render_news(era: str) -> str:
+    """Period-authentic Apple News icon across all 6 macOS icon eras."""
+    if era == "tiger":
+        # Glossy Aqua pearl plaque with dimensional crimson-pink 'N' mark + dome sheen.
+        defs = (
+            '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="58%" stop-color="#f2f4f8"/><stop offset="100%" stop-color="#d4dae6"/></linearGradient>'
+            '<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#aeb7c4"/><stop offset="100%" stop-color="#7c8696"/></linearGradient>'
+            '<linearGradient id="red" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ff6b86"/><stop offset="48%" stop-color="#f52348"/><stop offset="100%" stop-color="#b80d2d"/></linearGradient>'
+            '<linearGradient id="gel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.72"/><stop offset="100%" stop-color="#fff" stop-opacity="0.04"/></linearGradient>'
+            '<clipPath id="cl"><rect x="28" y="28" width="200" height="200" rx="34"/></clipPath>'
+            + shadow_filter("sh", dy=7, std=7, opacity=0.40)
+            + shadow_filter("msh", dy=2.5, std=2.5, opacity=0.28)
+        )
+        mark = news_mark_svg(64, 64, 128, "url(#red)", "nmark", 0.068)
+        body = (
+            '<g filter="url(#sh)">'
+            '<rect x="24" y="24" width="208" height="208" rx="38" fill="url(#rim)" stroke="#5c6573" stroke-width="2"/>'
+            '<rect x="28" y="28" width="200" height="200" rx="34" fill="url(#bg)"/>'
+            '</g>'
+            f'<g filter="url(#msh)">{mark}</g>'
+            '<g clip-path="url(#cl)">'
+            '<ellipse cx="128" cy="46" rx="112" ry="66" fill="url(#gel)"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "snow-leopard":
+        # Skeuomorphic tilted stacked magazine / newsprint card with vibrant glossy crimson 'N'.
+        defs = (
+            '<linearGradient id="sheet" x1="0" y1="0" x2="0.2" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#e9ecf2"/></linearGradient>'
+            '<linearGradient id="backsheet" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#e3e6ee"/><stop offset="100%" stop-color="#c4cad6"/></linearGradient>'
+            '<linearGradient id="red" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ff4d6c"/><stop offset="55%" stop-color="#f22146"/><stop offset="100%" stop-color="#c41234"/></linearGradient>'
+            '<linearGradient id="sheen" x1="0" y1="0" x2="0.3" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.38"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            '<clipPath id="sc"><rect x="34" y="34" width="188" height="188" rx="16"/></clipPath>'
+            + shadow_filter("sh", dy=8, std=7.5, opacity=0.38)
+        )
+        mark = news_mark_svg(66, 66, 124, "url(#red)", "nmark", 0.065)
+        body = (
+            '<g transform="translate(128,128) rotate(5) translate(-128,-128)" filter="url(#sh)">'
+            '<rect x="34" y="34" width="188" height="188" rx="16" fill="url(#backsheet)" stroke="#9aa3b2" stroke-width="2"/>'
+            '</g>'
+            '<g transform="translate(128,128) rotate(-4) translate(-128,-128)">'
+            '<g filter="url(#sh)">'
+            '<rect x="34" y="34" width="188" height="188" rx="16" fill="url(#sheet)" stroke="#b4bcc9" stroke-width="2"/>'
+            '</g>'
+            f'{mark}'
+            '<g clip-path="url(#sc)">'
+            '<path d="M 34,34 L 222,34 L 222,118 Q 128,142 34,110 Z" fill="url(#sheen)"/>'
+            '</g>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mountain-lion":
+        # Sculpted 3D glossy white tile with metallic rim and embossed deep crimson 'N'.
+        defs = (
+            '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="65%" stop-color="#f3f4f7"/><stop offset="100%" stop-color="#dfe2e9"/></linearGradient>'
+            '<linearGradient id="red" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ff4563"/><stop offset="100%" stop-color="#c91437"/></linearGradient>'
+            '<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.46"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.38)
+            + shadow_filter("msh", dy=2, std=2, opacity=0.22)
+        )
+        mark = news_mark_svg(62, 62, 132, "url(#red)", "nmark", 0.065)
+        body = (
+            '<g filter="url(#sh)">'
+            '<rect x="28" y="28" width="200" height="200" rx="30" fill="url(#bg)" stroke="#a8b0bd" stroke-width="2.5"/>'
+            '</g>'
+            f'<g filter="url(#msh)">{mark}</g>'
+            '<rect x="30" y="30" width="196" height="84" rx="28" fill="url(#sheen)"/>'
+            '<rect x="31" y="31" width="194" height="194" rx="27" fill="none" stroke="#fff" stroke-opacity="0.7" stroke-width="1.5"/>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mojave":
+        # Clean macOS 10.14-10.15 white rounded card with exact Apple News crimson-pink mark.
+        defs = (
+            '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#f2f3f6"/></linearGradient>'
+            '<linearGradient id="red" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ff4a68"/><stop offset="100%" stop-color="#f52448"/></linearGradient>'
+            + shadow_filter("sh", dy=5, std=5.5, opacity=0.26)
+        )
+        mark = news_mark_svg(62, 62, 132, "url(#red)", "nmark", 0.065)
+        body = (
+            '<g filter="url(#sh)">'
+            '<rect x="28" y="28" width="200" height="200" rx="38" fill="url(#bg)" stroke="#d6d9e0" stroke-width="1.6"/>'
+            '</g>'
+            f'{mark}'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "big-sur":
+        # Authentic Big Sur - Tahoe white squircle with exact crimson-pink Apple News 'N'.
+        defs, bg = bigsur_base_defs("#ffffff", "#f1f2f6")
+        defs += (
+            '<linearGradient id="red" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ff4260"/><stop offset="100%" stop-color="#f01f44"/></linearGradient>'
+        )
+        mark = news_mark_svg(62, 62, 132, "url(#red)", "nmark", 0.065)
+        return svg_wrap(bg + mark, defs)
+
+    # golden-gate: frosted Liquid Glass squircle + luminous rose-crimson glass 'N'
+    defs, bg = goldengate_base_defs("#ffffff", "#fff5f7", "#ffe4eb", clear_glass=True)
+    defs += (
+        '<linearGradient id="red" x1="0.1" y1="0" x2="0.9" y2="1">'
+        '<stop offset="0%" stop-color="#ff5c77" stop-opacity="0.96"/>'
+        '<stop offset="52%" stop-color="#fd3556" stop-opacity="0.94"/>'
+        '<stop offset="100%" stop-color="#e31036" stop-opacity="0.96"/></linearGradient>'
+        '<linearGradient id="redrim" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>'
+        '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
+    )
+    mark = news_mark_svg(62, 62, 132, "url(#red)", "nmark", 0.065)
+    body = bg + f'<g filter="url(#gsh)">{mark}</g>'
+    return svg_wrap(body, defs)
+
+
 def render_svg(app: str, era: str) -> str:
     if app in ADOBE_SPECS:
         return render_adobe(app, era)
@@ -1100,6 +1255,8 @@ def render_svg(app: str, era: str) -> str:
         return render_vscode(era)
     if app == "antigravity":
         return render_antigravity(era)
+    if app == "mavernix-news":
+        return render_news(era)
     raise ValueError(f"unknown app: {app}")
 
 

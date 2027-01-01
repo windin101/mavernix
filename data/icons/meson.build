@@ -4,6 +4,7 @@
 
 hicolor = get_option('datadir') / 'icons' / 'hicolor'
 install_data('mavernix.svg', install_dir: hicolor / 'scalable' / 'apps')
+install_data('mavernix-news.svg', install_dir: hicolor / 'scalable' / 'apps')
 foreach size : ['16x16', '22x22', '24x24', '32x32']
     install_data('mavernix-small.svg', install_dir: hicolor / size / 'apps', rename: 'mavernix.svg')
 endforeach

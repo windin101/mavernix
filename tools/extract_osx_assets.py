@@ -73,6 +73,8 @@ APP_ALIASES = {
     # Native apps built for Mavernix (exact .desktop Icon= names)
     "addressbook.png": ("office-address-book.png", "mavernix-contacts.png"),
     "accessories-notes.png": ("mavernix-notes.png", "mavernix-stickies.png", "accessories-text-editor.png"),
+    "mavernix-news.png": ("internet-news-reader.png",),
+    "internet-news-reader.png": ("mavernix-news.png",),
     "mailcraft.png": ("mavernix-mail.png", "internet-mail.png"),
     "mavernix-calendar.png": ("mavernix-ical.png", "office-calendar.png"),
     "mavernix-contacts.png": ("office-address-book.png",),
