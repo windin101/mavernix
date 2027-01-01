@@ -45,6 +45,7 @@ APPS: list[tuple[str, str, list[str]]] = [
     ("vscode", "vscode", ["code", "com.microsoft.VSCode", "visual-studio-code", "com.visualstudio.code"]),
     ("antigravity", "antigravity", ["antigravity-ide"]),
     ("mavernix-news", "mavernix-news", ["internet-news-reader", "news"]),
+    ("google-chrome", "google-chrome", ["chrome", "google-chrome-stable", "com.google.Chrome"]),
 ]
 
 ADOBE_SPECS = {
@@ -1238,6 +1239,291 @@ def render_news(era: str) -> str:
     return svg_wrap(body, defs)
 
 
+def chrome_arm_path(R: float, r: float) -> str:
+    """Exact 120-degree tangent Chrome arm centered at (0,0), top-red orientation."""
+    s3 = 0.8660254037844386
+    tx = math.sqrt(R * R - r * r)
+    ty = -r
+    lx = -0.5 * tx - s3 * r
+    ly = -s3 * tx + 0.5 * r
+    ix = -s3 * r
+    iy = 0.5 * r
+    return (
+        f"M {ix:.2f},{iy:.2f} L {lx:.2f},{ly:.2f} "
+        f"A {R:.2f},{R:.2f} 0 0,1 {tx:.2f},{ty:.2f} "
+        f"L 0,{ty:.2f} A {r:.2f},{r:.2f} 0 0,0 {ix:.2f},{iy:.2f} Z"
+    )
+
+
+def chrome_seam_shadow_path(R: float, r: float, depth: float = 16.0) -> str:
+    """Thin band along the inner-to-outer tangent seam (edge of the overlapping arm)."""
+    s3 = 0.8660254037844386
+    tx = math.sqrt(R * R - r * r)
+    ty = -r
+    ix = -s3 * r
+    iy = 0.5 * r
+    lx = -0.5 * tx - s3 * r
+    ly = -s3 * tx + 0.5 * r
+    # Outward normal pointing into the underlapping arm (green side of the red/green seam).
+    dx, dy = lx - ix, ly - iy
+    ln = math.hypot(dx, dy)
+    nx, ny = -dy / ln, dx / ln
+    # Extend both ends slightly past the inner/outer circles so the orb clip cleanly trims them.
+    px0, py0 = ix - dx / ln * 4.0, iy - dy / ln * 4.0
+    px1, py1 = lx + dx / ln * 8.0, ly + dy / ln * 8.0
+    return (
+        f"M {px0:.2f},{py0:.2f} L {px1:.2f},{py1:.2f} "
+        f"L {px1 + nx * depth:.2f},{py1 + ny * depth:.2f} "
+        f"L {px0 + nx * depth:.2f},{py0 + ny * depth:.2f} Z"
+    )
+
+
+def chrome_seam_grad_def(gid: str, R: float, r: float, depth: float, opacity: float) -> str:
+    s3 = 0.8660254037844386
+    tx = math.sqrt(R * R - r * r)
+    ix = -s3 * r
+    iy = 0.5 * r
+    lx = -0.5 * tx - s3 * r
+    ly = -s3 * tx + 0.5 * r
+    dx, dy = lx - ix, ly - iy
+    ln = math.hypot(dx, dy)
+    nx, ny = -dy / ln, dx / ln
+    mx, my = (ix + lx) * 0.5, (iy + ly) * 0.5
+    return (
+        f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" '
+        f'x1="{mx:.2f}" y1="{my:.2f}" x2="{mx + nx * depth:.2f}" y2="{my + ny * depth:.2f}">'
+        f'<stop offset="0%" stop-color="#000" stop-opacity="{opacity:.2f}"/>'
+        f'<stop offset="100%" stop-color="#000" stop-opacity="0"/>'
+        '</linearGradient>'
+    )
+
+
+def render_chrome(era: str) -> str:
+    """Period-authentic Google Chrome icon across all 6 macOS icon eras."""
+    if era == "tiger":
+        # Pre-2008 speculative OS X Aqua Chrome: brushed-silver Safari-style bezel + glossy Aqua gel orb.
+        R, rw, rb = 90.0, 42.0, 34.0
+        arm = chrome_arm_path(R, rw)
+        seam = chrome_seam_shadow_path(R, rw, 16.0)
+        defs = (
+            '<linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#f8fbff"/><stop offset="32%" stop-color="#cfd6e2"/>'
+            '<stop offset="56%" stop-color="#7c8796"/><stop offset="82%" stop-color="#b8c2d0"/>'
+            '<stop offset="100%" stop-color="#e4eaf2"/></linearGradient>'
+            '<linearGradient id="bezel_in" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#5c6776"/><stop offset="100%" stop-color="#d8e0ea"/></linearGradient>'
+            '<radialGradient id="red" cx="0.35" cy="0.22" r="0.9">'
+            '<stop offset="0%" stop-color="#ff6b59"/><stop offset="55%" stop-color="#e02719"/><stop offset="100%" stop-color="#9c0c08"/></radialGradient>'
+            '<radialGradient id="yel" cx="0.65" cy="0.4" r="0.95">'
+            '<stop offset="0%" stop-color="#ffec66"/><stop offset="55%" stop-color="#f5ba14"/><stop offset="100%" stop-color="#b87800"/></radialGradient>'
+            '<radialGradient id="grn" cx="0.35" cy="0.65" r="0.95">'
+            '<stop offset="0%" stop-color="#6ce882"/><stop offset="55%" stop-color="#22ad3d"/><stop offset="100%" stop-color="#0e611e"/></radialGradient>'
+            '<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#8cdbff"/><stop offset="42%" stop-color="#2286f0"/><stop offset="100%" stop-color="#083a8c"/></linearGradient>'
+            '<linearGradient id="collar" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="55%" stop-color="#dde4ee"/><stop offset="100%" stop-color="#9aa5b5"/></linearGradient>'
+            '<linearGradient id="gel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>'
+            '<stop offset="55%" stop-color="#ffffff" stop-opacity="0.14"/>'
+            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
+            '<linearGradient id="bgel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.80"/>'
+            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
+            + chrome_seam_grad_def("sg", R, rw, 16.0, 0.30)
+            + f'<clipPath id="orb"><circle cx="0" cy="0" r="{R:.2f}"/></clipPath>'
+            + shadow_filter("sh", dy=7, std=7, opacity=0.42)
+        )
+        body = (
+            '<g transform="translate(128,128)">'
+            '<g filter="url(#sh)">'
+            '<circle cx="0" cy="0" r="105" fill="url(#bezel)" stroke="#4c5563" stroke-width="2"/>'
+            '<circle cx="0" cy="0" r="93" fill="url(#bezel_in)"/>'
+            '</g>'
+            '<g clip-path="url(#orb)">'
+            f'<path d="{arm}" fill="url(#red)" stroke="#e02719" stroke-width="0.6"/>'
+            f'<path d="{arm}" fill="url(#yel)" stroke="#f5ba14" stroke-width="0.6" transform="rotate(120)"/>'
+            f'<path d="{arm}" fill="url(#grn)" stroke="#22ad3d" stroke-width="0.6" transform="rotate(240)"/>'
+            f'<path d="{seam}" fill="url(#sg)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(120)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(240)"/>'
+            '<ellipse cx="0" cy="-46" rx="70" ry="38" fill="url(#gel)"/>'
+            '<ellipse cx="0" cy="68" rx="44" ry="18" fill="#ffffff" opacity="0.16"/>'
+            '</g>'
+            f'<circle cx="0" cy="0" r="{rw:.2f}" fill="url(#collar)" stroke="#687280" stroke-width="0.8"/>'
+            f'<circle cx="0" cy="0" r="{rb:.2f}" fill="url(#blue)"/>'
+            '<ellipse cx="0" cy="-14" rx="22" ry="12" fill="url(#bgel)"/>'
+            f'<circle cx="0" cy="0" r="{R:.2f}" fill="none" stroke="#000" stroke-opacity="0.22" stroke-width="1.2"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "snow-leopard":
+        # Authentic 2008-2011 original glossy 3D Chrome sphere.
+        R, rw, rb = 102.0, 46.0, 38.0
+        arm = chrome_arm_path(R, rw)
+        seam = chrome_seam_shadow_path(R, rw, 18.0)
+        defs = (
+            '<radialGradient id="red" cx="0.32" cy="0.2" r="0.95">'
+            '<stop offset="0%" stop-color="#f75b4d"/><stop offset="52%" stop-color="#d92b1e"/><stop offset="100%" stop-color="#9e1109"/></radialGradient>'
+            '<radialGradient id="yel" cx="0.72" cy="0.35" r="0.98">'
+            '<stop offset="0%" stop-color="#ffe854"/><stop offset="52%" stop-color="#f5bf18"/><stop offset="100%" stop-color="#c28300"/></radialGradient>'
+            '<radialGradient id="grn" cx="0.28" cy="0.62" r="0.98">'
+            '<stop offset="0%" stop-color="#60d96b"/><stop offset="52%" stop-color="#2ea33a"/><stop offset="100%" stop-color="#15631e"/></radialGradient>'
+            '<radialGradient id="blue" cx="0.45" cy="0.3" r="0.78">'
+            '<stop offset="0%" stop-color="#80ccff"/><stop offset="42%" stop-color="#257ee0"/><stop offset="100%" stop-color="#0d3d85"/></radialGradient>'
+            '<linearGradient id="collar" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/><stop offset="60%" stop-color="#eef1f6"/><stop offset="100%" stop-color="#b4becb"/></linearGradient>'
+            '<linearGradient id="orbgloss" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.58"/>'
+            '<stop offset="48%" stop-color="#ffffff" stop-opacity="0.08"/>'
+            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
+            '<radialGradient id="ao" cx="0.5" cy="0.46" r="0.56">'
+            '<stop offset="68%" stop-color="#000" stop-opacity="0"/>'
+            '<stop offset="100%" stop-color="#000" stop-opacity="0.28"/></radialGradient>'
+            '<linearGradient id="bgloss" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.76"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + chrome_seam_grad_def("sg", R, rw, 18.0, 0.34)
+            + f'<clipPath id="orb"><circle cx="0" cy="0" r="{R:.2f}"/></clipPath>'
+            + shadow_filter("sh", dy=7, std=7, opacity=0.40)
+        )
+        body = (
+            '<g transform="translate(128,128)">'
+            '<g filter="url(#sh)">'
+            '<g clip-path="url(#orb)">'
+            f'<path d="{arm}" fill="url(#red)" stroke="#d92b1e" stroke-width="0.6"/>'
+            f'<path d="{arm}" fill="url(#yel)" stroke="#f5bf18" stroke-width="0.6" transform="rotate(120)"/>'
+            f'<path d="{arm}" fill="url(#grn)" stroke="#2ea33a" stroke-width="0.6" transform="rotate(240)"/>'
+            f'<path d="{seam}" fill="url(#sg)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(120)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(240)"/>'
+            f'<circle cx="0" cy="0" r="{R:.2f}" fill="url(#ao)"/>'
+            '<ellipse cx="0" cy="-54" rx="76" ry="42" fill="url(#orbgloss)"/>'
+            '</g>'
+            '</g>'
+            f'<circle cx="0" cy="0" r="{rw:.2f}" fill="url(#collar)" stroke="#000" stroke-opacity="0.16" stroke-width="1"/>'
+            f'<circle cx="0" cy="0" r="{rb:.2f}" fill="url(#blue)"/>'
+            '<ellipse cx="0" cy="-16" rx="24" ry="13" fill="url(#bgloss)"/>'
+            f'<circle cx="0" cy="0" r="{R:.2f}" fill="none" stroke="#fff" stroke-opacity="0.32" stroke-width="1.5"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mountain-lion":
+        # Authentic 2011-2014 semi-flat softly beveled gradient Chrome logo.
+        R, rw, rb = 101.0, 45.0, 37.0
+        arm = chrome_arm_path(R, rw)
+        seam = chrome_seam_shadow_path(R, rw, 14.0)
+        defs = (
+            '<linearGradient id="red" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#e35042"/><stop offset="100%" stop-color="#c43226"/></linearGradient>'
+            '<linearGradient id="yel" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fcd038"/><stop offset="100%" stop-color="#e6a800"/></linearGradient>'
+            '<linearGradient id="grn" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#48b861"/><stop offset="100%" stop-color="#228c3a"/></linearGradient>'
+            '<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#70b5ed"/><stop offset="100%" stop-color="#2974c7"/></linearGradient>'
+            + chrome_seam_grad_def("sg", R, rw, 14.0, 0.22)
+            + f'<clipPath id="orb"><circle cx="0" cy="0" r="{R:.2f}"/></clipPath>'
+            + shadow_filter("sh", dy=6, std=6, opacity=0.32)
+        )
+        body = (
+            '<g transform="translate(128,128)">'
+            '<g filter="url(#sh)">'
+            '<g clip-path="url(#orb)">'
+            f'<path d="{arm}" fill="url(#red)" stroke="#c43226" stroke-width="0.6"/>'
+            f'<path d="{arm}" fill="url(#yel)" stroke="#e6a800" stroke-width="0.6" transform="rotate(120)"/>'
+            f'<path d="{arm}" fill="url(#grn)" stroke="#228c3a" stroke-width="0.6" transform="rotate(240)"/>'
+            f'<path d="{seam}" fill="url(#sg)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(120)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(240)"/>'
+            '</g>'
+            '</g>'
+            f'<circle cx="0" cy="0" r="{rw:.2f}" fill="#f7f9fc"/>'
+            f'<circle cx="0" cy="0" r="{rb:.2f}" fill="url(#blue)"/>'
+            f'<circle cx="0" cy="0" r="{R:.2f}" fill="none" stroke="#fff" stroke-opacity="0.22" stroke-width="1.2"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mojave":
+        # Authentic 2014-2022 flat Material Design Chrome icon.
+        R, rw, rb = 100.0, 45.0, 36.5
+        arm = chrome_arm_path(R, rw)
+        seam = chrome_seam_shadow_path(R, rw, 11.0)
+        defs = (
+            chrome_seam_grad_def("sg", R, rw, 11.0, 0.16)
+            + f'<clipPath id="orb"><circle cx="0" cy="0" r="{R:.2f}"/></clipPath>'
+            + shadow_filter("sh", dy=5, std=5.5, opacity=0.25)
+        )
+        body = (
+            '<g transform="translate(128,128)">'
+            '<g filter="url(#sh)">'
+            '<g clip-path="url(#orb)">'
+            f'<path d="{arm}" fill="#db4437" stroke="#db4437" stroke-width="0.6"/>'
+            f'<path d="{arm}" fill="#ffcd40" stroke="#ffcd40" stroke-width="0.6" transform="rotate(120)"/>'
+            f'<path d="{arm}" fill="#0f9d58" stroke="#0f9d58" stroke-width="0.6" transform="rotate(240)"/>'
+            f'<path d="{seam}" fill="url(#sg)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(120)"/>'
+            f'<path d="{seam}" fill="url(#sg)" transform="rotate(240)"/>'
+            '</g>'
+            '</g>'
+            f'<circle cx="0" cy="0" r="{rw:.2f}" fill="#ffffff"/>'
+            f'<circle cx="0" cy="0" r="{rb:.2f}" fill="#4285f4"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "big-sur":
+        # Modern 2022+ vibrant flat Chrome logo inside a white macOS squircle.
+        R, rw, rb = 78.0, 37.0, 30.5
+        arm = chrome_arm_path(R, rw)
+        defs, bg = bigsur_base_defs("#ffffff", "#f1f3f6")
+        body = (
+            bg
+            + '<g transform="translate(128,128)">'
+            f'<path d="{arm}" fill="#ea4335" stroke="#ea4335" stroke-width="0.5"/>'
+            f'<path d="{arm}" fill="#fbbc04" stroke="#fbbc04" stroke-width="0.5" transform="rotate(120)"/>'
+            f'<path d="{arm}" fill="#34a853" stroke="#34a853" stroke-width="0.5" transform="rotate(240)"/>'
+            f'<circle cx="0" cy="0" r="{rw:.2f}" fill="#ffffff"/>'
+            f'<circle cx="0" cy="0" r="{rb:.2f}" fill="#1a73e8"/>'
+            '</g>'
+        )
+        return svg_wrap(body, defs)
+
+    # golden-gate: frosted Liquid Glass squircle + jewel-like translucent glass Chrome orb.
+    R, rw, rb = 78.0, 37.0, 30.5
+    arm = chrome_arm_path(R, rw)
+    defs, bg = goldengate_base_defs("#ffffff", "#f5f9ff", "#e5efff", clear_glass=True)
+    defs += (
+        '<linearGradient id="red" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0%" stop-color="#ff5e4d"/><stop offset="100%" stop-color="#e02b1d"/></linearGradient>'
+        '<linearGradient id="yel" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0%" stop-color="#ffdc40"/><stop offset="100%" stop-color="#f0a800"/></linearGradient>'
+        '<linearGradient id="grn" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0%" stop-color="#48d66b"/><stop offset="100%" stop-color="#209e40"/></linearGradient>'
+        '<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#5cb0ff"/><stop offset="100%" stop-color="#1466e0"/></linearGradient>'
+        '<linearGradient id="orbsh" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#fff" stop-opacity="0.46"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+        f'<clipPath id="orb"><circle cx="0" cy="0" r="{R:.2f}"/></clipPath>'
+    )
+    body = (
+        bg
+        + '<g transform="translate(128,128)" filter="url(#gsh)">'
+        '<g clip-path="url(#orb)">'
+        f'<path d="{arm}" fill="url(#red)" stroke="#e02b1d" stroke-width="0.5"/>'
+        f'<path d="{arm}" fill="url(#yel)" stroke="#f0a800" stroke-width="0.5" transform="rotate(120)"/>'
+        f'<path d="{arm}" fill="url(#grn)" stroke="#209e40" stroke-width="0.5" transform="rotate(240)"/>'
+        '<ellipse cx="0" cy="-42" rx="58" ry="30" fill="url(#orbsh)"/>'
+        '</g>'
+        f'<circle cx="0" cy="0" r="{rw:.2f}" fill="#ffffff" fill-opacity="0.94"/>'
+        f'<circle cx="0" cy="0" r="{rb:.2f}" fill="url(#blue)"/>'
+        '<ellipse cx="0" cy="-12" rx="18" ry="9" fill="#ffffff" fill-opacity="0.34"/>'
+        '</g>'
+    )
+    return svg_wrap(body, defs)
+
+
 def render_svg(app: str, era: str) -> str:
     if app in ADOBE_SPECS:
         return render_adobe(app, era)
@@ -1257,6 +1543,8 @@ def render_svg(app: str, era: str) -> str:
         return render_antigravity(era)
     if app == "mavernix-news":
         return render_news(era)
+    if app == "google-chrome":
+        return render_chrome(era)
     raise ValueError(f"unknown app: {app}")
 
 
