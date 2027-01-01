@@ -125,15 +125,15 @@ void NotesTextEdit::applyTheme(const FinderThemeSpec& spec, int baseFontPt)
             .arg(fg.name(QColor::HexRgb))
             .arg(m_baseFontPt));
 
-    const QString popupBg = spec.menuBg.isValid() ? spec.menuBg.name(QColor::HexRgb) : bg.name(QColor::HexRgb);
-    const QString popupBorder = spec.menuBorder.isValid() ? spec.menuBorder.name(QColor::HexRgb)
-                                                          : spec.divider.name(QColor::HexRgb);
+    const QString popupBg = spec.menuBg.isValid() ? finderCssColor(spec.menuBg) : finderCssColor(bg);
+    const QString popupBorder = spec.menuBorder.isValid() ? finderCssColor(spec.menuBorder)
+                                                          : finderCssColor(spec.divider);
     const QString popupHi = spec.dark ? QStringLiteral("#ffd60a") : QStringLiteral("#d69800");
     m_linkPopup->setStyleSheet(
         QStringLiteral("QListWidget { background-color: %1; border: 1px solid %2; border-radius: 6px; padding: 3px; color: %3; }"
                        "QListWidget::item { padding: 5px 8px; border-radius: 4px; }"
                        "QListWidget::item:selected { background-color: %4; color: #1a1a1a; }")
-            .arg(popupBg, popupBorder, fg.name(QColor::HexRgb), popupHi));
+            .arg(popupBg, popupBorder, finderCssColor(fg), popupHi));
 
     m_gutter->update();
     viewport()->update();

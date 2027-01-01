@@ -553,7 +553,7 @@ QWidget* CalendarPrefsDialog::buildAccountsTab()
         card);
     note->setWordWrap(true);
     note->setTextFormat(Qt::PlainText);
-    note->setStyleSheet(QStringLiteral("font-size: 11px; color: %1;").arg(m_theme.mutedText.name(QColor::HexRgb)));
+    note->setStyleSheet(QStringLiteral("font-size: 11px; color: %1;").arg(finderCssColor(m_theme.mutedText)));
     cardLay->addWidget(note);
 
     auto* openBtn = new QPushButton(QStringLiteral("Open Internet Accounts\u2026"), card);

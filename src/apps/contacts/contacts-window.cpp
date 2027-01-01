@@ -61,9 +61,7 @@ namespace
 
 QColor alphaColor(const QColor& base, double alpha)
 {
-    QColor c = base;
-    c.setAlphaF(qBound(0.0, alpha, 1.0));
-    return c;
+    return finderScaledAlpha(base, alpha);
 }
 
 QString sanitizePhoneForTel(const QString& phone)
@@ -132,10 +130,12 @@ QFrame* makeCardFrame(const FinderThemeSpec& spec, QWidget* parent)
 {
     auto* frame = new QFrame(parent);
     frame->setFrameShape(QFrame::NoFrame);
+    const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const QColor cardBg = spec.dark ? QColor(42, 42, 46) : QColor(255, 255, 255);
     frame->setStyleSheet(
-        QStringLiteral("QFrame { background-color: %1; border: 1px solid %2; border-radius: 10px; }")
-            .arg(cardBg.name(QColor::HexRgb), alphaColor(spec.divider, 0.75).name(QColor::HexArgb)));
+        QStringLiteral("QFrame { background-color: %1; border: 1px solid %2; border-radius: %3px; }")
+            .arg(finderCssColor(cardBg), finderCssColor(finderScaledAlpha(spec.divider, 0.8)))
+            .arg(isGlass ? 12 : 10));
     return frame;
 }
 
@@ -664,13 +664,21 @@ void ContactsWindow::setupUi()
 
     // --- Pane 1: Lists sidebar ---
     m_sidebar = new QWidget(m_splitter);
+    m_sidebar->setObjectName(QStringLiteral("cntSidebarHost"));
     m_sidebar->setMinimumWidth(170);
     m_sidebar->setMaximumWidth(320);
-    auto* sideLay = new QVBoxLayout(m_sidebar);
+    auto* sideHostOuter = new QVBoxLayout(m_sidebar);
+    sideHostOuter->setContentsMargins(0, 0, 0, 0);
+    sideHostOuter->setSpacing(0);
+    auto* sideCard = new QFrame(m_sidebar);
+    sideCard->setObjectName(QStringLiteral("cntSidebarCard"));
+    sideCard->setFrameShape(QFrame::NoFrame);
+    sideHostOuter->addWidget(sideCard);
+    auto* sideLay = new QVBoxLayout(sideCard);
     sideLay->setContentsMargins(8, 10, 8, 8);
     sideLay->setSpacing(6);
 
-    m_sidebarList = new ContactsSidebarListWidget(m_sidebar);
+    m_sidebarList = new ContactsSidebarListWidget(sideCard);
     m_sidebarList->setFrameShape(QFrame::NoFrame);
     m_sidebarList->setIconSize(QSize(18, 18));
     m_sidebarList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -973,32 +981,48 @@ void ContactsWindow::applyTheme(const FinderThemeSpec& spec)
     pal.setColor(QPalette::HighlightedText, spec.highlightText);
     setPalette(pal);
 
-    const QString divHex = spec.divider.name(QColor::HexRgb);
-    const QString sbBg = spec.windowTexture.isNull() ? spec.sidebarBg.name(QColor::HexRgb) : QStringLiteral("transparent");
+    const bool isGlass = (spec.era == FinderEra::LiquidGlass);
+    const QString divCss = finderCssColor(spec.divider);
+    const QString sbBg = spec.windowTexture.isNull() ? finderCssColor(spec.sidebarBg) : QStringLiteral("transparent");
+    const QString mainWinBg = isGlass ? finderCssColor(spec.contentBg) : finderCssColor(spec.windowBg);
     setStyleSheet(finderMenuStylesheet(spec) +
                   QStringLiteral("QMainWindow { background-color: %1; }"
-                                 "QMenuBar { background-color: %2; color: %3; border-bottom: 1px solid %4; }"
+                                 "QMenuBar { background-color: %2; color: %3; border-bottom: %4; }"
                                  "QMenuBar::item:selected { background-color: %5; color: %6; }"
-                                 "QSplitter::handle { background-color: %4; width: 1px; }")
-                      .arg(spec.windowBg.name(QColor::HexRgb),
-                           spec.toolbarTop.name(QColor::HexRgb),
-                           spec.textColor.name(QColor::HexRgb),
-                           divHex,
-                           spec.menuHighlightBg.name(QColor::HexRgb),
-                           spec.menuHighlightText.name(QColor::HexRgb)));
+                                 "QSplitter::handle { background-color: %7; width: %8px; }")
+                      .arg(mainWinBg,
+                           finderCssColor(spec.toolbarTop),
+                           finderCssColor(spec.textColor),
+                           isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(divCss),
+                           finderCssColor(spec.menuHighlightBg),
+                           finderCssColor(spec.menuHighlightText),
+                           isGlass ? QStringLiteral("transparent") : divCss)
+                      .arg(isGlass ? 4 : 1));
 
-    m_sidebar->setStyleSheet(QStringLiteral("QWidget { background-color: %1; color: %2; }")
-                                 .arg(sbBg, spec.sidebarText.name(QColor::HexRgb)));
+    if (auto* hostOuter = qobject_cast<QVBoxLayout*>(m_sidebar->layout()))
+    {
+        hostOuter->setContentsMargins(isGlass ? 8 : 0, isGlass ? 8 : 0, isGlass ? 4 : 0, isGlass ? 8 : 0);
+    }
+    m_sidebar->setStyleSheet(
+        QStringLiteral("QWidget#cntSidebarHost { background-color: %1; }"
+                       "QFrame#cntSidebarCard { background-color: %2; border: %3; border-radius: %4px; }"
+                       "QWidget { color: %5; }")
+            .arg(isGlass ? finderCssColor(spec.contentBg) : QStringLiteral("transparent"),
+                 sbBg,
+                 isGlass ? QStringLiteral("1px solid %1").arg(divCss) : QStringLiteral("none"))
+            .arg(isGlass ? 12 : 0)
+            .arg(finderCssColor(spec.sidebarText)));
     m_sidebarList->setStyleSheet(
         QStringLiteral("QListWidget { outline: 0; background: transparent; }"
-                       "QListWidget::item { padding: 5px 8px; border-radius: 6px; color: %1; }"
+                       "QListWidget::item { padding: 5px 8px; border-radius: %1px; color: %2; }"
                        "QListWidget::item:hover:!selected { background-color: rgba(128,128,128,0.14); }"
-                       "QListWidget::item:selected { background-color: %2; color: %3; }")
-            .arg(spec.sidebarText.name(QColor::HexRgb), m_accentHex, spec.highlightText.name(QColor::HexRgb)));
+                       "QListWidget::item:selected { background-color: %3; color: %4; }")
+            .arg(isGlass ? 8 : 6)
+            .arg(finderCssColor(spec.sidebarText), m_accentHex, finderCssColor(spec.highlightText)));
     m_addListBtn->setStyleSheet(
         QStringLiteral("QPushButton { text-align: left; padding: 3px 6px; color: %1; border: none; background: transparent; }"
                        "QPushButton:hover { color: %2; }")
-            .arg(spec.sidebarMuted.name(QColor::HexRgb), spec.sidebarText.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.sidebarMuted), finderCssColor(spec.sidebarText)));
 
     const QString btnQss =
         QStringLiteral("QPushButton, QToolButton { background-color: %1; color: %2; border: 1px solid %3; "
@@ -1006,54 +1030,53 @@ void ContactsWindow::applyTheme(const FinderThemeSpec& spec)
                        "QPushButton#cntIconBtn { padding: 0px; min-width: 26px; }"
                        "QPushButton:hover, QToolButton:hover { background-color: %5; }"
                        "QPushButton:checked, QToolButton:checked { background-color: %6; color: %7; border-color: %6; }")
-            .arg(spec.buttonBg.name(QColor::HexRgb),
-                 spec.textColor.name(QColor::HexRgb),
-                 spec.buttonBorder.name(QColor::HexRgb))
+            .arg(finderCssColor(spec.buttonBg),
+                 finderCssColor(spec.textColor),
+                 finderCssColor(spec.buttonBorder))
             .arg(spec.controlRadius)
-            .arg(spec.buttonHover.name(QColor::HexRgb), m_accentHex, spec.highlightText.name(QColor::HexRgb));
+            .arg(finderCssColor(spec.buttonHover), m_accentHex, finderCssColor(spec.highlightText));
 
-    m_listPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(spec.contentBg.name(QColor::HexRgb)));
+    const QString tbBg = isGlass
+                             ? finderCssColor(spec.contentBg)
+                             : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2)")
+                                   .arg(finderCssColor(spec.toolbarTop), finderCssColor(spec.toolbarBottom));
+    const QString tbBorder = isGlass ? QStringLiteral("none")
+                                     : QStringLiteral("1px solid %1").arg(finderCssColor(spec.toolbarBorder));
+
+    m_listPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
     m_listHeader->setStyleSheet(
-        QStringLiteral("QFrame { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2); "
-                       "border-bottom: 1px solid %3; }")
-            .arg(spec.toolbarTop.name(QColor::HexRgb),
-                 spec.toolbarBottom.name(QColor::HexRgb),
-                 spec.toolbarBorder.name(QColor::HexRgb)) +
-        btnQss);
+        QStringLiteral("QFrame { background: %1; border-bottom: %2; }").arg(tbBg, tbBorder) + btnQss);
     m_searchEdit->setStyleSheet(
-        QStringLiteral("QLineEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 3px 8px; }")
-            .arg(spec.searchBg.name(QColor::HexRgb), spec.textColor.name(QColor::HexRgb),
-                 spec.searchBorder.name(QColor::HexRgb))
+        QStringLiteral("QLineEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 3px 10px; }")
+            .arg(finderCssColor(spec.searchBg), finderCssColor(spec.textColor),
+                 finderCssColor(spec.searchBorder))
             .arg(spec.controlRadius));
     m_contactsList->setStyleSheet(
         QStringLiteral("QListWidget { outline: 0; background-color: %1; padding: 2px 4px; }"
-                       "QListWidget::item { padding: 5px 8px; border-radius: 6px; color: %2; }"
+                       "QListWidget::item { padding: 5px 8px; border-radius: %2px; color: %3; }"
                        "QListWidget::item:hover:!selected { background-color: rgba(128,128,128,0.12); }"
-                       "QListWidget::item:selected { background-color: %3; color: %4; }")
-            .arg(spec.contentBg.name(QColor::HexRgb), spec.textColor.name(QColor::HexRgb),
-                 m_accentHex, spec.highlightText.name(QColor::HexRgb)));
+                       "QListWidget::item:selected { background-color: %4; color: %5; }")
+            .arg(finderCssColor(spec.contentBg))
+            .arg(isGlass ? 8 : 6)
+            .arg(finderCssColor(spec.textColor), m_accentHex, finderCssColor(spec.highlightText)));
 
-    m_detailPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(spec.contentBg.name(QColor::HexRgb)));
+    m_detailPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
     m_cardToolbar->setStyleSheet(
-        QStringLiteral("QFrame { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2); "
-                       "border-bottom: 1px solid %3; }")
-            .arg(spec.toolbarTop.name(QColor::HexRgb),
-                 spec.toolbarBottom.name(QColor::HexRgb),
-                 spec.toolbarBorder.name(QColor::HexRgb)) +
-        btnQss);
+        QStringLiteral("QFrame { background: %1; border-bottom: %2; }").arg(tbBg, tbBorder) + btnQss);
     m_readOnlyBanner->setStyleSheet(
         QStringLiteral("QFrame { background-color: %1; border-bottom: 1px solid %2; }"
                        "QLabel { color: %3; font-size: 12px; background: transparent; border: none; }"
-                       "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: 5px; padding: 3px 8px; }")
+                       "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: %6px; padding: 3px 10px; }")
             .arg(spec.dark ? QStringLiteral("#3a2e16") : QStringLiteral("#fff4d6"),
-                 divHex,
-                 spec.textColor.name(QColor::HexRgb),
-                 spec.buttonBg.name(QColor::HexRgb),
-                 spec.buttonBorder.name(QColor::HexRgb)));
+                 divCss,
+                 finderCssColor(spec.textColor),
+                 finderCssColor(spec.buttonBg),
+                 finderCssColor(spec.buttonBorder))
+            .arg(isGlass ? 10 : 5));
     m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background-color: %1; border: none; }")
-                                    .arg(spec.contentBg.name(QColor::HexRgb)));
+                                    .arg(finderCssColor(spec.contentBg)));
     m_statusLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 12px;").arg(spec.mutedText.name(QColor::HexRgb)));
+        QStringLiteral("color: %1; font-size: 12px;").arg(finderCssColor(spec.mutedText)));
 
     const bool modern = (spec.era == FinderEra::BigSur || spec.era == FinderEra::LiquidGlass);
     if (m_actPrefs) m_actPrefs->setText(modern ? QStringLiteral("Settings\u2026") : QStringLiteral("Preferences\u2026"));
@@ -1550,9 +1573,10 @@ void ContactsWindow::showContactDetail(const ContactsApiUtil::ContactDetail& con
 void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail& contact, QVBoxLayout* targetLayout,
                                             QWidget* parentWidget, bool liveAsyncAvatar)
 {
-    const bool posterEra = (m_theme.era == FinderEra::BigSur || m_theme.era == FinderEra::LiquidGlass);
+    const bool isGlass = (m_theme.era == FinderEra::LiquidGlass);
+    const bool posterEra = (m_theme.era == FinderEra::BigSur || isGlass);
     const QColor tint = QColor(contact.color);
-    const int avatarSize = posterEra ? 88 : 72;
+    const int avatarSize = isGlass ? 104 : (posterEra ? 88 : 72);
 
     auto* avatarLabel = new QLabel(parentWidget);
     avatarLabel->setFixedSize(avatarSize, avatarSize);
@@ -1591,18 +1615,25 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
 
     auto buildQuickActions = [&](QWidget* host) {
         auto* row = new QHBoxLayout();
-        row->setSpacing(8);
-        const QString btnCss = QStringLiteral(
-                                   "QPushButton { background-color: %1; color: %2; border: 1px solid %3; "
-                                   "border-radius: %4px; padding: 5px 12px; font-weight: 600; }"
-                                   "QPushButton:hover { background-color: %5; }"
-                                   "QPushButton:disabled { color: %6; }")
-                                   .arg(m_theme.buttonBg.name(QColor::HexRgb),
-                                        m_theme.textColor.name(QColor::HexRgb),
-                                        m_theme.buttonBorder.name(QColor::HexRgb))
-                                   .arg(qMin(m_theme.controlRadius + 2, 10))
-                                   .arg(m_theme.buttonHover.name(QColor::HexRgb),
-                                        m_theme.mutedText.name(QColor::HexRgb));
+        row->setSpacing(isGlass ? 10 : 8);
+        const QString btnCss = isGlass
+                                   ? QStringLiteral(
+                                         "QPushButton { background-color: rgba(255,255,255,0.22); color: #ffffff; "
+                                         "border: 1px solid rgba(255,255,255,0.34); border-radius: 19px; "
+                                         "min-width: 38px; min-height: 36px; padding: 0px 10px; font-weight: 600; font-size: 11px; }"
+                                         "QPushButton:hover { background-color: rgba(255,255,255,0.34); }"
+                                         "QPushButton:disabled { color: rgba(255,255,255,0.45); background-color: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.18); }")
+                                   : QStringLiteral(
+                                         "QPushButton { background-color: %1; color: %2; border: 1px solid %3; "
+                                         "border-radius: %4px; padding: 5px 12px; font-weight: 600; }"
+                                         "QPushButton:hover { background-color: %5; }"
+                                         "QPushButton:disabled { color: %6; }")
+                                         .arg(finderCssColor(m_theme.buttonBg),
+                                              finderCssColor(m_theme.textColor),
+                                              finderCssColor(m_theme.buttonBorder))
+                                         .arg(qMin(m_theme.controlRadius + 2, 10))
+                                         .arg(finderCssColor(m_theme.buttonHover),
+                                              finderCssColor(m_theme.mutedText));
 
         auto* mailBtn = new QPushButton(QStringLiteral("Mail"), host);
         mailBtn->setStyleSheet(btnCss);
@@ -1656,15 +1687,70 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
         return row;
     };
 
-    if (posterEra)
+    QVBoxLayout* cardsHostLayout = targetLayout;
+    QWidget* cardsParent = parentWidget;
+
+    if (isGlass)
+    {
+        QColor base = tint.isValid() ? tint : QColor(0x0a, 0x84, 0xff);
+        if (base.lightness() > 145)
+        {
+            base = base.darker(145);
+        }
+        auto* glassBackdrop = new QFrame(parentWidget);
+        glassBackdrop->setObjectName(QStringLiteral("cntGlassBackdrop"));
+        glassBackdrop->setStyleSheet(
+            QStringLiteral("QFrame#cntGlassBackdrop { background: qlineargradient(x1:0,y1:0,x2:0.25,y2:1,stop:0 %1,stop:1 %2); "
+                           "border: none; border-radius: 16px; }")
+                .arg(base.lighter(112).name(QColor::HexRgb),
+                     base.darker(128).name(QColor::HexRgb)));
+        auto* gLay = new QVBoxLayout(glassBackdrop);
+        gLay->setContentsMargins(22, 26, 22, 22);
+        gLay->setSpacing(10);
+
+        gLay->addWidget(avatarLabel, 0, Qt::AlignCenter);
+
+        auto* nameLabel = new QLabel(displayTitle, glassBackdrop);
+        nameLabel->setTextFormat(Qt::PlainText);
+        nameLabel->setAlignment(Qt::AlignCenter);
+        nameLabel->setWordWrap(true);
+        nameLabel->setStyleSheet(QStringLiteral("font-size: 26px; font-weight: 700; color: #ffffff; background: transparent; border: none;"));
+        gLay->addWidget(nameLabel);
+
+        if (!subParts.isEmpty())
+        {
+            auto* subLabel = new QLabel(subParts.join(QStringLiteral(" \u00B7 ")), glassBackdrop);
+            subLabel->setTextFormat(Qt::PlainText);
+            subLabel->setAlignment(Qt::AlignCenter);
+            subLabel->setWordWrap(true);
+            subLabel->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.86); font-size: 13px; background: transparent; border: none;"));
+            gLay->addWidget(subLabel);
+        }
+        if (contact.resourceId == m_store.myCardResourceId)
+        {
+            auto* myLbl = new QLabel(QStringLiteral("My Card"), glassBackdrop);
+            myLbl->setTextFormat(Qt::PlainText);
+            myLbl->setAlignment(Qt::AlignCenter);
+            myLbl->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.92); font-size: 11px; font-weight: 700; background: transparent; border: none;"));
+            gLay->addWidget(myLbl);
+        }
+        gLay->addSpacing(6);
+        gLay->addLayout(buildQuickActions(glassBackdrop));
+        gLay->addSpacing(6);
+
+        targetLayout->addWidget(glassBackdrop);
+        cardsHostLayout = gLay;
+        cardsParent = glassBackdrop;
+    }
+    else if (posterEra)
     {
         auto* poster = new QFrame(parentWidget);
         poster->setStyleSheet(
             QStringLiteral("QFrame { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2); "
                            "border: 1px solid %3; border-radius: 14px; }")
-                .arg(alphaColor(tint, m_theme.dark ? 0.42 : 0.22).name(QColor::HexArgb),
-                     alphaColor(tint, m_theme.dark ? 0.16 : 0.06).name(QColor::HexArgb),
-                     alphaColor(m_theme.divider, 0.7).name(QColor::HexArgb)));
+                .arg(finderCssColor(alphaColor(tint, m_theme.dark ? 0.42 : 0.22)),
+                     finderCssColor(alphaColor(tint, m_theme.dark ? 0.16 : 0.06)),
+                     finderCssColor(finderScaledAlpha(m_theme.divider, 0.7))));
         auto* pLay = new QVBoxLayout(poster);
         pLay->setContentsMargins(18, 22, 18, 18);
         pLay->setSpacing(6);
@@ -1675,7 +1761,7 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
         nameLabel->setAlignment(Qt::AlignCenter);
         nameLabel->setWordWrap(true);
         nameLabel->setStyleSheet(QStringLiteral("font-size: 24px; font-weight: 700; color: %1; background: transparent; border: none;")
-                                     .arg(m_theme.textColor.name(QColor::HexRgb)));
+                                     .arg(finderCssColor(m_theme.textColor)));
         pLay->addWidget(nameLabel);
 
         if (!subParts.isEmpty())
@@ -1685,7 +1771,7 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
             subLabel->setAlignment(Qt::AlignCenter);
             subLabel->setWordWrap(true);
             subLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 13px; background: transparent; border: none;")
-                                        .arg(m_theme.mutedText.name(QColor::HexRgb)));
+                                        .arg(finderCssColor(m_theme.mutedText)));
             pLay->addWidget(subLabel);
         }
         if (contact.resourceId == m_store.myCardResourceId)
@@ -1713,14 +1799,14 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
         nameLabel->setTextFormat(Qt::PlainText);
         nameLabel->setWordWrap(true);
         nameLabel->setStyleSheet(QStringLiteral("font-size: 22px; font-weight: 700; color: %1; background: transparent;")
-                                     .arg(m_theme.textColor.name(QColor::HexRgb)));
+                                     .arg(finderCssColor(m_theme.textColor)));
         nameCol->addWidget(nameLabel);
         if (!subParts.isEmpty())
         {
             auto* subLabel = new QLabel(subParts.join(QStringLiteral(" \u00B7 ")), parentWidget);
             subLabel->setTextFormat(Qt::PlainText);
             subLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 13px; background: transparent;")
-                                        .arg(m_theme.mutedText.name(QColor::HexRgb)));
+                                        .arg(finderCssColor(m_theme.mutedText)));
             nameCol->addWidget(subLabel);
         }
         nameCol->addStretch();
@@ -1729,18 +1815,29 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
         targetLayout->addLayout(buildQuickActions(parentWidget));
     }
 
-    auto addLabeledCard = [this, targetLayout, parentWidget](
+    auto addLabeledCard = [this, isGlass, cardsHostLayout, cardsParent](
                               const QString& heading, const QList<ContactsApiUtil::LabeledValue>& entries,
                               const QString& kind) {
         if (entries.isEmpty()) return;
-        auto* card = makeCardFrame(m_theme, parentWidget);
+        QFrame* card = nullptr;
+        if (isGlass)
+        {
+            card = new QFrame(cardsParent);
+            card->setFrameShape(QFrame::NoFrame);
+            card->setStyleSheet(
+                QStringLiteral("QFrame { background-color: rgba(255,255,255,0.18); border: none; border-radius: 14px; }"));
+        }
+        else
+        {
+            card = makeCardFrame(m_theme, cardsParent);
+        }
         auto* cl = new QVBoxLayout(card);
         cl->setContentsMargins(14, 10, 14, 10);
         cl->setSpacing(6);
 
         auto* hLbl = new QLabel(heading.toUpper(), card);
         hLbl->setStyleSheet(QStringLiteral("font-size: 10px; font-weight: 700; color: %1; background: transparent; border: none;")
-                                .arg(m_theme.mutedText.name(QColor::HexRgb)));
+                                .arg(isGlass ? QStringLiteral("rgba(255,255,255,0.78)") : finderCssColor(m_theme.mutedText)));
         cl->addWidget(hLbl);
 
         for (const auto& lv : entries)
@@ -1756,7 +1853,8 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
                 QStringLiteral("QPushButton { color: %1; font-size: 12px; font-weight: 600; text-align: right; "
                                "border: none; background: transparent; padding: 2px 4px; }"
                                "QPushButton:hover { color: %2; }")
-                    .arg(m_accentHex, m_theme.textColor.name(QColor::HexRgb)));
+                    .arg(isGlass ? QStringLiteral("rgba(255,255,255,0.88)") : m_accentHex,
+                         isGlass ? QStringLiteral("#ffffff") : finderCssColor(m_theme.textColor)));
             connect(lblBtn, &QPushButton::clicked, card, [this, lblBtn, heading, lv, kind]() {
                 showFieldContextMenu(heading, lv.value, kind, lblBtn->mapToGlobal(QPoint(0, lblBtn->height())));
             });
@@ -1767,11 +1865,11 @@ void ContactsWindow::populateCardIntoLayout(const ContactsApiUtil::ContactDetail
             valLbl->setWordWrap(true);
             valLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
             valLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 13px; background: transparent; border: none;")
-                                      .arg(m_theme.textColor.name(QColor::HexRgb)));
+                                      .arg(isGlass ? QStringLiteral("#ffffff") : finderCssColor(m_theme.textColor)));
             row->addWidget(valLbl, 1);
             cl->addLayout(row);
         }
-        targetLayout->addWidget(card);
+        cardsHostLayout->addWidget(card);
     };
 
     addLabeledCard(QStringLiteral("Phone"), contact.typedPhones, QStringLiteral("phone"));
@@ -2147,10 +2245,10 @@ void ContactsWindow::rebuildInlineEditor()
                        "QLineEdit:focus, QPlainTextEdit:focus, QDateEdit:focus { border-color: %6; }"
                        "QCheckBox { background: transparent; color: %2; }"
                        "QLabel { background: transparent; border: none; color: %2; }")
-            .arg(m_theme.contentBg.name(QColor::HexRgb),
-                 m_theme.textColor.name(QColor::HexRgb),
+            .arg(finderCssColor(m_theme.contentBg),
+                 finderCssColor(m_theme.textColor),
                  m_theme.dark ? QStringLiteral("#2c2c30") : QStringLiteral("#ffffff"),
-                 m_theme.buttonBorder.name(QColor::HexRgb))
+                 finderCssColor(m_theme.buttonBorder))
             .arg(qMin(m_theme.controlRadius, 6))
             .arg(m_accentHex) +
         finderComboStylesheet(m_theme));
@@ -2224,9 +2322,9 @@ void ContactsWindow::rebuildInlineEditor()
     const QString smallBtnCss =
         QStringLiteral("QPushButton { background-color: %1; color: %2; border: 1px solid %3; "
                        "border-radius: 5px; padding: 2px 7px; font-size: 11px; }")
-            .arg(m_theme.buttonBg.name(QColor::HexRgb),
-                 m_theme.textColor.name(QColor::HexRgb),
-                 m_theme.buttonBorder.name(QColor::HexRgb));
+            .arg(finderCssColor(m_theme.buttonBg),
+                 finderCssColor(m_theme.textColor),
+                 finderCssColor(m_theme.buttonBorder));
     auto* pickBtn = new QPushButton(QStringLiteral("Photo\u2026"), hdrCard);
     pickBtn->setStyleSheet(smallBtnCss);
     connect(pickBtn, &QPushButton::clicked, this, &ContactsWindow::promptChoosePhoto);
@@ -2789,10 +2887,10 @@ void ContactsWindow::promptPreferences()
                        "QTabBar::tab { background: %2; color: %3; border: 1px solid %1; "
                        "padding: 5px 14px; border-top-left-radius: 6px; border-top-right-radius: 6px; } "
                        "QTabBar::tab:selected { background: %4; font-weight: 600; }")
-            .arg(m_theme.divider.name(QColor::HexRgb),
-                 m_theme.windowBg.name(QColor::HexRgb),
-                 m_theme.textColor.name(QColor::HexRgb),
-                 m_theme.contentBg.name(QColor::HexRgb)));
+            .arg(finderCssColor(m_theme.divider),
+                 finderCssColor(m_theme.windowBg),
+                 finderCssColor(m_theme.textColor),
+                 finderCssColor(m_theme.contentBg)));
 
     auto* lay = new QVBoxLayout(&dlg);
     auto* tabs = new QTabWidget(&dlg);

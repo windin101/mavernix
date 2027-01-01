@@ -74,9 +74,7 @@ QIcon makeDotIcon(const QString& colorHex, int size = 12)
 
 QColor alphaColor(const QColor& base, double alpha)
 {
-    QColor c = base;
-    c.setAlphaF(qBound(0.0, alpha, 1.0));
-    return c;
+    return finderScaledAlpha(base, alpha);
 }
 
 QColor pillTextColorFor(const QColor& bg)
@@ -87,6 +85,10 @@ QColor pillTextColorFor(const QColor& bg)
 
 QColor gridLineColor(const FinderThemeSpec& theme)
 {
+    if (theme.era == FinderEra::LiquidGlass)
+    {
+        return theme.dark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 20);
+    }
     return theme.dark ? QColor(QStringLiteral("#38383a")) : QColor(QStringLiteral("#d6d6dc"));
 }
 
@@ -818,7 +820,7 @@ class HourlyTimelineGrid : public QWidget
         const QColor line = gridLineColor(m_theme);
         m_headerBar->setStyleSheet(
             QStringLiteral("background-color: %1; border-bottom: 1px solid %2;")
-                .arg(m_theme.toolbarBottom.name(QColor::HexRgb), line.name(QColor::HexRgb)));
+                .arg(m_theme.toolbarBottom.name(QColor::HexRgb), finderCssColor(line)));
 
         auto* row = new QHBoxLayout(m_headerBar);
         row->setContentsMargins(0, 0, 0, 0);
@@ -867,7 +869,7 @@ class HourlyTimelineGrid : public QWidget
                 btn->setStyleSheet(
                     QStringLiteral("QPushButton { background: transparent; color: %1; font-size: 12px; "
                                    "font-weight: 600; border: none; border-left: 1px solid %2; }")
-                        .arg(m_theme.textColor.name(QColor::HexRgb), line.name(QColor::HexRgb)));
+                        .arg(m_theme.textColor.name(QColor::HexRgb), finderCssColor(line)));
             }
             connect(btn, &QPushButton::clicked, this, [this, d]() {
                 if (onDateSelected)
@@ -902,7 +904,7 @@ class HourlyTimelineGrid : public QWidget
         const QColor line = gridLineColor(m_theme);
         m_allDayBar->setStyleSheet(
             QStringLiteral("background-color: %1; border-bottom: 1px solid %2;")
-                .arg(m_theme.contentBg.name(QColor::HexRgb), line.name(QColor::HexRgb)));
+                .arg(m_theme.contentBg.name(QColor::HexRgb), finderCssColor(line)));
 
         auto* row = new QHBoxLayout(m_allDayBar);
         row->setContentsMargins(0, 3, 0, 3);
@@ -1804,13 +1806,21 @@ void CalendarWindow::setupUi()
 
     // --- Left sidebar ---
     m_sidebar = new QWidget(m_splitter);
+    m_sidebar->setObjectName(QStringLiteral("calSidebarHost"));
     m_sidebar->setMinimumWidth(200);
     m_sidebar->setMaximumWidth(360);
-    auto* sideLayout = new QVBoxLayout(m_sidebar);
+    auto* sideOuter = new QVBoxLayout(m_sidebar);
+    sideOuter->setContentsMargins(0, 0, 0, 0);
+    sideOuter->setSpacing(0);
+    auto* sideCard = new QFrame(m_sidebar);
+    sideCard->setObjectName(QStringLiteral("calSidebarCard"));
+    sideCard->setFrameShape(QFrame::NoFrame);
+    sideOuter->addWidget(sideCard);
+    auto* sideLayout = new QVBoxLayout(sideCard);
     sideLayout->setContentsMargins(10, 10, 10, 10);
     sideLayout->setSpacing(6);
 
-    m_googleGroupBtn = new QToolButton(m_sidebar);
+    m_googleGroupBtn = new QToolButton(sideCard);
     m_googleGroupBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_googleGroupBtn->setAutoRaise(true);
     m_googleGroupBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -2128,99 +2138,130 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
     setPalette(pal);
 
     const QString menuQss = finderMenuStylesheet(spec);
-    const QString divHex = spec.divider.name(QColor::HexRgb);
-    const QString sbBg = spec.windowTexture.isNull() ? spec.sidebarBg.name(QColor::HexRgb) : QStringLiteral("transparent");
+    const bool isGlass = (spec.era == FinderEra::LiquidGlass);
+    const QString divCss = finderCssColor(spec.divider);
+    const QString sbBg = spec.windowTexture.isNull() ? finderCssColor(spec.sidebarBg) : QStringLiteral("transparent");
+    const QString mainWinBg = isGlass ? finderCssColor(spec.contentBg) : finderCssColor(spec.windowBg);
 
     setStyleSheet(menuQss +
                   QStringLiteral("QMainWindow { background-color: %1; }"
-                                 "QMenuBar { background-color: %2; color: %3; border-bottom: 1px solid %4; }"
+                                 "QMenuBar { background-color: %2; color: %3; border-bottom: %4; }"
                                  "QMenuBar::item:selected { background-color: %5; color: %6; }"
-                                 "QSplitter::handle { background-color: %4; width: 1px; }")
-                      .arg(spec.windowBg.name(QColor::HexRgb),
-                           spec.toolbarTop.name(QColor::HexRgb),
-                           spec.textColor.name(QColor::HexRgb),
-                           divHex,
-                           spec.menuHighlightBg.name(QColor::HexRgb),
-                           spec.menuHighlightText.name(QColor::HexRgb)));
+                                 "QSplitter::handle { background-color: %7; width: %8px; }")
+                      .arg(mainWinBg,
+                           finderCssColor(spec.toolbarTop),
+                           finderCssColor(spec.textColor),
+                           isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(divCss),
+                           finderCssColor(spec.menuHighlightBg),
+                           finderCssColor(spec.menuHighlightText),
+                           isGlass ? QStringLiteral("transparent") : divCss)
+                      .arg(isGlass ? 4 : 1));
 
+    if (auto* sideOuter = qobject_cast<QVBoxLayout*>(m_sidebar->layout()))
+    {
+        if (isGlass)
+        {
+            sideOuter->setContentsMargins(8, 8, 4, 8);
+        }
+        else
+        {
+            sideOuter->setContentsMargins(0, 0, 0, 0);
+        }
+    }
     m_sidebar->setStyleSheet(
-        QStringLiteral("QWidget { background-color: %1; color: %2; }").arg(sbBg, spec.sidebarText.name(QColor::HexRgb)));
+        QStringLiteral("QWidget#calSidebarHost { background-color: %1; }"
+                       "QFrame#calSidebarCard { background-color: %2; border: %3; border-radius: %4px; }"
+                       "QWidget { color: %5; }")
+            .arg(isGlass ? finderCssColor(spec.contentBg) : QStringLiteral("transparent"),
+                 sbBg,
+                 isGlass ? QStringLiteral("1px solid %1").arg(divCss) : QStringLiteral("none"))
+            .arg(isGlass ? 12 : 0)
+            .arg(finderCssColor(spec.sidebarText)));
     m_googleGroupBtn->setText(QStringLiteral("%1  %2")
                                   .arg(m_googleGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8"),
                                        m_prefs.googleDescription.toUpper()));
     m_googleGroupBtn->setStyleSheet(
         QStringLiteral("QToolButton { font-size: 11px; font-weight: 700; color: %1; text-align: left; "
                        "border: none; padding: 3px 4px; background: transparent; }")
-            .arg(spec.sidebarMuted.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.sidebarMuted)));
 
     const QString listQss =
         QStringLiteral("QListWidget { outline: 0; background-color: %1; border-radius: 6px; padding: 2px; }"
                        "QListWidget::item { padding: 3px 6px; border-radius: 5px; color: %2; }"
                        "QListWidget::item:hover:!selected { background-color: rgba(128,128,128,0.14); }"
                        "QListWidget::item:selected { background-color: %3; color: %4; }")
-            .arg(QStringLiteral("transparent"), spec.sidebarText.name(QColor::HexRgb),
-                 m_accentHex, spec.highlightText.name(QColor::HexRgb));
+            .arg(QStringLiteral("transparent"), finderCssColor(spec.sidebarText),
+                 m_accentHex, finderCssColor(spec.highlightText));
     m_calendarsList->setStyleSheet(listQss);
     m_sidebarAgendaList->setStyleSheet(
-        QStringLiteral("QListWidget { outline: 0; background-color: %1; border: 1px solid %2; border-radius: 6px; padding: 3px; }"
-                       "QListWidget::item { padding: 5px 7px; border-radius: 5px; color: %3; }"
+        QStringLiteral("QListWidget { outline: 0; background-color: %1; border: 1px solid %2; border-radius: %3px; padding: 3px; }"
+                       "QListWidget::item { padding: 5px 7px; border-radius: 5px; color: %4; }"
                        "QListWidget::item:hover:!selected { background-color: rgba(128,128,128,0.12); }"
-                       "QListWidget::item:selected { background-color: %4; color: %5; }")
-            .arg(spec.contentBg.name(QColor::HexRgb), divHex, spec.textColor.name(QColor::HexRgb),
-                 m_accentHex, spec.highlightText.name(QColor::HexRgb)));
+                       "QListWidget::item:selected { background-color: %5; color: %6; }")
+            .arg(finderCssColor(spec.contentBg), divCss)
+            .arg(isGlass ? 10 : 6)
+            .arg(finderCssColor(spec.textColor),
+                 m_accentHex, finderCssColor(spec.highlightText)));
 
     m_sidebarDayHeading->setStyleSheet(
         QStringLiteral("font-size: 12px; font-weight: 700; color: %1; margin-top: 2px; background: transparent;")
-            .arg(spec.sidebarText.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.sidebarText)));
 
+    const QString tbBg = isGlass
+                             ? finderCssColor(spec.contentBg)
+                             : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2)")
+                                   .arg(finderCssColor(spec.toolbarTop), finderCssColor(spec.toolbarBottom));
     m_toolbar->setStyleSheet(
-        QStringLiteral("QFrame { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2); "
-                       "border-bottom: 1px solid %3; }"
-                       "QPushButton, QToolButton { background-color: %4; color: %5; border: 1px solid %6; "
-                       "border-radius: %7px; padding: 4px 9px; }"
+        QStringLiteral("QFrame { background: %1; border-bottom: %2; }"
+                       "QPushButton, QToolButton { background-color: %3; color: %4; border: 1px solid %5; "
+                       "border-radius: %6px; padding: 4px 10px; }"
                        "QPushButton#calIconBtn { padding: 0px; min-width: 26px; }"
-                       "QPushButton:hover, QToolButton:hover { background-color: %8; }"
-                       "QPushButton:checked { background-color: %9; color: %10; border-color: %9; }")
-            .arg(spec.toolbarTop.name(QColor::HexRgb),
-                 spec.toolbarBottom.name(QColor::HexRgb),
-                 spec.toolbarBorder.name(QColor::HexRgb),
-                 spec.buttonBg.name(QColor::HexRgb),
-                 spec.textColor.name(QColor::HexRgb),
-                 spec.buttonBorder.name(QColor::HexRgb))
+                       "QPushButton:hover, QToolButton:hover { background-color: %7; }"
+                       "QPushButton:checked { background-color: %8; color: %9; border-color: %8; }")
+            .arg(tbBg,
+                 isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(finderCssColor(spec.toolbarBorder)),
+                 finderCssColor(spec.buttonBg),
+                 finderCssColor(spec.textColor),
+                 finderCssColor(spec.buttonBorder))
             .arg(spec.controlRadius)
-            .arg(spec.buttonHover.name(QColor::HexRgb),
+            .arg(finderCssColor(spec.buttonHover),
                  m_accentHex,
-                 spec.highlightText.name(QColor::HexRgb)));
+                 finderCssColor(spec.highlightText)));
 
     m_subHeader->setStyleSheet(
-        QStringLiteral("QFrame { background-color: %1; border-bottom: 1px solid %2; }"
+        QStringLiteral("QFrame { background-color: %1; border-bottom: %2; }"
                        "QPushButton { background-color: %3; color: %4; border: 1px solid %5; "
                        "border-radius: %6px; padding: 3px 10px; }"
                        "QPushButton#calIconBtn { padding: 0px; min-width: 26px; }"
                        "QPushButton:hover { background-color: %7; }")
-            .arg(spec.contentBg.name(QColor::HexRgb),
-                 divHex,
-                 spec.buttonBg.name(QColor::HexRgb),
-                 spec.textColor.name(QColor::HexRgb),
-                 spec.buttonBorder.name(QColor::HexRgb))
+            .arg(finderCssColor(spec.contentBg),
+                 isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(divCss),
+                 finderCssColor(spec.buttonBg),
+                 finderCssColor(spec.textColor),
+                 finderCssColor(spec.buttonBorder))
             .arg(spec.controlRadius)
-            .arg(spec.buttonHover.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.buttonHover)));
 
     m_segmentedFrame->setStyleSheet(
-        QStringLiteral("QFrame { background-color: %1; border: 1px solid %2; border-radius: %3px; }")
-            .arg(spec.searchBg.name(QColor::HexRgb), spec.buttonBorder.name(QColor::HexRgb))
-            .arg(spec.controlRadius + 1));
+        QStringLiteral("QFrame { background-color: %1; border: %2; border-radius: %3px; padding: %4px; }")
+            .arg(isGlass ? (spec.dark ? QStringLiteral("rgba(255,255,255,0.08)")
+                                      : QStringLiteral("rgba(0,0,0,0.05)"))
+                         : finderCssColor(spec.searchBg),
+                 isGlass ? QStringLiteral("1px solid %1").arg(finderCssColor(spec.buttonBorder))
+                         : QStringLiteral("1px solid %1").arg(finderCssColor(spec.buttonBorder)))
+            .arg(isGlass ? 14 : (spec.controlRadius + 1))
+            .arg(isGlass ? 2 : 0));
 
     m_headerTitle->setStyleSheet(
         QStringLiteral("font-size: 20px; font-weight: 700; color: %1; border: none; background: transparent;")
-            .arg(spec.textColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.textColor)));
     m_searchEdit->setStyleSheet(
-        QStringLiteral("QLineEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 3px 8px; }")
-            .arg(spec.searchBg.name(QColor::HexRgb), spec.textColor.name(QColor::HexRgb),
-                 spec.searchBorder.name(QColor::HexRgb))
+        QStringLiteral("QLineEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 3px 10px; }")
+            .arg(finderCssColor(spec.searchBg), finderCssColor(spec.textColor),
+                 finderCssColor(spec.searchBorder))
             .arg(spec.controlRadius));
     m_statusLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 12px;").arg(spec.mutedText.name(QColor::HexRgb)));
+        QStringLiteral("color: %1; font-size: 12px;").arg(finderCssColor(spec.mutedText)));
 
     applyFinderComboPalette(m_tzCombo, spec);
     if (m_prefsDialog)
@@ -2514,17 +2555,26 @@ void CalendarWindow::updateHeaderTitle()
 
 void CalendarWindow::updateViewButtons()
 {
-    const QString activeQss = QStringLiteral(
-                                  "QPushButton { background-color: %1; color: %2; border: none; "
-                                  "border-radius: %3px; padding: 3px 11px; font-weight: 600; }")
-                                  .arg(m_accentHex, m_theme.highlightText.name(QColor::HexRgb))
-                                  .arg(m_theme.controlRadius);
+    const bool isGlass = (m_theme.era == FinderEra::LiquidGlass);
+    const QString activeQss = isGlass
+                                  ? QStringLiteral(
+                                        "QPushButton { background-color: %1; color: %2; border: 1px solid %3; "
+                                        "border-radius: 12px; padding: 3px 12px; font-weight: 600; }")
+                                        .arg(m_theme.dark ? QStringLiteral("rgba(255,255,255,0.20)")
+                                                          : QStringLiteral("#ffffff"),
+                                             finderCssColor(m_theme.textColor),
+                                             finderCssColor(m_theme.divider))
+                                  : QStringLiteral(
+                                        "QPushButton { background-color: %1; color: %2; border: none; "
+                                        "border-radius: %3px; padding: 3px 11px; font-weight: 600; }")
+                                        .arg(m_accentHex, finderCssColor(m_theme.highlightText))
+                                        .arg(m_theme.controlRadius);
     const QString inactiveQss = QStringLiteral(
                                     "QPushButton { background: transparent; color: %1; border: none; "
                                     "border-radius: %2px; padding: 3px 11px; }"
-                                    "QPushButton:hover { background-color: rgba(128,128,128,0.14); }")
-                                    .arg(m_theme.textColor.name(QColor::HexRgb))
-                                    .arg(m_theme.controlRadius);
+                                    "QPushButton:hover { background-color: rgba(128,128,128,0.12); }")
+                                    .arg(finderCssColor(m_theme.textColor))
+                                    .arg(isGlass ? 12 : m_theme.controlRadius);
 
     m_dayBtn->setStyleSheet(m_mode == CalendarViewMode::Day ? activeQss : inactiveQss);
     m_weekBtn->setStyleSheet(m_mode == CalendarViewMode::Week ? activeQss : inactiveQss);
@@ -2682,7 +2732,7 @@ void CalendarWindow::rebuildMonthView()
     host->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     host->setStyleSheet(
         QStringLiteral("QFrame#monthGridContainer { background-color: %1; border: none; }")
-            .arg(lineColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(lineColor)));
 
     auto* grid = new QGridLayout(host);
     grid->setContentsMargins(1, 1, 1, 1);

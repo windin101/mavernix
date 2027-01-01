@@ -526,7 +526,7 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
         spec.sidebarIconMode = SidebarIconMode::MonoAdaptive;
         spec.sidebarIconSize = 16;
         spec.selectionRadius = 8;
-        spec.controlRadius = 15;
+        spec.controlRadius = 13;
         spec.sidebarCardInset = 8;
         spec.sidebarCardRadius = 12;
         if (spec.dark)
@@ -539,37 +539,37 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
             spec.sidebarMuted = QColor(0x9a, 0x9c, 0xa6);
             spec.toolbarTop = QColor(0x22, 0x23, 0x28);
             spec.toolbarBottom = QColor(0x22, 0x23, 0x28);
-            spec.toolbarBorder = QColor(255, 255, 255, 28);
-            spec.divider = QColor(255, 255, 255, 34);
+            spec.toolbarBorder = QColor(255, 255, 255, 18);
+            spec.divider = QColor(255, 255, 255, 24);
             spec.textColor = QColor(0xf2, 0xf2, 0xf7);
             spec.mutedText = QColor(0x9a, 0x9c, 0xa6);
             spec.buttonBg = QColor(255, 255, 255, 22);
             spec.buttonHover = QColor(255, 255, 255, 36);
-            spec.buttonActive = QColor(255, 255, 255, 50);
-            spec.buttonBorder = QColor(255, 255, 255, 42);
-            spec.searchBg = QColor(255, 255, 255, 20);
-            spec.searchBorder = QColor(255, 255, 255, 38);
+            spec.buttonActive = QColor(255, 255, 255, 52);
+            spec.buttonBorder = QColor(255, 255, 255, 30);
+            spec.searchBg = QColor(255, 255, 255, 16);
+            spec.searchBorder = QColor(255, 255, 255, 26);
         }
         else
         {
-            spec.windowBg = QColor(0xf0, 0xf1, 0xf5);
+            spec.windowBg = QColor(0xf2, 0xf3, 0xf7);
             spec.contentBg = QColor(0xff, 0xff, 0xff);
             spec.altRowBg = QColor(0xf5, 0xf6, 0xfa);
-            spec.sidebarBg = QColor(0xf7, 0xf8, 0xfc);
+            spec.sidebarBg = QColor(0xf7, 0xf8, 0xfb);
             spec.sidebarText = QColor(0x1c, 0x1c, 0x1e);
             spec.sidebarMuted = QColor(0x6e, 0x6e, 0x76);
             spec.toolbarTop = QColor(0xff, 0xff, 0xff);
             spec.toolbarBottom = QColor(0xff, 0xff, 0xff);
-            spec.toolbarBorder = QColor(0x00, 0x00, 0x00, 18);
-            spec.divider = QColor(0x00, 0x00, 0x00, 26);
+            spec.toolbarBorder = QColor(0, 0, 0, 14);
+            spec.divider = QColor(0, 0, 0, 20);
             spec.textColor = QColor(0x1c, 0x1c, 0x1e);
             spec.mutedText = QColor(0x6e, 0x6e, 0x76);
-            spec.buttonBg = QColor(255, 255, 255, 225);
-            spec.buttonHover = QColor(245, 246, 250, 245);
-            spec.buttonActive = QColor(0xe0, 0xe4, 0xec);
-            spec.buttonBorder = QColor(0, 0, 0, 30);
-            spec.searchBg = QColor(255, 255, 255, 225);
-            spec.searchBorder = QColor(0, 0, 0, 28);
+            spec.buttonBg = QColor(255, 255, 255, 230);
+            spec.buttonHover = QColor(0, 0, 0, 12);
+            spec.buttonActive = QColor(0, 0, 0, 22);
+            spec.buttonBorder = QColor(0, 0, 0, 22);
+            spec.searchBg = QColor(0, 0, 0, 10);
+            spec.searchBorder = QColor(0, 0, 0, 18);
         }
         break;
 
@@ -681,6 +681,34 @@ QColor parseCssHexColor(const QString& raw, const QColor& fallback)
         return QColor(r, g, b, a);
     }
     return fallback;
+}
+
+QString finderCssColor(const QColor& c)
+{
+    if (!c.isValid())
+    {
+        return QStringLiteral("transparent");
+    }
+    if (c.alpha() >= 255)
+    {
+        return c.name(QColor::HexRgb);
+    }
+    return QStringLiteral("rgba(%1,%2,%3,%4)")
+        .arg(c.red())
+        .arg(c.green())
+        .arg(c.blue())
+        .arg(QString::number(c.alphaF(), 'f', 3));
+}
+
+QColor finderScaledAlpha(const QColor& c, double factor)
+{
+    if (!c.isValid())
+    {
+        return c;
+    }
+    QColor out = c;
+    out.setAlphaF(qBound(0.0, c.alphaF() * factor, 1.0));
+    return out;
 }
 
 namespace
@@ -879,7 +907,7 @@ QString finderComboStylesheet(const FinderThemeSpec& spec)
         bodyCss = QStringLiteral(
                       "QComboBox { combobox-popup: 0; "
                       "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:1 %2); "
-                      "color: %3; border: 1px solid %4; border-radius: 8px; "
+                      "color: %3; border: 1px solid %4; border-radius: 10px; "
                       "padding: 3px 28px 3px 10px; min-height: 20px; } "
                       "QComboBox:hover { "
                       "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %5, stop:1 %6); } "

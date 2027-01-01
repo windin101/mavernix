@@ -1350,6 +1350,20 @@ class TestFinderLogic : public QObject
         const QStringList tags = loadAllTags(tagsJson).value(QDir::cleanPath(fp));
         QCOMPARE(tags, (QStringList{QStringLiteral("WorkUrgentBad")}));
     }
+
+    void liquidGlassCssColorsPreserveAlpha()
+    {
+        const QString lightDiv = finderCssColor(QColor(0, 0, 0, 20));
+        QVERIFY(lightDiv.startsWith(QStringLiteral("rgba(0,0,0,")));
+        QVERIFY(lightDiv != QStringLiteral("#000000"));
+
+        const QString darkDiv = finderCssColor(QColor(255, 255, 255, 24));
+        QVERIFY(darkDiv.startsWith(QStringLiteral("rgba(255,255,255,")));
+        QVERIFY(darkDiv != QStringLiteral("#ffffff"));
+
+        QCOMPARE(finderCssColor(QColor(0x1d, 0x1d, 0x1f)), QStringLiteral("#1d1d1f"));
+        QVERIFY(finderScaledAlpha(QColor(0, 0, 0, 26), 0.75).alpha() <= 20);
+    }
 };
 
 QTEST_MAIN(TestFinderLogic)

@@ -388,9 +388,9 @@ class NoteGalleryCard : public QFrame
         const int borderW = selected ? 2 : 1;
         setStyleSheet(
             QStringLiteral("NoteGalleryCard { background-color: %1; border: %2px solid %3; border-radius: 10px; }")
-                .arg(cardBg.name(QColor::HexRgb))
+                .arg(finderCssColor(cardBg))
                 .arg(borderW)
-                .arg(borderCol.name(QColor::HexRgb)));
+                .arg(finderCssColor(borderCol)));
 
         auto* lay = new QVBoxLayout(this);
         lay->setContentsMargins(8, 8, 8, 7);
@@ -751,20 +751,24 @@ void NotePopoutWindow::setNoteLinkCandidates(const QList<NoteLinkCandidate>& can
 void NotePopoutWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
-    const QString tbGrad = QStringLiteral(
-                               "QWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2);"
-                               "border-bottom: 1px solid %3; color: %4; }")
-                               .arg(spec.toolbarTop.name(QColor::HexRgb))
-                               .arg(spec.toolbarBottom.name(QColor::HexRgb))
-                               .arg(spec.toolbarBorder.name(QColor::HexRgb))
-                               .arg(spec.textColor.name(QColor::HexRgb));
+    const bool isGlass = (spec.era == FinderEra::LiquidGlass);
+    const QString tbGrad = isGlass
+                               ? QStringLiteral("QWidget { background: %1; border-bottom: none; color: %2; }")
+                                     .arg(finderCssColor(spec.contentBg), finderCssColor(spec.textColor))
+                               : QStringLiteral(
+                                     "QWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2);"
+                                     "border-bottom: 1px solid %3; color: %4; }")
+                                     .arg(finderCssColor(spec.toolbarTop))
+                                     .arg(finderCssColor(spec.toolbarBottom))
+                                     .arg(finderCssColor(spec.toolbarBorder))
+                                     .arg(finderCssColor(spec.textColor));
     m_toolbar->setStyleSheet(tbGrad);
     m_statusLabel->setStyleSheet(
         QStringLiteral("font-size: 11px; color: %1; background: transparent; border: none;")
-            .arg(spec.mutedText.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.mutedText)));
     m_titleLabel->setStyleSheet(
         QStringLiteral("font-weight: 600; font-size: 13px; color: %1; background: transparent; border: none;")
-            .arg(spec.textColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.textColor)));
     m_editor->applyTheme(spec, m_fontSizePt);
     setStyleSheet(finderDialogStylesheet(spec));
     update();
@@ -1623,13 +1627,21 @@ void NotesWindow::setupUi()
 
     // === Pane 1: Collapsible Sidebar ===
     m_sidebarPane = new QWidget(m_splitter);
+    m_sidebarPane->setObjectName(QStringLiteral("notesSidebarHost"));
     m_sidebarPane->setMinimumWidth(190);
     m_sidebarPane->setMaximumWidth(280);
-    auto* sbLay = new QVBoxLayout(m_sidebarPane);
+    auto* sbOuter = new QVBoxLayout(m_sidebarPane);
+    sbOuter->setContentsMargins(0, 0, 0, 0);
+    sbOuter->setSpacing(0);
+    auto* sbCard = new QFrame(m_sidebarPane);
+    sbCard->setObjectName(QStringLiteral("notesSidebarCard"));
+    sbCard->setFrameShape(QFrame::NoFrame);
+    sbOuter->addWidget(sbCard);
+    auto* sbLay = new QVBoxLayout(sbCard);
     sbLay->setContentsMargins(8, 10, 8, 8);
     sbLay->setSpacing(6);
 
-    auto* sidebarTree = new NotesSidebarTreeWidget(m_sidebarPane);
+    auto* sidebarTree = new NotesSidebarTreeWidget(sbCard);
     sidebarTree->setHeaderHidden(true);
     sidebarTree->setFrameShape(QFrame::NoFrame);
     sidebarTree->setIndentation(14);
@@ -2091,58 +2103,74 @@ void NotesWindow::setupUi()
 void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const QString gold = notesGoldHex(spec.dark);
+    const QString divCss = finderCssColor(spec.divider);
     const QString sbBg =
-        spec.windowTexture.isNull() ? spec.sidebarBg.name(QColor::HexRgb) : QStringLiteral("transparent");
+        spec.windowTexture.isNull() ? finderCssColor(spec.sidebarBg) : QStringLiteral("transparent");
+    const QString mainWinBg = isGlass ? finderCssColor(spec.contentBg) : finderCssColor(spec.windowBg);
 
     const QString baseCss = QStringLiteral("QMainWindow { background-color: %1; color: %2; }"
-                                           "QMenuBar { background-color: %3; color: %2; border-bottom: 1px solid %4; }"
+                                           "QMenuBar { background-color: %3; color: %2; border-bottom: %4; }"
                                            "QMenuBar::item:selected { background-color: %5; color: %6; }"
-                                           "QSplitter::handle { background-color: %4; width: 1px; }")
-                                .arg(spec.windowBg.name(QColor::HexRgb))
-                                .arg(spec.textColor.name(QColor::HexRgb))
-                                .arg(spec.toolbarTop.name(QColor::HexRgb))
-                                .arg(spec.divider.name(QColor::HexRgb))
-                                .arg(spec.accent.name(QColor::HexRgb))
-                                .arg(spec.highlightText.name(QColor::HexRgb)) +
+                                           "QSplitter::handle { background-color: %7; width: %8px; }")
+                                .arg(mainWinBg)
+                                .arg(finderCssColor(spec.textColor))
+                                .arg(isGlass ? finderCssColor(spec.contentBg) : finderCssColor(spec.toolbarTop))
+                                .arg(isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(divCss))
+                                .arg(finderCssColor(spec.accent))
+                                .arg(finderCssColor(spec.highlightText))
+                                .arg(isGlass ? QStringLiteral("transparent") : divCss)
+                                .arg(isGlass ? 4 : 1) +
                             finderMenuStylesheet(spec);
     setStyleSheet(baseCss);
 
+    const QString tbBg = isGlass
+                             ? finderCssColor(spec.contentBg)
+                             : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2)")
+                                   .arg(finderCssColor(spec.toolbarTop), finderCssColor(spec.toolbarBottom));
     m_toolbar->setStyleSheet(
-        QStringLiteral("QWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2);"
-                       "border-bottom: 1px solid %3; color: %4; }"
-                       "QPushButton { background-color: %5; border: 1px solid %6; border-radius: %7px;"
-                       "padding: 4px 8px; color: %4; font-size: 12px; }"
-                       "QPushButton:hover { background-color: %8; }"
-                       "QPushButton:checked { background-color: %9; color: #1a1a1a; border-color: %9; font-weight: 600; }"
-                       "QPushButton:disabled { color: %10; }"
-                       "QLineEdit { background-color: %11; border: 1px solid %12; border-radius: %7px;"
-                       "padding: 3px 8px; color: %4; font-size: 12px; }")
-            .arg(spec.toolbarTop.name(QColor::HexRgb))
-            .arg(spec.toolbarBottom.name(QColor::HexRgb))
-            .arg(spec.toolbarBorder.name(QColor::HexRgb))
-            .arg(spec.textColor.name(QColor::HexRgb))
-            .arg(spec.buttonBg.name(QColor::HexRgb))
-            .arg(spec.buttonBorder.name(QColor::HexRgb))
+        QStringLiteral("QWidget { background: %1; border-bottom: %2; color: %3; }"
+                       "QPushButton { background-color: %4; border: 1px solid %5; border-radius: %6px;"
+                       "padding: 4px 9px; color: %3; font-size: 12px; }"
+                       "QPushButton:hover { background-color: %7; }"
+                       "QPushButton:checked { background-color: %8; color: #1a1a1a; border-color: %8; font-weight: 600; }"
+                       "QPushButton:disabled { color: %9; }"
+                       "QLineEdit { background-color: %10; border: 1px solid %11; border-radius: %6px;"
+                       "padding: 3px 10px; color: %3; font-size: 12px; }")
+            .arg(tbBg)
+            .arg(isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(finderCssColor(spec.toolbarBorder)))
+            .arg(finderCssColor(spec.textColor))
+            .arg(finderCssColor(spec.buttonBg))
+            .arg(finderCssColor(spec.buttonBorder))
             .arg(spec.controlRadius)
-            .arg(spec.buttonHover.name(QColor::HexRgb))
+            .arg(finderCssColor(spec.buttonHover))
             .arg(gold)
-            .arg(spec.mutedText.name(QColor::HexRgb))
-            .arg(spec.searchBg.name(QColor::HexRgb))
-            .arg(spec.searchBorder.name(QColor::HexRgb)) +
+            .arg(finderCssColor(spec.mutedText))
+            .arg(finderCssColor(spec.searchBg))
+            .arg(finderCssColor(spec.searchBorder)) +
         finderComboStylesheet(spec));
 
     applyFinderComboPalette(m_sortCombo, spec);
 
+    if (auto* sbOuter = qobject_cast<QVBoxLayout*>(m_sidebarPane->layout()))
+    {
+        sbOuter->setContentsMargins(isGlass ? 8 : 0, isGlass ? 8 : 0, isGlass ? 4 : 0, isGlass ? 8 : 0);
+    }
     m_sidebarPane->setStyleSheet(
-        QStringLiteral("QWidget { background-color: %1; color: %2; }"
-                       "QTreeWidget { background-color: transparent; border: none; outline: 0; color: %2; }"
-                       "QTreeWidget::item { padding: 4px 6px; border-radius: %3px; }"
-                       "QTreeWidget::item:hover:!selected { background-color: %4; }"
-                       "QTreeWidget::item:selected { background-color: %5; color: #1a1a1a; font-weight: 600; }"
+        QStringLiteral("QWidget#notesSidebarHost { background-color: %1; }"
+                       "QFrame#notesSidebarCard { background-color: %2; border: %3; border-radius: %4px; }"
+                       "QWidget { color: %5; }"
+                       "QTreeWidget { background-color: transparent; border: none; outline: 0; color: %5; }"
+                       "QTreeWidget::item { padding: 4px 6px; border-radius: %6px; }"
+                       "QTreeWidget::item:hover:!selected { background-color: %7; }"
+                       "QTreeWidget::item:selected { background-color: %8; color: #1a1a1a; font-weight: 600; }"
                        "QScrollArea { background: transparent; border: none; }")
+            .arg(isGlass ? finderCssColor(spec.contentBg) : QStringLiteral("transparent"))
             .arg(sbBg)
-            .arg(spec.sidebarText.name(QColor::HexRgb))
+            .arg(isGlass ? QStringLiteral("1px solid %1").arg(divCss) : QStringLiteral("none"))
+            .arg(isGlass ? 12 : 0)
+            .arg(finderCssColor(spec.sidebarText))
             .arg(spec.selectionRadius)
             .arg(rgbaCss(spec.dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 14)))
             .arg(gold));
@@ -2150,60 +2178,62 @@ void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
     m_tagsHeaderLabel->setStyleSheet(
         QStringLiteral("font-size: 10px; font-weight: 700; color: %1; letter-spacing: 0.6px; padding-left: 4px;"
                        "background: transparent;")
-            .arg(spec.sidebarMuted.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.sidebarMuted)));
     m_newFolderBtn->setStyleSheet(
-        QStringLiteral("QPushButton { text-align: left; padding: 5px 8px; border: 1px solid %1; border-radius: %2px;"
+        QStringLiteral("QPushButton { text-align: left; padding: 5px 10px; border: 1px solid %1; border-radius: %2px;"
                        "background-color: %3; color: %4; font-size: 12px; }"
                        "QPushButton:hover { background-color: %5; }"
                        "QPushButton::menu-indicator { subcontrol-position: right center; right: 6px; }")
-            .arg(spec.buttonBorder.name(QColor::HexRgb))
+            .arg(finderCssColor(spec.buttonBorder))
             .arg(spec.controlRadius)
-            .arg(spec.buttonBg.name(QColor::HexRgb))
-            .arg(spec.textColor.name(QColor::HexRgb))
-            .arg(spec.buttonHover.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.buttonBg))
+            .arg(finderCssColor(spec.textColor))
+            .arg(finderCssColor(spec.buttonHover)));
 
     m_listPane->setStyleSheet(
         QStringLiteral("QWidget { background-color: %1; color: %2; }"
                        "QListWidget { background-color: %1; border: none; outline: 0; color: %2; }"
                        "QListWidget::item { border-bottom: 1px solid %3; }"
-                       "QListWidget::item:selected { background-color: %4; border-radius: 6px; }"
+                       "QListWidget::item:selected { background-color: %4; border-radius: %5px; }"
                        "QScrollArea { background-color: %1; border: none; }")
-            .arg(spec.contentBg.name(QColor::HexRgb))
-            .arg(spec.textColor.name(QColor::HexRgb))
-            .arg(spec.divider.name(QColor::HexRgb))
-            .arg(rgbaCss(spec.dark ? QColor(255, 214, 10, 56) : QColor(214, 152, 0, 56))));
+            .arg(finderCssColor(spec.contentBg))
+            .arg(finderCssColor(spec.textColor))
+            .arg(finderCssColor(isGlass ? finderScaledAlpha(spec.divider, 0.6) : spec.divider))
+            .arg(isGlass ? (spec.dark ? QStringLiteral("rgba(255,214,10,0.28)") : QStringLiteral("rgba(255,214,10,0.32)"))
+                         : rgbaCss(spec.dark ? QColor(255, 214, 10, 56) : QColor(214, 152, 0, 56)))
+            .arg(isGlass ? 10 : 6));
 
     m_folderTitleLabel->setStyleSheet(
         QStringLiteral("font-size: 15px; font-weight: 700; color: %1; background: transparent;")
-            .arg(spec.textColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.textColor)));
     m_notesCountLabel->setStyleSheet(
         QStringLiteral("font-size: 12px; color: %1; background: transparent;")
-            .arg(spec.mutedText.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.mutedText)));
     m_trashBanner->setStyleSheet(
         QStringLiteral("QFrame { background-color: %1; border-bottom: 1px solid %2; }"
                        "QLabel { font-size: 11px; color: %3; background: transparent; border: none; }"
                        "QPushButton { padding: 3px 10px; border: 1px solid %2; border-radius: 5px; font-size: 11px;"
                        "background-color: %4; color: %5; }")
-            .arg(spec.altRowBg.name(QColor::HexRgb))
-            .arg(spec.divider.name(QColor::HexRgb))
-            .arg(spec.mutedText.name(QColor::HexRgb))
-            .arg(spec.buttonBg.name(QColor::HexRgb))
-            .arg(spec.textColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.altRowBg))
+            .arg(divCss)
+            .arg(finderCssColor(spec.mutedText))
+            .arg(finderCssColor(spec.buttonBg))
+            .arg(finderCssColor(spec.textColor)));
 
     m_editorPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; color: %2; }")
-                                    .arg(spec.contentBg.name(QColor::HexRgb))
-                                    .arg(spec.textColor.name(QColor::HexRgb)));
+                                    .arg(finderCssColor(spec.contentBg))
+                                    .arg(finderCssColor(spec.textColor)));
     m_metaBtn->setStyleSheet(
         QStringLiteral("QPushButton { color: %1; font-size: 11px; border: none; background: transparent; padding: 2px 6px; }"
                        "QPushButton:hover { color: %2; }")
-            .arg(spec.mutedText.name(QColor::HexRgb))
-            .arg(spec.textColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.mutedText))
+            .arg(finderCssColor(spec.textColor)));
     m_emptyTitleLabel->setStyleSheet(
         QStringLiteral("font-size: 18px; font-weight: 600; color: %1; background: transparent;")
-            .arg(spec.mutedText.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.mutedText)));
     m_statusLabel->setStyleSheet(
         QStringLiteral("font-size: 11px; color: %1; background: transparent;")
-            .arg(spec.mutedText.name(QColor::HexRgb)));
+            .arg(finderCssColor(spec.mutedText)));
     m_openDirBtn->setStyleSheet(
         QStringLiteral("QPushButton { font-size: 11px; color: %1; border: none; background: transparent; }"
                        "QPushButton:hover { text-decoration: underline; }")
@@ -2228,8 +2258,8 @@ void NotesWindow::applyEditorFontSize()
     const QString rawCss =
         QStringLiteral("QPlainTextEdit { background-color: %1; color: %2; padding: 14px 20px; font-size: %3pt; "
                        "font-family: monospace; border: none; }")
-            .arg(m_theme.contentBg.name(QColor::HexRgb))
-            .arg(m_theme.textColor.name(QColor::HexRgb))
+            .arg(finderCssColor(m_theme.contentBg))
+            .arg(finderCssColor(m_theme.textColor))
             .arg(qMax(10, pt - 1));
     m_rawEditor->setStyleSheet(rawCss);
     const QString gold = notesGoldHex(m_theme.dark);
@@ -2238,11 +2268,11 @@ void NotesWindow::applyEditorFontSize()
                        "QLabel { font-weight: 600; color: %3; background: transparent; border: none; }"
                        "QPushButton { padding: 3px 10px; border: 1px solid %2; border-radius: 5px;"
                        "background-color: %4; color: %5; font-size: 11px; }")
-            .arg(m_theme.altRowBg.name(QColor::HexRgb))
-            .arg(m_theme.divider.name(QColor::HexRgb))
+            .arg(finderCssColor(m_theme.altRowBg))
+            .arg(finderCssColor(m_theme.divider))
             .arg(gold)
-            .arg(m_theme.buttonBg.name(QColor::HexRgb))
-            .arg(m_theme.textColor.name(QColor::HexRgb)));
+            .arg(finderCssColor(m_theme.buttonBg))
+            .arg(finderCssColor(m_theme.textColor)));
     for (NotePopoutWindow* pop : m_popouts)
     {
         if (pop)
@@ -2454,9 +2484,9 @@ void NotesWindow::rebuildTagsBar()
                                 "QPushButton { padding: 2px 8px; border-radius: 10px; font-size: 11px;"
                                 "border: 1px solid %1; background-color: %2; color: %3; }"
                                 "QPushButton:checked { background-color: %4; color: #1a1a1a; border-color: %4; font-weight: 600; }")
-                                .arg(m_theme.buttonBorder.name(QColor::HexRgb))
-                                .arg(m_theme.buttonBg.name(QColor::HexRgb))
-                                .arg(m_theme.textColor.name(QColor::HexRgb))
+                                .arg(finderCssColor(m_theme.buttonBorder))
+                                .arg(finderCssColor(m_theme.buttonBg))
+                                .arg(finderCssColor(m_theme.textColor))
                                 .arg(gold);
 
     auto* allBtn = new QPushButton(QStringLiteral("All Tags"), m_tagsContainer);
@@ -4342,9 +4372,9 @@ void NotesWindow::rebuildAttachmentsStrip(const QString& accountId, const QStrin
             pdfCard->setStyleSheet(
                 QStringLiteral("QPushButton { padding: 6px 10px; border: 1px solid %1; border-radius: 8px;"
                                "background-color: %2; color: %3; font-size: 11px; }")
-                    .arg(m_theme.divider.name(QColor::HexRgb))
-                    .arg(m_theme.altRowBg.name(QColor::HexRgb))
-                    .arg(m_theme.textColor.name(QColor::HexRgb)));
+                    .arg(finderCssColor(m_theme.divider))
+                    .arg(finderCssColor(m_theme.altRowBg))
+                    .arg(finderCssColor(m_theme.textColor)));
             QPdfDocument doc;
             if (doc.load(abs) == QPdfDocument::Error::None && doc.pageCount() > 0)
             {
@@ -4367,9 +4397,9 @@ void NotesWindow::rebuildAttachmentsStrip(const QString& accountId, const QStrin
             chip->setStyleSheet(
                 QStringLiteral("QPushButton { padding: 4px 10px; border: 1px solid %1; border-radius: 8px;"
                                "background-color: %2; color: %3; font-size: 11px; }")
-                    .arg(m_theme.divider.name(QColor::HexRgb))
-                    .arg(m_theme.altRowBg.name(QColor::HexRgb))
-                    .arg(m_theme.textColor.name(QColor::HexRgb)));
+                    .arg(finderCssColor(m_theme.divider))
+                    .arg(finderCssColor(m_theme.altRowBg))
+                    .arg(finderCssColor(m_theme.textColor)));
             connect(chip, &QPushButton::clicked, this, [this, rel]() { openAttachment(rel); });
             chipsRow->addWidget(chip);
             chipCount++;

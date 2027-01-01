@@ -466,10 +466,10 @@ AudioPlayerCard::AudioPlayerCard(const QString& audioAbsPath, const QString& aud
                                  "QLabel { background: transparent; border: none; color: %3; }"
                                  "QPushButton { padding: 3px 8px; border-radius: 6px; border: 1px solid %2;"
                                  "background-color: %4; color: %3; font-size: 11px; }")
-                      .arg(theme.altRowBg.name(QColor::HexRgb))
-                      .arg(theme.divider.name(QColor::HexRgb))
-                      .arg(theme.textColor.name(QColor::HexRgb))
-                      .arg(theme.buttonBg.name(QColor::HexRgb)));
+                      .arg(finderCssColor(theme.altRowBg))
+                      .arg(finderCssColor(theme.divider))
+                      .arg(finderCssColor(theme.textColor))
+                      .arg(finderCssColor(theme.buttonBg)));
 
     m_player = new QMediaPlayer(this);
     m_audioOutput = new QAudioOutput(this);
@@ -502,7 +502,7 @@ AudioPlayerCard::AudioPlayerCard(const QString& audioAbsPath, const QString& aud
     m_seekSlider = new QSlider(Qt::Horizontal, this);
     m_seekSlider->setRange(0, 0);
     m_timeLabel = new QLabel(QStringLiteral("00:00 / 00:00"), this);
-    m_timeLabel->setStyleSheet(QStringLiteral("font-size: 10px; color: %1;").arg(theme.mutedText.name(QColor::HexRgb)));
+    m_timeLabel->setStyleSheet(QStringLiteral("font-size: 10px; color: %1;").arg(finderCssColor(theme.mutedText)));
     seekRow->addWidget(m_seekSlider, 1);
     seekRow->addWidget(m_timeLabel);
     root->addLayout(seekRow);
@@ -665,10 +665,10 @@ void AudioRecorderBar::applyTheme(const FinderThemeSpec& theme)
     setStyleSheet(QStringLiteral("AudioRecorderBar { background-color: %1; border-bottom: 1px solid %2; }"
                                  "QPushButton { padding: 3px 10px; border: 1px solid %2; border-radius: 6px;"
                                  "background-color: %3; color: %4; font-size: 12px; }")
-                      .arg(theme.altRowBg.name(QColor::HexRgb))
-                      .arg(theme.divider.name(QColor::HexRgb))
-                      .arg(theme.buttonBg.name(QColor::HexRgb))
-                      .arg(theme.textColor.name(QColor::HexRgb)));
+                      .arg(finderCssColor(theme.altRowBg))
+                      .arg(finderCssColor(theme.divider))
+                      .arg(finderCssColor(theme.buttonBg))
+                      .arg(finderCssColor(theme.textColor)));
 }
 
 bool AudioRecorderBar::startRecording(const QString& outputAbsPath, const QString& outputRelPath, QString* errorOut)
