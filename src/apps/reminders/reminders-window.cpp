@@ -1721,6 +1721,7 @@ void RemindersWindow::setupUi()
     m_boardScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_boardScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_boardContainer = new QWidget(m_boardScroll);
+    m_boardContainer->setObjectName(QStringLiteral("remBoardContainer"));
     m_boardLayout = new QHBoxLayout(m_boardContainer);
     m_boardLayout->setContentsMargins(16, 12, 16, 12);
     m_boardLayout->setSpacing(12);
@@ -2056,7 +2057,7 @@ void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
 
     m_boardScroll->setStyleSheet(QStringLiteral("QScrollArea { background-color: %1; border: none; }")
                                      .arg(finderCssColor(spec.contentBg)));
-    m_boardContainer->setStyleSheet(QStringLiteral("background-color: %1;").arg(finderCssColor(spec.contentBg)));
+    m_boardContainer->setStyleSheet(QStringLiteral("QWidget#remBoardContainer { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
     m_completedMetaLabel->setStyleSheet(
         QStringLiteral("color: %1; font-size: 12px; background: transparent; border: none;")
             .arg(finderCssColor(spec.mutedText)));
@@ -3210,7 +3211,8 @@ void RemindersWindow::rebuildBoardView(const QList<RemindersApiUtil::Task>& filt
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
         auto* cardsWrap = new QWidget(scroll);
-        cardsWrap->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        cardsWrap->setObjectName(QStringLiteral("remColumnCards"));
+        cardsWrap->setStyleSheet(QStringLiteral("QWidget#remColumnCards { background: transparent; border: none; }"));
         auto* cardsLay = new QVBoxLayout(cardsWrap);
         cardsLay->setContentsMargins(0, 0, 2, 0);
         cardsLay->setSpacing(6);

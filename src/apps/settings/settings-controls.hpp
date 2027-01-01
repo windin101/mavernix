@@ -29,6 +29,7 @@ QColor mutedTextColor(const QPalette& pal);
 QString cssRgba(const QColor& color);
 QFont adjustedFont(const QFont& font, int deltaPx);
 QString modernScrollBarStyleSheet(const QPalette& pal);
+QString eraScrollBarStyleSheet(const QPalette& pal, const QString& desktopName);
 QString modernControlStyleSheet(const QPalette& pal);
 
 class ToggleSwitch : public QAbstractButton

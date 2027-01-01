@@ -946,6 +946,147 @@ QString finderComboStylesheet(const FinderThemeSpec& spec)
     return bodyCss + commonCss;
 }
 
+QString finderScrollBarStylesheet(const FinderThemeSpec& spec)
+{
+    const QString corner = QStringLiteral("QAbstractScrollArea::corner { background: transparent; border: none; } ");
+    switch (spec.era)
+    {
+      case FinderEra::Cheetah:
+      case FinderEra::TigerAqua:
+      case FinderEra::TigerMetal:
+      case FinderEra::SnowLeopard:
+      {
+          const QColor acc = spec.accent.isValid() ? spec.accent : QColor(0x28, 0x74, 0xdc);
+          const QString borderCol = acc.darker(128).name(QColor::HexRgb);
+          const QString vN0 = acc.lighter(145).name(QColor::HexRgb);
+          const QString vN1 = acc.lighter(110).name(QColor::HexRgb);
+          const QString vN2 = acc.name(QColor::HexRgb);
+          const QString vN3 = acc.lighter(120).name(QColor::HexRgb);
+          const QString vH0 = acc.lighter(158).name(QColor::HexRgb);
+          const QString vH1 = acc.lighter(118).name(QColor::HexRgb);
+          const QString vH2 = acc.lighter(108).name(QColor::HexRgb);
+          const QString vH3 = acc.lighter(132).name(QColor::HexRgb);
+          const QString vP0 = acc.lighter(125).name(QColor::HexRgb);
+          const QString vP1 = acc.darker(108).name(QColor::HexRgb);
+          const QString vP2 = acc.darker(118).name(QColor::HexRgb);
+          const QString vP3 = acc.name(QColor::HexRgb);
+
+          return QStringLiteral(
+                     "QScrollBar:vertical { "
+                     "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e8eaef, stop:0.5 #f8f9fb, stop:1 #f2f4f8); "
+                     "border: 1px solid #c4c7ce; border-radius: 6px; width: 12px; margin: 1px; } "
+                     "QScrollBar::handle:vertical { "
+                     "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:0.42 %2, stop:0.55 %3, stop:1 %4); "
+                     "border: 1px solid %5; border-radius: 5px; min-height: 30px; margin: 1px; } "
+                     "QScrollBar::handle:vertical:hover { "
+                     "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %6, stop:0.42 %7, stop:0.55 %8, stop:1 %9); } "
+                     "QScrollBar::handle:vertical:pressed { "
+                     "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %10, stop:0.42 %11, stop:0.55 %12, stop:1 %13); } "
+                     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { "
+                     "width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
+                     "QScrollBar:horizontal { "
+                     "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #e8eaef, stop:0.5 #f8f9fb, stop:1 #f2f4f8); "
+                     "border: 1px solid #c4c7ce; border-radius: 6px; height: 12px; margin: 1px; } "
+                     "QScrollBar::handle:horizontal { "
+                     "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:0.42 %2, stop:0.55 %3, stop:1 %4); "
+                     "border: 1px solid %5; border-radius: 5px; min-width: 30px; margin: 1px; } "
+                     "QScrollBar::handle:horizontal:hover { "
+                     "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %6, stop:0.42 %7, stop:0.55 %8, stop:1 %9); } "
+                     "QScrollBar::handle:horizontal:pressed { "
+                     "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %10, stop:0.42 %11, stop:0.55 %12, stop:1 %13); } "
+                     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { "
+                     "width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ")
+                     .arg(vN0, vN1, vN2, vN3, borderCol, vH0, vH1, vH2, vH3, vP0, vP1, vP2, vP3) +
+                 corner;
+      }
+
+      case FinderEra::MountainLion:
+          return QStringLiteral(
+                     "QScrollBar:vertical { background: transparent; border: none; width: 9px; margin: 2px 1px; } "
+                     "QScrollBar::handle:vertical { background: rgba(0,0,0,0.34); border-radius: 4px; min-height: 30px; } "
+                     "QScrollBar::handle:vertical:hover { background: rgba(0,0,0,0.52); } "
+                     "QScrollBar::handle:vertical:pressed { background: rgba(0,0,0,0.68); } "
+                     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
+                     "QScrollBar:horizontal { background: transparent; border: none; height: 9px; margin: 1px 2px; } "
+                     "QScrollBar::handle:horizontal { background: rgba(0,0,0,0.34); border-radius: 4px; min-width: 30px; } "
+                     "QScrollBar::handle:horizontal:hover { background: rgba(0,0,0,0.52); } "
+                     "QScrollBar::handle:horizontal:pressed { background: rgba(0,0,0,0.68); } "
+                     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ") +
+                 corner;
+
+      case FinderEra::Yosemite:
+      {
+          const QString thumb = spec.dark ? QStringLiteral("rgba(255,255,255,0.30)") : QStringLiteral("rgba(0,0,0,0.28)");
+          const QString hover = spec.dark ? QStringLiteral("rgba(255,255,255,0.48)") : QStringLiteral("rgba(0,0,0,0.46)");
+          const QString press = spec.dark ? QStringLiteral("rgba(255,255,255,0.64)") : QStringLiteral("rgba(0,0,0,0.62)");
+          return QStringLiteral(
+                     "QScrollBar:vertical { background: transparent; border: none; width: 8px; margin: 2px 1px; } "
+                     "QScrollBar::handle:vertical { background: %1; border-radius: 3px; min-height: 28px; } "
+                     "QScrollBar::handle:vertical:hover { background: %2; } "
+                     "QScrollBar::handle:vertical:pressed { background: %3; } "
+                     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
+                     "QScrollBar:horizontal { background: transparent; border: none; height: 8px; margin: 1px 2px; } "
+                     "QScrollBar::handle:horizontal { background: %1; border-radius: 3px; min-width: 28px; } "
+                     "QScrollBar::handle:horizontal:hover { background: %2; } "
+                     "QScrollBar::handle:horizontal:pressed { background: %3; } "
+                     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ")
+                     .arg(thumb, hover, press) +
+                 corner;
+      }
+
+      case FinderEra::BigSur:
+      {
+          const QString thumb = spec.dark ? QStringLiteral("rgba(255,255,255,0.28)") : QStringLiteral("rgba(0,0,0,0.24)");
+          const QString hover = spec.dark ? QStringLiteral("rgba(255,255,255,0.46)") : QStringLiteral("rgba(0,0,0,0.42)");
+          const QString press = spec.dark ? QStringLiteral("rgba(255,255,255,0.60)") : QStringLiteral("rgba(0,0,0,0.56)");
+          return QStringLiteral(
+                     "QScrollBar:vertical { background: transparent; border: none; width: 8px; margin: 2px 1px; } "
+                     "QScrollBar::handle:vertical { background: %1; border-radius: 4px; min-height: 28px; } "
+                     "QScrollBar::handle:vertical:hover { background: %2; } "
+                     "QScrollBar::handle:vertical:pressed { background: %3; } "
+                     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
+                     "QScrollBar:horizontal { background: transparent; border: none; height: 8px; margin: 1px 2px; } "
+                     "QScrollBar::handle:horizontal { background: %1; border-radius: 4px; min-width: 28px; } "
+                     "QScrollBar::handle:horizontal:hover { background: %2; } "
+                     "QScrollBar::handle:horizontal:pressed { background: %3; } "
+                     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ")
+                     .arg(thumb, hover, press) +
+                 corner;
+      }
+
+      case FinderEra::LiquidGlass:
+      default:
+      {
+          const QString thumb = spec.dark ? QStringLiteral("rgba(255,255,255,0.28)") : QStringLiteral("rgba(0,0,0,0.22)");
+          const QString hover = spec.dark ? QStringLiteral("rgba(255,255,255,0.46)") : QStringLiteral("rgba(0,0,0,0.38)");
+          const QString press = spec.dark ? QStringLiteral("rgba(255,255,255,0.62)") : QStringLiteral("rgba(0,0,0,0.52)");
+          return QStringLiteral(
+                     "QScrollBar:vertical { background: transparent; border: none; width: 8px; margin: 2px 1px; } "
+                     "QScrollBar::handle:vertical { background: %1; border-radius: 4px; min-height: 28px; } "
+                     "QScrollBar::handle:vertical:hover { background: %2; } "
+                     "QScrollBar::handle:vertical:pressed { background: %3; } "
+                     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
+                     "QScrollBar:horizontal { background: transparent; border: none; height: 8px; margin: 1px 2px; } "
+                     "QScrollBar::handle:horizontal { background: %1; border-radius: 4px; min-width: 28px; } "
+                     "QScrollBar::handle:horizontal:hover { background: %2; } "
+                     "QScrollBar::handle:horizontal:pressed { background: %3; } "
+                     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; height: 0px; border: none; background: none; } "
+                     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ")
+                     .arg(thumb, hover, press) +
+                 corner;
+      }
+    }
+}
+
 QString finderDialogStylesheet(const FinderThemeSpec& spec)
 {
     const ResolvedMenuColors c = resolveMenuColors(spec);
@@ -979,7 +1120,7 @@ QString finderDialogStylesheet(const FinderThemeSpec& spec)
                  c.mutedCol.name(QColor::HexRgb),
                  themeRgbaCss(c.divider));
 
-    return dlgCss + finderComboStylesheet(spec);
+    return dlgCss + finderComboStylesheet(spec) + finderScrollBarStylesheet(spec);
 }
 
 void applyFinderComboPalette(QComboBox* combo, const FinderThemeSpec& spec)
@@ -1032,5 +1173,5 @@ QString finderMenuStylesheet(const FinderThemeSpec& spec)
                                 .arg(spec.menuRadius)
                                 .arg(hiBgCss, hiTextCss, disCss, sepCss);
 
-    return menuCss + finderComboStylesheet(spec);
+    return menuCss + finderComboStylesheet(spec) + finderScrollBarStylesheet(spec);
 }

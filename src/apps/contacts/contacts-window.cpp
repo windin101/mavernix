@@ -771,6 +771,7 @@ void ContactsWindow::setupUi()
 
     // --- Pane 2: Middle contact list (with search directly above) ---
     m_listPane = new QWidget(m_splitter);
+    m_listPane->setObjectName(QStringLiteral("cntListPane"));
     m_listPane->setMinimumWidth(220);
     m_listPane->setMaximumWidth(400);
     auto* listLay = new QVBoxLayout(m_listPane);
@@ -858,6 +859,7 @@ void ContactsWindow::setupUi()
 
     // --- Pane 3: Right detail card ---
     m_detailPane = new QWidget(m_splitter);
+    m_detailPane->setObjectName(QStringLiteral("cntDetailPane"));
     auto* rightLay = new QVBoxLayout(m_detailPane);
     rightLay->setContentsMargins(0, 0, 0, 6);
     rightLay->setSpacing(0);
@@ -1043,7 +1045,7 @@ void ContactsWindow::applyTheme(const FinderThemeSpec& spec)
     const QString tbBorder = isGlass ? QStringLiteral("none")
                                      : QStringLiteral("1px solid %1").arg(finderCssColor(spec.toolbarBorder));
 
-    m_listPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
+    m_listPane->setStyleSheet(QStringLiteral("QWidget#cntListPane { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
     m_listHeader->setStyleSheet(
         QStringLiteral("QFrame { background: %1; border-bottom: %2; }").arg(tbBg, tbBorder) + btnQss);
     m_searchEdit->setStyleSheet(
@@ -1060,7 +1062,7 @@ void ContactsWindow::applyTheme(const FinderThemeSpec& spec)
             .arg(isGlass ? 8 : 6)
             .arg(finderCssColor(spec.textColor), m_accentHex, finderCssColor(spec.highlightText)));
 
-    m_detailPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
+    m_detailPane->setStyleSheet(QStringLiteral("QWidget#cntDetailPane { background-color: %1; }").arg(finderCssColor(spec.contentBg)));
     m_cardToolbar->setStyleSheet(
         QStringLiteral("QFrame { background: %1; border-bottom: %2; }").arg(tbBg, tbBorder) + btnQss);
     m_readOnlyBanner->setStyleSheet(
@@ -1485,7 +1487,8 @@ void ContactsWindow::resetDetailContainer()
 {
     if (QWidget* old = m_scrollArea->takeWidget()) old->deleteLater();
     m_detailContainer = new QWidget(m_scrollArea);
-    m_detailContainer->setStyleSheet(QStringLiteral("background-color: %1;").arg(m_theme.contentBg.name(QColor::HexRgb)));
+    m_detailContainer->setObjectName(QStringLiteral("cntDetailContainer"));
+    m_detailContainer->setStyleSheet(QStringLiteral("QWidget#cntDetailContainer { background-color: %1; }").arg(m_theme.contentBg.name(QColor::HexRgb)));
     m_detailLayout = new QVBoxLayout(m_detailContainer);
     m_detailLayout->setContentsMargins(24, 20, 24, 22);
     m_detailLayout->setSpacing(14);
@@ -1928,7 +1931,8 @@ void ContactsWindow::openInSeparateWindow(const ContactsApiUtil::ContactDetail& 
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     auto* container = new QWidget(scroll);
-    container->setStyleSheet(QStringLiteral("background-color: %1;").arg(m_theme.contentBg.name(QColor::HexRgb)));
+    container->setObjectName(QStringLiteral("cntPopoutContainer"));
+    container->setStyleSheet(QStringLiteral("QWidget#cntPopoutContainer { background-color: %1; }").arg(m_theme.contentBg.name(QColor::HexRgb)));
     auto* lay = new QVBoxLayout(container);
     lay->setContentsMargins(18, 18, 18, 18);
     lay->setSpacing(12);
@@ -1958,8 +1962,9 @@ void ContactsWindow::refreshPopoutWindows()
             continue;
         }
         entry.dialog->setStyleSheet(finderDialogStylesheet(m_theme));
+        entry.container->setObjectName(QStringLiteral("cntPopoutContainer"));
         entry.container->setStyleSheet(
-            QStringLiteral("background-color: %1;").arg(m_theme.contentBg.name(QColor::HexRgb)));
+            QStringLiteral("QWidget#cntPopoutContainer { background-color: %1; }").arg(m_theme.contentBg.name(QColor::HexRgb)));
         while (QLayoutItem* item = entry.layout->takeAt(0))
         {
             if (QWidget* w = item->widget()) w->deleteLater();
@@ -2238,7 +2243,7 @@ void ContactsWindow::rebuildInlineEditor()
     m_edAddrRows.clear();
 
     m_detailContainer->setStyleSheet(
-        QStringLiteral("QWidget { background-color: %1; color: %2; }"
+        QStringLiteral("QWidget#cntDetailContainer { background-color: %1; color: %2; }"
                        "QLineEdit, QPlainTextEdit, QDateEdit { "
                        "background-color: %3; color: %2; border: 1px solid %4; "
                        "border-radius: %5px; padding: 4px 8px; }"

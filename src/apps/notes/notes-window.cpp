@@ -556,6 +556,7 @@ NotePopoutWindow::NotePopoutWindow(NotesStore* store, const NoteRef& ref, int fo
     lay->setSpacing(0);
 
     m_toolbar = new QWidget(central);
+    m_toolbar->setObjectName(QStringLiteral("notesToolbar"));
     auto* tb = new QHBoxLayout(m_toolbar);
     tb->setContentsMargins(12, 7, 12, 7);
     tb->setSpacing(8);
@@ -753,10 +754,10 @@ void NotePopoutWindow::applyTheme(const FinderThemeSpec& spec)
     m_theme = spec;
     const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const QString tbGrad = isGlass
-                               ? QStringLiteral("QWidget { background: %1; border-bottom: none; color: %2; }")
+                               ? QStringLiteral("QWidget#notesToolbar { background: %1; border-bottom: none; color: %2; }")
                                      .arg(finderCssColor(spec.contentBg), finderCssColor(spec.textColor))
                                : QStringLiteral(
-                                     "QWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2);"
+                                     "QWidget#notesToolbar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2);"
                                      "border-bottom: 1px solid %3; color: %4; }")
                                      .arg(finderCssColor(spec.toolbarTop))
                                      .arg(finderCssColor(spec.toolbarBottom))
@@ -1408,6 +1409,7 @@ void NotesWindow::setupUi()
 
     // --- Unified Era Toolbar ---
     m_toolbar = new QWidget(central);
+    m_toolbar->setObjectName(QStringLiteral("notesToolbar"));
     m_toolbar->setFixedHeight(44);
     auto* tb = new QHBoxLayout(m_toolbar);
     tb->setContentsMargins(10, 6, 10, 6);
@@ -1806,6 +1808,7 @@ void NotesWindow::setupUi()
 
     // === Pane 2: Notes List / Gallery ===
     m_listPane = new QWidget(m_splitter);
+    m_listPane->setObjectName(QStringLiteral("notesListPane"));
     m_listPane->setMinimumWidth(240);
     m_listPane->setMaximumWidth(440);
     auto* listLay = new QVBoxLayout(m_listPane);
@@ -1892,6 +1895,7 @@ void NotesWindow::setupUi()
 
     // === Pane 3: Editor & Preview ===
     m_editorPane = new QWidget(m_splitter);
+    m_editorPane->setObjectName(QStringLiteral("notesEditorPane"));
     auto* edLay = new QVBoxLayout(m_editorPane);
     edLay->setContentsMargins(12, 8, 12, 8);
     edLay->setSpacing(6);
@@ -2130,7 +2134,7 @@ void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
                              : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2)")
                                    .arg(finderCssColor(spec.toolbarTop), finderCssColor(spec.toolbarBottom));
     m_toolbar->setStyleSheet(
-        QStringLiteral("QWidget { background: %1; border-bottom: %2; color: %3; }"
+        QStringLiteral("QWidget#notesToolbar { background: %1; border-bottom: %2; color: %3; }"
                        "QPushButton { background-color: %4; border: 1px solid %5; border-radius: %6px;"
                        "padding: 4px 9px; color: %3; font-size: 12px; }"
                        "QPushButton:hover { background-color: %7; }"
@@ -2191,7 +2195,7 @@ void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
             .arg(finderCssColor(spec.buttonHover)));
 
     m_listPane->setStyleSheet(
-        QStringLiteral("QWidget { background-color: %1; color: %2; }"
+        QStringLiteral("QWidget#notesListPane { background-color: %1; color: %2; }"
                        "QListWidget { background-color: %1; border: none; outline: 0; color: %2; }"
                        "QListWidget::item { border-bottom: 1px solid %3; }"
                        "QListWidget::item:selected { background-color: %4; border-radius: %5px; }"
@@ -2220,7 +2224,7 @@ void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
             .arg(finderCssColor(spec.buttonBg))
             .arg(finderCssColor(spec.textColor)));
 
-    m_editorPane->setStyleSheet(QStringLiteral("QWidget { background-color: %1; color: %2; }")
+    m_editorPane->setStyleSheet(QStringLiteral("QWidget#notesEditorPane { background-color: %1; color: %2; }")
                                     .arg(finderCssColor(spec.contentBg))
                                     .arg(finderCssColor(spec.textColor)));
     m_metaBtn->setStyleSheet(

@@ -2900,7 +2900,8 @@ void CalendarWindow::rebuildYearView()
     }
 
     auto* host = new QWidget(m_yearScroll);
-    host->setStyleSheet(QStringLiteral("background-color: %1;").arg(m_theme.contentBg.name(QColor::HexRgb)));
+    host->setObjectName(QStringLiteral("calYearHost"));
+    host->setStyleSheet(QStringLiteral("QWidget#calYearHost { background-color: %1; }").arg(m_theme.contentBg.name(QColor::HexRgb)));
     auto* grid = new QGridLayout(host);
     grid->setContentsMargins(16, 12, 16, 16);
     grid->setHorizontalSpacing(18);

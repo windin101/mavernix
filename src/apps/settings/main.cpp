@@ -11,6 +11,7 @@
 
 #include "choices.hpp"
 #include "network-pane.hpp"
+#include "settings-controls.hpp"
 #include "settings-window.hpp"
 
 int main(int argc, char** argv)
@@ -20,6 +21,7 @@ int main(int argc, char** argv)
     QApplication::setDesktopFileName(QStringLiteral("mavernix-settings"));
 
     Choices choices;
+    application.setStyleSheet(SettingsUI::eraScrollBarStyleSheet(application.palette(), choices.runningDesktop()));
     // The theme's interface face, as in the shell; else the toolkit's.
     const QVariantMap face = choices.themeTable(QStringLiteral("fonts")).value(QStringLiteral("interface")).toMap();
     if (face.contains(QStringLiteral("family")))

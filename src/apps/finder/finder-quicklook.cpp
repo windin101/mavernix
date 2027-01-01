@@ -190,9 +190,10 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
 void FinderQuickLookDialog::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
-    setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; }")
+    setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; } ")
                       .arg(spec.windowBg.name(QColor::HexArgb),
-                           spec.textColor.name(QColor::HexArgb)));
+                           spec.textColor.name(QColor::HexArgb)) +
+                  finderScrollBarStylesheet(spec));
     m_header->setStyleSheet(QStringLiteral("background: %1; border-bottom: 1px solid %2;")
                                 .arg(spec.toolbarTop.name(QColor::HexArgb),
                                      spec.divider.name(QColor::HexArgb)));

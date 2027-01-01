@@ -99,6 +99,7 @@ QColor parseCssHexColor(const QString& raw, const QColor& fallback);
 QString finderCssColor(const QColor& c);
 QColor finderScaledAlpha(const QColor& c, double factor);
 QString finderComboStylesheet(const FinderThemeSpec& spec);
+QString finderScrollBarStylesheet(const FinderThemeSpec& spec);
 QString finderDialogStylesheet(const FinderThemeSpec& spec);
 void applyFinderComboPalette(QComboBox* combo, const FinderThemeSpec& spec);
 QString finderMenuStylesheet(const FinderThemeSpec& spec);

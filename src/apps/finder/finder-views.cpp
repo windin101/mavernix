@@ -540,6 +540,7 @@ FinderColumnView::FinderColumnView(QWidget* parent)
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
     m_strip = new QWidget(m_scroll);
+    m_strip->setObjectName(QStringLiteral("finderColStrip"));
     m_stripLayout = new QHBoxLayout(m_strip);
     m_stripLayout->setContentsMargins(0, 0, 0, 0);
     m_stripLayout->setSpacing(0);
@@ -547,6 +548,7 @@ FinderColumnView::FinderColumnView(QWidget* parent)
 
     // Build reusable right-hand file preview pane.
     m_previewPane = new QWidget(m_strip);
+    m_previewPane->setObjectName(QStringLiteral("finderPreviewPane"));
     m_previewPane->setFixedWidth(280);
     auto* pvLayout = new QVBoxLayout(m_previewPane);
     pvLayout->setContentsMargins(18, 22, 18, 18);
@@ -596,13 +598,13 @@ FinderColumnView::FinderColumnView(QWidget* parent)
 void FinderColumnView::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
-    const QString bgCss = QStringLiteral("background: %1; color: %2;")
+    const QString bgCss = QStringLiteral("QWidget#finderColStrip { background: %1; color: %2; }")
                               .arg(spec.contentBg.name(QColor::HexArgb),
                                    spec.textColor.name(QColor::HexArgb));
     m_strip->setStyleSheet(bgCss);
     m_scroll->setStyleSheet(QStringLiteral("QScrollArea { background: %1; border: none; }")
                                 .arg(spec.contentBg.name(QColor::HexArgb)));
-    m_previewPane->setStyleSheet(QStringLiteral("background: %1; color: %2;")
+    m_previewPane->setStyleSheet(QStringLiteral("QWidget#finderPreviewPane { background: %1; color: %2; }")
                                      .arg(spec.contentBg.name(QColor::HexArgb),
                                           spec.textColor.name(QColor::HexArgb)));
     m_previewKind->setStyleSheet(QStringLiteral("color: %1;").arg(spec.mutedText.name(QColor::HexArgb)));

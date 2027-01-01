@@ -1111,7 +1111,8 @@ void FinderPrefsDialog::applyTheme(const FinderThemeSpec& spec)
                            spec.buttonBorder.name(QColor::HexArgb),
                            spec.buttonHover.name(QColor::HexArgb),
                            spec.altRowBg.name(QColor::HexArgb)) +
-                  finderComboStylesheet(spec));
+                  finderComboStylesheet(spec) +
+                  finderScrollBarStylesheet(spec));
 
     for (QComboBox* combo : {m_newWinCombo, m_defaultViewCombo, m_tagColorCombo, m_advSearchScopeCombo})
     {

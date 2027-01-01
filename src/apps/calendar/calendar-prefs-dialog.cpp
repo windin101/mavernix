@@ -813,7 +813,8 @@ void CalendarPrefsDialog::applyTheme(const FinderThemeSpec& spec)
                            opaqueHiBg.name(QColor::HexRgb),
                            opaqueHiText.name(QColor::HexRgb),
                            spec.altRowBg.name(QColor::HexArgb)) +
-                  finderComboStylesheet(spec));
+                  finderComboStylesheet(spec) +
+                  finderScrollBarStylesheet(spec));
 
     for (QComboBox* combo : m_allCombos)
     {

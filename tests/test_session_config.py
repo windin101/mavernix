@@ -2625,6 +2625,62 @@ class TestRetroOsxThemes(SessionTestCase):
         self.assertNotIn("invalid signal specification", start_log)
         self.assertTrue(marker.is_file(), "start-desktop did not reach exec wayfire")
 
+    def test_make_app_theme_era_scrollbars(self):
+        import xml.etree.ElementTree as ET
+
+        cheetah_out = self.home / "app-theme-cheetah-sb"
+        self.run_script("make_app_theme.py", THEMES_DIR / "cheetah", cheetah_out)
+        c_kv_dir = cheetah_out / "share" / "themes" / "DesktopTheme" / "Kvantum"
+        c_cfg = configparser.RawConfigParser(strict=False)
+        c_cfg.optionxform = str
+        c_cfg.read(c_kv_dir / "DesktopTheme.kvconfig")
+        self.assertEqual(c_cfg["%General"]["scroll_width"], "12")
+        self.assertEqual(c_cfg["%General"]["transient_scrollbar"], "false")
+        self.assertEqual(c_cfg["ScrollbarSlider"]["interior.element"], "desktopscroll")
+        self.assertEqual(c_cfg["ScrollbarSlider"]["indicator.size"], "0")
+        ET.parse(c_kv_dir / "DesktopTheme.svg")
+        c_gtk = (cheetah_out / "share" / "themes" / "DesktopTheme" / "gtk-3.0" / "gtk.css").read_text()
+        self.assertIn("scrollbar slider", c_gtk)
+        self.assertIn("linear-gradient(to right,", c_gtk)
+
+        tahoe_theme = self.home / "tahoe-theme"
+        tahoe_theme.mkdir()
+        (tahoe_theme / "theme.toml").write_text(
+            '[theme]\nname = "Tahoe"\nformat = 0\n\n'
+            '[controls]\n'
+            'kvantum_base = "KvFlatLight"\n'
+            'dark = false\n'
+            'window_color = "#f2f3f7"\n'
+            'base_color = "#ffffff"\n'
+            'text_color = "#1c1c1e"\n'
+            'highlight_color = "#007aff"\n'
+            'highlight_text_color = "#ffffff"\n'
+        )
+        tahoe_out = self.home / "app-theme-tahoe-sb"
+        self.run_script("make_app_theme.py", tahoe_theme, tahoe_out)
+        t_kv_dir = tahoe_out / "share" / "themes" / "DesktopTheme" / "Kvantum"
+        t_cfg = configparser.RawConfigParser(strict=False)
+        t_cfg.optionxform = str
+        t_cfg.read(t_kv_dir / "DesktopTheme.kvconfig")
+        self.assertEqual(t_cfg["%General"]["scroll_width"], "10")
+        self.assertEqual(t_cfg["%General"]["transient_scrollbar"], "true")
+        self.assertEqual(t_cfg["ScrollbarSlider"]["interior.element"], "desktopscroll")
+        self.assertEqual(t_cfg["ScrollbarSlider"]["indicator.size"], "0")
+        ET.parse(t_kv_dir / "DesktopTheme.svg")
+        t_gtk = (tahoe_out / "share" / "themes" / "DesktopTheme" / "gtk-3.0" / "gtk.css").read_text()
+        self.assertIn("scrollbar slider", t_gtk)
+        self.assertIn("rgba(0, 0, 0, 0.22)", t_gtk)
+
+        ml_out = self.home / "app-theme-ml-sb"
+        self.run_script("make_app_theme.py", THEMES_DIR / "mountain-lion", ml_out)
+        ml_cfg = configparser.RawConfigParser(strict=False)
+        ml_cfg.optionxform = str
+        ml_cfg.read(ml_out / "share" / "themes" / "DesktopTheme" / "Kvantum" / "DesktopTheme.kvconfig")
+        self.assertEqual(ml_cfg["%General"]["scroll_width"], "10")
+        self.assertEqual(ml_cfg["%General"]["transient_scrollbar"], "true")
+        ml_gtk = (ml_out / "share" / "themes" / "DesktopTheme" / "gtk-3.0" / "gtk.css").read_text()
+        self.assertIn("rgba(0, 0, 0, 0.34)", ml_gtk)
+
 
 if __name__ == "__main__":
     unittest.main()

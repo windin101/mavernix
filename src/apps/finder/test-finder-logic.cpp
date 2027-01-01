@@ -1364,6 +1364,47 @@ class TestFinderLogic : public QObject
         QCOMPARE(finderCssColor(QColor(0x1d, 0x1d, 0x1f)), QStringLiteral("#1d1d1f"));
         QVERIFY(finderScaledAlpha(QColor(0, 0, 0, 26), 0.75).alpha() <= 20);
     }
+
+    void eraScrollBarStylesheetMatchesEachEra()
+    {
+        for (const FinderEra era : {FinderEra::Cheetah, FinderEra::TigerAqua, FinderEra::TigerMetal,
+                                    FinderEra::SnowLeopard})
+        {
+            FinderThemeSpec spec;
+            spec.era = era;
+            spec.accent = QColor(0x28, 0x74, 0xdc);
+            const QString css = finderScrollBarStylesheet(spec);
+            QVERIFY(css.contains(QStringLiteral("width: 12px")));
+            QVERIFY(css.contains(QStringLiteral("qlineargradient")));
+            QVERIFY(css.contains(QStringLiteral("QScrollBar::add-line:vertical")));
+            QVERIFY(css.contains(QStringLiteral("QAbstractScrollArea::corner")));
+            QVERIFY(finderMenuStylesheet(spec).contains(QStringLiteral("QScrollBar::handle:vertical")));
+            QVERIFY(finderDialogStylesheet(spec).contains(QStringLiteral("QScrollBar::handle:vertical")));
+        }
+
+        FinderThemeSpec ml;
+        ml.era = FinderEra::MountainLion;
+        const QString mlCss = finderScrollBarStylesheet(ml);
+        QVERIFY(mlCss.contains(QStringLiteral("width: 9px")));
+        QVERIFY(mlCss.contains(QStringLiteral("rgba(0,0,0,0.34)")));
+
+        FinderThemeSpec yos;
+        yos.era = FinderEra::Yosemite;
+        QVERIFY(finderScrollBarStylesheet(yos).contains(QStringLiteral("border-radius: 3px")));
+
+        FinderThemeSpec bs;
+        bs.era = FinderEra::BigSur;
+        QVERIFY(finderScrollBarStylesheet(bs).contains(QStringLiteral("border-radius: 4px")));
+
+        FinderThemeSpec lg;
+        lg.era = FinderEra::LiquidGlass;
+        lg.dark = false;
+        const QString lgLight = finderScrollBarStylesheet(lg);
+        QVERIFY(lgLight.contains(QStringLiteral("background: transparent")));
+        QVERIFY(lgLight.contains(QStringLiteral("rgba(0,0,0,0.22)")));
+        lg.dark = true;
+        QVERIFY(finderScrollBarStylesheet(lg).contains(QStringLiteral("rgba(255,255,255,0.28)")));
+    }
 };
 
 QTEST_MAIN(TestFinderLogic)

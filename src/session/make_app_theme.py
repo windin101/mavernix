@@ -221,6 +221,67 @@ def is_dark_controls(controls):
     return (0.299 * r + 0.587 * g + 0.114 * b) < 128
 
 
+def scrollbar_era(theme, theme_directory):
+    """Returns 'aqua', 'mountain-lion', or 'modern' for scrollbar styling."""
+    for raw in (theme_directory.name, theme.get("theme", {}).get("name", "")):
+        key = raw.strip().lower().replace(" ", "-")
+        if key.startswith(("cheetah", "tiger", "snow-leopard")):
+            return "aqua"
+        if key.startswith(("mountain-lion", "mavericks", "sea-lion")):
+            return "mountain-lion"
+    return "modern"
+
+
+def _mix_rgb(a, b, t):
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def aqua_scroll_pill_picture(width, height, radius, base_rgba, state="normal", inset_x=1, inset_y=1, scale=2):
+    """Draws a glossy Aqua gel scrollbar capsule tinted from base_rgba."""
+    w, h = width * scale, height * scale
+    x0, y0 = inset_x * scale, inset_y * scale
+    x1, y1 = w - inset_x * scale - 1, h - inset_y * scale - 1
+    base = base_rgba[:3]
+    if state == "focused":
+        c0 = _mix_rgb(base, (255, 255, 255), 0.42)
+        c1 = _mix_rgb(base, (255, 255, 255), 0.16)
+        c2 = _mix_rgb(base, (255, 255, 255), 0.08)
+        c3 = _mix_rgb(base, (255, 255, 255), 0.28)
+    elif state == "pressed":
+        c0 = _mix_rgb(base, (255, 255, 255), 0.18)
+        c1 = _mix_rgb(base, (0, 0, 0), 0.08)
+        c2 = _mix_rgb(base, (0, 0, 0), 0.18)
+        c3 = base
+    else:
+        c0 = _mix_rgb(base, (255, 255, 255), 0.34)
+        c1 = _mix_rgb(base, (255, 255, 255), 0.10)
+        c2 = base
+        c3 = _mix_rgb(base, (255, 255, 255), 0.18)
+    border = (*_mix_rgb(base, (0, 0, 0), 0.24), 255)
+
+    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    span = max(1, x1 - x0)
+    for x in range(x0, x1 + 1):
+        t = (x - x0) / span
+        if t < 0.42:
+            rgb = _mix_rgb(c0, c1, t / 0.42)
+        elif t < 0.55:
+            rgb = _mix_rgb(c1, c2, (t - 0.42) / 0.13)
+        else:
+            rgb = _mix_rgb(c2, c3, (t - 0.55) / 0.45)
+        for y in range(y0, y1 + 1):
+            grad.putpixel((x, y), (*rgb, 255))
+
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([x0, y0, x1, y1], radius=radius * scale, fill=255)
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    out.paste(grad, (0, 0), mask)
+    ImageDraw.Draw(out).rounded_rectangle(
+        [x0, y0, x1, y1], radius=radius * scale, outline=border, width=scale
+    )
+    return out
+
+
 def rounded_pill_picture(width, height, radius, fill_rgba, border_rgba=None, inset_x=0, inset_y=0, scale=2):
     """Draws an anti-aliased rounded rectangle on a transparent RGBA canvas."""
     image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
@@ -366,9 +427,10 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
     general["group_toolbar_buttons"] = "true"
     general["toolbar_interior_spacing"] = "4"
     general["toolbar_icon_size"] = "16"
-    general["scroll_width"] = "10"
+    sb_era = scrollbar_era(theme, theme_directory)
+    general["scroll_width"] = "12" if sb_era == "aqua" else "10"
     general["scroll_arrows"] = "false"
-    general["transient_scrollbar"] = "true"
+    general["transient_scrollbar"] = "false" if sb_era == "aqua" else "true"
     general["transient_groove"] = "false"
     general["scroll_min_extent"] = "36"
 
@@ -839,15 +901,31 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
     nothing = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
     for state in ("normal", "focused", "pressed"):
         picture.add(f"{KVANTUM_NO_GRIP_ELEMENT}-{state}", nothing, 1, 1)
-    scroll_edges = [5, 3, 5, 3]
-    scroll_fills = {
-        "normal": (255, 255, 255, 72) if dark else (0, 0, 0, 56),
-        "focused": (255, 255, 255, 118) if dark else (0, 0, 0, 96),
-        "pressed": (255, 255, 255, 150) if dark else (0, 0, 0, 128),
-    }
-    for state, fill in scroll_fills.items():
-        s_img = rounded_pill_picture(12, 24, 4, fill, inset_x=2, inset_y=1, scale=2)
-        picture.add_nine_parts_of(f"{KVANTUM_SCROLL_ELEMENT}-{state}", s_img, (12, 24), scroll_edges)
+    if sb_era == "aqua":
+        scroll_edges = [5, 3, 5, 3]
+        for state in ("normal", "focused", "pressed"):
+            s_img = aqua_scroll_pill_picture(12, 24, 5, hi_rgba, state=state, inset_x=1, inset_y=1, scale=2)
+            picture.add_nine_parts_of(f"{KVANTUM_SCROLL_ELEMENT}-{state}", s_img, (12, 24), scroll_edges)
+    elif sb_era == "mountain-lion":
+        scroll_edges = [5, 3, 5, 3]
+        scroll_fills = {
+            "normal": (0, 0, 0, 86),
+            "focused": (0, 0, 0, 128),
+            "pressed": (0, 0, 0, 168),
+        }
+        for state, fill in scroll_fills.items():
+            s_img = rounded_pill_picture(12, 24, 4, fill, inset_x=2, inset_y=1, scale=2)
+            picture.add_nine_parts_of(f"{KVANTUM_SCROLL_ELEMENT}-{state}", s_img, (12, 24), scroll_edges)
+    else:
+        scroll_edges = [5, 3, 5, 3]
+        scroll_fills = {
+            "normal": (255, 255, 255, 72) if dark else (0, 0, 0, 56),
+            "focused": (255, 255, 255, 118) if dark else (0, 0, 0, 96),
+            "pressed": (255, 255, 255, 150) if dark else (0, 0, 0, 128),
+        }
+        for state, fill in scroll_fills.items():
+            s_img = rounded_pill_picture(12, 24, 4, fill, inset_x=2, inset_y=1, scale=2)
+            picture.add_nine_parts_of(f"{KVANTUM_SCROLL_ELEMENT}-{state}", s_img, (12, 24), scroll_edges)
     scroll_sec = ensure_section(settings, "ScrollbarSlider")
     scroll_sec["frame"] = "true"
     scroll_sec["interior"] = "true"
@@ -1307,6 +1385,66 @@ def gtk_css(theme, theme_directory, version):
             lines += btn_rule([f"{b}:active" for b in bases] + [f"{b}:active:backdrop" for b in bases], "pressed")
             lines += btn_rule([f"{b}:disabled" for b in bases] + [f"{b}:disabled:backdrop" for b in bases], "disabled")
             lines.append("")
+
+    # Era-matched scrollbars (no stepper buttons).
+    sb_era = scrollbar_era(theme, theme_directory)
+    dark = is_dark_controls(controls)
+    if sb_era == "aqua":
+        hi_rgb = color_tuple(controls.get("highlight_color", "#2b79e8"))[:3]
+        def _hex(rgb):
+            return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+        b_col = _hex(_mix_rgb(hi_rgb, (0, 0, 0), 0.24))
+        n0, n1, n2, n3 = (_hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.38)),
+                          _hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.12)),
+                          _hex(hi_rgb),
+                          _hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.20)))
+        h0, h1, h2, h3 = (_hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.48)),
+                          _hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.20)),
+                          _hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.10)),
+                          _hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.30)))
+        p0, p1, p2, p3 = (_hex(_mix_rgb(hi_rgb, (255, 255, 255), 0.22)),
+                          _hex(_mix_rgb(hi_rgb, (0, 0, 0), 0.08)),
+                          _hex(_mix_rgb(hi_rgb, (0, 0, 0), 0.18)),
+                          _hex(hi_rgb))
+        lines += [
+            "scrollbar, scrollbar trough { background-image: linear-gradient(to right, #e8eaef, #f8f9fb, #f2f4f8); border: 1px solid #c4c7ce; border-radius: 6px; }",
+            "scrollbar.horizontal, scrollbar.horizontal trough { background-image: linear-gradient(to bottom, #e8eaef, #f8f9fb, #f2f4f8); }",
+            "scrollbar button { min-width: 0; min-height: 0; padding: 0; border: none; background: none; -gtk-icon-source: none; }",
+            f"scrollbar slider {{ min-width: 8px; min-height: 8px; margin: 1px; border: 1px solid {b_col}; border-radius: 5px; background-image: linear-gradient(to right, {n0}, {n1} 42%, {n2} 55%, {n3}); }}",
+            f"scrollbar.horizontal slider {{ background-image: linear-gradient(to bottom, {n0}, {n1} 42%, {n2} 55%, {n3}); }}",
+            f"scrollbar slider:hover {{ background-image: linear-gradient(to right, {h0}, {h1} 42%, {h2} 55%, {h3}); }}",
+            f"scrollbar.horizontal slider:hover {{ background-image: linear-gradient(to bottom, {h0}, {h1} 42%, {h2} 55%, {h3}); }}",
+            f"scrollbar slider:active {{ background-image: linear-gradient(to right, {p0}, {p1} 42%, {p2} 55%, {p3}); }}",
+            f"scrollbar.horizontal slider:active {{ background-image: linear-gradient(to bottom, {p0}, {p1} 42%, {p2} 55%, {p3}); }}",
+            "scrollbar.vertical slider { min-height: 30px; }",
+            "scrollbar.horizontal slider { min-width: 30px; }",
+            "",
+        ]
+    elif sb_era == "mountain-lion":
+        lines += [
+            "scrollbar, scrollbar trough { background: transparent; border: none; }",
+            "scrollbar button { min-width: 0; min-height: 0; padding: 0; border: none; background: none; -gtk-icon-source: none; }",
+            "scrollbar slider { min-width: 6px; min-height: 6px; margin: 2px; border: none; border-radius: 4px; background-color: rgba(0, 0, 0, 0.34); }",
+            "scrollbar slider:hover { background-color: rgba(0, 0, 0, 0.52); }",
+            "scrollbar slider:active { background-color: rgba(0, 0, 0, 0.68); }",
+            "scrollbar.vertical slider { min-height: 30px; }",
+            "scrollbar.horizontal slider { min-width: 30px; }",
+            "",
+        ]
+    else:
+        n_bg = "rgba(255, 255, 255, 0.28)" if dark else "rgba(0, 0, 0, 0.22)"
+        h_bg = "rgba(255, 255, 255, 0.46)" if dark else "rgba(0, 0, 0, 0.38)"
+        p_bg = "rgba(255, 255, 255, 0.62)" if dark else "rgba(0, 0, 0, 0.52)"
+        lines += [
+            "scrollbar, scrollbar trough { background: transparent; border: none; }",
+            "scrollbar button { min-width: 0; min-height: 0; padding: 0; border: none; background: none; -gtk-icon-source: none; }",
+            f"scrollbar slider {{ min-width: 6px; min-height: 6px; margin: 2px; border: none; border-radius: 4px; background-color: {n_bg}; }}",
+            f"scrollbar slider:hover {{ background-color: {h_bg}; }}",
+            f"scrollbar slider:active {{ background-color: {p_bg}; }}",
+            "scrollbar.vertical slider { min-height: 28px; }",
+            "scrollbar.horizontal slider { min-width: 28px; }",
+            "",
+        ]
 
     return "\n".join(lines) + "\n", middles
 

@@ -174,6 +174,26 @@ class TestSettingsControls : public QObject
         QVERIFY(!comboGrab.isNull());
         QVERIFY(!timeGrab.isNull());
     }
+
+    void testEraScrollBarStyleSheets()
+    {
+        QPalette light;
+        light.setColor(QPalette::Window, QColor(0xf0, 0xf0, 0xf0));
+        light.setColor(QPalette::Highlight, QColor(0x28, 0x74, 0xdc));
+
+        const QString aqua = SettingsUI::eraScrollBarStyleSheet(light, QStringLiteral("cheetah"));
+        QVERIFY(aqua.contains(QStringLiteral("width: 12px")));
+        QVERIFY(aqua.contains(QStringLiteral("qlineargradient")));
+        QVERIFY(aqua.contains(QStringLiteral("QAbstractScrollArea::corner")));
+
+        const QString ml = SettingsUI::eraScrollBarStyleSheet(light, QStringLiteral("mountain-lion"));
+        QVERIFY(ml.contains(QStringLiteral("width: 9px")));
+        QVERIFY(ml.contains(QStringLiteral("rgba(0, 0, 0, 0.34)")));
+
+        const QString tahoe = SettingsUI::eraScrollBarStyleSheet(light, QStringLiteral("tahoe"));
+        QCOMPARE(tahoe, SettingsUI::modernScrollBarStyleSheet(light));
+        QVERIFY(tahoe.contains(QStringLiteral("QAbstractScrollArea::corner")));
+    }
 };
 
 QTEST_MAIN(TestSettingsControls)
