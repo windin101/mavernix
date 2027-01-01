@@ -47,6 +47,7 @@ const CornerAction kCornerActions[] = {
     {"app_grid", "App Grid"},
     {"notification_list", "Notification Center"},
     {"search", "Spotlight Search"},
+    {"quick_note", "Quick Note"},
     {"lock", "Lock Screen"},
 };
 

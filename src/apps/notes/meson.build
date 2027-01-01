@@ -1,7 +1,14 @@
 # Native Notes app (Markdown notes synced via Google Drive).
 
 moc_sources = qt.compile_moc(
-    headers: ['../common/google-token.hpp', 'notes-store.hpp', 'notes-window.hpp'],
+    headers: [
+        '../common/google-token.hpp',
+        '../finder/finder-theme.hpp',
+        'notes-store.hpp',
+        'notes-editor.hpp',
+        'notes-media-dialogs.hpp',
+        'notes-window.hpp',
+    ],
     dependencies: qt_widgets,
 )
 
@@ -11,12 +18,20 @@ executable(
         'main.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
+        '../finder/finder-theme.cpp',
         'notes-store.cpp',
+        'notes-crypto.cpp',
+        'notes-attachments.cpp',
+        'notes-math.cpp',
+        'notes-format.cpp',
+        'notes-editor.cpp',
+        'notes-media-dialogs.cpp',
         'notes-window.cpp',
         moc_sources,
+        mavernix_controls_res,
     ],
-    include_directories: include_directories('../common'),
-    dependencies: [qt_widgets, libsecret],
+    include_directories: include_directories('../common', '../finder'),
+    dependencies: [qt_widgets, qt_notes_media, libsecret, libsodium],
     install: true,
     install_dir: mavernix_bindir,
 )

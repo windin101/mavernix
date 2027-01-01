@@ -400,6 +400,8 @@ ShellRoot {
             notificationList.toggle()
         } else if (action === "search") {
             searchBox.toggle()
+        } else if (action === "quick_note") {
+            Quickshell.execDetached(["mavernix-notes", "--quick-note"])
         } else if (action === "window_overview") {
             windowOverview.toggle()
         } else if (action === "app_expose") {
@@ -422,7 +424,7 @@ ShellRoot {
             console.warn("shell: the config asks for an action the shell does not have:", action,
                          "- known: app_grid, volume_up, volume_down, volume_mute, brightness_up, brightness_down,",
                          "media_play_pause, media_next, media_previous, lock, notification_list, search,",
-                         "window_overview, app_expose, switch_program, switch_program_back, empty_trash, quit_app, force_quit, center_window, edit_widgets")
+                         "window_overview, app_expose, switch_program, switch_program_back, empty_trash, quit_app, force_quit, center_window, edit_widgets, quick_note")
         }
     }
 

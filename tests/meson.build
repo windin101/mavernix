@@ -194,13 +194,17 @@ tests = {
     'notes-store': {
         'sources': [
             test_sources / 'apps/notes/notes-store.cpp',
+            test_sources / 'apps/notes/notes-crypto.cpp',
+            test_sources / 'apps/notes/notes-attachments.cpp',
+            test_sources / 'apps/notes/notes-format.cpp',
+            test_sources / 'apps/notes/notes-math.cpp',
             qt.compile_moc(
                 headers: [test_sources / 'apps/notes/notes-store.hpp'],
                 dependencies: qt_widgets,
             ),
         ],
         'include': test_sources / 'apps/notes',
-        'dependencies': [qt_widgets],
+        'dependencies': [qt_widgets, qt_notes_media, libsodium],
     },
     'setup-state': {
         'sources': [
