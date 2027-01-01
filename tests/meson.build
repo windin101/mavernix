@@ -105,8 +105,26 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'oauth-common': {
+        'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
+            test_sources / 'apps/common/secret-store.cpp',
+            test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/microsoft-token.cpp',
+            qt.compile_moc(
+                headers: [
+                    test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/common/microsoft-token.hpp',
+                ],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': [test_sources / 'apps/common'],
+        'dependencies': [qt_widgets, libsecret],
+    },
     'google-account': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/settings/google-account.cpp',
             qt.compile_moc(headers: test_sources / 'apps/settings/google-account.hpp', dependencies: qt_widgets),
@@ -116,6 +134,7 @@ tests = {
     },
     'microsoft-account': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/settings/microsoft-account.cpp',
@@ -132,12 +151,15 @@ tests = {
     },
     'google-calendar': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/secret-store.cpp',
+            test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'shell/native/google-calendar.cpp',
             qt.compile_moc(
                 headers: [
                     test_sources / 'shell/native/google-calendar.hpp',
+                    test_sources / 'apps/common/google-token.hpp',
                     test_sources / 'apps/common/microsoft-token.hpp',
                 ],
                 dependencies: qt_widgets,
@@ -148,12 +170,15 @@ tests = {
     },
     'google-workspace': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/secret-store.cpp',
+            test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'shell/native/google-workspace.cpp',
             qt.compile_moc(
                 headers: [
                     test_sources / 'shell/native/google-workspace.hpp',
+                    test_sources / 'apps/common/google-token.hpp',
                     test_sources / 'apps/common/microsoft-token.hpp',
                 ],
                 dependencies: qt_widgets,
@@ -172,6 +197,7 @@ tests = {
     },
     'reminders-api': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
@@ -192,6 +218,7 @@ tests = {
     },
     'contacts-api': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
@@ -212,6 +239,7 @@ tests = {
     },
     'calendar-api': {
         'sources': [
+            test_sources / 'apps/common/oauth-common.cpp',
             test_sources / 'apps/common/google-token.cpp',
             test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',

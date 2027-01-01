@@ -16,6 +16,7 @@ executable(
     'mavernix-notes',
     [
         'main.cpp',
+        '../common/oauth-common.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
         '../common/window-state.cpp',

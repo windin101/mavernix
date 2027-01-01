@@ -4,8 +4,6 @@
 #pragma once
 
 #include <QByteArray>
-#include <QFileSystemWatcher>
-#include <QJsonObject>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -17,8 +15,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-#include <functional>
-
+#include "google-token.hpp"
 #include "microsoft-token.hpp"
 
 namespace GoogleCalendarUtil
@@ -94,14 +91,11 @@ class GoogleCalendar : public QObject
         QString color;
     };
 
-    QString oauthFilePath() const;
-    QString msOAuthFilePath() const;
     bool loadOAuthState();
-    bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
-    void ensureValidToken(std::function<void(bool ok)> done);
-    void fetchCalendarList(int batchId);
+    void fetchCalendarList(int batchId, const QString& accessToken);
     void fetchMicrosoftCalendarList(int batchId);
-    void fetchEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin, const QString& timeMax);
+    void fetchEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin, const QString& timeMax,
+                                const QString& accessToken);
     void fetchMicrosoftEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin,
                                          const QString& timeMax, const QString& accessToken);
     void maybeFinalizeBatch(int batchId);
@@ -115,14 +109,7 @@ class GoogleCalendar : public QObject
     void setAccountEmail(const QString& value);
     QVariantMap eventToVariantMap(const GoogleCalendarUtil::CalendarEvent& ev) const;
 
-    QJsonObject m_oauthJson;
-    QString m_clientId;
-    QString m_clientSecret;
-    QString m_tokenUri;
-    QString m_accessToken;
-    QString m_refreshToken;
-    qint64 m_expiryEpoch = 0;
-
+    GoogleTokenStore m_googleTokenStore;
     MicrosoftTokenStore m_msTokenStore;
     bool m_googleEnabled = false;
     bool m_msEnabled = false;
@@ -137,8 +124,6 @@ class GoogleCalendar : public QObject
     QVariantMap m_dayDots;
 
     QNetworkAccessManager m_network;
-    QFileSystemWatcher m_watcher;
-    QTimer m_watchDebounce;
     QTimer m_pollTimer;
     QTimer m_reminderTimer;
 

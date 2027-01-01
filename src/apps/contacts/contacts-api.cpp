@@ -1098,6 +1098,8 @@ QString sectionLetter(const ContactDetail& contact, bool sortByLastName)
 
 ContactsClient::ContactsClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+    connect(&m_tokenStore, &GoogleTokenStore::accountChanged, this, &ContactsClient::refresh);
+    connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, &ContactsClient::refresh);
 }
 
 QString ContactsClient::accountEmail() const

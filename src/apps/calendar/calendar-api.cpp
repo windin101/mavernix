@@ -1196,6 +1196,18 @@ QList<EventDraft> parseIcsEvents(const QByteArray& raw)
 
 CalendarClient::CalendarClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+    auto onAccountChanged = [this]() {
+        if (m_rangeStart.isValid() && m_rangeEnd.isValid())
+        {
+            refreshRange(m_rangeStart, m_rangeEnd, true);
+        }
+        else
+        {
+            emit dataChanged();
+        }
+    };
+    connect(&m_tokenStore, &GoogleTokenStore::accountChanged, this, onAccountChanged);
+    connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, onAccountChanged);
 }
 
 QString CalendarClient::accountEmail() const

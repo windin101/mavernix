@@ -1,8 +1,8 @@
 #include "google-account.hpp"
+#include "oauth-common.hpp"
 #include "secret-store.hpp"
 
 #include <QByteArray>
-#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -17,25 +17,23 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
-#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrlQuery>
 
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
 #include <memory>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace
 {
 
 const char* const kDefaultAuthUri = "https://accounts.google.com/o/oauth2/auth";
 const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
+const char* const kSecretService = "google-oauth";
+const char* const kSecretAccount = "default";
+const char* const kSecretLabel = "Mavernix Google Account";
+const char* const kRcloneSecretService = "mavernix-rclone";
 const char* const kRemoteName = "mavernix-gdrive";
 const char* const kUnitName = "mavernix-gdrive.service";
 constexpr int kSignInTimeoutMs = 5 * 60 * 1000;
@@ -76,129 +74,6 @@ bool isAllowedGoogleAvatarUrl(const QUrl& url)
            host == QLatin1String("googleusercontent.com") ||
            host.endsWith(QLatin1String(".ggpht.com")) ||
            host == QLatin1String("ggpht.com");
-}
-
-QString stripNewlines(QString s)
-{
-    s.remove(QLatin1Char('\r'));
-    s.remove(QLatin1Char('\n'));
-    return s;
-}
-
-bool writeAtomicWithMode(const QString& path, const QByteArray& data, mode_t mode, QString* errorOut)
-{
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not create directory %1").arg(info.absolutePath());
-        }
-        return false;
-    }
-
-    int fd = -1;
-    QByteArray tmpNative;
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        const quint64 randVal = QRandomGenerator::system()->generate64();
-        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
-        tmpNative = QFile::encodeName(tmpPath);
-        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
-        if (fd >= 0 || errno != EEXIST)
-        {
-            break;
-        }
-    }
-    if (fd < 0)
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not open %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        }
-        return false;
-    }
-    ::fchmod(fd, mode);
-
-    const char* ptr = data.constData();
-    qint64 remaining = data.size();
-    while (remaining > 0)
-    {
-        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
-        if (written < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            if (errorOut)
-            {
-                *errorOut = QStringLiteral("Could not write %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-            }
-            ::close(fd);
-            ::unlink(tmpNative.constData());
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-
-    ::fsync(fd);
-    if (::close(fd) != 0)
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not close %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        }
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-
-    const QByteArray finalNative = QFile::encodeName(path);
-    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not save %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        }
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-
-    if (errorOut)
-    {
-        errorOut->clear();
-    }
-    return true;
-}
-
-QString normalizedLocalDir(const QString& path)
-{
-    QString clean = QDir::cleanPath(path);
-    while (clean.size() > 1 && clean.endsWith(QLatin1Char('/')))
-    {
-        clean.chop(1);
-    }
-    return clean;
-}
-
-QString encodedFolderUrl(const QString& folderPath)
-{
-    QString url = QUrl::fromLocalFile(normalizedLocalDir(folderPath)).toString(QUrl::FullyEncoded);
-    while (url.size() > QStringLiteral("file:///").size() && url.endsWith(QLatin1Char('/')))
-    {
-        url.chop(1);
-    }
-    return url;
-}
-
-QString escapeSystemdArg(const QString& value)
-{
-    QString out = stripNewlines(value);
-    out.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
-    out.replace(QLatin1Char('"'), QStringLiteral("\\\""));
-    out.replace(QLatin1Char('%'), QStringLiteral("%%"));
-    return out;
 }
 
 QByteArray buildLoopbackHtmlResponse(bool success, const QString& detail)
@@ -305,19 +180,12 @@ QStringList defaultScopes()
 
 QString generateCodeVerifier()
 {
-    QByteArray bytes(32, '\0');
-    QRandomGenerator* rng = QRandomGenerator::system();
-    for (int i = 0; i < bytes.size(); ++i)
-    {
-        bytes[i] = static_cast<char>(rng->bounded(256));
-    }
-    return QString::fromLatin1(bytes.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    return OAuthCommon::generateCodeVerifier();
 }
 
 QString computeCodeChallenge(const QString& verifier)
 {
-    const QByteArray hash = QCryptographicHash::hash(verifier.toUtf8(), QCryptographicHash::Sha256);
-    return QString::fromLatin1(hash.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    return OAuthCommon::computeCodeChallenge(verifier);
 }
 
 QUrl buildAuthUrl(const ClientCredentials& creds, const QString& redirectUri, const QString& state,
@@ -386,8 +254,8 @@ QString formatRcloneSection(const QString& remoteName, const AccountState& state
     const QString tokenJson = QString::fromUtf8(QJsonDocument(tokenObj).toJson(QJsonDocument::Compact));
 
     return QStringLiteral("[%1]\ntype = drive\nclient_id = %2\nclient_secret = %3\nscope = drive\ntoken = %4\n")
-        .arg(stripNewlines(remoteName), stripNewlines(state.creds.clientId), stripNewlines(state.creds.clientSecret),
-             tokenJson);
+        .arg(OAuthCommon::stripNewlines(remoteName), OAuthCommon::stripNewlines(state.creds.clientId),
+             OAuthCommon::stripNewlines(state.creds.clientSecret), tokenJson);
 }
 
 QString upsertRcloneSection(const QString& existingConfig, const QString& remoteName, const QString& newSection)
@@ -435,11 +303,12 @@ QString removeRcloneSection(const QString& existingConfig, const QString& remote
 QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir,
                               const QString& rcloneConfigPath, bool encryptedWithSecretService)
 {
-    const QString escapedDir = escapeSystemdArg(normalizedLocalDir(mountDir));
+    const QString escapedDir = OAuthCommon::escapeSystemdArg(OAuthCommon::normalizedLocalDir(mountDir));
     QString configFlag;
     if (!rcloneConfigPath.trimmed().isEmpty())
     {
-        configFlag = QStringLiteral(" --config \"%1\"").arg(escapeSystemdArg(QDir::cleanPath(rcloneConfigPath.trimmed())));
+        configFlag = QStringLiteral(" --config \"%1\"")
+                         .arg(OAuthCommon::escapeSystemdArg(QDir::cleanPath(rcloneConfigPath.trimmed())));
     }
     QString envLine;
     if (encryptedWithSecretService)
@@ -465,175 +334,34 @@ QString generateDriveUnitFile(const QString& remoteName, const QString& mountDir
                "\n"
                "[Install]\n"
                "WantedBy=default.target\n")
-        .arg(remoteName, escapedDir, configFlag, envLine);
+        .arg(OAuthCommon::stripNewlines(remoteName), escapedDir, configFlag, envLine);
 }
 
 QString upsertDolphinPlace(const QString& existingXml, const QString& folderPath, const QString& title,
                            const QString& iconName)
 {
-    const QString href = encodedFolderUrl(folderPath);
-    QString xml = existingXml;
-    if (xml.trimmed().isEmpty())
-    {
-        xml = QStringLiteral(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<!DOCTYPE xbel>\n"
-            "<xbel xmlns:bookmark=\"http://www.freedesktop.org/standards/desktop-bookmarks\" "
-            "xmlns:kdepriv=\"http://www.kde.org/kdepriv\" "
-            "xmlns:mime=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
-            "</xbel>\n");
-    }
-
-    if (xml.contains(QStringLiteral("href=\"%1\"").arg(href)) ||
-        xml.contains(QStringLiteral("href=\"file://%1\"").arg(normalizedLocalDir(folderPath))))
-    {
-        return xml;
-    }
-
-    const QString block = QStringLiteral(
-                              " <bookmark href=\"%1\">\n"
-                              "  <title>%2</title>\n"
-                              "  <info>\n"
-                              "   <metadata owner=\"http://freedesktop.org\">\n"
-                              "    <bookmark:icon name=\"%3\"/>\n"
-                              "   </metadata>\n"
-                              "   <metadata owner=\"http://www.kde.org\">\n"
-                              "    <ID>mavernix-gdrive/1</ID>\n"
-                              "   </metadata>\n"
-                              "  </info>\n"
-                              " </bookmark>\n")
-                              .arg(href, title.toHtmlEscaped(), iconName.toHtmlEscaped());
-
-    const int endIdx = xml.lastIndexOf(QStringLiteral("</xbel>"));
-    if (endIdx < 0)
-    {
-        return xml + QLatin1Char('\n') + block;
-    }
-    return xml.left(endIdx) + block + xml.mid(endIdx);
+    return OAuthCommon::upsertDolphinPlace(existingXml, folderPath, title, iconName,
+                                             QStringLiteral("mavernix-gdrive/1"));
 }
 
 QString removeDolphinPlace(const QString& existingXml, const QString& folderPath)
 {
-    if (existingXml.isEmpty())
-    {
-        return existingXml;
-    }
-
-    const QString hrefEnc = encodedFolderUrl(folderPath);
-    const QString hrefRaw = QStringLiteral("file://%1").arg(normalizedLocalDir(folderPath));
-    static const QRegularExpression bmRe(QStringLiteral("\\s*<bookmark\\s+href=\"([^\"]+)\"[^>]*>.*?</bookmark>"),
-                                         QRegularExpression::DotMatchesEverythingOption);
-
-    QString out;
-    int lastPos = 0;
-    QRegularExpressionMatchIterator it = bmRe.globalMatch(existingXml);
-    while (it.hasNext())
-    {
-        const QRegularExpressionMatch m = it.next();
-        out += existingXml.mid(lastPos, m.capturedStart() - lastPos);
-        const QString href = m.captured(1);
-        if (href != hrefEnc && href != hrefRaw)
-        {
-            out += m.captured(0);
-        }
-        lastPos = m.capturedEnd();
-    }
-    out += existingXml.mid(lastPos);
-    return out;
+    return OAuthCommon::removeDolphinPlace(existingXml, folderPath);
 }
 
 QString formatBytes(qint64 bytes)
 {
-    if (bytes <= 0)
-    {
-        return QStringLiteral("0 B");
-    }
-    const double kb = 1024.0;
-    const double mb = kb * 1024.0;
-    const double gb = mb * 1024.0;
-    const double tb = gb * 1024.0;
-    const double v = static_cast<double>(bytes);
-
-    if (v >= tb)
-    {
-        return QStringLiteral("%1 TB").arg(QString::number(v / tb, 'f', 1));
-    }
-    if (v >= gb)
-    {
-        return QStringLiteral("%1 GB").arg(QString::number(v / gb, 'f', 1));
-    }
-    if (v >= mb)
-    {
-        return QStringLiteral("%1 MB").arg(QString::number(v / mb, 'f', 0));
-    }
-    if (v >= kb)
-    {
-        return QStringLiteral("%1 KB").arg(QString::number(v / kb, 'f', 0));
-    }
-    return QStringLiteral("%1 B").arg(bytes);
+    return OAuthCommon::formatBytes(bytes);
 }
 
 bool isMountPointInProcMounts(const QString& mountDir, const QByteArray& procMountsRaw)
 {
-    const QString target = normalizedLocalDir(mountDir);
-    if (target.isEmpty() || procMountsRaw.isEmpty())
-    {
-        return false;
-    }
-    const QList<QByteArray> lines = procMountsRaw.split('\n');
-    for (const QByteArray& rawLine : lines)
-    {
-        const QList<QByteArray> fields = rawLine.trimmed().split(' ');
-        if (fields.size() < 2)
-        {
-            continue;
-        }
-        QByteArray decoded;
-        const QByteArray& rawPath = fields.at(1);
-        decoded.reserve(rawPath.size());
-        for (int i = 0; i < rawPath.size(); ++i)
-        {
-            if (rawPath[i] == '\\' && i + 3 < rawPath.size())
-            {
-                const QByteArray seq = rawPath.mid(i + 1, 3);
-                if (seq == "040")
-                {
-                    decoded.append(' ');
-                    i += 3;
-                    continue;
-                }
-                if (seq == "011")
-                {
-                    decoded.append('\t');
-                    i += 3;
-                    continue;
-                }
-                if (seq == "012")
-                {
-                    decoded.append('\n');
-                    i += 3;
-                    continue;
-                }
-                if (seq == "134")
-                {
-                    decoded.append('\\');
-                    i += 3;
-                    continue;
-                }
-            }
-            decoded.append(rawPath[i]);
-        }
-        if (normalizedLocalDir(QString::fromUtf8(decoded)) == target)
-        {
-            return true;
-        }
-    }
-    return false;
+    return OAuthCommon::isMountPointInProcMounts(mountDir, procMountsRaw);
 }
 
 bool writePrivateFile(const QString& path, const QByteArray& data, QString& error)
 {
-    return writeAtomicWithMode(path, data, 0600, &error);
+    return OAuthCommon::writePrivateAtomicFile(path, data, &error);
 }
 
 } // namespace GoogleAccountUtil
@@ -688,40 +416,11 @@ QString GoogleAccountManager::dolphinPlacesPath() const
 
 bool GoogleAccountManager::loadState()
 {
-    QFile file(stateFilePath());
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    QJsonObject obj;
+    if (!OAuthCommon::loadOAuthStateMerged(stateFilePath(), QLatin1String(kSecretService), QLatin1String(kSecretAccount),
+                                           QLatin1String(kSecretLabel), obj))
     {
         return false;
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-    {
-        return false;
-    }
-    const QJsonObject diskObj = doc.object();
-    QJsonObject obj = diskObj;
-    QString secretRaw;
-    if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
-    {
-        const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
-        if (secretDoc.isObject())
-        {
-            obj = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
-        }
-    }
-
-    if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
-    {
-        const QString secretPayload =
-            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(obj)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                     QStringLiteral("Mavernix Google Account"), secretPayload))
-        {
-            QString ignoreErr;
-            GoogleAccountUtil::writePrivateFile(
-                stateFilePath(),
-                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(obj)).toJson(QJsonDocument::Indented), ignoreErr);
-        }
     }
 
     m_state.creds.clientId = obj.value(QStringLiteral("client_id")).toString();
@@ -766,38 +465,9 @@ bool GoogleAccountManager::saveState(QString& error)
     obj.insert(QStringLiteral("contacts_enabled"), m_state.contactsEnabled);
     obj.insert(QStringLiteral("mount_dir"), mountDir());
 
-    if (SecretStore::isAvailable())
-    {
-        const QString secretPayload =
-            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(obj)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                     QStringLiteral("Mavernix Google Account"), secretPayload))
-        {
-            QJsonObject metaObj = SecretStoreUtil::stripOAuthSecrets(obj);
-            metaObj.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
-            const QByteArray metaPayload = QJsonDocument(metaObj).toJson(QJsonDocument::Indented);
-            return GoogleAccountUtil::writePrivateFile(stateFilePath(), metaPayload, error);
-        }
-        bool wasInKeyring = false;
-        {
-            QFile prev(stateFilePath());
-            if (prev.open(QIODevice::ReadOnly))
-            {
-                const QJsonObject prevObj = QJsonDocument::fromJson(prev.read(256 * 1024)).object();
-                wasInKeyring = (prevObj.value(QStringLiteral("secret_storage")).toString() ==
-                                QLatin1String("secret-service"));
-            }
-        }
-        if (wasInKeyring || qEnvironmentVariable("MAVERNIX_DISABLE_SECRET_SERVICE") != QLatin1String("1"))
-        {
-            error = QStringLiteral(
-                "Could not store credentials in System Keyring; refusing to downgrade to plaintext.");
-            return false;
-        }
-    }
-
-    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
-    return GoogleAccountUtil::writePrivateFile(stateFilePath(), payload, error);
+    return OAuthCommon::saveOAuthStateProtected(stateFilePath(), QLatin1String(kSecretService),
+                                                QLatin1String(kSecretAccount), QLatin1String(kSecretLabel), obj,
+                                                &error);
 }
 
 bool GoogleAccountManager::importClientJsonFile(const QString& path, QString& error)
@@ -965,7 +635,7 @@ void GoogleAccountManager::handleLoopbackConnection(QTcpSocket* socket)
             return;
         }
 
-        if (m_pendingState.isEmpty() || state != m_pendingState)
+        if (m_pendingState.isEmpty() || !OAuthCommon::constantTimeEquals(state.toUtf8(), m_pendingState.toUtf8()))
         {
             const QString mismatch = QStringLiteral("OAuth state mismatch.");
             socket->write(buildLoopbackHtmlResponse(false, mismatch));
@@ -1130,8 +800,9 @@ void GoogleAccountManager::ensureValidAccessToken(std::function<void(bool ok)> d
         const qint64 expiresIn = obj.value(QStringLiteral("expires_in")).toVariant().toLongLong();
         m_state.expiryEpoch = QDateTime::currentSecsSinceEpoch() + (expiresIn > 0 ? expiresIn : 3600);
 
-        QString saveErr;
-        saveState(saveErr);
+        OAuthCommon::updateOAuthTokenLocked(stateFilePath(), QLatin1String(kSecretService),
+                                            QLatin1String(kSecretAccount), QLatin1String(kSecretLabel),
+                                            m_state.accessToken, m_state.refreshToken, m_state.expiryEpoch);
         if (m_state.driveEnabled)
         {
             syncRcloneConfig(false);
@@ -1354,65 +1025,11 @@ void GoogleAccountManager::syncRcloneConfig(bool removeRemote)
     }
 
     const QString section = GoogleAccountUtil::formatRcloneSection(QLatin1String(kRemoteName), m_state);
-    const QString rcloneBin = QStandardPaths::findExecutable(QStringLiteral("rclone"));
-    const QString secretToolBin = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
-
-    if (SecretStore::isAvailable() && !rcloneBin.isEmpty() && !secretToolBin.isEmpty())
-    {
-        QString pass;
-        if (!SecretStore::lookupSecret(QStringLiteral("mavernix-rclone"), QStringLiteral("default"), pass))
-        {
-            pass = GoogleAccountUtil::generateCodeVerifier();
-            if (!SecretStore::storeSecret(QStringLiteral("mavernix-rclone"), QStringLiteral("default"),
-                                          QStringLiteral("Mavernix Google Drive rclone config"), pass))
-            {
-                pass.clear();
-            }
-        }
-
-        if (!pass.isEmpty())
-        {
-            const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-            const QString tmpBase =
-                runtimeDir.isEmpty() ? QFileInfo(rcloneConfigPath()).absolutePath() : (runtimeDir + QStringLiteral("/mavernix"));
-            const quint64 randVal = QRandomGenerator::system()->generate64();
-            const QString tmpPlain =
-                QStringLiteral("%1/rclone-stage-%2.conf").arg(tmpBase).arg(randVal, 16, 16, QLatin1Char('0'));
-            QString stageErr;
-            if (writeAtomicWithMode(tmpPlain, section.toUtf8(), 0600, &stageErr))
-            {
-                const QString pwCmd = QStringLiteral("%1 lookup service mavernix-rclone account default").arg(secretToolBin);
-                QProcess enc;
-                enc.start(rcloneBin, {QStringLiteral("--config"), tmpPlain, QStringLiteral("--password-command"),
-                                      pwCmd, QStringLiteral("config"), QStringLiteral("encryption"),
-                                      QStringLiteral("set")});
-                if (enc.waitForFinished(15000) && enc.exitStatus() == QProcess::NormalExit && enc.exitCode() == 0)
-                {
-                    QFile staged(tmpPlain);
-                    if (staged.open(QIODevice::ReadOnly))
-                    {
-                        const QByteArray encrypted = staged.readAll();
-                        staged.close();
-                        ::unlink(QFile::encodeName(tmpPlain).constData());
-                        QString saveErr;
-                        if (!encrypted.isEmpty() &&
-                            GoogleAccountUtil::writePrivateFile(rcloneConfigPath(), encrypted, saveErr))
-                        {
-                            m_rcloneEncrypted = true;
-                            cleanLegacyRclone();
-                            syncUnitIfNeeded();
-                            return;
-                        }
-                    }
-                }
-                ::unlink(QFile::encodeName(tmpPlain).constData());
-            }
-        }
-    }
-
     QString err;
-    m_rcloneEncrypted = false;
-    if (!GoogleAccountUtil::writePrivateFile(rcloneConfigPath(), section.toUtf8(), err))
+    if (!OAuthCommon::writeEncryptedRcloneConfig(
+            rcloneConfigPath(), QLatin1String(kRcloneSecretService), QLatin1String(kSecretAccount),
+            QStringLiteral("Mavernix Google Drive rclone config"), section, m_rcloneEncrypted, &err) &&
+        !err.isEmpty())
     {
         emit errorOccurred(err);
     }
@@ -1436,7 +1053,7 @@ void GoogleAccountManager::syncDolphinPlace(bool addPlace)
                                                                         QStringLiteral("folder-gdrive"))
                                 : GoogleAccountUtil::removeDolphinPlace(existing, mountDir());
 
-    writeAtomicWithMode(dolphinPlacesPath(), updated.toUtf8(), 0644, nullptr);
+    OAuthCommon::writeAtomicWithMode(dolphinPlacesPath(), updated.toUtf8(), 0644, nullptr);
 }
 
 void GoogleAccountManager::runSystemctl(const QStringList& args,

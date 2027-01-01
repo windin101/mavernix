@@ -1,49 +1,23 @@
 #include "google-workspace.hpp"
-#include "secret-store.hpp"
+#include "oauth-common.hpp"
 
 #include <QClipboard>
 #include <QDateTime>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRandomGenerator>
 #include <QUrl>
-#include <QUrlQuery>
 
 #include <algorithm>
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace
 {
 
-const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
 constexpr int kTasksPollMs = 5 * 60 * 1000;
 constexpr int kContactsPollMs = 15 * 60 * 1000;
 constexpr int kMaxTaskLists = 6;
-
-bool isSafeHttpUrl(const QUrl& url)
-{
-    if (!url.isValid() || url.host().isEmpty())
-    {
-        return false;
-    }
-    const QString scheme = url.scheme().toLower();
-    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
-}
-
-bool isSafeHttpsUrl(const QUrl& url)
-{
-    return url.isValid() && !url.host().isEmpty() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0;
-}
 
 const char* const kAvatarColors[] = {
     "#0a84ff", "#30d158", "#ff9f0a", "#bf5af2", "#ff375f", "#64d2ff", "#5e5ce6", "#ffd60a",
@@ -72,65 +46,6 @@ QString colorForKey(const QString& key)
     }
     constexpr size_t count = sizeof(kAvatarColors) / sizeof(kAvatarColors[0]);
     return QLatin1String(kAvatarColors[h % count]);
-}
-
-bool writePrivateAtomic(const QString& path, const QByteArray& data)
-{
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
-    {
-        return false;
-    }
-    int fd = -1;
-    QByteArray tmpNative;
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        const quint64 randVal = QRandomGenerator::system()->generate64();
-        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
-        tmpNative = QFile::encodeName(tmpPath);
-        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (fd >= 0 || errno != EEXIST)
-        {
-            break;
-        }
-    }
-    if (fd < 0)
-    {
-        return false;
-    }
-    ::fchmod(fd, 0600);
-
-    const char* ptr = data.constData();
-    qint64 remaining = data.size();
-    while (remaining > 0)
-    {
-        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
-        if (written < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            ::close(fd);
-            ::unlink(tmpNative.constData());
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-    ::fsync(fd);
-    if (::close(fd) != 0)
-    {
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-    const QByteArray finalNative = QFile::encodeName(path);
-    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
-    {
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-    return true;
 }
 
 } // namespace
@@ -479,47 +394,22 @@ QList<ContactItem> parseMicrosoftContactsJson(const QByteArray& raw)
 
 } // namespace GoogleWorkspaceUtil
 
-GoogleWorkspace::GoogleWorkspace(QObject* parent) : QObject(parent), m_msTokenStore(this)
+GoogleWorkspace::GoogleWorkspace(QObject* parent)
+    : QObject(parent), m_googleTokenStore(this), m_msTokenStore(this)
 {
-    m_watchDebounce.setSingleShot(true);
-    m_watchDebounce.setInterval(250);
-    connect(&m_watchDebounce, &QTimer::timeout, this, [this]() {
-        const bool hadTasks = m_tasksEnabled;
-        const bool hadContacts = m_contactsEnabled;
+    auto onAccountChanged = [this]() {
         loadOAuthState();
-        if (m_tasksEnabled && (!hadTasks || m_parsedTasks.isEmpty()))
+        if (m_tasksEnabled)
         {
             refreshTasks();
         }
-        if (m_contactsEnabled && (!hadContacts || m_contacts.isEmpty()))
+        if (m_contactsEnabled)
         {
             refreshContacts();
         }
-    });
-
-    const QString cfgDir = QDir::homePath() + QStringLiteral("/.config/mavernix");
-    QDir().mkpath(cfgDir);
-    m_watcher.addPath(cfgDir);
-    if (QFileInfo::exists(oauthFilePath()))
-    {
-        m_watcher.addPath(oauthFilePath());
-    }
-    if (QFileInfo::exists(msOAuthFilePath()))
-    {
-        m_watcher.addPath(msOAuthFilePath());
-    }
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
-        if (QFileInfo::exists(oauthFilePath()) && !m_watcher.files().contains(oauthFilePath()))
-        {
-            m_watcher.addPath(oauthFilePath());
-        }
-        if (QFileInfo::exists(msOAuthFilePath()) && !m_watcher.files().contains(msOAuthFilePath()))
-        {
-            m_watcher.addPath(msOAuthFilePath());
-        }
-        m_watchDebounce.start();
-    });
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this]() { m_watchDebounce.start(); });
+    };
+    connect(&m_googleTokenStore, &GoogleTokenStore::accountChanged, this, onAccountChanged);
+    connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, onAccountChanged);
 
     m_tasksTimer.setInterval(kTasksPollMs);
     connect(&m_tasksTimer, &QTimer::timeout, this, &GoogleWorkspace::refreshTasks);
@@ -536,16 +426,6 @@ GoogleWorkspace::GoogleWorkspace(QObject* parent) : QObject(parent), m_msTokenSt
     {
         refreshContacts();
     }
-}
-
-QString GoogleWorkspace::oauthFilePath() const
-{
-    return QDir::homePath() + QStringLiteral("/.config/mavernix/google-oauth.json");
-}
-
-QString GoogleWorkspace::msOAuthFilePath() const
-{
-    return QDir::homePath() + QStringLiteral("/.config/mavernix/microsoft-oauth.json");
 }
 
 void GoogleWorkspace::setTasksLoading(bool value)
@@ -593,57 +473,9 @@ bool GoogleWorkspace::loadOAuthState()
     const bool prevTasks = m_tasksEnabled;
     const bool prevContacts = m_contactsEnabled;
 
-    m_googleTasksEnabled = false;
-    m_googleContactsEnabled = false;
-    QFile file(oauthFilePath());
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
-    {
-        m_oauthJson = QJsonObject();
-        m_accessToken.clear();
-        m_refreshToken.clear();
-    }
-    else
-    {
-        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-        if (doc.isObject())
-        {
-            const QJsonObject diskObj = doc.object();
-            QJsonObject merged = diskObj;
-            QString secretRaw;
-            if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
-            {
-                const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
-                if (secretDoc.isObject())
-                {
-                    merged = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
-                }
-            }
-            if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
-            {
-                const QString secretPayload = QString::fromUtf8(
-                    QJsonDocument(SecretStoreUtil::extractOAuthSecrets(merged)).toJson(QJsonDocument::Compact));
-                if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                             QStringLiteral("Mavernix Google Account"), secretPayload))
-                {
-                    writePrivateAtomic(
-                        oauthFilePath(),
-                        QJsonDocument(SecretStoreUtil::stripOAuthSecrets(merged)).toJson(QJsonDocument::Indented));
-                }
-            }
-
-            m_oauthJson = merged;
-            m_clientId = m_oauthJson.value(QStringLiteral("client_id")).toString();
-            m_clientSecret = m_oauthJson.value(QStringLiteral("client_secret")).toString();
-            m_tokenUri = m_oauthJson.value(QStringLiteral("token_uri")).toString(QLatin1String(kDefaultTokenUri));
-            m_accessToken = m_oauthJson.value(QStringLiteral("access_token")).toString();
-            m_refreshToken = m_oauthJson.value(QStringLiteral("refresh_token")).toString();
-            m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
-
-            const bool hasToken = !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
-            m_googleTasksEnabled = hasToken && m_oauthJson.value(QStringLiteral("tasks_enabled")).toBool(true);
-            m_googleContactsEnabled = hasToken && m_oauthJson.value(QStringLiteral("contacts_enabled")).toBool(true);
-        }
-    }
+    m_googleTokenStore.reload();
+    m_googleTasksEnabled = m_googleTokenStore.tasksEnabled();
+    m_googleContactsEnabled = m_googleTokenStore.contactsEnabled();
 
     m_msTokenStore.reload();
     m_msTasksEnabled = m_msTokenStore.tasksEnabled();
@@ -682,87 +514,6 @@ bool GoogleWorkspace::loadOAuthState()
     return m_tasksEnabled || m_contactsEnabled;
 }
 
-bool GoogleWorkspace::saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch)
-{
-    m_accessToken = accessToken;
-    if (!refreshToken.isEmpty())
-    {
-        m_refreshToken = refreshToken;
-    }
-    m_expiryEpoch = expiryEpoch;
-    m_oauthJson.insert(QStringLiteral("access_token"), m_accessToken);
-    m_oauthJson.insert(QStringLiteral("refresh_token"), m_refreshToken);
-    m_oauthJson.insert(QStringLiteral("expiry_epoch"), m_expiryEpoch);
-    if (SecretStore::isAvailable())
-    {
-        const QString secretPayload = QString::fromUtf8(
-            QJsonDocument(SecretStoreUtil::extractOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                     QStringLiteral("Mavernix Google Account"), secretPayload))
-        {
-            return writePrivateAtomic(
-                oauthFilePath(),
-                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Indented));
-        }
-    }
-    return writePrivateAtomic(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
-}
-
-void GoogleWorkspace::ensureValidToken(std::function<void(bool ok)> done)
-{
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
-    if (!m_accessToken.isEmpty() && now < (m_expiryEpoch - 120))
-    {
-        done(true);
-        return;
-    }
-    if (m_refreshToken.isEmpty() || m_clientId.isEmpty() || m_clientSecret.isEmpty())
-    {
-        done(false);
-        return;
-    }
-
-    const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
-    const QString tokenHost = tokenUrl.host().toLower();
-    if (!isSafeHttpsUrl(tokenUrl) ||
-        (tokenHost != QLatin1String("oauth2.googleapis.com") &&
-         tokenHost != QLatin1String("accounts.google.com")))
-    {
-        done(false);
-        return;
-    }
-    QNetworkRequest req{tokenUrl};
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
-    req.setTransferTimeout(15000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-
-    QUrlQuery body;
-    body.addQueryItem(QStringLiteral("client_id"), m_clientId);
-    body.addQueryItem(QStringLiteral("client_secret"), m_clientSecret);
-    body.addQueryItem(QStringLiteral("refresh_token"), m_refreshToken);
-    body.addQueryItem(QStringLiteral("grant_type"), QStringLiteral("refresh_token"));
-
-    QNetworkReply* reply = m_network.post(req, body.query(QUrl::FullyEncoded).toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
-        const QByteArray raw = reply->readAll();
-        const bool ok = (reply->error() == QNetworkReply::NoError);
-        reply->deleteLater();
-
-        const QJsonObject obj = QJsonDocument::fromJson(raw).object();
-        const QString newAccess = obj.value(QStringLiteral("access_token")).toString();
-        if (!ok || newAccess.isEmpty())
-        {
-            done(false);
-            return;
-        }
-        const QString newRefresh = obj.value(QStringLiteral("refresh_token")).toString();
-        const qint64 expiresIn = obj.value(QStringLiteral("expires_in")).toVariant().toLongLong();
-        const qint64 exp = QDateTime::currentSecsSinceEpoch() + (expiresIn > 0 ? expiresIn : 3600);
-        saveUpdatedToken(newAccess, newRefresh, exp);
-        done(true);
-    });
-}
-
 void GoogleWorkspace::refreshTasks()
 {
     loadOAuthState();
@@ -784,17 +535,18 @@ void GoogleWorkspace::refreshTasks()
 
     if (m_googleTasksEnabled)
     {
-        ensureValidToken([this, currentBatch](bool ok) {
-            if (currentBatch != m_taskBatchId) return;
-            if (!ok)
-            {
-                m_taskErrors.append(QStringLiteral("Google Tasks token error"));
-                m_pendingTaskProviders -= 1;
-                maybeFinalizeTasksBatch(currentBatch);
-                return;
-            }
-            fetchTaskLists(currentBatch);
-        });
+        m_googleTokenStore.ensureValidToken(
+            m_network, [this, currentBatch](bool ok, const QString& accessToken, const QString& error) {
+                if (currentBatch != m_taskBatchId) return;
+                if (!ok)
+                {
+                    m_taskErrors.append(error.isEmpty() ? QStringLiteral("Google Tasks token error") : error);
+                    m_pendingTaskProviders -= 1;
+                    maybeFinalizeTasksBatch(currentBatch);
+                    return;
+                }
+                fetchTaskLists(currentBatch, accessToken);
+            });
     }
     if (m_msTasksEnabled)
     {
@@ -802,14 +554,14 @@ void GoogleWorkspace::refreshTasks()
     }
 }
 
-void GoogleWorkspace::fetchTaskLists(int batchId)
+void GoogleWorkspace::fetchTaskLists(int batchId, const QString& accessToken)
 {
-    QNetworkRequest req{QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=10"))};
-    req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-    req.setTransferTimeout(12000);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+        QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=10")), accessToken,
+        12000);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -837,7 +589,7 @@ void GoogleWorkspace::fetchTaskLists(int batchId)
         m_pendingTaskProviders -= 1;
         for (const auto& list : lists)
         {
-            fetchTasksForList(batchId, list);
+            fetchTasksForList(batchId, list, accessToken);
         }
         maybeFinalizeTasksBatch(batchId);
     });
@@ -855,9 +607,8 @@ void GoogleWorkspace::fetchMicrosoftTaskLists(int batchId)
             return;
         }
 
-        QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists?$top=20"))};
-        req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
-        req.setTransferTimeout(12000);
+        QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+            QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists?$top=20")), accessToken, 12000);
         QNetworkReply* reply = m_network.get(req);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             const QByteArray raw = reply->readAll();
@@ -886,15 +637,14 @@ void GoogleWorkspace::fetchMicrosoftTaskLists(int batchId)
     });
 }
 
-void GoogleWorkspace::fetchTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list)
+void GoogleWorkspace::fetchTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list,
+                                        const QString& accessToken)
 {
     const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(list.id));
     const QUrl url(QStringLiteral("https://tasks.googleapis.com/tasks/v1/lists/%1/tasks"
                                   "?showCompleted=false&showHidden=false&maxResults=40")
                        .arg(encoded));
-    QNetworkRequest req{url};
-    req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-    req.setTransferTimeout(12000);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
@@ -920,9 +670,7 @@ void GoogleWorkspace::fetchMicrosoftTasksForList(int batchId, const GoogleWorksp
     const QUrl url(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks"
                                   "?$filter=status ne 'completed'&$top=40")
                        .arg(encoded));
-    QNetworkRequest req{url};
-    req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
-    req.setTransferTimeout(12000);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
@@ -1030,10 +778,10 @@ void GoogleWorkspace::completeTask(const QString& listId, const QString& taskId)
             if (!ok) { refreshTasks(); return; }
             const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(rawList));
             const QString encTask = QString::fromLatin1(QUrl::toPercentEncoding(taskId));
-            QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks/%2").arg(encList, encTask))};
-            req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+            QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+                QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks/%2").arg(encList, encTask)),
+                accessToken, 12000);
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-            req.setTransferTimeout(12000);
             QNetworkReply* reply = m_network.sendCustomRequest(req, "PATCH", "{\"status\":\"completed\"}");
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -1044,31 +792,31 @@ void GoogleWorkspace::completeTask(const QString& listId, const QString& taskId)
         return;
     }
 
-    ensureValidToken([this, listId, taskId](bool ok) {
-        if (!ok)
-        {
-            refreshTasks();
-            return;
-        }
-        const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(listId));
-        const QString encTask = QString::fromLatin1(QUrl::toPercentEncoding(taskId));
-        QNetworkRequest req{
-            QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/lists/%1/tasks/%2").arg(encList, encTask))};
-        req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-        req.setTransferTimeout(12000);
-
-        QNetworkReply* reply = m_network.sendCustomRequest(req, "PATCH", "{\"status\":\"completed\"}");
-        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-            const bool netOk = (reply->error() == QNetworkReply::NoError);
-            reply->deleteLater();
-            if (!netOk)
+    m_googleTokenStore.ensureValidToken(
+        m_network, [this, listId, taskId](bool ok, const QString& accessToken, const QString&) {
+            if (!ok)
             {
-                setTasksError(QStringLiteral("Could not complete task"));
                 refreshTasks();
+                return;
             }
+            const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(listId));
+            const QString encTask = QString::fromLatin1(QUrl::toPercentEncoding(taskId));
+            QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+                QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/lists/%1/tasks/%2").arg(encList, encTask)),
+                accessToken, 12000);
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+
+            QNetworkReply* reply = m_network.sendCustomRequest(req, "PATCH", "{\"status\":\"completed\"}");
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                const bool netOk = (reply->error() == QNetworkReply::NoError);
+                reply->deleteLater();
+                if (!netOk)
+                {
+                    setTasksError(QStringLiteral("Could not complete task"));
+                    refreshTasks();
+                }
+            });
         });
-    });
 }
 
 void GoogleWorkspace::createTask(const QString& listId, const QString& title, const QString& dueDateIso)
@@ -1099,10 +847,10 @@ void GoogleWorkspace::createTask(const QString& listId, const QString& title, co
                 return;
             }
             const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(rawList));
-            QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks").arg(encList))};
-            req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+            QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+                QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks").arg(encList)),
+                accessToken, 12000);
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-            req.setTransferTimeout(12000);
             QNetworkReply* reply = m_network.post(req, payload);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -1123,35 +871,35 @@ void GoogleWorkspace::createTask(const QString& listId, const QString& title, co
     }
     const QByteArray payload = GoogleWorkspaceUtil::buildCreateTaskPayload(title, dueDateIso);
 
-    ensureValidToken([this, targetList, payload](bool ok) {
-        if (!ok)
-        {
-            emit taskCreated(false, QStringLiteral("Could not refresh Google token."));
-            return;
-        }
-        const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(targetList));
-        QNetworkRequest req{
-            QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/lists/%1/tasks").arg(encList))};
-        req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-        req.setTransferTimeout(12000);
+    m_googleTokenStore.ensureValidToken(
+        m_network, [this, targetList, payload](bool ok, const QString& accessToken, const QString&) {
+            if (!ok)
+            {
+                emit taskCreated(false, QStringLiteral("Could not refresh Google token."));
+                return;
+            }
+            const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(targetList));
+            QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+                QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/lists/%1/tasks").arg(encList)),
+                accessToken, 12000);
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
 
-        QNetworkReply* reply = m_network.post(req, payload);
-        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-            const bool netOk = (reply->error() == QNetworkReply::NoError);
-            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            reply->deleteLater();
-            if (netOk && status >= 200 && status < 300)
-            {
-                emit taskCreated(true, QStringLiteral("Reminder added."));
-                refreshTasks();
-            }
-            else
-            {
-                emit taskCreated(false, QStringLiteral("Failed to add reminder (HTTP %1).").arg(status));
-            }
+            QNetworkReply* reply = m_network.post(req, payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                const bool netOk = (reply->error() == QNetworkReply::NoError);
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                reply->deleteLater();
+                if (netOk && status >= 200 && status < 300)
+                {
+                    emit taskCreated(true, QStringLiteral("Reminder added."));
+                    refreshTasks();
+                }
+                else
+                {
+                    emit taskCreated(false, QStringLiteral("Failed to add reminder (HTTP %1).").arg(status));
+                }
+            });
         });
-    });
 }
 
 void GoogleWorkspace::refreshContacts()
@@ -1173,17 +921,18 @@ void GoogleWorkspace::refreshContacts()
 
     if (m_googleContactsEnabled)
     {
-        ensureValidToken([this, currentBatch](bool ok) {
-            if (currentBatch != m_contactBatchId) return;
-            if (!ok)
-            {
-                m_contactErrors.append(QStringLiteral("Google Contacts token error"));
-                m_pendingContactProviders -= 1;
-                maybeFinalizeContactsBatch(currentBatch);
-                return;
-            }
-            fetchContacts(currentBatch);
-        });
+        m_googleTokenStore.ensureValidToken(
+            m_network, [this, currentBatch](bool ok, const QString& accessToken, const QString& error) {
+                if (currentBatch != m_contactBatchId) return;
+                if (!ok)
+                {
+                    m_contactErrors.append(error.isEmpty() ? QStringLiteral("Google Contacts token error") : error);
+                    m_pendingContactProviders -= 1;
+                    maybeFinalizeContactsBatch(currentBatch);
+                    return;
+                }
+                fetchContacts(currentBatch, accessToken);
+            });
     }
     if (m_msContactsEnabled)
     {
@@ -1191,15 +940,13 @@ void GoogleWorkspace::refreshContacts()
     }
 }
 
-void GoogleWorkspace::fetchContacts(int batchId)
+void GoogleWorkspace::fetchContacts(int batchId, const QString& accessToken)
 {
     const QUrl url(
         QStringLiteral("https://people.googleapis.com/v1/people/me/connections"
                        "?personFields=names,emailAddresses,phoneNumbers,memberships"
                        "&pageSize=100&sortOrder=FIRST_NAME_ASCENDING"));
-    QNetworkRequest req{url};
-    req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-    req.setTransferTimeout(12000);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
@@ -1235,9 +982,7 @@ void GoogleWorkspace::fetchMicrosoftContacts(int batchId)
             return;
         }
         const QUrl url(QStringLiteral("https://graph.microsoft.com/v1.0/me/contacts?$top=100"));
-        QNetworkRequest req{url};
-        req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
-        req.setTransferTimeout(12000);
+        QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
         QNetworkReply* reply = m_network.get(req);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
             const QByteArray raw = reply->readAll();

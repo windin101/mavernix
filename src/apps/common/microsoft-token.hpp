@@ -1,13 +1,16 @@
 // Shared Microsoft OAuth 2.0 (Entra ID v2.0 / Microsoft Graph) token reader
-// and refresher for Mavernix's native Qt 6 companion apps.
+// and refresher for Mavernix's native Qt 6 companion apps and shell widgets.
 
 #pragma once
 
+#include <QFileSystemWatcher>
 #include <QJsonObject>
+#include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <functional>
 
@@ -36,8 +39,15 @@ class MicrosoftTokenStore : public QObject
 
     void ensureValidToken(QNetworkAccessManager& network, TokenCallback done);
 
+  signals:
+    void accountChanged();
+
   private:
     bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
+    QString stateFingerprint() const;
+    void setupWatcher();
+    void handleWatchedChange();
+    void finishPendingCallbacks(bool ok, const QString& accessToken, const QString& error);
 
     QString m_pathOverride;
     QJsonObject m_oauthJson;
@@ -53,4 +63,10 @@ class MicrosoftTokenStore : public QObject
     bool m_calendarEnabled = false;
     bool m_tasksEnabled = false;
     bool m_contactsEnabled = false;
+
+    bool m_refreshInFlight = false;
+    QList<TokenCallback> m_pendingCallbacks;
+    QString m_lastFingerprint;
+    QFileSystemWatcher m_watcher;
+    QTimer m_watchDebounce;
 };

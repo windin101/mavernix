@@ -1,12 +1,15 @@
 // Shared Google OAuth 2.0 token reader/refresher and interface font helper
-// for Mavernix's native Qt 6 companion apps (Reminders, Contacts).
+// for Mavernix's native Qt 6 companion apps and shell widgets.
 
 #pragma once
 
+#include <QFileSystemWatcher>
 #include <QJsonObject>
+#include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 
 #include <functional>
 
@@ -28,7 +31,7 @@ class GoogleTokenStore : public QObject
   public:
     using TokenCallback = std::function<void(bool ok, const QString& accessToken, const QString& error)>;
 
-    explicit GoogleTokenStore(QObject* parent = nullptr);
+    explicit GoogleTokenStore(QObject* parent = nullptr, const QString& oauthPathOverride = QString());
 
     QString oauthFilePath() const;
     bool reload();
@@ -43,9 +46,17 @@ class GoogleTokenStore : public QObject
 
     void ensureValidToken(QNetworkAccessManager& network, TokenCallback done);
 
+  signals:
+    void accountChanged();
+
   private:
     bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
+    QString stateFingerprint() const;
+    void setupWatcher();
+    void handleWatchedChange();
+    void finishPendingCallbacks(bool ok, const QString& accessToken, const QString& error);
 
+    QString m_pathOverride;
     QJsonObject m_oauthJson;
     QString m_clientId;
     QString m_clientSecret;
@@ -56,4 +67,10 @@ class GoogleTokenStore : public QObject
     bool m_calendarEnabled = false;
     bool m_tasksEnabled = false;
     bool m_contactsEnabled = false;
+
+    bool m_refreshInFlight = false;
+    QList<TokenCallback> m_pendingCallbacks;
+    QString m_lastFingerprint;
+    QFileSystemWatcher m_watcher;
+    QTimer m_watchDebounce;
 };

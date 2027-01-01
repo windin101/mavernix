@@ -1,113 +1,29 @@
 #include "google-calendar.hpp"
-#include "secret-store.hpp"
+#include "oauth-common.hpp"
 
 #include <QDBusInterface>
 #include <QDate>
 #include <QDateTime>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRandomGenerator>
 #include <QTime>
 #include <QUrl>
 #include <QUrlQuery>
 
 #include <algorithm>
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace
 {
 
-const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
 const char* const kDefaultColor = "#0a84ff";
 const char* const kDefaultMsColor = "#0078d4";
 constexpr int kPollIntervalMs = 5 * 60 * 1000;
 constexpr int kReminderIntervalMs = 60 * 1000;
 constexpr int kMaxCalendars = 8;
 constexpr int kMaxSpanDays = 60;
-
-bool isSafeHttpUrl(const QUrl& url)
-{
-    if (!url.isValid() || url.host().isEmpty())
-    {
-        return false;
-    }
-    const QString scheme = url.scheme().toLower();
-    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
-}
-
-bool isSafeHttpsUrl(const QUrl& url)
-{
-    return url.isValid() && !url.host().isEmpty() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0;
-}
-
-bool writePrivateAtomic(const QString& path, const QByteArray& data)
-{
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
-    {
-        return false;
-    }
-    int fd = -1;
-    QByteArray tmpNative;
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        const quint64 randVal = QRandomGenerator::system()->generate64();
-        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
-        tmpNative = QFile::encodeName(tmpPath);
-        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (fd >= 0 || errno != EEXIST)
-        {
-            break;
-        }
-    }
-    if (fd < 0)
-    {
-        return false;
-    }
-    ::fchmod(fd, 0600);
-
-    const char* ptr = data.constData();
-    qint64 remaining = data.size();
-    while (remaining > 0)
-    {
-        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
-        if (written < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            ::close(fd);
-            ::unlink(tmpNative.constData());
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-    ::fsync(fd);
-    if (::close(fd) != 0)
-    {
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-    const QByteArray finalNative = QFile::encodeName(path);
-    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
-    {
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-    return true;
-}
 
 } // namespace
 
@@ -433,42 +349,18 @@ QVariantMap buildDayDotsMap(const QList<CalendarEvent>& events)
 
 } // namespace GoogleCalendarUtil
 
-GoogleCalendar::GoogleCalendar(QObject* parent) : QObject(parent), m_msTokenStore(this)
+GoogleCalendar::GoogleCalendar(QObject* parent)
+    : QObject(parent), m_googleTokenStore(this), m_msTokenStore(this)
 {
-    m_watchDebounce.setSingleShot(true);
-    m_watchDebounce.setInterval(250);
-    connect(&m_watchDebounce, &QTimer::timeout, this, [this]() {
-        const bool wasEnabled = m_enabled;
+    auto onAccountChanged = [this]() {
         loadOAuthState();
-        if (m_enabled && (!wasEnabled || m_parsedEvents.isEmpty()))
+        if (m_enabled)
         {
             refresh();
         }
-    });
-
-    const QString cfgDir = QDir::homePath() + QStringLiteral("/.config/mavernix");
-    QDir().mkpath(cfgDir);
-    m_watcher.addPath(cfgDir);
-    if (QFileInfo::exists(oauthFilePath()))
-    {
-        m_watcher.addPath(oauthFilePath());
-    }
-    if (QFileInfo::exists(msOAuthFilePath()))
-    {
-        m_watcher.addPath(msOAuthFilePath());
-    }
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
-        if (QFileInfo::exists(oauthFilePath()) && !m_watcher.files().contains(oauthFilePath()))
-        {
-            m_watcher.addPath(oauthFilePath());
-        }
-        if (QFileInfo::exists(msOAuthFilePath()) && !m_watcher.files().contains(msOAuthFilePath()))
-        {
-            m_watcher.addPath(msOAuthFilePath());
-        }
-        m_watchDebounce.start();
-    });
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this]() { m_watchDebounce.start(); });
+    };
+    connect(&m_googleTokenStore, &GoogleTokenStore::accountChanged, this, onAccountChanged);
+    connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, onAccountChanged);
 
     m_pollTimer.setInterval(kPollIntervalMs);
     connect(&m_pollTimer, &QTimer::timeout, this, &GoogleCalendar::refresh);
@@ -481,16 +373,6 @@ GoogleCalendar::GoogleCalendar(QObject* parent) : QObject(parent), m_msTokenStor
     {
         refresh();
     }
-}
-
-QString GoogleCalendar::oauthFilePath() const
-{
-    return QDir::homePath() + QStringLiteral("/.config/mavernix/google-oauth.json");
-}
-
-QString GoogleCalendar::msOAuthFilePath() const
-{
-    return QDir::homePath() + QStringLiteral("/.config/mavernix/microsoft-oauth.json");
 }
 
 void GoogleCalendar::setEnabled(bool value)
@@ -547,58 +429,9 @@ void GoogleCalendar::setAccountEmail(const QString& value)
 
 bool GoogleCalendar::loadOAuthState()
 {
-    m_googleEnabled = false;
-    QString googleEmail;
-    QFile file(oauthFilePath());
-    if (file.exists() && file.open(QIODevice::ReadOnly))
-    {
-        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-        if (doc.isObject())
-        {
-            const QJsonObject diskObj = doc.object();
-            QJsonObject merged = diskObj;
-            QString secretRaw;
-            if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
-            {
-                const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
-                if (secretDoc.isObject())
-                {
-                    merged = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
-                }
-            }
-            if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
-            {
-                const QString secretPayload = QString::fromUtf8(
-                    QJsonDocument(SecretStoreUtil::extractOAuthSecrets(merged)).toJson(QJsonDocument::Compact));
-                if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                             QStringLiteral("Mavernix Google Account"), secretPayload))
-                {
-                    writePrivateAtomic(
-                        oauthFilePath(),
-                        QJsonDocument(SecretStoreUtil::stripOAuthSecrets(merged)).toJson(QJsonDocument::Indented));
-                }
-            }
-
-            m_oauthJson = merged;
-            m_clientId = m_oauthJson.value(QStringLiteral("client_id")).toString();
-            m_clientSecret = m_oauthJson.value(QStringLiteral("client_secret")).toString();
-            m_tokenUri = m_oauthJson.value(QStringLiteral("token_uri")).toString(QLatin1String(kDefaultTokenUri));
-            m_accessToken = m_oauthJson.value(QStringLiteral("access_token")).toString();
-            m_refreshToken = m_oauthJson.value(QStringLiteral("refresh_token")).toString();
-            m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
-            googleEmail = m_oauthJson.value(QStringLiteral("email")).toString().trimmed();
-
-            const bool calFlag = m_oauthJson.value(QStringLiteral("calendar_enabled")).toBool(true);
-            const bool hasToken = !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
-            m_googleEnabled = calFlag && hasToken;
-        }
-    }
-    else
-    {
-        m_oauthJson = QJsonObject();
-        m_accessToken.clear();
-        m_refreshToken.clear();
-    }
+    m_googleTokenStore.reload();
+    m_googleEnabled = m_googleTokenStore.calendarEnabled();
+    const QString googleEmail = m_googleTokenStore.accountEmail();
 
     m_msTokenStore.reload();
     m_msEnabled = m_msTokenStore.calendarEnabled();
@@ -615,91 +448,6 @@ bool GoogleCalendar::loadOAuthState()
 
     setEnabled(m_googleEnabled || m_msEnabled);
     return m_enabled;
-}
-
-bool GoogleCalendar::saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch)
-{
-    m_accessToken = accessToken;
-    if (!refreshToken.isEmpty())
-    {
-        m_refreshToken = refreshToken;
-    }
-    m_expiryEpoch = expiryEpoch;
-
-    m_oauthJson.insert(QStringLiteral("access_token"), m_accessToken);
-    m_oauthJson.insert(QStringLiteral("refresh_token"), m_refreshToken);
-    m_oauthJson.insert(QStringLiteral("expiry_epoch"), m_expiryEpoch);
-    if (SecretStore::isAvailable())
-    {
-        const QString secretPayload = QString::fromUtf8(
-            QJsonDocument(SecretStoreUtil::extractOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                     QStringLiteral("Mavernix Google Account"), secretPayload))
-        {
-            return writePrivateAtomic(
-                oauthFilePath(),
-                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Indented));
-        }
-    }
-    return writePrivateAtomic(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
-}
-
-void GoogleCalendar::ensureValidToken(std::function<void(bool ok)> done)
-{
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
-    if (!m_accessToken.isEmpty() && now < (m_expiryEpoch - 120))
-    {
-        done(true);
-        return;
-    }
-    if (m_refreshToken.isEmpty() || m_clientId.isEmpty() || m_clientSecret.isEmpty())
-    {
-        setError(QStringLiteral("Sign in again in Internet Accounts"));
-        done(false);
-        return;
-    }
-
-    const QUrl tokenUrl(m_tokenUri.isEmpty() ? QLatin1String(kDefaultTokenUri) : m_tokenUri);
-    const QString tokenHost = tokenUrl.host().toLower();
-    if (!isSafeHttpsUrl(tokenUrl) ||
-        (tokenHost != QLatin1String("oauth2.googleapis.com") &&
-         tokenHost != QLatin1String("accounts.google.com")))
-    {
-        setError(QStringLiteral("Invalid OAuth token URL"));
-        done(false);
-        return;
-    }
-    QNetworkRequest req{tokenUrl};
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
-    req.setTransferTimeout(15000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-
-    QUrlQuery body;
-    body.addQueryItem(QStringLiteral("client_id"), m_clientId);
-    body.addQueryItem(QStringLiteral("client_secret"), m_clientSecret);
-    body.addQueryItem(QStringLiteral("refresh_token"), m_refreshToken);
-    body.addQueryItem(QStringLiteral("grant_type"), QStringLiteral("refresh_token"));
-
-    QNetworkReply* reply = m_network.post(req, body.query(QUrl::FullyEncoded).toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
-        const QByteArray raw = reply->readAll();
-        const bool ok = (reply->error() == QNetworkReply::NoError);
-        reply->deleteLater();
-
-        const QJsonObject obj = QJsonDocument::fromJson(raw).object();
-        const QString newAccess = obj.value(QStringLiteral("access_token")).toString();
-        if (!ok || newAccess.isEmpty())
-        {
-            setError(QStringLiteral("Token refresh failed"));
-            done(false);
-            return;
-        }
-        const QString newRefresh = obj.value(QStringLiteral("refresh_token")).toString();
-        const qint64 expiresIn = obj.value(QStringLiteral("expires_in")).toVariant().toLongLong();
-        const qint64 exp = QDateTime::currentSecsSinceEpoch() + (expiresIn > 0 ? expiresIn : 3600);
-        saveUpdatedToken(newAccess, newRefresh, exp);
-        done(true);
-    });
 }
 
 void GoogleCalendar::refresh()
@@ -722,17 +470,18 @@ void GoogleCalendar::refresh()
 
     if (m_googleEnabled)
     {
-        ensureValidToken([this, currentBatch](bool ok) {
-            if (currentBatch != m_batchId) return;
-            if (!ok)
-            {
-                m_batchErrors.append(QStringLiteral("Google Calendar token error"));
-                m_pendingProviders -= 1;
-                maybeFinalizeBatch(currentBatch);
-                return;
-            }
-            fetchCalendarList(currentBatch);
-        });
+        m_googleTokenStore.ensureValidToken(
+            m_network, [this, currentBatch](bool ok, const QString& accessToken, const QString& error) {
+                if (currentBatch != m_batchId) return;
+                if (!ok)
+                {
+                    m_batchErrors.append(error.isEmpty() ? QStringLiteral("Google Calendar token error") : error);
+                    m_pendingProviders -= 1;
+                    maybeFinalizeBatch(currentBatch);
+                    return;
+                }
+                fetchCalendarList(currentBatch, accessToken);
+            });
     }
     if (m_msEnabled)
     {
@@ -740,14 +489,13 @@ void GoogleCalendar::refresh()
     }
 }
 
-void GoogleCalendar::fetchCalendarList(int batchId)
+void GoogleCalendar::fetchCalendarList(int batchId, const QString& accessToken)
 {
-    QNetworkRequest req{QUrl(QStringLiteral("https://www.googleapis.com/calendar/v3/users/me/calendarList"))};
-    req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-    req.setTransferTimeout(12000);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+        QUrl(QStringLiteral("https://www.googleapis.com/calendar/v3/users/me/calendarList")), accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -800,7 +548,7 @@ void GoogleCalendar::fetchCalendarList(int batchId)
 
         for (const CalendarRef& cal : cals)
         {
-            fetchEventsForCalendar(batchId, cal, timeMin, timeMax);
+            fetchEventsForCalendar(batchId, cal, timeMin, timeMax, accessToken);
         }
         maybeFinalizeBatch(batchId);
     });
@@ -818,9 +566,9 @@ void GoogleCalendar::fetchMicrosoftCalendarList(int batchId)
             return;
         }
 
-        QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/calendars?$top=20&$select=id,hexColor"))};
-        req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
-        req.setTransferTimeout(12000);
+        QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+            QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/calendars?$top=20&$select=id,hexColor")),
+            accessToken, 12000);
         QNetworkReply* reply = m_network.get(req);
         connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             const QByteArray raw = reply->readAll();
@@ -866,7 +614,7 @@ void GoogleCalendar::fetchMicrosoftCalendarList(int batchId)
 }
 
 void GoogleCalendar::fetchEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin,
-                                            const QString& timeMax)
+                                            const QString& timeMax, const QString& accessToken)
 {
     const QString encodedId = QString::fromLatin1(QUrl::toPercentEncoding(cal.id));
     QUrl url(QStringLiteral("https://www.googleapis.com/calendar/v3/calendars/%1/events").arg(encodedId));
@@ -878,9 +626,7 @@ void GoogleCalendar::fetchEventsForCalendar(int batchId, const CalendarRef& cal,
     query.addQueryItem(QStringLiteral("maxResults"), QStringLiteral("100"));
     url.setQuery(query);
 
-    QNetworkRequest req{url};
-    req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-    req.setTransferTimeout(12000);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
@@ -910,10 +656,8 @@ void GoogleCalendar::fetchMicrosoftEventsForCalendar(int batchId, const Calendar
     query.addQueryItem(QStringLiteral("$select"), QStringLiteral("id,subject,location,webLink,start,end,isAllDay,isCancelled"));
     url.setQuery(query);
 
-    QNetworkRequest req{url};
-    req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, accessToken, 12000);
     req.setRawHeader("Prefer", "outlook.timezone=\"UTC\"");
-    req.setTransferTimeout(12000);
 
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
@@ -1070,10 +814,9 @@ void GoogleCalendar::createQuickEvent(const QString& title, const QString& dateI
                 emit quickEventCreated(false, QStringLiteral("Could not refresh Microsoft token."));
                 return;
             }
-            QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/events"))};
-            req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+            QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+                QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/events")), accessToken, 12000);
             req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-            req.setTransferTimeout(12000);
             QNetworkReply* reply = m_network.post(req, payload);
             connect(reply, &QNetworkReply::finished, this, [this, reply]() {
                 const bool netOk = (reply->error() == QNetworkReply::NoError);
@@ -1096,34 +839,35 @@ void GoogleCalendar::createQuickEvent(const QString& title, const QString& dateI
     const QByteArray payload = GoogleCalendarUtil::buildQuickAddPayload(
         title, dateIso, startTimeHHMM, durationMinutes, QTimeZone::systemTimeZone());
 
-    ensureValidToken([this, payload](bool ok) {
-        if (!ok)
-        {
-            emit quickEventCreated(false, QStringLiteral("Could not refresh Google token."));
-            return;
-        }
-        QNetworkRequest req{QUrl(QStringLiteral("https://www.googleapis.com/calendar/v3/calendars/primary/events"))};
-        req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
-        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-        req.setTransferTimeout(12000);
-
-        QNetworkReply* reply = m_network.post(req, payload);
-        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-            const bool netOk = (reply->error() == QNetworkReply::NoError);
-            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            reply->deleteLater();
-
-            if (netOk && status >= 200 && status < 300)
+    m_googleTokenStore.ensureValidToken(
+        m_network, [this, payload](bool ok, const QString& accessToken, const QString&) {
+            if (!ok)
             {
-                emit quickEventCreated(true, QStringLiteral("Event added."));
-                refresh();
+                emit quickEventCreated(false, QStringLiteral("Could not refresh Google token."));
+                return;
             }
-            else
-            {
-                emit quickEventCreated(false, QStringLiteral("Failed to create event (HTTP %1).").arg(status));
-            }
+            QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+                QUrl(QStringLiteral("https://www.googleapis.com/calendar/v3/calendars/primary/events")), accessToken,
+                12000);
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+
+            QNetworkReply* reply = m_network.post(req, payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                const bool netOk = (reply->error() == QNetworkReply::NoError);
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                reply->deleteLater();
+
+                if (netOk && status >= 200 && status < 300)
+                {
+                    emit quickEventCreated(true, QStringLiteral("Event added."));
+                    refresh();
+                }
+                else
+                {
+                    emit quickEventCreated(false, QStringLiteral("Failed to create event (HTTP %1).").arg(status));
+                }
+            });
         });
-    });
 }
 
 void GoogleCalendar::checkReminders()

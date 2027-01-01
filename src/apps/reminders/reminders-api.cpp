@@ -519,6 +519,8 @@ QString setInlineTagsInNotes(const QString& notes, const QStringList& tags)
 
 RemindersClient::RemindersClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+    connect(&m_tokenStore, &GoogleTokenStore::accountChanged, this, &RemindersClient::refreshAll);
+    connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, &RemindersClient::refreshAll);
 }
 
 QString RemindersClient::accountEmail() const

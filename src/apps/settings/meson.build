@@ -78,6 +78,7 @@ executable(
         'avatar-picker.cpp',
         'printers-pane.cpp',
         'accessibility-pane.cpp',
+        '../common/oauth-common.cpp',
         '../common/secret-store.cpp',
         '../common/dynamic-wallpaper.cpp',
         '../common/pkg-backend.cpp',

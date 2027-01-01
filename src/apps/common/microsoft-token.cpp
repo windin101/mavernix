@@ -1,4 +1,5 @@
 #include "microsoft-token.hpp"
+#include "oauth-common.hpp"
 #include "secret-store.hpp"
 
 #include <QDateTime>
@@ -8,16 +9,9 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
-
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace
 {
@@ -84,73 +78,14 @@ bool isAllowedMicrosoftTokenUrl(const QUrl& url)
            url.path().endsWith(QStringLiteral("/oauth2/v2.0/token"));
 }
 
-bool writePrivateAtomic(const QString& path, const QByteArray& data)
-{
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
-    {
-        return false;
-    }
-
-    int fd = -1;
-    QByteArray tmpNative;
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        const quint64 randVal = QRandomGenerator::system()->generate64();
-        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
-        tmpNative = QFile::encodeName(tmpPath);
-        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (fd >= 0 || errno != EEXIST)
-        {
-            break;
-        }
-    }
-    if (fd < 0)
-    {
-        return false;
-    }
-    ::fchmod(fd, 0600);
-
-    const char* ptr = data.constData();
-    qint64 remaining = data.size();
-    while (remaining > 0)
-    {
-        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
-        if (written < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            ::close(fd);
-            ::unlink(tmpNative.constData());
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-    ::fsync(fd);
-    if (::close(fd) != 0)
-    {
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-
-    const QByteArray finalNative = QFile::encodeName(path);
-    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
-    {
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 MicrosoftTokenStore::MicrosoftTokenStore(QObject* parent, const QString& oauthPathOverride)
     : QObject(parent), m_pathOverride(oauthPathOverride)
 {
     reload();
+    m_lastFingerprint = stateFingerprint();
+    setupWatcher();
 }
 
 QString MicrosoftTokenStore::oauthFilePath() const
@@ -160,6 +95,63 @@ QString MicrosoftTokenStore::oauthFilePath() const
         return m_pathOverride;
     }
     return QDir::homePath() + QStringLiteral("/.config/mavernix/microsoft-oauth.json");
+}
+
+QString MicrosoftTokenStore::stateFingerprint() const
+{
+    return QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8")
+        .arg(hasToken() ? 1 : 0)
+        .arg(accountEmail())
+        .arg(accountName())
+        .arg(m_tenant)
+        .arg(m_oneDriveEnabled ? 1 : 0)
+        .arg(m_calendarEnabled ? 1 : 0)
+        .arg(m_tasksEnabled ? 1 : 0)
+        .arg(m_contactsEnabled ? 1 : 0);
+}
+
+void MicrosoftTokenStore::setupWatcher()
+{
+    m_watchDebounce.setSingleShot(true);
+    m_watchDebounce.setInterval(250);
+    connect(&m_watchDebounce, &QTimer::timeout, this, &MicrosoftTokenStore::handleWatchedChange);
+
+    const QString path = oauthFilePath();
+    const QString dirPath = QFileInfo(path).absolutePath();
+    QDir().mkpath(dirPath);
+    m_watcher.addPath(dirPath);
+    if (QFileInfo::exists(path))
+    {
+        m_watcher.addPath(path);
+    }
+
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
+        const QString filePath = oauthFilePath();
+        if (QFileInfo::exists(filePath) && !m_watcher.files().contains(filePath))
+        {
+            m_watcher.addPath(filePath);
+        }
+        m_watchDebounce.start();
+    });
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this]() {
+        const QString filePath = oauthFilePath();
+        if (QFileInfo::exists(filePath) && !m_watcher.files().contains(filePath))
+        {
+            m_watcher.addPath(filePath);
+        }
+        m_watchDebounce.start();
+    });
+}
+
+void MicrosoftTokenStore::handleWatchedChange()
+{
+    reload();
+    const QString fp = stateFingerprint();
+    if (fp != m_lastFingerprint)
+    {
+        m_lastFingerprint = fp;
+        emit accountChanged();
+    }
 }
 
 bool MicrosoftTokenStore::reload()
@@ -178,41 +170,11 @@ bool MicrosoftTokenStore::reload()
     m_tasksEnabled = false;
     m_contactsEnabled = false;
 
-    QFile file(oauthFilePath());
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    QJsonObject merged;
+    if (!OAuthCommon::loadOAuthStateMerged(oauthFilePath(), QLatin1String(kSecretService), QLatin1String(kSecretAccount),
+                                           QLatin1String(kSecretLabel), merged))
     {
         return false;
-    }
-
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-    {
-        return false;
-    }
-
-    const QJsonObject diskObj = doc.object();
-    QJsonObject merged = diskObj;
-    QString secretRaw;
-    if (SecretStore::lookupSecret(QLatin1String(kSecretService), QLatin1String(kSecretAccount), secretRaw))
-    {
-        const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
-        if (secretDoc.isObject())
-        {
-            merged = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
-        }
-    }
-
-    if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
-    {
-        const QString secretPayload =
-            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(merged)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QLatin1String(kSecretService), QLatin1String(kSecretAccount),
-                                     QLatin1String(kSecretLabel), secretPayload))
-        {
-            QJsonObject stripped = SecretStoreUtil::stripOAuthSecrets(merged);
-            stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
-            writePrivateAtomic(oauthFilePath(), QJsonDocument(stripped).toJson(QJsonDocument::Indented));
-        }
     }
 
     m_oauthJson = merged;
@@ -251,6 +213,7 @@ bool MicrosoftTokenStore::calendarEnabled() const
 
 bool MicrosoftTokenStore::setCalendarEnabled(bool enabled)
 {
+    OAuthCommon::ScopedFileLock lock(oauthFilePath());
     QFile file(oauthFilePath());
     if (!file.open(QIODevice::ReadOnly))
     {
@@ -264,12 +227,13 @@ bool MicrosoftTokenStore::setCalendarEnabled(bool enabled)
     }
     QJsonObject diskObj = doc.object();
     diskObj.insert(QStringLiteral("calendar_enabled"), enabled);
-    if (!writePrivateAtomic(oauthFilePath(), QJsonDocument(diskObj).toJson(QJsonDocument::Indented)))
+    if (!OAuthCommon::writePrivateAtomicFile(oauthFilePath(), QJsonDocument(diskObj).toJson(QJsonDocument::Indented)))
     {
         return false;
     }
     m_oauthJson.insert(QStringLiteral("calendar_enabled"), enabled);
     m_calendarEnabled = hasToken() && enabled;
+    m_lastFingerprint = stateFingerprint();
     return true;
 }
 
@@ -316,47 +280,61 @@ bool MicrosoftTokenStore::saveUpdatedToken(const QString& accessToken, const QSt
         m_refreshToken = refreshToken;
     }
     m_expiryEpoch = expiryEpoch;
-    m_oauthJson.insert(QStringLiteral("access_token"), m_accessToken);
-    if (!m_refreshToken.isEmpty())
-    {
-        m_oauthJson.insert(QStringLiteral("refresh_token"), m_refreshToken);
-    }
-    m_oauthJson.insert(QStringLiteral("expiry_epoch"), m_expiryEpoch);
 
-    if (SecretStore::isAvailable())
+    QJsonObject latest;
+    const bool ok = OAuthCommon::updateOAuthTokenLocked(
+        oauthFilePath(), QLatin1String(kSecretService), QLatin1String(kSecretAccount), QLatin1String(kSecretLabel),
+        m_accessToken, m_refreshToken, m_expiryEpoch, &latest);
+    if (!latest.isEmpty())
     {
-        const QString secretPayload = QString::fromUtf8(
-            QJsonDocument(SecretStoreUtil::extractOAuthSecrets(m_oauthJson)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QLatin1String(kSecretService), QLatin1String(kSecretAccount),
-                                     QLatin1String(kSecretLabel), secretPayload))
+        m_oauthJson = latest;
+    }
+    m_lastFingerprint = stateFingerprint();
+    return ok;
+}
+
+void MicrosoftTokenStore::finishPendingCallbacks(bool ok, const QString& accessToken, const QString& error)
+{
+    m_refreshInFlight = false;
+    const QList<TokenCallback> callbacks = std::move(m_pendingCallbacks);
+    m_pendingCallbacks.clear();
+    for (const TokenCallback& cb : callbacks)
+    {
+        if (cb)
         {
-            QJsonObject stripped = SecretStoreUtil::stripOAuthSecrets(m_oauthJson);
-            stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
-            return writePrivateAtomic(oauthFilePath(), QJsonDocument(stripped).toJson(QJsonDocument::Indented));
-        }
-        // Refuse silent plaintext downgrade when keyring-backed.
-        if (m_oauthJson.value(QStringLiteral("secret_storage")).toString() == QLatin1String("secret-service") ||
-            qEnvironmentVariable("MAVERNIX_DISABLE_SECRET_SERVICE") != QLatin1String("1"))
-        {
-            return false;
+            cb(ok, accessToken, error);
         }
     }
-    return writePrivateAtomic(oauthFilePath(), QJsonDocument(m_oauthJson).toJson(QJsonDocument::Indented));
 }
 
 void MicrosoftTokenStore::ensureValidToken(QNetworkAccessManager& network, TokenCallback done)
 {
+    if (m_refreshInFlight)
+    {
+        if (done)
+        {
+            m_pendingCallbacks.push_back(std::move(done));
+        }
+        return;
+    }
+
     reload();
     if (!hasToken())
     {
-        done(false, QString(), QStringLiteral("Microsoft account is not connected. Open Internet Accounts to sign in."));
+        if (done)
+        {
+            done(false, QString(), QStringLiteral("Microsoft account is not connected. Open Internet Accounts to sign in."));
+        }
         return;
     }
 
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (!m_accessToken.isEmpty() && m_expiryEpoch > now + 60)
     {
-        done(true, m_accessToken, QString());
+        if (done)
+        {
+            done(true, m_accessToken, QString());
+        }
         return;
     }
 
@@ -364,18 +342,33 @@ void MicrosoftTokenStore::ensureValidToken(QNetworkAccessManager& network, Token
     {
         if (!m_accessToken.isEmpty())
         {
-            done(true, m_accessToken, QString());
+            if (done)
+            {
+                done(true, m_accessToken, QString());
+            }
             return;
         }
-        done(false, QString(), QStringLiteral("Missing OAuth refresh credentials. Sign in again in Internet Accounts."));
+        if (done)
+        {
+            done(false, QString(), QStringLiteral("Missing OAuth refresh credentials. Sign in again in Internet Accounts."));
+        }
         return;
     }
 
     const QUrl tokenUrl = buildTokenUrl(m_tenant);
     if (!isAllowedMicrosoftTokenUrl(tokenUrl))
     {
-        done(false, QString(), QStringLiteral("Invalid Microsoft tenant configuration."));
+        if (done)
+        {
+            done(false, QString(), QStringLiteral("Invalid Microsoft tenant configuration."));
+        }
         return;
+    }
+
+    m_refreshInFlight = true;
+    if (done)
+    {
+        m_pendingCallbacks.push_back(std::move(done));
     }
 
     QUrlQuery form;
@@ -385,10 +378,11 @@ void MicrosoftTokenStore::ensureValidToken(QNetworkAccessManager& network, Token
     const QStringList scopes = m_scopes.isEmpty() ? fallbackScopes() : m_scopes;
     form.addQueryItem(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
 
-    QNetworkRequest req(tokenUrl);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(tokenUrl, QString(), 15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+
     QNetworkReply* reply = network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError err = reply->error();
         const QString errStr = reply->errorString();
@@ -400,16 +394,16 @@ void MicrosoftTokenStore::ensureValidToken(QNetworkAccessManager& network, Token
             const QString desc = errDoc.isObject()
                                      ? errDoc.object().value(QStringLiteral("error_description")).toString()
                                      : QString();
-            done(false, QString(),
-                 desc.isEmpty() ? QStringLiteral("Microsoft token refresh failed: %1").arg(errStr)
-                                : QStringLiteral("Microsoft token refresh failed: %1").arg(desc));
+            finishPendingCallbacks(false, QString(),
+                                   desc.isEmpty() ? QStringLiteral("Microsoft token refresh failed: %1").arg(errStr)
+                                                  : QStringLiteral("Microsoft token refresh failed: %1").arg(desc));
             return;
         }
 
         const QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject())
         {
-            done(false, QString(), QStringLiteral("Invalid JSON received from Microsoft token endpoint."));
+            finishPendingCallbacks(false, QString(), QStringLiteral("Invalid JSON received from Microsoft token endpoint."));
             return;
         }
 
@@ -419,12 +413,12 @@ void MicrosoftTokenStore::ensureValidToken(QNetworkAccessManager& network, Token
         const qint64 expiresIn = obj.value(QStringLiteral("expires_in")).toVariant().toLongLong();
         if (newAccess.isEmpty())
         {
-            done(false, QString(), QStringLiteral("Microsoft token endpoint did not return an access token."));
+            finishPendingCallbacks(false, QString(), QStringLiteral("Microsoft token endpoint did not return an access token."));
             return;
         }
 
         const qint64 newExpiry = QDateTime::currentSecsSinceEpoch() + (expiresIn > 0 ? expiresIn : 3600);
         saveUpdatedToken(newAccess, newRefresh, newExpiry);
-        done(true, newAccess, QString());
+        finishPendingCallbacks(true, newAccess, QString());
     });
 }

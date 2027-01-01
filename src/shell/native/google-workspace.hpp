@@ -1,13 +1,10 @@
-// Google Tasks & Google Contacts (People API) provider for the Reminders and
-// Contacts desktop widgets. Reads and refreshes tokens from
-// ~/.config/mavernix/google-oauth.json (mode 600).
+// Google Tasks & Contacts and Microsoft To Do & Contacts provider for the
+// Reminders and Contacts desktop widgets.
 
 #pragma once
 
 #include <QByteArray>
 #include <QDate>
-#include <QFileSystemWatcher>
-#include <QJsonObject>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -15,8 +12,7 @@
 #include <QTimer>
 #include <QVariantList>
 
-#include <functional>
-
+#include "google-token.hpp"
 #include "microsoft-token.hpp"
 
 namespace GoogleWorkspaceUtil
@@ -111,20 +107,16 @@ class GoogleWorkspace : public QObject
     void contactsChanged();
 
   private:
-    QString oauthFilePath() const;
-    QString msOAuthFilePath() const;
     bool loadOAuthState();
-    bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
-    void ensureValidToken(std::function<void(bool ok)> done);
-    void fetchTaskLists(int batchId);
+    void fetchTaskLists(int batchId, const QString& accessToken);
     void fetchMicrosoftTaskLists(int batchId);
-    void fetchTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list);
+    void fetchTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list, const QString& accessToken);
     void fetchMicrosoftTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list,
                                     const QString& accessToken);
     void maybeFinalizeTasksBatch(int batchId);
     void finalizeTasksBatch();
     void rebuildTasks();
-    void fetchContacts(int batchId);
+    void fetchContacts(int batchId, const QString& accessToken);
     void fetchMicrosoftContacts(int batchId);
     void maybeFinalizeContactsBatch(int batchId);
     void setTasksLoading(bool value);
@@ -132,14 +124,7 @@ class GoogleWorkspace : public QObject
     void setContactsLoading(bool value);
     void setContactsError(const QString& value);
 
-    QJsonObject m_oauthJson;
-    QString m_clientId;
-    QString m_clientSecret;
-    QString m_tokenUri;
-    QString m_accessToken;
-    QString m_refreshToken;
-    qint64 m_expiryEpoch = 0;
-
+    GoogleTokenStore m_googleTokenStore;
     MicrosoftTokenStore m_msTokenStore;
     bool m_googleTasksEnabled = false;
     bool m_msTasksEnabled = false;
@@ -160,8 +145,6 @@ class GoogleWorkspace : public QObject
     QVariantList m_contacts;
 
     QNetworkAccessManager m_network;
-    QFileSystemWatcher m_watcher;
-    QTimer m_watchDebounce;
     QTimer m_tasksTimer;
     QTimer m_contactsTimer;
 

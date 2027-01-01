@@ -1,8 +1,8 @@
 #include "microsoft-account.hpp"
+#include "oauth-common.hpp"
 #include "secret-store.hpp"
 
 #include <QBuffer>
-#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -16,7 +16,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
-#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTcpServer>
@@ -24,12 +23,7 @@
 #include <QTimeZone>
 #include <QUrlQuery>
 
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
 #include <memory>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace
 {
@@ -46,165 +40,11 @@ constexpr int kLoopbackSocketTimeoutMs = 10 * 1000;
 constexpr int kMaxLoopbackRequestBytes = 16 * 1024;
 constexpr qint64 kMaxAvatarBytes = 4 * 1024 * 1024;
 
-QString stripNewlines(QString s)
-{
-    s.remove(QLatin1Char('\r'));
-    s.remove(QLatin1Char('\n'));
-    return s;
-}
-
-bool constantTimeEquals(const QByteArray& a, const QByteArray& b)
-{
-    if (a.size() != b.size())
-    {
-        return false;
-    }
-    unsigned char diff = 0;
-    for (qsizetype i = 0; i < a.size(); ++i)
-    {
-        diff |= static_cast<unsigned char>(a.at(i) ^ b.at(i));
-    }
-    return diff == 0;
-}
-
 bool isAllowedMicrosoftTokenUrl(const QUrl& url)
 {
     return url.isValid() && url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0 &&
            url.host().compare(QLatin1String(kMicrosoftHost), Qt::CaseInsensitive) == 0 &&
            url.path().endsWith(QStringLiteral("/oauth2/v2.0/token"));
-}
-
-QString normalizedLocalDir(const QString& mountDir)
-{
-    QString clean = QDir::cleanPath(mountDir.trimmed());
-    while (clean.size() > 1 && clean.endsWith(QLatin1Char('/')))
-    {
-        clean.chop(1);
-    }
-    return clean;
-}
-
-QString escapeSystemdArg(QString s)
-{
-    s.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
-    s.replace(QLatin1Char('"'), QStringLiteral("\\\""));
-    s.replace(QLatin1Char('%'), QStringLiteral("%%"));
-    return stripNewlines(s);
-}
-
-QString encodedFolderUrl(const QString& folderPath)
-{
-    return QUrl::fromLocalFile(normalizedLocalDir(folderPath)).toString(QUrl::FullyEncoded);
-}
-
-QByteArray unescapeMountField(const QByteArray& field)
-{
-    QByteArray out;
-    out.reserve(field.size());
-    for (qsizetype i = 0; i < field.size(); ++i)
-    {
-        if (field.at(i) == '\\' && i + 3 < field.size())
-        {
-            const QByteArray oct = field.mid(i + 1, 3);
-            bool ok = false;
-            const uint val = oct.toUInt(&ok, 8);
-            if (ok && val <= 0xff)
-            {
-                out.append(static_cast<char>(val));
-                i += 3;
-                continue;
-            }
-        }
-        out.append(field.at(i));
-    }
-    return out;
-}
-
-bool writeAtomicWithMode(const QString& path, const QByteArray& data, mode_t mode, QString* errorOut)
-{
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath()))
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not create directory %1").arg(info.absolutePath());
-        }
-        return false;
-    }
-
-    int fd = -1;
-    QByteArray tmpNative;
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        const quint64 randVal = QRandomGenerator::system()->generate64();
-        const QString tmpPath = QStringLiteral("%1.tmp.%2").arg(path).arg(randVal, 16, 16, QLatin1Char('0'));
-        tmpNative = QFile::encodeName(tmpPath);
-        fd = ::open(tmpNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
-        if (fd >= 0 || errno != EEXIST)
-        {
-            break;
-        }
-    }
-    if (fd < 0)
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not open %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        }
-        return false;
-    }
-    ::fchmod(fd, mode);
-
-    const char* ptr = data.constData();
-    qint64 remaining = data.size();
-    while (remaining > 0)
-    {
-        const ssize_t written = ::write(fd, ptr, static_cast<size_t>(remaining));
-        if (written < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            if (errorOut)
-            {
-                *errorOut =
-                    QStringLiteral("Could not write %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-            }
-            ::close(fd);
-            ::unlink(tmpNative.constData());
-            return false;
-        }
-        ptr += written;
-        remaining -= written;
-    }
-    ::fsync(fd);
-    if (::close(fd) != 0)
-    {
-        if (errorOut)
-        {
-            *errorOut =
-                QStringLiteral("Could not close %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        }
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-
-    const QByteArray finalNative = QFile::encodeName(path);
-    if (::rename(tmpNative.constData(), finalNative.constData()) != 0)
-    {
-        if (errorOut)
-        {
-            *errorOut = QStringLiteral("Could not save %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-        }
-        ::unlink(tmpNative.constData());
-        return false;
-    }
-    if (errorOut)
-    {
-        errorOut->clear();
-    }
-    return true;
 }
 
 QByteArray buildHttpResponse(int statusCode, const QByteArray& reason, const QByteArray& body)
@@ -302,19 +142,12 @@ QUrl tokenEndpoint(const QString& tenant)
 
 QString generateCodeVerifier()
 {
-    QByteArray raw(32, Qt::Uninitialized);
-    auto* rng = QRandomGenerator::system();
-    for (int i = 0; i < raw.size(); ++i)
-    {
-        raw[i] = static_cast<char>(rng->bounded(256));
-    }
-    return QString::fromLatin1(raw.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    return OAuthCommon::generateCodeVerifier();
 }
 
 QString computeCodeChallenge(const QString& verifier)
 {
-    const QByteArray digest = QCryptographicHash::hash(verifier.toLatin1(), QCryptographicHash::Sha256);
-    return QString::fromLatin1(digest.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    return OAuthCommon::computeCodeChallenge(verifier);
 }
 
 QUrl buildAuthUrl(const ClientConfig& creds, const QString& redirectUri, const QString& state,
@@ -433,30 +266,30 @@ QString formatRcloneOneDriveSection(const QString& remoteName, const AccountStat
 
     const QString tenant = isValidTenant(state.creds.tenant) ? state.creds.tenant.trimmed() : QStringLiteral("common");
     QString out = QStringLiteral("[%1]\ntype = onedrive\nclient_id = %2\nauth_url = %3\ntoken_url = %4\n")
-                      .arg(stripNewlines(remoteName), stripNewlines(state.creds.clientId),
+                      .arg(OAuthCommon::stripNewlines(remoteName), OAuthCommon::stripNewlines(state.creds.clientId),
                            authEndpoint(tenant).toString(QUrl::FullyEncoded),
                            tokenEndpoint(tenant).toString(QUrl::FullyEncoded));
     if (!state.driveId.trimmed().isEmpty())
     {
-        out += QStringLiteral("drive_id = %1\n").arg(stripNewlines(state.driveId.trimmed()));
+        out += QStringLiteral("drive_id = %1\n").arg(OAuthCommon::stripNewlines(state.driveId.trimmed()));
     }
     if (!state.driveType.trimmed().isEmpty())
     {
-        out += QStringLiteral("drive_type = %1\n").arg(stripNewlines(state.driveType.trimmed()));
+        out += QStringLiteral("drive_type = %1\n").arg(OAuthCommon::stripNewlines(state.driveType.trimmed()));
     }
-    out += QStringLiteral("token = %1\n").arg(stripNewlines(tokenJson));
+    out += QStringLiteral("token = %1\n").arg(OAuthCommon::stripNewlines(tokenJson));
     return out;
 }
 
 QString generateOneDriveUnitFile(const QString& remoteName, const QString& mountDir,
                                  const QString& rcloneConfigPath, bool encryptedWithSecretService)
 {
-    const QString escapedDir = escapeSystemdArg(normalizedLocalDir(mountDir));
+    const QString escapedDir = OAuthCommon::escapeSystemdArg(OAuthCommon::normalizedLocalDir(mountDir));
     QString configFlag;
     if (!rcloneConfigPath.trimmed().isEmpty())
     {
-        configFlag =
-            QStringLiteral(" --config \"%1\"").arg(escapeSystemdArg(QDir::cleanPath(rcloneConfigPath.trimmed())));
+        configFlag = QStringLiteral(" --config \"%1\"")
+                         .arg(OAuthCommon::escapeSystemdArg(QDir::cleanPath(rcloneConfigPath.trimmed())));
     }
     QString envLine;
     if (encryptedWithSecretService)
@@ -483,127 +316,34 @@ QString generateOneDriveUnitFile(const QString& remoteName, const QString& mount
                "\n"
                "[Install]\n"
                "WantedBy=default.target\n")
-        .arg(stripNewlines(remoteName), escapedDir, configFlag, envLine);
+        .arg(OAuthCommon::stripNewlines(remoteName), escapedDir, configFlag, envLine);
 }
 
 QString upsertDolphinPlace(const QString& existingXml, const QString& folderPath, const QString& title,
                            const QString& iconName)
 {
-    const QString href = encodedFolderUrl(folderPath);
-    QString xml = existingXml;
-    if (xml.trimmed().isEmpty())
-    {
-        xml = QStringLiteral(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<!DOCTYPE xbel>\n"
-            "<xbel xmlns:bookmark=\"http://www.freedesktop.org/standards/desktop-bookmarks\" "
-            "xmlns:kdepriv=\"http://www.kde.org/kdepriv\" "
-            "xmlns:mime=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
-            "</xbel>\n");
-    }
-
-    if (xml.contains(QStringLiteral("href=\"%1\"").arg(href)) ||
-        xml.contains(QStringLiteral("href=\"file://%1\"").arg(normalizedLocalDir(folderPath))))
-    {
-        return xml;
-    }
-
-    const QString block = QStringLiteral(
-                              " <bookmark href=\"%1\">\n"
-                              "  <title>%2</title>\n"
-                              "  <info>\n"
-                              "   <metadata owner=\"http://freedesktop.org\">\n"
-                              "    <bookmark:icon name=\"%3\"/>\n"
-                              "   </metadata>\n"
-                              "   <metadata owner=\"http://www.kde.org\">\n"
-                              "    <ID>mavernix-onedrive</ID>\n"
-                              "    <isSystemItem>false</isSystemItem>\n"
-                              "   </metadata>\n"
-                              "  </info>\n"
-                              " </bookmark>\n")
-                              .arg(href.toHtmlEscaped(), title.toHtmlEscaped(), iconName.toHtmlEscaped());
-
-    const int closeIdx = xml.lastIndexOf(QStringLiteral("</xbel>"));
-    if (closeIdx >= 0)
-    {
-        xml.insert(closeIdx, block);
-    }
-    else
-    {
-        xml += block + QStringLiteral("</xbel>\n");
-    }
-    return xml;
+    return OAuthCommon::upsertDolphinPlace(existingXml, folderPath, title, iconName,
+                                             QStringLiteral("mavernix-onedrive"));
 }
 
 QString removeDolphinPlace(const QString& existingXml, const QString& folderPath)
 {
-    const QString href = encodedFolderUrl(folderPath);
-    const QString rawHref = QStringLiteral("file://%1").arg(normalizedLocalDir(folderPath));
-    QString xml = existingXml;
-
-    static const QRegularExpression kBlockRe(QStringLiteral("[ \\t]*<bookmark\\b[^>]*>.*?</bookmark>\\r?\\n?"),
-                                             QRegularExpression::DotMatchesEverythingOption);
-    QString out;
-    int last = 0;
-    auto it = kBlockRe.globalMatch(xml);
-    while (it.hasNext())
-    {
-        const auto m = it.next();
-        out += xml.mid(last, m.capturedStart() - last);
-        const QString block = m.captured(0);
-        if (!block.contains(QStringLiteral("href=\"%1\"").arg(href)) &&
-            !block.contains(QStringLiteral("href=\"%1\"").arg(rawHref)))
-        {
-            out += block;
-        }
-        last = m.capturedEnd();
-    }
-    out += xml.mid(last);
-    return out;
+    return OAuthCommon::removeDolphinPlace(existingXml, folderPath);
 }
 
 QString formatBytes(qint64 bytes)
 {
-    if (bytes < 0)
-    {
-        bytes = 0;
-    }
-    static const char* const kUnits[] = {"B", "KB", "MB", "GB", "TB"};
-    double val = static_cast<double>(bytes);
-    int idx = 0;
-    while (val >= 1024.0 && idx < 4)
-    {
-        val /= 1024.0;
-        ++idx;
-    }
-    return idx == 0 ? QStringLiteral("%1 B").arg(bytes)
-                    : QStringLiteral("%1 %2").arg(QString::number(val, 'f', idx >= 3 ? 1 : 0),
-                                                  QLatin1String(kUnits[idx]));
+    return OAuthCommon::formatBytes(bytes);
 }
 
 bool isMountPointInProcMounts(const QString& mountDir, const QByteArray& procMountsRaw)
 {
-    const QString target = normalizedLocalDir(mountDir);
-    if (target.isEmpty())
-    {
-        return false;
-    }
-    const QList<QByteArray> lines = procMountsRaw.split('\n');
-    for (const QByteArray& line : lines)
-    {
-        const QList<QByteArray> fields = line.split(' ');
-        if (fields.size() >= 2 &&
-            normalizedLocalDir(QString::fromUtf8(unescapeMountField(fields.at(1)))) == target)
-        {
-            return true;
-        }
-    }
-    return false;
+    return OAuthCommon::isMountPointInProcMounts(mountDir, procMountsRaw);
 }
 
 bool writePrivateFile(const QString& path, const QByteArray& data, QString& error)
 {
-    return writeAtomicWithMode(path, data, 0600, &error);
+    return OAuthCommon::writePrivateAtomicFile(path, data, &error);
 }
 
 } // namespace MicrosoftAccountUtil
@@ -663,43 +403,11 @@ QString MicrosoftAccountManager::dolphinPlacesPath() const
 
 bool MicrosoftAccountManager::loadState()
 {
-    QFile file(stateFilePath());
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    QJsonObject obj;
+    if (!OAuthCommon::loadOAuthStateMerged(stateFilePath(), QLatin1String(kSecretService), QLatin1String(kSecretAccount),
+                                           QLatin1String(kSecretLabel), obj))
     {
         return false;
-    }
-
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-    {
-        return false;
-    }
-
-    const QJsonObject diskObj = doc.object();
-    QJsonObject obj = diskObj;
-    QString secretRaw;
-    if (SecretStore::lookupSecret(QLatin1String(kSecretService), QLatin1String(kSecretAccount), secretRaw))
-    {
-        const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
-        if (secretDoc.isObject())
-        {
-            obj = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
-        }
-    }
-
-    if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
-    {
-        const QString secretPayload =
-            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(obj)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QLatin1String(kSecretService), QLatin1String(kSecretAccount),
-                                     QLatin1String(kSecretLabel), secretPayload))
-        {
-            QJsonObject stripped = SecretStoreUtil::stripOAuthSecrets(obj);
-            stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
-            QString err;
-            MicrosoftAccountUtil::writePrivateFile(stateFilePath(),
-                                                   QJsonDocument(stripped).toJson(QJsonDocument::Indented), err);
-        }
     }
 
     m_state.creds.clientId = obj.value(QStringLiteral("client_id")).toString().trimmed();
@@ -746,25 +454,9 @@ bool MicrosoftAccountManager::saveState(QString& error)
     obj.insert(QStringLiteral("contacts_enabled"), m_state.contactsEnabled);
     obj.insert(QStringLiteral("mount_dir"), mountDir());
 
-    if (SecretStore::isAvailable())
-    {
-        const QString secretPayload =
-            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(obj)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QLatin1String(kSecretService), QLatin1String(kSecretAccount),
-                                     QLatin1String(kSecretLabel), secretPayload))
-        {
-            QJsonObject stripped = SecretStoreUtil::stripOAuthSecrets(obj);
-            stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
-            return MicrosoftAccountUtil::writePrivateFile(
-                stateFilePath(), QJsonDocument(stripped).toJson(QJsonDocument::Indented), error);
-        }
-        error = QStringLiteral("Could not save Microsoft credentials to the system keyring.");
-        return false;
-    }
-
-    obj.insert(QStringLiteral("secret_storage"), QStringLiteral("file"));
-    return MicrosoftAccountUtil::writePrivateFile(
-        stateFilePath(), QJsonDocument(obj).toJson(QJsonDocument::Indented), error);
+    return OAuthCommon::saveOAuthStateProtected(stateFilePath(), QLatin1String(kSecretService),
+                                                QLatin1String(kSecretAccount), QLatin1String(kSecretLabel), obj,
+                                                &error);
 }
 
 bool MicrosoftAccountManager::configureApp(const QString& clientId, const QString& tenant, QString& error)
@@ -956,7 +648,7 @@ void MicrosoftAccountManager::handleLoopbackConnection(QTcpSocket* socket)
             return;
         }
 
-        if (!constantTimeEquals(state.toUtf8(), m_pendingState.toUtf8()))
+        if (!OAuthCommon::constantTimeEquals(state.toUtf8(), m_pendingState.toUtf8()))
         {
             socket->write(buildHttpResponse(
                 400, "Bad Request",
@@ -1004,7 +696,7 @@ void MicrosoftAccountManager::exchangeAuthCode(const QString& code, const QStrin
     form.addQueryItem(QStringLiteral("code_verifier"), verifier);
     form.addQueryItem(QStringLiteral("scope"), MicrosoftAccountUtil::defaultScopes().join(QLatin1Char(' ')));
 
-    QNetworkRequest req(url);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, QString(), 15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     QNetworkReply* reply = m_network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
@@ -1118,7 +810,7 @@ void MicrosoftAccountManager::ensureValidAccessToken(std::function<void(bool ok)
     const QStringList scopes = m_state.scopes.isEmpty() ? MicrosoftAccountUtil::defaultScopes() : m_state.scopes;
     form.addQueryItem(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
 
-    QNetworkRequest req(url);
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(url, QString(), 15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     QNetworkReply* reply = m_network.post(req, form.toString(QUrl::FullyEncoded).toUtf8());
     connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
@@ -1161,8 +853,9 @@ void MicrosoftAccountManager::ensureValidAccessToken(std::function<void(bool ok)
             m_state.refreshToken = refresh;
         }
         m_state.expiryEpoch = QDateTime::currentSecsSinceEpoch() + (expiresIn > 0 ? expiresIn : 3600);
-        QString saveErr;
-        saveState(saveErr);
+        OAuthCommon::updateOAuthTokenLocked(stateFilePath(), QLatin1String(kSecretService),
+                                            QLatin1String(kSecretAccount), QLatin1String(kSecretLabel),
+                                            m_state.accessToken, m_state.refreshToken, m_state.expiryEpoch);
         if (done)
         {
             done(true);
@@ -1185,12 +878,13 @@ void MicrosoftAccountManager::refreshProfileAndQuota()
 
 void MicrosoftAccountManager::fetchUserProfile()
 {
-    QNetworkRequest req(QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName")));
-    req.setRawHeader("Authorization", "Bearer " + m_state.accessToken.toUtf8());
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+        QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName")),
+        m_state.accessToken, 10000);
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        const QByteArray body = reply->readAll();
-        const bool ok = reply->error() == QNetworkReply::NoError;
+        const QByteArray body = reply->read(1024 * 1024 + 1);
+        const bool ok = (reply->error() == QNetworkReply::NoError) && body.size() <= 1024 * 1024;
         reply->deleteLater();
         if (!ok)
         {
@@ -1211,12 +905,13 @@ void MicrosoftAccountManager::fetchUserProfile()
 
 void MicrosoftAccountManager::fetchDriveInfo(std::function<void(bool ok)> done)
 {
-    QNetworkRequest req(QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType,quota")));
-    req.setRawHeader("Authorization", "Bearer " + m_state.accessToken.toUtf8());
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+        QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType,quota")),
+        m_state.accessToken, 10000);
     QNetworkReply* reply = m_network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
-        const QByteArray body = reply->readAll();
-        const bool ok = reply->error() == QNetworkReply::NoError;
+        const QByteArray body = reply->read(1024 * 1024 + 1);
+        const bool ok = (reply->error() == QNetworkReply::NoError) && body.size() <= 1024 * 1024;
         const QString errStr = reply->errorString();
         reply->deleteLater();
         if (!ok)
@@ -1266,25 +961,59 @@ void MicrosoftAccountManager::fetchDriveInfo(std::function<void(bool ok)> done)
 
 void MicrosoftAccountManager::fetchAvatar()
 {
-    QNetworkRequest req(QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/photo/$value")));
-    req.setRawHeader("Authorization", "Bearer " + m_state.accessToken.toUtf8());
+    QNetworkRequest req = OAuthCommon::makeHardenedRequest(
+        QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/photo/$value")), m_state.accessToken, 10000);
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        if (reply->error() != QNetworkReply::NoError)
+    auto buf = std::make_shared<QByteArray>();
+    auto tooLarge = std::make_shared<bool>(false);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+        if (*tooLarge)
         {
-            reply->deleteLater();
             return;
         }
-        const QByteArray data = reply->readAll();
+        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (lenVar.isValid() && lenVar.toLongLong() > kMaxAvatarBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+            return;
+        }
+        buf->append(reply->readAll());
+        if (buf->size() > kMaxAvatarBytes)
+        {
+            *tooLarge = true;
+            buf->clear();
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, buf, tooLarge]() {
+        if (!*tooLarge)
+        {
+            buf->append(reply->readAll());
+            if (buf->size() > kMaxAvatarBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+            }
+        }
+        const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError) && !buf->isEmpty();
         reply->deleteLater();
-        if (data.isEmpty() || data.size() > kMaxAvatarBytes)
+        if (!ok)
         {
             return;
         }
-        QBuffer buf;
-        buf.setData(data);
-        buf.open(QIODevice::ReadOnly);
-        QImageReader reader(&buf);
+        QBuffer imgBuf(buf.get());
+        if (!imgBuf.open(QIODevice::ReadOnly))
+        {
+            return;
+        }
+        QImageReader reader(&imgBuf);
+        const QByteArray fmt = reader.format().toLower();
+        if (fmt != "png" && fmt != "jpeg" && fmt != "jpg" && fmt != "webp")
+        {
+            return;
+        }
         const QSize sz = reader.size();
         if (sz.isValid() && (sz.width() > 4096 || sz.height() > 4096))
         {
@@ -1333,67 +1062,11 @@ void MicrosoftAccountManager::syncRcloneConfig(bool removeRemote)
     }
 
     const QString section = MicrosoftAccountUtil::formatRcloneOneDriveSection(QLatin1String(kRemoteName), m_state);
-    const QString rcloneBin = QStandardPaths::findExecutable(QStringLiteral("rclone"));
-    const QString secretToolBin = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
-
-    if (SecretStore::isAvailable() && !rcloneBin.isEmpty() && !secretToolBin.isEmpty())
-    {
-        QString pass;
-        if (!SecretStore::lookupSecret(QLatin1String(kRcloneSecretService), QLatin1String(kSecretAccount), pass))
-        {
-            pass = MicrosoftAccountUtil::generateCodeVerifier();
-            if (!SecretStore::storeSecret(QLatin1String(kRcloneSecretService), QLatin1String(kSecretAccount),
-                                          QStringLiteral("Mavernix OneDrive rclone config"), pass))
-            {
-                pass.clear();
-            }
-        }
-
-        if (!pass.isEmpty())
-        {
-            const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-            const QString tmpBase =
-                runtimeDir.isEmpty() ? QFileInfo(rcloneConfigPath()).absolutePath()
-                                     : (runtimeDir + QStringLiteral("/mavernix"));
-            const quint64 randVal = QRandomGenerator::system()->generate64();
-            const QString tmpPlain =
-                QStringLiteral("%1/rclone-onedrive-stage-%2.conf").arg(tmpBase).arg(randVal, 16, 16, QLatin1Char('0'));
-            QString stageErr;
-            if (writeAtomicWithMode(tmpPlain, section.toUtf8(), 0600, &stageErr))
-            {
-                const QString pwCmd = QStringLiteral("%1 lookup service %2 account %3")
-                                          .arg(secretToolBin, QLatin1String(kRcloneSecretService),
-                                               QLatin1String(kSecretAccount));
-                QProcess enc;
-                enc.start(rcloneBin, {QStringLiteral("--config"), tmpPlain, QStringLiteral("--password-command"),
-                                      pwCmd, QStringLiteral("config"), QStringLiteral("encryption"),
-                                      QStringLiteral("set")});
-                if (enc.waitForFinished(15000) && enc.exitStatus() == QProcess::NormalExit && enc.exitCode() == 0)
-                {
-                    QFile staged(tmpPlain);
-                    if (staged.open(QIODevice::ReadOnly))
-                    {
-                        const QByteArray encrypted = staged.readAll();
-                        staged.close();
-                        ::unlink(QFile::encodeName(tmpPlain).constData());
-                        QString saveErr;
-                        if (!encrypted.isEmpty() &&
-                            MicrosoftAccountUtil::writePrivateFile(rcloneConfigPath(), encrypted, saveErr))
-                        {
-                            m_rcloneEncrypted = true;
-                            syncUnitIfNeeded();
-                            return;
-                        }
-                    }
-                }
-                ::unlink(QFile::encodeName(tmpPlain).constData());
-            }
-        }
-    }
-
     QString err;
-    m_rcloneEncrypted = false;
-    if (!MicrosoftAccountUtil::writePrivateFile(rcloneConfigPath(), section.toUtf8(), err))
+    if (!OAuthCommon::writeEncryptedRcloneConfig(
+            rcloneConfigPath(), QLatin1String(kRcloneSecretService), QLatin1String(kSecretAccount),
+            QStringLiteral("Mavernix OneDrive rclone config"), section, m_rcloneEncrypted, &err) &&
+        !err.isEmpty())
     {
         emit errorOccurred(err);
     }
@@ -1416,7 +1089,7 @@ void MicrosoftAccountManager::syncDolphinPlace(bool addPlace)
                                                                            QStringLiteral("folder-cloud"))
                                 : MicrosoftAccountUtil::removeDolphinPlace(existing, mountDir());
 
-    writeAtomicWithMode(dolphinPlacesPath(), updated.toUtf8(), 0644, nullptr);
+    OAuthCommon::writeAtomicWithMode(dolphinPlacesPath(), updated.toUtf8(), 0644, nullptr);
 }
 
 void MicrosoftAccountManager::runSystemctl(const QStringList& args,

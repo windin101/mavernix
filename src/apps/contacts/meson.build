@@ -9,6 +9,7 @@ executable(
     'mavernix-contacts',
     [
         'main.cpp',
+        '../common/oauth-common.cpp',
         '../common/google-token.cpp',
         '../common/microsoft-token.cpp',
         '../common/secret-store.cpp',
