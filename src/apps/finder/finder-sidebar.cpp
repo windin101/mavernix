@@ -206,7 +206,7 @@ void drawGlyphStroke(QPainter* p, const QRectF& r, const QString& key, const QCo
         p->drawLine(pt(11.2, 9.6), pt(14.0, 9.6));
         p->drawLine(pt(4.8, 8.0), pt(11.2, 8.0));
     }
-    else if (key == QLatin1String("cloud"))
+    else if (key == QLatin1String("cloud") || key == QLatin1String("onedrive"))
     {
         QPainterPath cloud;
         cloud.moveTo(pt(4.2, 11.6));
@@ -1683,6 +1683,11 @@ void FinderSidebar::rebuildItems()
         {
             reg(QStringLiteral("Google Drive"), gdrive, QStringLiteral("folder-cloud"), QStringLiteral("cloud"), true);
         }
+        const QString onedrive = home + QStringLiteral("/OneDrive");
+        if (QDir(onedrive).exists())
+        {
+            reg(QStringLiteral("OneDrive"), onedrive, QStringLiteral("folder-cloud"), QStringLiteral("onedrive"), true);
+        }
         reg(QStringLiteral("Trash"), trashFilesDir(), QStringLiteral("user-trash"), QStringLiteral("trash"));
 
         QStringList validPinned;
@@ -2040,6 +2045,11 @@ QStringList FinderSidebar::currentFavoritesOrder() const
     if (QDir(gdrive).exists())
     {
         defaultPaths.append(gdrive);
+    }
+    const QString onedrive = home + QStringLiteral("/OneDrive");
+    if (QDir(onedrive).exists())
+    {
+        defaultPaths.append(onedrive);
     }
     defaultPaths.append(trashFilesDir());
 

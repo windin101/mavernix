@@ -114,6 +114,22 @@ tests = {
         'include': [test_sources / 'apps/settings', test_sources / 'apps/common'],
         'dependencies': [qt_widgets, libsecret],
     },
+    'microsoft-account': {
+        'sources': [
+            test_sources / 'apps/common/secret-store.cpp',
+            test_sources / 'apps/common/microsoft-token.cpp',
+            test_sources / 'apps/settings/microsoft-account.cpp',
+            qt.compile_moc(
+                headers: [
+                    test_sources / 'apps/common/microsoft-token.hpp',
+                    test_sources / 'apps/settings/microsoft-account.hpp',
+                ],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': [test_sources / 'apps/settings', test_sources / 'apps/common'],
+        'dependencies': [qt_widgets, libsecret],
+    },
     'google-calendar': {
         'sources': [
             test_sources / 'apps/common/secret-store.cpp',

@@ -1,5 +1,6 @@
-// Internet Accounts pane: macOS iCloud-style Google account management,
-// OAuth 2.0 loopback sign-in, storage quota bar, and Google Drive mount control.
+// Internet Accounts pane: macOS-style multi-provider account management for
+// Google and Microsoft (OAuth 2.0 loopback PKCE sign-in, storage quota bars,
+// and rclone Drive/OneDrive mount controls).
 
 #pragma once
 
@@ -9,11 +10,15 @@
 
 class Choices;
 class GoogleAccountManager;
+class MicrosoftAccountManager;
 class QCheckBox;
+class QComboBox;
 class QFrame;
 class QLabel;
+class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class QStackedWidget;
 
 class AccountsPane : public QWidget
 {
@@ -23,16 +28,42 @@ class AccountsPane : public QWidget
     explicit AccountsPane(Choices& choices, QWidget* parent = nullptr);
 
   private:
+    void selectProvider(int index);
     void refreshUi();
-    void updateAvatar(const QPixmap& source);
-    void importClientJson();
-    void handlePrimaryAuthClick();
-    void openDriveFolder();
+    void refreshGoogleUi();
+    void refreshMicrosoftUi();
+    void refreshAccountSelector();
+    void updateGoogleAvatar(const QPixmap& source);
+    void updateMicrosoftAvatar(const QPixmap& source);
+    void importGoogleClientJson();
+    void handleGooglePrimaryAuthClick();
+    void handleMicrosoftPrimaryAuthClick();
+    void saveMicrosoftAppConfig();
+    void syncMicrosoftConfigFieldsFromState();
+    void openGoogleDriveFolder();
+    void openOneDriveFolder();
 
     Choices& choices;
     GoogleAccountManager* manager = nullptr;
-    QPixmap avatar_pixmap;
+    MicrosoftAccountManager* ms_manager = nullptr;
+    QPixmap google_avatar_pixmap;
+    QPixmap ms_avatar_pixmap;
+    int selected_provider = 0;
 
+    // Provider selector card
+    QPushButton* google_row_btn = nullptr;
+    QLabel* google_row_icon = nullptr;
+    QLabel* google_row_subtitle = nullptr;
+    QLabel* google_row_status = nullptr;
+
+    QPushButton* ms_row_btn = nullptr;
+    QLabel* ms_row_icon = nullptr;
+    QLabel* ms_row_subtitle = nullptr;
+    QLabel* ms_row_status = nullptr;
+
+    QStackedWidget* provider_stack = nullptr;
+
+    // Google widgets
     QLabel* avatar_label = nullptr;
     QLabel* name_label = nullptr;
     QLabel* email_label = nullptr;
@@ -59,4 +90,35 @@ class AccountsPane : public QWidget
     QLabel* mail_status_label = nullptr;
     QPushButton* open_mail_btn = nullptr;
     QString mailcraft_exec;
+
+    // Microsoft widgets
+    QLabel* ms_avatar_label = nullptr;
+    QLabel* ms_name_label = nullptr;
+    QLabel* ms_email_label = nullptr;
+    QLabel* ms_cred_badge = nullptr;
+    QPushButton* ms_config_btn = nullptr;
+    QPushButton* ms_auth_btn = nullptr;
+
+    QLabel* ms_status_banner = nullptr;
+
+    QFrame* ms_config_card = nullptr;
+    QLineEdit* ms_client_id_edit = nullptr;
+    QComboBox* ms_tenant_combo = nullptr;
+    QLineEdit* ms_custom_tenant_edit = nullptr;
+    QPushButton* ms_save_config_btn = nullptr;
+    bool ms_config_expanded = false;
+
+    QFrame* ms_quota_card = nullptr;
+    QLabel* ms_quota_title = nullptr;
+    QLabel* ms_quota_label = nullptr;
+    QProgressBar* ms_quota_bar = nullptr;
+
+    QCheckBox* ms_onedrive_check = nullptr;
+    QLabel* ms_onedrive_status_label = nullptr;
+    QPushButton* ms_open_onedrive_btn = nullptr;
+    QPushButton* ms_remount_btn = nullptr;
+
+    QCheckBox* ms_calendar_check = nullptr;
+    QCheckBox* ms_tasks_check = nullptr;
+    QCheckBox* ms_contacts_check = nullptr;
 };
