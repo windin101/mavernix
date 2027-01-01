@@ -1487,6 +1487,56 @@ bool NotesStore::setPinned(const QString& relPath, bool pinned)
     return ok;
 }
 
+bool NotesStore::setTimestamps(const QString& relPath, qint64 createdEpoch, qint64 modifiedEpoch)
+{
+    if (!isSafeRelativePath(relPath))
+    {
+        return false;
+    }
+    const QString absPath = absolutePathFor(relPath);
+    if (!QFileInfo::exists(absPath))
+    {
+        return false;
+    }
+
+    bool ok = true;
+    if (createdEpoch > 0)
+    {
+        m_createdAt.insert(relPath, createdEpoch);
+        ok = saveMetadata() && ok;
+    }
+    if (modifiedEpoch > 0)
+    {
+        struct timespec times[2];
+        times[0].tv_sec = static_cast<time_t>(modifiedEpoch);
+        times[0].tv_nsec = 0;
+        times[1].tv_sec = static_cast<time_t>(modifiedEpoch);
+        times[1].tv_nsec = 0;
+        if (::utimensat(AT_FDCWD, QFile::encodeName(absPath).constData(), times, AT_SYMLINK_NOFOLLOW) != 0)
+        {
+            ok = false;
+        }
+    }
+
+    for (NotesStoreUtil::NoteEntry& entry : m_notes)
+    {
+        if (entry.relPath == relPath)
+        {
+            if (createdEpoch > 0)
+            {
+                entry.createdEpoch = createdEpoch;
+            }
+            if (modifiedEpoch > 0)
+            {
+                entry.modifiedEpoch = modifiedEpoch;
+            }
+            break;
+        }
+    }
+    emit notesChanged();
+    return ok;
+}
+
 bool NotesStore::createFolder(const QString& name)
 {
     const QString safe = NotesStoreUtil::sanitizeFolderName(name);

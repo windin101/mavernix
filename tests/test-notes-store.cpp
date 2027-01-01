@@ -9,6 +9,7 @@
 #include "notes-attachments.hpp"
 #include "notes-crypto.hpp"
 #include "notes-format.hpp"
+#include "notes-keep-import.hpp"
 #include "notes-math.hpp"
 #include "notes-store.hpp"
 
@@ -733,6 +734,132 @@ class TestNotesStore : public QObject
         QVERIFY(f.size() > 100);
         QVERIFY(f.open(QIODevice::ReadOnly));
         QVERIFY(f.read(5) == "%PDF-");
+    }
+
+    void googleKeepTakeoutImport()
+    {
+        // 1. Parse standard note with labels, annotations, pin, timestamps
+        const QByteArray noteJson = QByteArrayLiteral(
+            "{"
+            "\"color\":\"DEFAULT\","
+            "\"isTrashed\":false,"
+            "\"isPinned\":true,"
+            "\"isArchived\":false,"
+            "\"textContent\":\"Buy oat milk and coffee beans.\","
+            "\"title\":\"Weekend Groceries\","
+            "\"userEditedTimestampUsec\":1700000100000000,"
+            "\"createdTimestampUsec\":1700000000000000,"
+            "\"labels\":[{\"name\":\"Errands\"},{\"name\":\"Home Life\"}],"
+            "\"annotations\":[{\"url\":\"https://example.com/list\",\"title\":\"Store List\"}],"
+            "\"attachments\":[{\"filePath\":\"receipt.png\",\"mimetype\":\"image/png\"}]"
+            "}");
+        NotesKeepImport::KeepParsedNote parsed;
+        QVERIFY(NotesKeepImport::parseKeepNoteJson(noteJson, &parsed));
+        QCOMPARE(parsed.title, QStringLiteral("Weekend Groceries"));
+        QVERIFY(parsed.pinned);
+        QVERIFY(!parsed.archived);
+        QVERIFY(!parsed.trashed);
+        QCOMPARE(parsed.createdEpoch, 1700000000LL);
+        QCOMPARE(parsed.modifiedEpoch, 1700000100LL);
+        QCOMPARE(parsed.primaryLabel, QStringLiteral("Errands"));
+        QVERIFY(parsed.tags.contains(QStringLiteral("Errands")));
+        QVERIFY(parsed.tags.contains(QStringLiteral("Home-Life")));
+        QVERIFY(parsed.markdown.contains(QStringLiteral("[Store List](https://example.com/list)")));
+        QCOMPARE(parsed.attachmentFileNames, QStringList{QStringLiteral("receipt.png")});
+
+        // 2. Parse checklist note
+        const QByteArray listJson = QByteArrayLiteral(
+            "{"
+            "\"title\":\"Packing List\","
+            "\"isArchived\":true,"
+            "\"listContent\":["
+            "{\"text\":\"Passport\",\"isChecked\":true},"
+            "{\"text\":\"Charger\",\"isChecked\":false}"
+            "],"
+            "\"userEditedTimestampUsec\":1700000200000000,"
+            "\"createdTimestampUsec\":1700000150000000"
+            "}");
+        NotesKeepImport::KeepParsedNote parsedList;
+        QVERIFY(NotesKeepImport::parseKeepNoteJson(listJson, &parsedList));
+        QVERIFY(parsedList.archived);
+        QVERIFY(parsedList.markdown.contains(QStringLiteral("- [x] Passport")));
+        QVERIFY(parsedList.markdown.contains(QStringLiteral("- [ ] Charger")));
+
+        // 3. Import directory with attachment + dedupe on re-import
+        QTemporaryDir keepDir;
+        QTemporaryDir storeDir;
+        QVERIFY(keepDir.isValid() && storeDir.isValid());
+        {
+            QFile f1(keepDir.filePath(QStringLiteral("groceries.json")));
+            QVERIFY(f1.open(QIODevice::WriteOnly));
+            f1.write(noteJson);
+            QFile f2(keepDir.filePath(QStringLiteral("packing.json")));
+            QVERIFY(f2.open(QIODevice::WriteOnly));
+            f2.write(listJson);
+            QFile f3(keepDir.filePath(QStringLiteral("trashed.json")));
+            QVERIFY(f3.open(QIODevice::WriteOnly));
+            f3.write(QByteArrayLiteral("{\"title\":\"Old\",\"textContent\":\"Trash\",\"isTrashed\":true}"));
+            QImage img(24, 24, QImage::Format_ARGB32);
+            img.fill(Qt::blue);
+            QVERIFY(img.save(keepDir.filePath(QStringLiteral("receipt.png")), "PNG"));
+        }
+
+        NotesStore store(storeDir.path());
+        NotesKeepImport::KeepImportOptions opts;
+        opts.importArchived = true;
+        opts.importTrashed = false;
+        opts.skipDuplicates = true;
+        const auto res1 = NotesKeepImport::importFromDirectory(keepDir.path(), &store, opts);
+        QVERIFY(res1.ok);
+        QCOMPARE(res1.imported, 2);
+        QCOMPARE(res1.attachmentsImported, 1);
+        QCOMPARE(res1.archivedCount, 1);
+        QCOMPARE(res1.skippedTrashed, 1);
+
+        bool foundGroceries = false;
+        bool foundArchived = false;
+        for (const auto& n : store.notes())
+        {
+            if (n.title == QStringLiteral("Weekend Groceries"))
+            {
+                foundGroceries = true;
+                QVERIFY(n.pinned);
+                QCOMPARE(n.createdEpoch, 1700000000LL);
+                QCOMPARE(n.modifiedEpoch, 1700000100LL);
+                QVERIFY(n.content.contains(QStringLiteral(".attachments/")));
+            }
+            if (n.title == QStringLiteral("Packing List"))
+            {
+                foundArchived = true;
+                QCOMPARE(n.folder, QStringLiteral("Archived"));
+            }
+        }
+        QVERIFY(foundGroceries && foundArchived);
+
+        // Re-import skips duplicates
+        const auto res2 = NotesKeepImport::importFromDirectory(keepDir.path(), &store, opts);
+        QVERIFY(res2.ok);
+        QCOMPARE(res2.imported, 0);
+        QCOMPARE(res2.skippedDuplicates, 2);
+
+        // 4. Validate zip listings
+        QString err;
+        const QString goodZip = QStringLiteral(
+            "-rw-r--r--  2.0 unx      120 b- defN 24-Jan-01 12:00 Takeout/Keep/Note1.json\n"
+            "-rw-r--r--  2.0 unx     2048 b- defN 24-Jan-01 12:00 Takeout/Keep/photo.jpg\n");
+        QVERIFY2(NotesKeepImport::validateTakeoutZipListing(goodZip, &err), qPrintable(err));
+
+        const QString traversalZip = QStringLiteral(
+            "-rw-r--r--  2.0 unx      120 b- defN 24-Jan-01 12:00 ../evil.json\n");
+        QVERIFY(!NotesKeepImport::validateTakeoutZipListing(traversalZip, &err));
+
+        const QString absZip = QStringLiteral(
+            "-rw-r--r--  2.0 unx      120 b- defN 24-Jan-01 12:00 /etc/passwd\n");
+        QVERIFY(!NotesKeepImport::validateTakeoutZipListing(absZip, &err));
+
+        const QString symlinkZip = QStringLiteral(
+            "lrwxrwxrwx  2.0 unx       12 b- defN 24-Jan-01 12:00 Takeout/Keep/link.json\n");
+        QVERIFY(!NotesKeepImport::validateTakeoutZipListing(symlinkZip, &err));
     }
 };
 

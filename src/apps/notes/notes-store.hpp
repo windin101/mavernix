@@ -119,6 +119,7 @@ class NotesStore : public QObject
     QString createNote(const QString& folder, const QString& initialContent = QString());
     bool saveNote(const QString& relPath, const QString& content);
     bool setPinned(const QString& relPath, bool pinned);
+    bool setTimestamps(const QString& relPath, qint64 createdEpoch, qint64 modifiedEpoch);
     bool createFolder(const QString& name);
     bool createFolderPath(const QString& folderPath);
     bool renameFolder(const QString& oldPath, const QString& newPath);

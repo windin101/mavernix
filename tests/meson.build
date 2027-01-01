@@ -194,6 +194,7 @@ tests = {
     'notes-store': {
         'sources': [
             test_sources / 'apps/notes/notes-store.cpp',
+            test_sources / 'apps/notes/notes-keep-import.cpp',
             test_sources / 'apps/notes/notes-crypto.cpp',
             test_sources / 'apps/notes/notes-attachments.cpp',
             test_sources / 'apps/notes/notes-format.cpp',

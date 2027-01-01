@@ -20,6 +20,7 @@ executable(
         '../common/secret-store.cpp',
         '../finder/finder-theme.cpp',
         'notes-store.cpp',
+        'notes-keep-import.cpp',
         'notes-crypto.cpp',
         'notes-attachments.cpp',
         'notes-math.cpp',

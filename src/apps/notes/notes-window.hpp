@@ -30,6 +30,7 @@ class QPushButton;
 class QScrollArea;
 class QSplitter;
 class QStackedWidget;
+class QStyledItemDelegate;
 class QTextBrowser;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -190,8 +191,11 @@ class NotesWindow : public QMainWindow
     void showNoteContextMenu(const NoteRef& ref, const QPoint& globalPos);
     void toggleRawMarkdown(bool enabled);
     void setViewMode(bool gallery);
+    void updateGalleryLayoutState();
     void setSidebarVisible(bool visible);
     void openPreferencesDialog();
+    void importFromGoogleKeepDialog();
+    void updateDriveBannerVisibility();
 
     // Attachments, Audio, Markup, PDF
     void attachImageDialog();
@@ -238,6 +242,9 @@ class NotesWindow : public QMainWindow
     bool m_dirty = false;
     bool m_loadingEditor = false;
     bool m_showCreatedDate = false;
+    bool m_rawMdMode = false;
+    bool m_galleryEditingNote = false;
+    bool m_driveBannerDismissed = false;
     bool m_syncingFromPopout = false;
     QTimer m_saveTimer;
     QTimer m_lockTimer;
@@ -248,45 +255,55 @@ class NotesWindow : public QMainWindow
     // Layout & chrome widgets
     QSplitter* m_splitter = nullptr;
     QWidget* m_sidebarPane = nullptr;
+    QWidget* m_sidebarHeader = nullptr;
     QWidget* m_listPane = nullptr;
+    QWidget* m_listHeader = nullptr;
     QWidget* m_editorPane = nullptr;
-    QWidget* m_toolbar = nullptr;
+    QWidget* m_editorToolbar = nullptr;
+    QFrame* m_formatCapsule = nullptr;
+    QFrame* m_actionCapsule = nullptr;
+    QFrame* m_driveBanner = nullptr;
     QFrame* m_trashBanner = nullptr;
     QLabel* m_trashBannerLabel = nullptr;
     QPushButton* m_emptyTrashBtn = nullptr;
 
     // Sidebar widgets
     QTreeWidget* m_sidebarTree = nullptr;
+    QPushButton* m_sideNewFolderBtn = nullptr;
+    QPushButton* m_sidebarToggleBtn = nullptr;
     QLabel* m_tagsHeaderLabel = nullptr;
     QWidget* m_tagsContainer = nullptr;
     QScrollArea* m_tagsScroll = nullptr;
     QPushButton* m_newFolderBtn = nullptr;
 
     // List / gallery pane widgets
+    QPushButton* m_listSidebarToggleBtn = nullptr;
     QLabel* m_folderTitleLabel = nullptr;
     QLabel* m_notesCountLabel = nullptr;
-    QLineEdit* m_searchEdit = nullptr;
+    QPushButton* m_listMoreBtn = nullptr;
+    QPushButton* m_galleryComposeBtn = nullptr;
+    QLineEdit* m_gallerySearchEdit = nullptr;
     QStackedWidget* m_listStack = nullptr;
     QListWidget* m_notesList = nullptr;
     QScrollArea* m_galleryScroll = nullptr;
     QWidget* m_galleryGridHost = nullptr;
 
-    // Toolbar controls
-    QPushButton* m_sidebarToggleBtn = nullptr;
-    QPushButton* m_listViewBtn = nullptr;
-    QPushButton* m_galleryViewBtn = nullptr;
+    // Editor toolbar controls
+    QPushButton* m_backToGalleryBtn = nullptr;
     QPushButton* m_newNoteBtn = nullptr;
+    QPushButton* m_aaBtn = nullptr;
+    QPushButton* m_chkBtn = nullptr;
+    QPushButton* m_tblBtn = nullptr;
+    QPushButton* m_hlBtn = nullptr;
     QList<QPushButton*> m_formatButtons;
-    QPushButton* m_rawMdBtn = nullptr;
     QPushButton* m_attachBtn = nullptr;
     QPushButton* m_recordBtn = nullptr;
     QPushButton* m_lockBtn = nullptr;
-    QPushButton* m_pinBtn = nullptr;
-    QPushButton* m_deleteBtn = nullptr;
+    QPushButton* m_shareBtn = nullptr;
+    QPushButton* m_moreBtn = nullptr;
     QPushButton* m_restoreBtn = nullptr;
     QPushButton* m_permDeleteBtn = nullptr;
-    QPushButton* m_openDirBtn = nullptr;
-    QComboBox* m_sortCombo = nullptr;
+    QLineEdit* m_searchEdit = nullptr;
 
     // Editor pane widgets
     QPushButton* m_metaBtn = nullptr;
@@ -303,7 +320,6 @@ class NotesWindow : public QMainWindow
     QLabel* m_unlockErrorLabel = nullptr;
     QWidget* m_attachmentsStrip = nullptr;
     QLabel* m_emptyTitleLabel = nullptr;
-    QLabel* m_statusLabel = nullptr;
 
     // Menu actions kept in sync
     QAction* m_viewListAct = nullptr;

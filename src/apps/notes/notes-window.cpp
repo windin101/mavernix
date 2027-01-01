@@ -17,6 +17,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
@@ -50,6 +51,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTreeWidget>
@@ -63,6 +65,7 @@
 #include "google-token.hpp"
 #include "notes-attachments.hpp"
 #include "notes-crypto.hpp"
+#include "notes-keep-import.hpp"
 #include "notes-media-dialogs.hpp"
 
 namespace
@@ -82,6 +85,317 @@ QColor notesGoldColor(bool dark)
 {
     return dark ? QColor(QStringLiteral("#ffd60a")) : QColor(QStringLiteral("#d69800"));
 }
+
+// Crisp 2x HiDPI monochrome vector icons for macOS Notes chrome (no emoji buttons).
+QIcon makeNotesIcon(const QString& name, const QColor& color, int sizePx = 16)
+{
+    const int scale = 2;
+    QPixmap pm(sizePx * scale, sizePx * scale);
+    pm.setDevicePixelRatio(scale);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+
+    // Scale helper from 16x16 logical design grid to sizePx
+    const qreal k = sizePx / 16.0;
+    p.scale(k, k);
+
+    if (name == QLatin1String("sidebar"))
+    {
+        p.drawRoundedRect(QRectF(2.0, 3.0, 12.0, 10.0), 2.0, 2.0);
+        p.drawLine(QPointF(6.0, 3.0), QPointF(6.0, 13.0));
+        p.drawLine(QPointF(3.5, 5.5), QPointF(4.6, 5.5));
+        p.drawLine(QPointF(3.5, 7.5), QPointF(4.6, 7.5));
+        p.drawLine(QPointF(3.5, 9.5), QPointF(4.6, 9.5));
+    }
+    else if (name == QLatin1String("new_folder"))
+    {
+        QPainterPath path;
+        path.moveTo(2.0, 4.5);
+        path.lineTo(6.2, 4.5);
+        path.lineTo(7.4, 6.0);
+        path.lineTo(13.5, 6.0);
+        path.lineTo(13.5, 12.5);
+        path.lineTo(2.0, 12.5);
+        path.closeSubpath();
+        p.drawPath(path);
+        p.drawLine(QPointF(8.0, 7.8), QPointF(8.0, 10.8));
+        p.drawLine(QPointF(6.5, 9.3), QPointF(9.5, 9.3));
+    }
+    else if (name == QLatin1String("compose"))
+    {
+        QPainterPath box;
+        box.moveTo(9.0, 3.0);
+        box.lineTo(4.0, 3.0);
+        box.quadTo(2.5, 3.0, 2.5, 4.5);
+        box.lineTo(2.5, 12.0);
+        box.quadTo(2.5, 13.5, 4.0, 13.5);
+        box.lineTo(11.5, 13.5);
+        box.quadTo(13.0, 13.5, 13.0, 12.0);
+        box.lineTo(13.0, 7.0);
+        p.drawPath(box);
+        p.drawLine(QPointF(7.2, 8.8), QPointF(13.2, 2.8));
+        p.drawLine(QPointF(6.5, 9.5), QPointF(7.2, 8.8));
+    }
+    else if (name == QLatin1String("checklist"))
+    {
+        p.drawEllipse(QRectF(2.2, 3.2, 3.6, 3.6));
+        p.drawLine(QPointF(7.6, 5.0), QPointF(13.6, 5.0));
+        p.drawEllipse(QRectF(2.2, 9.2, 3.6, 3.6));
+        p.drawLine(QPointF(3.2, 11.0), QPointF(3.9, 11.7));
+        p.drawLine(QPointF(3.9, 11.7), QPointF(5.1, 10.3));
+        p.drawLine(QPointF(7.6, 11.0), QPointF(13.6, 11.0));
+    }
+    else if (name == QLatin1String("table"))
+    {
+        p.drawRoundedRect(QRectF(2.2, 3.0, 11.6, 10.0), 1.6, 1.6);
+        p.drawLine(QPointF(2.2, 6.4), QPointF(13.8, 6.4));
+        p.drawLine(QPointF(2.2, 9.7), QPointF(13.8, 9.7));
+        p.drawLine(QPointF(6.2, 3.0), QPointF(6.2, 13.0));
+        p.drawLine(QPointF(10.0, 3.0), QPointF(10.0, 13.0));
+    }
+    else if (name == QLatin1String("attach"))
+    {
+        QPainterPath clip;
+        clip.moveTo(11.4, 7.6);
+        clip.lineTo(6.4, 12.6);
+        clip.arcTo(QRectF(3.4, 9.6, 4.2, 4.2), -45, -180);
+        clip.lineTo(10.4, 2.8);
+        clip.arcTo(QRectF(8.6, 1.6, 3.4, 3.4), 135, -180);
+        clip.lineTo(5.6, 10.2);
+        clip.arcTo(QRectF(4.8, 9.4, 1.9, 1.9), -45, -180);
+        clip.lineTo(9.4, 5.6);
+        p.drawPath(clip);
+    }
+    else if (name == QLatin1String("highlight"))
+    {
+        p.drawEllipse(QRectF(2.0, 2.0, 12.0, 12.0));
+        QPainterPath tip;
+        tip.moveTo(6.4, 10.6);
+        tip.lineTo(8.0, 5.0);
+        tip.lineTo(9.6, 10.6);
+        p.drawPath(tip);
+        p.drawLine(QPointF(6.0, 10.6), QPointF(10.0, 10.6));
+    }
+    else if (name == QLatin1String("mic"))
+    {
+        p.drawRoundedRect(QRectF(6.0, 2.2, 4.0, 7.2), 2.0, 2.0);
+        p.drawArc(QRectF(4.0, 5.0, 8.0, 6.2), 0, -180 * 16);
+        p.drawLine(QPointF(8.0, 11.2), QPointF(8.0, 13.6));
+        p.drawLine(QPointF(5.8, 13.6), QPointF(10.2, 13.6));
+    }
+    else if (name == QLatin1String("lock"))
+    {
+        p.drawRoundedRect(QRectF(3.5, 7.2, 9.0, 6.3), 1.6, 1.6);
+        p.drawArc(QRectF(5.2, 2.8, 5.6, 6.4), 0, 180 * 16);
+    }
+    else if (name == QLatin1String("share"))
+    {
+        QPainterPath box;
+        box.moveTo(5.6, 6.5);
+        box.lineTo(3.5, 6.5);
+        box.lineTo(3.5, 13.2);
+        box.lineTo(12.5, 13.2);
+        box.lineTo(12.5, 6.5);
+        box.lineTo(10.4, 6.5);
+        p.drawPath(box);
+        p.drawLine(QPointF(8.0, 9.8), QPointF(8.0, 2.5));
+        p.drawLine(QPointF(5.6, 4.9), QPointF(8.0, 2.5));
+        p.drawLine(QPointF(10.4, 4.9), QPointF(8.0, 2.5));
+    }
+    else if (name == QLatin1String("more"))
+    {
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawEllipse(QPointF(3.5, 8.0), 1.15, 1.15);
+        p.drawEllipse(QPointF(8.0, 8.0), 1.15, 1.15);
+        p.drawEllipse(QPointF(12.5, 8.0), 1.15, 1.15);
+    }
+    else if (name == QLatin1String("search"))
+    {
+        p.drawEllipse(QRectF(2.8, 2.8, 7.4, 7.4));
+        p.drawLine(QPointF(9.2, 9.2), QPointF(13.2, 13.2));
+    }
+    else if (name == QLatin1String("folder"))
+    {
+        QPainterPath path;
+        path.moveTo(2.0, 4.2);
+        path.lineTo(6.2, 4.2);
+        path.lineTo(7.4, 5.8);
+        path.lineTo(13.8, 5.8);
+        path.lineTo(13.8, 12.6);
+        path.lineTo(2.0, 12.6);
+        path.closeSubpath();
+        p.drawPath(path);
+    }
+    else if (name == QLatin1String("all_notes"))
+    {
+        p.drawRoundedRect(QRectF(2.2, 3.8, 11.6, 9.0), 1.6, 1.6);
+        p.drawLine(QPointF(4.8, 6.8), QPointF(11.2, 6.8));
+        p.drawLine(QPointF(4.8, 9.6), QPointF(9.2, 9.6));
+    }
+    else if (name == QLatin1String("quick_notes"))
+    {
+        p.drawRoundedRect(QRectF(3.0, 2.4, 10.0, 11.2), 2.0, 2.0);
+        p.drawLine(QPointF(5.6, 6.0), QPointF(10.4, 6.0));
+        p.drawLine(QPointF(5.6, 8.6), QPointF(10.4, 8.6));
+        p.drawLine(QPointF(5.6, 11.0), QPointF(8.4, 11.0));
+    }
+    else if (name == QLatin1String("smart_folder"))
+    {
+        p.drawEllipse(QRectF(2.5, 2.5, 11.0, 11.0));
+        p.drawEllipse(QRectF(6.2, 6.2, 3.6, 3.6));
+        for (int i = 0; i < 6; ++i)
+        {
+            p.save();
+            p.translate(8.0, 8.0);
+            p.rotate(i * 60.0);
+            p.drawLine(QPointF(0.0, -5.6), QPointF(0.0, -3.9));
+            p.restore();
+        }
+    }
+    else if (name == QLatin1String("trash"))
+    {
+        p.drawLine(QPointF(3.0, 4.4), QPointF(13.0, 4.4));
+        p.drawLine(QPointF(6.2, 2.8), QPointF(9.8, 2.8));
+        QPainterPath bin;
+        bin.moveTo(4.2, 4.4);
+        bin.lineTo(4.8, 13.0);
+        bin.lineTo(11.2, 13.0);
+        bin.lineTo(11.8, 4.4);
+        p.drawPath(bin);
+        p.drawLine(QPointF(6.8, 6.8), QPointF(6.9, 10.8));
+        p.drawLine(QPointF(9.2, 6.8), QPointF(9.1, 10.8));
+    }
+    else if (name == QLatin1String("back"))
+    {
+        p.drawLine(QPointF(10.0, 3.2), QPointF(5.2, 8.0));
+        p.drawLine(QPointF(5.2, 8.0), QPointF(10.0, 12.8));
+    }
+    else if (name == QLatin1String("pin"))
+    {
+        p.drawLine(QPointF(6.2, 3.0), QPointF(9.8, 3.0));
+        p.drawLine(QPointF(6.8, 3.0), QPointF(6.0, 7.6));
+        p.drawLine(QPointF(9.2, 3.0), QPointF(10.0, 7.6));
+        p.drawLine(QPointF(4.6, 8.4), QPointF(11.4, 8.4));
+        p.drawLine(QPointF(8.0, 8.4), QPointF(8.0, 13.2));
+    }
+
+    p.end();
+    return QIcon(pm);
+}
+
+// Custom sidebar delegate: clean section headers, gold folder icons, right-aligned counts.
+class NotesSidebarDelegate : public QStyledItemDelegate
+{
+  public:
+    explicit NotesSidebarDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
+    void setTheme(const FinderThemeSpec& spec) { m_theme = spec; }
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        const QString kind = index.data(Qt::UserRole).toString();
+        if (kind == QLatin1String("header"))
+        {
+            return QSize(option.rect.width(), 24);
+        }
+        return QSize(option.rect.width(), 28);
+    }
+
+    void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing, true);
+
+        const QString kind = index.data(Qt::UserRole).toString();
+        const QString label = index.data(Qt::UserRole + 4).toString();
+        const int count = index.data(Qt::UserRole + 3).toInt();
+        const QRect r = option.rect.adjusted(4, 1, -4, -1);
+
+        if (kind == QLatin1String("header"))
+        {
+            QFont hf = option.font;
+            hf.setPixelSize(11);
+            hf.setWeight(QFont::DemiBold);
+            p->setFont(hf);
+            p->setPen(m_theme.sidebarMuted);
+            p->drawText(r.adjusted(6, 5, -6, 0), Qt::AlignLeft | Qt::AlignVCenter, label);
+            p->restore();
+            return;
+        }
+
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
+        if (selected)
+        {
+            const QColor selBg = m_theme.dark ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 22);
+            p->setPen(Qt::NoPen);
+            p->setBrush(selBg);
+            p->drawRoundedRect(r, 7.0, 7.0);
+        }
+        else if (hovered)
+        {
+            const QColor hovBg = m_theme.dark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 12);
+            p->setPen(Qt::NoPen);
+            p->setBrush(hovBg);
+            p->drawRoundedRect(r, 7.0, 7.0);
+        }
+
+        const QColor gold = notesGoldColor(m_theme.dark);
+        QString iconName = QStringLiteral("folder");
+        QColor iconColor = gold;
+        if (kind == QLatin1String("quick_notes"))
+        {
+            iconName = QStringLiteral("quick_notes");
+        }
+        else if (kind == QLatin1String("all"))
+        {
+            iconName = QStringLiteral("all_notes");
+        }
+        else if (kind == QLatin1String("smart"))
+        {
+            iconName = QStringLiteral("smart_folder");
+        }
+        else if (kind == QLatin1String("trash"))
+        {
+            iconName = QStringLiteral("trash");
+            iconColor = m_theme.sidebarMuted;
+        }
+
+        const int iconSize = 15;
+        const int iconX = r.left() + 8;
+        const int iconY = r.center().y() - iconSize / 2;
+        makeNotesIcon(iconName, iconColor, iconSize).paint(p, QRect(iconX, iconY, iconSize, iconSize));
+
+        const QString countText = QString::number(count);
+        QFont cf = option.font;
+        cf.setPixelSize(11);
+        const QFontMetrics cfm(cf);
+        const int countW = cfm.horizontalAdvance(countText) + 8;
+
+        QFont tf = option.font;
+        tf.setPixelSize(12);
+        tf.setWeight(selected ? QFont::DemiBold : QFont::Normal);
+        p->setFont(tf);
+        p->setPen(m_theme.sidebarText);
+        const QRect textRect(iconX + iconSize + 8, r.top(), r.right() - (iconX + iconSize + 8) - countW - 6, r.height());
+        p->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
+                    p->fontMetrics().elidedText(label, Qt::ElideRight, textRect.width()));
+
+        p->setFont(cf);
+        p->setPen(m_theme.sidebarMuted);
+        p->drawText(r.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, countText);
+
+        p->restore();
+    }
+
+  private:
+    FinderThemeSpec m_theme;
+};
 
 QString rgbaCss(const QColor& c)
 {
@@ -1227,6 +1541,8 @@ void NotesWindow::setupMenus()
     fileMenu->addAction(QStringLiteral("Lock All Notes"), QKeySequence(QStringLiteral("Ctrl+Alt+L")), this,
                         &NotesWindow::lockAllNotes);
     fileMenu->addSeparator();
+    fileMenu->addAction(QStringLiteral("Import from Google Keep (Takeout)…"), this,
+                        &NotesWindow::importFromGoogleKeepDialog);
     fileMenu->addAction(QStringLiteral("Open Storage Folder"), this, [this]() {
         NotesStore* s = storeForAccount(m_selection.accountId);
         QDesktopServices::openUrl(QUrl::fromLocalFile(s ? s->rootDir() : m_primaryStore.rootDir()));
@@ -1240,7 +1556,7 @@ void NotesWindow::setupMenus()
     // Edit
     auto* editMenu = bar->addMenu(QStringLiteral("&Edit"));
     editMenu->addAction(QStringLiteral("Undo"), QKeySequence::Undo, this, [this]() {
-        if (m_rawMdBtn->isChecked() && m_rawEditor->hasFocus())
+        if (m_rawMdMode && m_rawEditor->hasFocus())
         {
             m_rawEditor->undo();
         }
@@ -1250,7 +1566,7 @@ void NotesWindow::setupMenus()
         }
     });
     editMenu->addAction(QStringLiteral("Redo"), QKeySequence::Redo, this, [this]() {
-        if (m_rawMdBtn->isChecked() && m_rawEditor->hasFocus())
+        if (m_rawMdMode && m_rawEditor->hasFocus())
         {
             m_rawEditor->redo();
         }
@@ -1261,7 +1577,7 @@ void NotesWindow::setupMenus()
     });
     editMenu->addSeparator();
     editMenu->addAction(QStringLiteral("Cut"), QKeySequence::Cut, this, [this]() {
-        if (m_rawMdBtn->isChecked() && m_rawEditor->hasFocus())
+        if (m_rawMdMode && m_rawEditor->hasFocus())
         {
             m_rawEditor->cut();
         }
@@ -1271,7 +1587,7 @@ void NotesWindow::setupMenus()
         }
     });
     editMenu->addAction(QStringLiteral("Copy"), QKeySequence::Copy, this, [this]() {
-        if (m_rawMdBtn->isChecked() && m_rawEditor->hasFocus())
+        if (m_rawMdMode && m_rawEditor->hasFocus())
         {
             m_rawEditor->copy();
         }
@@ -1281,7 +1597,7 @@ void NotesWindow::setupMenus()
         }
     });
     editMenu->addAction(QStringLiteral("Paste"), QKeySequence::Paste, this, [this]() {
-        if (m_rawMdBtn->isChecked() && m_rawEditor->hasFocus())
+        if (m_rawMdMode && m_rawEditor->hasFocus())
         {
             m_rawEditor->paste();
         }
@@ -1292,10 +1608,13 @@ void NotesWindow::setupMenus()
     });
     editMenu->addSeparator();
     editMenu->addAction(QStringLiteral("Find in Notes"), QKeySequence(QStringLiteral("Ctrl+F")), this, [this]() {
-        if (m_searchEdit)
+        QLineEdit* target = (m_prefs.galleryView && !m_galleryEditingNote && m_gallerySearchEdit)
+                                ? m_gallerySearchEdit
+                                : m_searchEdit;
+        if (target)
         {
-            m_searchEdit->setFocus();
-            m_searchEdit->selectAll();
+            target->setFocus();
+            target->selectAll();
         }
     });
 
@@ -1364,12 +1683,8 @@ void NotesWindow::setupMenus()
                                              QKeySequence(QStringLiteral("Ctrl+Alt+S")), this,
                                              [this](bool checked) { setSidebarVisible(checked); });
     m_toggleSidebarAct->setCheckable(true);
-    m_toggleRawMdAct = viewMenu->addAction(QStringLiteral("Raw Markdown"), this, [this](bool checked) {
-        if (m_rawMdBtn)
-        {
-            m_rawMdBtn->setChecked(checked);
-        }
-    });
+    m_toggleRawMdAct = viewMenu->addAction(QStringLiteral("Raw Markdown"), this,
+                                           [this](bool checked) { toggleRawMarkdown(checked); });
     m_toggleRawMdAct->setCheckable(true);
     viewMenu->addSeparator();
 
@@ -1407,223 +1722,7 @@ void NotesWindow::setupUi()
     rootLay->setContentsMargins(0, 0, 0, 0);
     rootLay->setSpacing(0);
 
-    // --- Unified Era Toolbar ---
-    m_toolbar = new QWidget(central);
-    m_toolbar->setObjectName(QStringLiteral("notesToolbar"));
-    m_toolbar->setFixedHeight(44);
-    auto* tb = new QHBoxLayout(m_toolbar);
-    tb->setContentsMargins(10, 6, 10, 6);
-    tb->setSpacing(5);
-
-    m_sidebarToggleBtn = new QPushButton(QStringLiteral("\u2630"), m_toolbar);
-    m_sidebarToggleBtn->setToolTip(QStringLiteral("Show/Hide Sidebar (Ctrl+Alt+S)"));
-    m_sidebarToggleBtn->setCheckable(true);
-    m_sidebarToggleBtn->setFixedWidth(30);
-    connect(m_sidebarToggleBtn, &QPushButton::clicked, this, [this](bool on) { setSidebarVisible(on); });
-    tb->addWidget(m_sidebarToggleBtn);
-
-    m_listViewBtn = new QPushButton(QStringLiteral("List"), m_toolbar);
-    m_listViewBtn->setToolTip(QStringLiteral("List View (Ctrl+1)"));
-    m_listViewBtn->setCheckable(true);
-    connect(m_listViewBtn, &QPushButton::clicked, this, [this]() { setViewMode(false); });
-    tb->addWidget(m_listViewBtn);
-
-    m_galleryViewBtn = new QPushButton(QStringLiteral("Gallery"), m_toolbar);
-    m_galleryViewBtn->setToolTip(QStringLiteral("Gallery View (Ctrl+2)"));
-    m_galleryViewBtn->setCheckable(true);
-    connect(m_galleryViewBtn, &QPushButton::clicked, this, [this]() { setViewMode(true); });
-    tb->addWidget(m_galleryViewBtn);
-
-    tb->addSpacing(4);
-
-    m_newNoteBtn = new QPushButton(QStringLiteral("+ New"), m_toolbar);
-    m_newNoteBtn->setToolTip(QStringLiteral("New Note (Ctrl+N)"));
-    connect(m_newNoteBtn, &QPushButton::clicked, this, [this]() { createNewNote(); });
-    tb->addWidget(m_newNoteBtn);
-
-    m_deleteBtn = new QPushButton(QStringLiteral("Trash"), m_toolbar);
-    m_deleteBtn->setToolTip(QStringLiteral("Move to Recently Deleted"));
-    connect(m_deleteBtn, &QPushButton::clicked, this, &NotesWindow::deleteCurrentNote);
-    tb->addWidget(m_deleteBtn);
-
-    m_restoreBtn = new QPushButton(QStringLiteral("Restore"), m_toolbar);
-    connect(m_restoreBtn, &QPushButton::clicked, this, &NotesWindow::restoreCurrentNote);
-    m_restoreBtn->setVisible(false);
-    tb->addWidget(m_restoreBtn);
-
-    m_permDeleteBtn = new QPushButton(QStringLiteral("Delete Permanently"), m_toolbar);
-    connect(m_permDeleteBtn, &QPushButton::clicked, this, &NotesWindow::deleteCurrentNotePermanently);
-    m_permDeleteBtn->setVisible(false);
-    tb->addWidget(m_permDeleteBtn);
-
-    tb->addSpacing(6);
-
-    auto* aaBtn = new QPushButton(QStringLiteral("Aa"), m_toolbar);
-    aaBtn->setToolTip(QStringLiteral("Paragraph & Text Formatting"));
-    auto* aaMenu = new QMenu(aaBtn);
-    aaMenu->addAction(QStringLiteral("Title"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Title); });
-    aaMenu->addAction(QStringLiteral("Heading"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Heading); });
-    aaMenu->addAction(QStringLiteral("Subheading"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Subheading); });
-    aaMenu->addAction(QStringLiteral("Body"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Body); });
-    aaMenu->addAction(QStringLiteral("Monostyled"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Monostyled); });
-    aaMenu->addAction(QStringLiteral("Block Quote"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Quote); });
-    aaMenu->addSeparator();
-    aaMenu->addAction(QStringLiteral("Bold (Ctrl+B)"), this, [this]() { m_richEditor->toggleBold(); });
-    aaMenu->addAction(QStringLiteral("Italic (Ctrl+I)"), this, [this]() { m_richEditor->toggleItalic(); });
-    aaMenu->addAction(QStringLiteral("Underline (Ctrl+U)"), this, [this]() { m_richEditor->toggleUnderline(); });
-    aaMenu->addAction(QStringLiteral("Strikethrough"), this, [this]() { m_richEditor->toggleStrikethrough(); });
-    aaMenu->addSeparator();
-    aaMenu->addAction(QStringLiteral("Bulleted List"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Bullet); });
-    aaMenu->addAction(QStringLiteral("Dashed List"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Dashed); });
-    aaMenu->addAction(QStringLiteral("Numbered List"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Numbered); });
-    aaMenu->addAction(QStringLiteral("Checklist"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Checklist); });
-    aaMenu->addSeparator();
-    aaMenu->addAction(QStringLiteral("Insert Divider (Ctrl+L)"), this, [this]() { m_richEditor->insertDivider(); });
-    aaMenu->addAction(QStringLiteral("Expand All Sections"), this, [this]() { m_richEditor->expandAllSections(); });
-    aaMenu->addAction(QStringLiteral("Collapse All Sections"), this, [this]() { m_richEditor->collapseAllSections(); });
-    connect(aaMenu, &QMenu::aboutToShow, this, [this, aaMenu]() { aaMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
-    aaBtn->setMenu(aaMenu);
-    tb->addWidget(aaBtn);
-    m_formatButtons.append(aaBtn);
-
-    auto* chkBtn = new QPushButton(QStringLiteral("\u2611"), m_toolbar);
-    chkBtn->setToolTip(QStringLiteral("Checklist (Ctrl+Shift+L)"));
-    connect(chkBtn, &QPushButton::clicked, this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Checklist); });
-    tb->addWidget(chkBtn);
-    m_formatButtons.append(chkBtn);
-
-    auto* tblBtn = new QPushButton(QStringLiteral("\u229E"), m_toolbar);
-    tblBtn->setToolTip(QStringLiteral("Table"));
-    auto* tblMenu = new QMenu(tblBtn);
-    connect(tblMenu, &QMenu::aboutToShow, this, [this, tblMenu]() {
-        tblMenu->clear();
-        tblMenu->setStyleSheet(finderMenuStylesheet(m_theme));
-        tblMenu->addAction(QStringLiteral("Insert 2\u00D72 Table"), this, [this]() { m_richEditor->insertTable(2, 2); });
-        tblMenu->addAction(QStringLiteral("Insert 3\u00D73 Table"), this, [this]() { m_richEditor->insertTable(3, 3); });
-        tblMenu->addAction(QStringLiteral("Insert Custom Table…"), this, &NotesWindow::promptInsertCustomTable);
-        if (m_richEditor->isInTable())
-        {
-            tblMenu->addSeparator();
-            tblMenu->addAction(QStringLiteral("Add Row Above"), this, [this]() { m_richEditor->addTableRow(false); });
-            tblMenu->addAction(QStringLiteral("Add Row Below"), this, [this]() { m_richEditor->addTableRow(true); });
-            tblMenu->addAction(QStringLiteral("Add Column Left"), this, [this]() { m_richEditor->addTableColumn(false); });
-            tblMenu->addAction(QStringLiteral("Add Column Right"), this, [this]() { m_richEditor->addTableColumn(true); });
-            tblMenu->addSeparator();
-            tblMenu->addAction(QStringLiteral("Delete Row"), this, [this]() { m_richEditor->deleteTableRow(); });
-            tblMenu->addAction(QStringLiteral("Delete Column"), this, [this]() { m_richEditor->deleteTableColumn(); });
-            tblMenu->addAction(QStringLiteral("Delete Table"), this, [this]() { m_richEditor->deleteTable(); });
-        }
-    });
-    tblBtn->setMenu(tblMenu);
-    tb->addWidget(tblBtn);
-    m_formatButtons.append(tblBtn);
-
-    auto* hlBtn = new QPushButton(QStringLiteral("Hl"), m_toolbar);
-    hlBtn->setToolTip(QStringLiteral("Highlight"));
-    auto* hlMenu = new QMenu(hlBtn);
-    hlMenu->addAction(QStringLiteral("None"), this, [this]() { m_richEditor->applyHighlight(QString()); });
-    hlMenu->addAction(QStringLiteral("Purple"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("purple")); });
-    hlMenu->addAction(QStringLiteral("Pink"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("pink")); });
-    hlMenu->addAction(QStringLiteral("Orange"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("orange")); });
-    hlMenu->addAction(QStringLiteral("Mint"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("mint")); });
-    hlMenu->addAction(QStringLiteral("Blue"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("blue")); });
-    connect(hlMenu, &QMenu::aboutToShow, this, [this, hlMenu]() { hlMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
-    hlBtn->setMenu(hlMenu);
-    tb->addWidget(hlBtn);
-    m_formatButtons.append(hlBtn);
-
-    tb->addStretch(1);
-
-    m_attachBtn = new QPushButton(QStringLiteral("\U0001F4CE"), m_toolbar);
-    m_attachBtn->setToolTip(QStringLiteral("Attach Image, File, Sketch, or Link"));
-    auto* attMenu = new QMenu(m_attachBtn);
-    attMenu->addAction(QStringLiteral("Insert Image…"), this, &NotesWindow::attachImageDialog);
-    attMenu->addAction(QStringLiteral("Insert PDF / File…"), this, &NotesWindow::attachFileDialog);
-    attMenu->addAction(QStringLiteral("New Sketch…"), this, &NotesWindow::createNewSketch);
-    attMenu->addAction(QStringLiteral("Insert Web Link…"), this, &NotesWindow::insertWebLinkDialog);
-    connect(attMenu, &QMenu::aboutToShow, this, [this, attMenu]() { attMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
-    m_attachBtn->setMenu(attMenu);
-    tb->addWidget(m_attachBtn);
-    m_formatButtons.append(m_attachBtn);
-
-    m_recordBtn = new QPushButton(QStringLiteral("\U0001F399"), m_toolbar);
-    m_recordBtn->setToolTip(QStringLiteral("Record Audio"));
-    connect(m_recordBtn, &QPushButton::clicked, this, &NotesWindow::toggleAudioRecording);
-    tb->addWidget(m_recordBtn);
-    m_formatButtons.append(m_recordBtn);
-
-    m_lockBtn = new QPushButton(QStringLiteral("\U0001F512"), m_toolbar);
-    m_lockBtn->setToolTip(QStringLiteral("Lock / Unlock Note"));
-    auto* lockMenu = new QMenu(m_lockBtn);
-    connect(lockMenu, &QMenu::aboutToShow, this, [this, lockMenu]() {
-        lockMenu->clear();
-        lockMenu->setStyleSheet(finderMenuStylesheet(m_theme));
-        const auto* n = findNote(m_currentRef);
-        if (n && !n->trashed)
-        {
-            if (n->locked)
-            {
-                lockMenu->addAction(QStringLiteral("Remove Lock…"), this, &NotesWindow::removeLockCurrentNote);
-            }
-            else
-            {
-                lockMenu->addAction(QStringLiteral("Lock This Note"), this, &NotesWindow::lockCurrentNote);
-            }
-        }
-        lockMenu->addAction(QStringLiteral("Lock All Notes (Ctrl+Alt+L)"), this, &NotesWindow::lockAllNotes);
-    });
-    m_lockBtn->setMenu(lockMenu);
-    tb->addWidget(m_lockBtn);
-
-    m_rawMdBtn = new QPushButton(QStringLiteral("Raw MD"), m_toolbar);
-    m_rawMdBtn->setToolTip(QStringLiteral("Toggle Raw Markdown View"));
-    m_rawMdBtn->setCheckable(true);
-    connect(m_rawMdBtn, &QPushButton::toggled, this, &NotesWindow::toggleRawMarkdown);
-    tb->addWidget(m_rawMdBtn);
-
-    m_pinBtn = new QPushButton(QStringLiteral("Pin"), m_toolbar);
-    m_pinBtn->setCheckable(true);
-    connect(m_pinBtn, &QPushButton::clicked, this, &NotesWindow::togglePinCurrent);
-    tb->addWidget(m_pinBtn);
-
-    m_sortCombo = new QComboBox(m_toolbar);
-    m_sortCombo->setToolTip(QStringLiteral("Sort Notes"));
-    m_sortCombo->setMinimumWidth(122);
-    m_sortCombo->addItem(QStringLiteral("Date Edited"), 0);
-    m_sortCombo->addItem(QStringLiteral("Date Edited \u2191"), 1);
-    m_sortCombo->addItem(QStringLiteral("Date Created"), 2);
-    m_sortCombo->addItem(QStringLiteral("Date Created \u2191"), 3);
-    m_sortCombo->addItem(QStringLiteral("Title (A\u2013Z)"), 4);
-    m_sortCombo->addItem(QStringLiteral("Title (Z\u2013A)"), 5);
-    connect(m_sortCombo, &QComboBox::activated, this, [this](int idx) {
-        const int code = m_sortCombo->itemData(idx).toInt();
-        if (m_selection.mode == SidebarMode::AccountFolder || m_selection.mode == SidebarMode::SmartFolder)
-        {
-            m_prefs.folderSortOverrides.insert(currentEffectiveSortKey(), code);
-        }
-        else
-        {
-            m_prefs.sortBy = (code == 2 || code == 3)
-                                 ? NotesStoreUtil::NoteSortBy::DateCreated
-                                 : ((code == 4 || code == 5) ? NotesStoreUtil::NoteSortBy::Title
-                                                             : NotesStoreUtil::NoteSortBy::DateEdited);
-            m_prefs.sortAscending = (code == 1 || code == 3 || code == 4);
-        }
-        savePrefs();
-        rebuildNotesView();
-    });
-    tb->addWidget(m_sortCombo);
-
-    m_searchEdit = new QLineEdit(m_toolbar);
-    m_searchEdit->setPlaceholderText(QStringLiteral("Search"));
-    m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->setFixedWidth(180);
-    connect(m_searchEdit, &QLineEdit::textChanged, this, &NotesWindow::rebuildNotesView);
-    tb->addWidget(m_searchEdit);
-
-    rootLay->addWidget(m_toolbar);
-
-    // --- 3-Pane Splitter ---
+    // --- 3-Pane Splitter (each column owns its aligned 48px header) ---
     m_splitter = new QSplitter(Qt::Horizontal, central);
     m_splitter->setChildrenCollapsible(false);
 
@@ -1640,13 +1739,47 @@ void NotesWindow::setupUi()
     sbCard->setFrameShape(QFrame::NoFrame);
     sbOuter->addWidget(sbCard);
     auto* sbLay = new QVBoxLayout(sbCard);
-    sbLay->setContentsMargins(8, 10, 8, 8);
-    sbLay->setSpacing(6);
+    sbLay->setContentsMargins(8, 0, 8, 8);
+    sbLay->setSpacing(4);
+
+    m_sidebarHeader = new QWidget(sbCard);
+    m_sidebarHeader->setObjectName(QStringLiteral("notesSidebarHeader"));
+    m_sidebarHeader->setFixedHeight(48);
+    auto* sbhLay = new QHBoxLayout(m_sidebarHeader);
+    sbhLay->setContentsMargins(4, 0, 2, 0);
+    sbhLay->setSpacing(6);
+    sbhLay->addStretch(1);
+
+    m_sideNewFolderBtn = new QPushButton(m_sidebarHeader);
+    m_sideNewFolderBtn->setObjectName(QStringLiteral("notesCircleBtn"));
+    m_sideNewFolderBtn->setFixedSize(30, 30);
+    m_sideNewFolderBtn->setToolTip(QStringLiteral("New Folder / Smart Folder"));
+    m_sideNewFolderBtn->setCursor(Qt::PointingHandCursor);
+    auto* sideNewFolderMenu = new QMenu(m_sideNewFolderBtn);
+    sideNewFolderMenu->addAction(QStringLiteral("New Folder…"), this, [this]() { promptNewFolder(); });
+    sideNewFolderMenu->addAction(QStringLiteral("New Smart Folder…"), this, [this]() { promptSmartFolderDialog(); });
+    connect(sideNewFolderMenu, &QMenu::aboutToShow, this,
+            [this, sideNewFolderMenu]() { sideNewFolderMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
+    m_sideNewFolderBtn->setMenu(sideNewFolderMenu);
+    sbhLay->addWidget(m_sideNewFolderBtn);
+
+    m_sidebarToggleBtn = new QPushButton(m_sidebarHeader);
+    m_sidebarToggleBtn->setObjectName(QStringLiteral("notesCircleBtn"));
+    m_sidebarToggleBtn->setFixedSize(30, 30);
+    m_sidebarToggleBtn->setToolTip(QStringLiteral("Hide Sidebar (Ctrl+Alt+S)"));
+    m_sidebarToggleBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_sidebarToggleBtn, &QPushButton::clicked, this, [this]() { setSidebarVisible(false); });
+    sbhLay->addWidget(m_sidebarToggleBtn);
+    sbLay->addWidget(m_sidebarHeader);
 
     auto* sidebarTree = new NotesSidebarTreeWidget(sbCard);
     sidebarTree->setHeaderHidden(true);
+    sidebarTree->setRootIsDecorated(false);
     sidebarTree->setFrameShape(QFrame::NoFrame);
     sidebarTree->setIndentation(14);
+    sidebarTree->setUniformRowHeights(false);
+    sidebarTree->setMouseTracking(true);
+    sidebarTree->setItemDelegate(new NotesSidebarDelegate(sidebarTree));
     sidebarTree->setContextMenuPolicy(Qt::CustomContextMenu);
     sidebarTree->setDropHandler([this](const QString& noteKey, const QString& kind, const QString& accountId,
                                        const QString& folderPath) {
@@ -1708,6 +1841,11 @@ void NotesWindow::setupUi()
         {
             m_selection = {SidebarMode::SmartFolder, defaultAccountId(), QString(),
                            item->data(0, Qt::UserRole + 2).toString()};
+        }
+        if (m_prefs.galleryView && m_galleryEditingNote)
+        {
+            m_galleryEditingNote = false;
+            updateGalleryLayoutState();
         }
         rebuildNotesView();
         const auto entries = filteredEntries();
@@ -1799,10 +1937,14 @@ void NotesWindow::setupUi()
     m_tagsScroll->setWidget(m_tagsContainer);
     sbLay->addWidget(m_tagsScroll);
 
-    m_newFolderBtn = new QPushButton(QStringLiteral("+ New Folder"), m_sidebarPane);
+    m_newFolderBtn = new QPushButton(QStringLiteral("New Folder"), m_sidebarPane);
+    m_newFolderBtn->setFlat(true);
+    m_newFolderBtn->setCursor(Qt::PointingHandCursor);
     auto* newFolderMenu = new QMenu(m_newFolderBtn);
     newFolderMenu->addAction(QStringLiteral("New Folder…"), this, [this]() { promptNewFolder(); });
     newFolderMenu->addAction(QStringLiteral("New Smart Folder…"), this, [this]() { promptSmartFolderDialog(); });
+    connect(newFolderMenu, &QMenu::aboutToShow, this,
+            [this, newFolderMenu]() { newFolderMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
     m_newFolderBtn->setMenu(newFolderMenu);
     sbLay->addWidget(m_newFolderBtn);
 
@@ -1810,20 +1952,118 @@ void NotesWindow::setupUi()
     m_listPane = new QWidget(m_splitter);
     m_listPane->setObjectName(QStringLiteral("notesListPane"));
     m_listPane->setMinimumWidth(240);
-    m_listPane->setMaximumWidth(440);
+    m_listPane->setMaximumWidth(420);
     auto* listLay = new QVBoxLayout(m_listPane);
     listLay->setContentsMargins(0, 0, 0, 0);
     listLay->setSpacing(0);
 
-    auto* listHeader = new QWidget(m_listPane);
-    auto* lhLay = new QHBoxLayout(listHeader);
-    lhLay->setContentsMargins(12, 10, 12, 6);
-    m_folderTitleLabel = new QLabel(QStringLiteral("All Notes"), listHeader);
+    m_listHeader = new QWidget(m_listPane);
+    m_listHeader->setObjectName(QStringLiteral("notesListHeader"));
+    m_listHeader->setFixedHeight(48);
+    auto* lhLay = new QHBoxLayout(m_listHeader);
+    lhLay->setContentsMargins(12, 4, 10, 4);
+    lhLay->setSpacing(8);
+
+    m_listSidebarToggleBtn = new QPushButton(m_listHeader);
+    m_listSidebarToggleBtn->setObjectName(QStringLiteral("notesCircleBtn"));
+    m_listSidebarToggleBtn->setFixedSize(30, 30);
+    m_listSidebarToggleBtn->setToolTip(QStringLiteral("Show Sidebar (Ctrl+Alt+S)"));
+    m_listSidebarToggleBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_listSidebarToggleBtn, &QPushButton::clicked, this, [this]() { setSidebarVisible(true); });
+    lhLay->addWidget(m_listSidebarToggleBtn);
+
+    auto* titleCol = new QVBoxLayout();
+    titleCol->setContentsMargins(0, 0, 0, 0);
+    titleCol->setSpacing(0);
+    m_folderTitleLabel = new QLabel(QStringLiteral("All Notes"), m_listHeader);
     m_folderTitleLabel->setTextFormat(Qt::PlainText);
-    lhLay->addWidget(m_folderTitleLabel, 1);
-    m_notesCountLabel = new QLabel(QStringLiteral("0"), listHeader);
-    lhLay->addWidget(m_notesCountLabel);
-    listLay->addWidget(listHeader);
+    titleCol->addWidget(m_folderTitleLabel);
+    m_notesCountLabel = new QLabel(QStringLiteral("0 notes"), m_listHeader);
+    m_notesCountLabel->setTextFormat(Qt::PlainText);
+    titleCol->addWidget(m_notesCountLabel);
+    lhLay->addLayout(titleCol, 1);
+
+    m_galleryComposeBtn = new QPushButton(m_listHeader);
+    m_galleryComposeBtn->setObjectName(QStringLiteral("notesCircleBtn"));
+    m_galleryComposeBtn->setFixedSize(30, 30);
+    m_galleryComposeBtn->setToolTip(QStringLiteral("New Note (Ctrl+N)"));
+    m_galleryComposeBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_galleryComposeBtn, &QPushButton::clicked, this, [this]() { createNewNote(); });
+    m_galleryComposeBtn->setVisible(false);
+    lhLay->addWidget(m_galleryComposeBtn);
+
+    m_gallerySearchEdit = new QLineEdit(m_listHeader);
+    m_gallerySearchEdit->setPlaceholderText(QStringLiteral("Search"));
+    m_gallerySearchEdit->setClearButtonEnabled(true);
+    m_gallerySearchEdit->setFixedWidth(180);
+    m_gallerySearchEdit->setVisible(false);
+    connect(m_gallerySearchEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (m_searchEdit && m_searchEdit->text() != text)
+        {
+            const QSignalBlocker b(m_searchEdit);
+            m_searchEdit->setText(text);
+        }
+        rebuildNotesView();
+    });
+    lhLay->addWidget(m_gallerySearchEdit);
+
+    m_listMoreBtn = new QPushButton(m_listHeader);
+    m_listMoreBtn->setObjectName(QStringLiteral("notesCircleBtn"));
+    m_listMoreBtn->setFixedSize(30, 30);
+    m_listMoreBtn->setToolTip(QStringLiteral("View & Sort Options"));
+    m_listMoreBtn->setCursor(Qt::PointingHandCursor);
+    auto* listMoreMenu = new QMenu(m_listMoreBtn);
+    connect(listMoreMenu, &QMenu::aboutToShow, this, [this, listMoreMenu]() {
+        listMoreMenu->clear();
+        listMoreMenu->setStyleSheet(finderMenuStylesheet(m_theme));
+        QAction* asList = listMoreMenu->addAction(QStringLiteral("View as List"), this, [this]() { setViewMode(false); });
+        asList->setCheckable(true);
+        asList->setChecked(!m_prefs.galleryView);
+        QAction* asGal = listMoreMenu->addAction(QStringLiteral("View as Gallery"), this, [this]() { setViewMode(true); });
+        asGal->setCheckable(true);
+        asGal->setChecked(m_prefs.galleryView);
+        listMoreMenu->addSeparator();
+
+        auto* sortMenu = listMoreMenu->addMenu(QStringLiteral("Sort By"));
+        sortMenu->setStyleSheet(finderMenuStylesheet(m_theme));
+        bool asc = false;
+        const auto curSort = currentSortBy(&asc);
+        auto addSort = [this, sortMenu, curSort, asc](const QString& lbl, int code,
+                                                      NotesStoreUtil::NoteSortBy mode, bool a) {
+            QAction* act = sortMenu->addAction(lbl, this, [this, code, mode, a]() {
+                if (m_selection.mode == SidebarMode::AccountFolder || m_selection.mode == SidebarMode::SmartFolder)
+                {
+                    m_prefs.folderSortOverrides.insert(currentEffectiveSortKey(), code);
+                }
+                else
+                {
+                    m_prefs.sortBy = mode;
+                    m_prefs.sortAscending = a;
+                }
+                savePrefs();
+                rebuildNotesView();
+            });
+            act->setCheckable(true);
+            act->setChecked(curSort == mode && asc == a);
+        };
+        addSort(QStringLiteral("Date Edited (Newest First)"), 0, NotesStoreUtil::NoteSortBy::DateEdited, false);
+        addSort(QStringLiteral("Date Edited (Oldest First)"), 1, NotesStoreUtil::NoteSortBy::DateEdited, true);
+        addSort(QStringLiteral("Date Created (Newest First)"), 2, NotesStoreUtil::NoteSortBy::DateCreated, false);
+        addSort(QStringLiteral("Date Created (Oldest First)"), 3, NotesStoreUtil::NoteSortBy::DateCreated, true);
+        addSort(QStringLiteral("Title (A–Z)"), 4, NotesStoreUtil::NoteSortBy::Title, true);
+        addSort(QStringLiteral("Title (Z–A)"), 5, NotesStoreUtil::NoteSortBy::Title, false);
+
+        listMoreMenu->addSeparator();
+        listMoreMenu->addAction(QStringLiteral("Import from Google Keep (Takeout)…"), this,
+                                &NotesWindow::importFromGoogleKeepDialog);
+        listMoreMenu->addAction(QStringLiteral("Open Storage Folder"), this, [this]() {
+            NotesStore* s = storeForAccount(m_selection.accountId);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(s ? s->rootDir() : m_primaryStore.rootDir()));
+        });
+    });
+    m_listMoreBtn->setMenu(listMoreMenu);
+    lhLay->addWidget(m_listMoreBtn);
+    listLay->addWidget(m_listHeader);
 
     m_trashBanner = new QFrame(m_listPane);
     auto* tbBannerLay = new QHBoxLayout(m_trashBanner);
@@ -1897,10 +2137,291 @@ void NotesWindow::setupUi()
     m_editorPane = new QWidget(m_splitter);
     m_editorPane->setObjectName(QStringLiteral("notesEditorPane"));
     auto* edLay = new QVBoxLayout(m_editorPane);
-    edLay->setContentsMargins(12, 8, 12, 8);
-    edLay->setSpacing(6);
+    edLay->setContentsMargins(0, 0, 0, 0);
+    edLay->setSpacing(0);
 
-    m_metaBtn = new QPushButton(m_editorPane);
+    // Per-column Editor Toolbar (Compose, grouped Format capsule, Share/More capsule, Search pill)
+    m_editorToolbar = new QWidget(m_editorPane);
+    m_editorToolbar->setObjectName(QStringLiteral("notesEditorToolbar"));
+    m_editorToolbar->setFixedHeight(48);
+    auto* etb = new QHBoxLayout(m_editorToolbar);
+    etb->setContentsMargins(14, 0, 14, 0);
+    etb->setSpacing(8);
+
+    m_backToGalleryBtn = new QPushButton(QStringLiteral("Gallery"), m_editorToolbar);
+    m_backToGalleryBtn->setObjectName(QStringLiteral("notesBackBtn"));
+    m_backToGalleryBtn->setCursor(Qt::PointingHandCursor);
+    m_backToGalleryBtn->setVisible(false);
+    connect(m_backToGalleryBtn, &QPushButton::clicked, this, [this]() {
+        flushPendingSave();
+        m_galleryEditingNote = false;
+        updateGalleryLayoutState();
+        rebuildNotesView();
+    });
+    etb->addWidget(m_backToGalleryBtn);
+
+    m_newNoteBtn = new QPushButton(m_editorToolbar);
+    m_newNoteBtn->setObjectName(QStringLiteral("notesCircleBtn"));
+    m_newNoteBtn->setFixedSize(32, 32);
+    m_newNoteBtn->setToolTip(QStringLiteral("New Note (Ctrl+N)"));
+    m_newNoteBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_newNoteBtn, &QPushButton::clicked, this, [this]() { createNewNote(); });
+    etb->addWidget(m_newNoteBtn);
+
+    m_restoreBtn = new QPushButton(QStringLiteral("Restore"), m_editorToolbar);
+    connect(m_restoreBtn, &QPushButton::clicked, this, &NotesWindow::restoreCurrentNote);
+    m_restoreBtn->setVisible(false);
+    etb->addWidget(m_restoreBtn);
+
+    m_permDeleteBtn = new QPushButton(QStringLiteral("Delete Permanently"), m_editorToolbar);
+    connect(m_permDeleteBtn, &QPushButton::clicked, this, &NotesWindow::deleteCurrentNotePermanently);
+    m_permDeleteBtn->setVisible(false);
+    etb->addWidget(m_permDeleteBtn);
+
+    etb->addStretch(1);
+
+    // Center format pill capsule
+    m_formatCapsule = new QFrame(m_editorToolbar);
+    m_formatCapsule->setObjectName(QStringLiteral("notesFormatCapsule"));
+    m_formatCapsule->setFixedHeight(34);
+    auto* fcLay = new QHBoxLayout(m_formatCapsule);
+    fcLay->setContentsMargins(6, 0, 6, 0);
+    fcLay->setSpacing(2);
+
+    auto makeCapBtn = [this](QWidget* parent, const QString& tip) {
+        auto* b = new QPushButton(parent);
+        b->setObjectName(QStringLiteral("notesCapsuleIconBtn"));
+        b->setFixedSize(30, 28);
+        b->setToolTip(tip);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
+
+    m_aaBtn = new QPushButton(QStringLiteral("Aa"), m_formatCapsule);
+    m_aaBtn->setObjectName(QStringLiteral("notesCapsuleTextBtn"));
+    m_aaBtn->setFixedSize(32, 28);
+    m_aaBtn->setToolTip(QStringLiteral("Paragraph & Text Formatting"));
+    m_aaBtn->setCursor(Qt::PointingHandCursor);
+    auto* aaMenu = new QMenu(m_aaBtn);
+    aaMenu->addAction(QStringLiteral("Title"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Title); });
+    aaMenu->addAction(QStringLiteral("Heading"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Heading); });
+    aaMenu->addAction(QStringLiteral("Subheading"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Subheading); });
+    aaMenu->addAction(QStringLiteral("Body"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Body); });
+    aaMenu->addAction(QStringLiteral("Monostyled"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Monostyled); });
+    aaMenu->addAction(QStringLiteral("Block Quote"), this, [this]() { m_richEditor->setParagraphStyle(NotesFormat::ParagraphStyle::Quote); });
+    aaMenu->addSeparator();
+    aaMenu->addAction(QStringLiteral("Bold (Ctrl+B)"), this, [this]() { m_richEditor->toggleBold(); });
+    aaMenu->addAction(QStringLiteral("Italic (Ctrl+I)"), this, [this]() { m_richEditor->toggleItalic(); });
+    aaMenu->addAction(QStringLiteral("Underline (Ctrl+U)"), this, [this]() { m_richEditor->toggleUnderline(); });
+    aaMenu->addAction(QStringLiteral("Strikethrough"), this, [this]() { m_richEditor->toggleStrikethrough(); });
+    aaMenu->addSeparator();
+    aaMenu->addAction(QStringLiteral("Bulleted List"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Bullet); });
+    aaMenu->addAction(QStringLiteral("Dashed List"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Dashed); });
+    aaMenu->addAction(QStringLiteral("Numbered List"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Numbered); });
+    aaMenu->addAction(QStringLiteral("Checklist"), this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Checklist); });
+    aaMenu->addSeparator();
+    aaMenu->addAction(QStringLiteral("Insert Divider (Ctrl+L)"), this, [this]() { m_richEditor->insertDivider(); });
+    aaMenu->addAction(QStringLiteral("Expand All Sections"), this, [this]() { m_richEditor->expandAllSections(); });
+    aaMenu->addAction(QStringLiteral("Collapse All Sections"), this, [this]() { m_richEditor->collapseAllSections(); });
+    connect(aaMenu, &QMenu::aboutToShow, this, [this, aaMenu]() { aaMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
+    m_aaBtn->setMenu(aaMenu);
+    fcLay->addWidget(m_aaBtn);
+    m_formatButtons.append(m_aaBtn);
+
+    m_chkBtn = makeCapBtn(m_formatCapsule, QStringLiteral("Checklist (Ctrl+Shift+L)"));
+    connect(m_chkBtn, &QPushButton::clicked, this, [this]() { m_richEditor->toggleListStyle(NotesFormat::ListKind::Checklist); });
+    fcLay->addWidget(m_chkBtn);
+    m_formatButtons.append(m_chkBtn);
+
+    m_tblBtn = makeCapBtn(m_formatCapsule, QStringLiteral("Table"));
+    auto* tblMenu = new QMenu(m_tblBtn);
+    connect(tblMenu, &QMenu::aboutToShow, this, [this, tblMenu]() {
+        tblMenu->clear();
+        tblMenu->setStyleSheet(finderMenuStylesheet(m_theme));
+        tblMenu->addAction(QStringLiteral("Insert 2\u00D72 Table"), this, [this]() { m_richEditor->insertTable(2, 2); });
+        tblMenu->addAction(QStringLiteral("Insert 3\u00D73 Table"), this, [this]() { m_richEditor->insertTable(3, 3); });
+        tblMenu->addAction(QStringLiteral("Insert Custom Table…"), this, &NotesWindow::promptInsertCustomTable);
+        if (m_richEditor->isInTable())
+        {
+            tblMenu->addSeparator();
+            tblMenu->addAction(QStringLiteral("Add Row Above"), this, [this]() { m_richEditor->addTableRow(false); });
+            tblMenu->addAction(QStringLiteral("Add Row Below"), this, [this]() { m_richEditor->addTableRow(true); });
+            tblMenu->addAction(QStringLiteral("Add Column Left"), this, [this]() { m_richEditor->addTableColumn(false); });
+            tblMenu->addAction(QStringLiteral("Add Column Right"), this, [this]() { m_richEditor->addTableColumn(true); });
+            tblMenu->addSeparator();
+            tblMenu->addAction(QStringLiteral("Delete Row"), this, [this]() { m_richEditor->deleteTableRow(); });
+            tblMenu->addAction(QStringLiteral("Delete Column"), this, [this]() { m_richEditor->deleteTableColumn(); });
+            tblMenu->addAction(QStringLiteral("Delete Table"), this, [this]() { m_richEditor->deleteTable(); });
+        }
+    });
+    m_tblBtn->setMenu(tblMenu);
+    fcLay->addWidget(m_tblBtn);
+    m_formatButtons.append(m_tblBtn);
+
+    m_attachBtn = makeCapBtn(m_formatCapsule, QStringLiteral("Attach Image, File, Sketch, or Link"));
+    auto* attMenu = new QMenu(m_attachBtn);
+    attMenu->addAction(QStringLiteral("Insert Image…"), this, &NotesWindow::attachImageDialog);
+    attMenu->addAction(QStringLiteral("Insert PDF / File…"), this, &NotesWindow::attachFileDialog);
+    attMenu->addAction(QStringLiteral("New Sketch…"), this, &NotesWindow::createNewSketch);
+    attMenu->addAction(QStringLiteral("Insert Web Link…"), this, &NotesWindow::insertWebLinkDialog);
+    connect(attMenu, &QMenu::aboutToShow, this, [this, attMenu]() { attMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
+    m_attachBtn->setMenu(attMenu);
+    fcLay->addWidget(m_attachBtn);
+    m_formatButtons.append(m_attachBtn);
+
+    m_hlBtn = makeCapBtn(m_formatCapsule, QStringLiteral("Highlight"));
+    auto* hlMenu = new QMenu(m_hlBtn);
+    hlMenu->addAction(QStringLiteral("None"), this, [this]() { m_richEditor->applyHighlight(QString()); });
+    hlMenu->addAction(QStringLiteral("Purple"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("purple")); });
+    hlMenu->addAction(QStringLiteral("Pink"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("pink")); });
+    hlMenu->addAction(QStringLiteral("Orange"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("orange")); });
+    hlMenu->addAction(QStringLiteral("Mint"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("mint")); });
+    hlMenu->addAction(QStringLiteral("Blue"), this, [this]() { m_richEditor->applyHighlight(QStringLiteral("blue")); });
+    connect(hlMenu, &QMenu::aboutToShow, this, [this, hlMenu]() { hlMenu->setStyleSheet(finderMenuStylesheet(m_theme)); });
+    m_hlBtn->setMenu(hlMenu);
+    fcLay->addWidget(m_hlBtn);
+    m_formatButtons.append(m_hlBtn);
+
+    m_recordBtn = makeCapBtn(m_formatCapsule, QStringLiteral("Record Audio"));
+    connect(m_recordBtn, &QPushButton::clicked, this, &NotesWindow::toggleAudioRecording);
+    fcLay->addWidget(m_recordBtn);
+    m_formatButtons.append(m_recordBtn);
+
+    m_lockBtn = makeCapBtn(m_formatCapsule, QStringLiteral("Lock / Unlock Note"));
+    auto* lockMenu = new QMenu(m_lockBtn);
+    connect(lockMenu, &QMenu::aboutToShow, this, [this, lockMenu]() {
+        lockMenu->clear();
+        lockMenu->setStyleSheet(finderMenuStylesheet(m_theme));
+        const auto* n = findNote(m_currentRef);
+        if (n && !n->trashed)
+        {
+            if (n->locked)
+            {
+                lockMenu->addAction(QStringLiteral("Remove Lock…"), this, &NotesWindow::removeLockCurrentNote);
+            }
+            else
+            {
+                lockMenu->addAction(QStringLiteral("Lock This Note"), this, &NotesWindow::lockCurrentNote);
+            }
+        }
+        lockMenu->addAction(QStringLiteral("Lock All Notes (Ctrl+Alt+L)"), this, &NotesWindow::lockAllNotes);
+    });
+    m_lockBtn->setMenu(lockMenu);
+    fcLay->addWidget(m_lockBtn);
+    etb->addWidget(m_formatCapsule);
+
+    etb->addStretch(1);
+
+    // Right share + more pill capsule
+    m_actionCapsule = new QFrame(m_editorToolbar);
+    m_actionCapsule->setObjectName(QStringLiteral("notesActionCapsule"));
+    m_actionCapsule->setFixedHeight(34);
+    auto* acLay = new QHBoxLayout(m_actionCapsule);
+    acLay->setContentsMargins(5, 0, 5, 0);
+    acLay->setSpacing(2);
+
+    m_shareBtn = makeCapBtn(m_actionCapsule, QStringLiteral("Share / Export"));
+    auto* shareMenu = new QMenu(m_shareBtn);
+    connect(shareMenu, &QMenu::aboutToShow, this, [this, shareMenu]() {
+        shareMenu->clear();
+        shareMenu->setStyleSheet(finderMenuStylesheet(m_theme));
+        const bool has = (findNote(m_currentRef) != nullptr);
+        shareMenu->addAction(QStringLiteral("Export as PDF…"), this, &NotesWindow::exportAsPdf)->setEnabled(has);
+        shareMenu->addAction(QStringLiteral("Export as HTML…"), this, &NotesWindow::exportAsHtml)->setEnabled(has);
+        shareMenu->addAction(QStringLiteral("Export as Markdown…"), this, &NotesWindow::exportAsMarkdown)->setEnabled(has);
+        shareMenu->addSeparator();
+        shareMenu->addAction(QStringLiteral("Print…"), this, &NotesWindow::printCurrentNote)->setEnabled(has);
+    });
+    m_shareBtn->setMenu(shareMenu);
+    acLay->addWidget(m_shareBtn);
+
+    m_moreBtn = makeCapBtn(m_actionCapsule, QStringLiteral("More Note Actions"));
+    auto* moreMenu = new QMenu(m_moreBtn);
+    connect(moreMenu, &QMenu::aboutToShow, this, [this, moreMenu]() {
+        moreMenu->clear();
+        moreMenu->setStyleSheet(finderMenuStylesheet(m_theme));
+        const auto* n = findNote(m_currentRef);
+        const bool has = (n != nullptr);
+        const bool trashed = has && n->trashed;
+        const bool locked = has && n->locked && !m_unlockedPasswords.contains(m_currentRef.key());
+        moreMenu->addAction(n && n->pinned ? QStringLiteral("Unpin Note") : QStringLiteral("Pin Note"),
+                            this, &NotesWindow::togglePinCurrent)->setEnabled(has && !trashed);
+        moreMenu->addAction(QStringLiteral("Duplicate Note"), this, [this]() {
+            if (!m_currentRef.isEmpty())
+            {
+                duplicateNote(m_currentRef);
+            }
+        })->setEnabled(has && !trashed);
+        moreMenu->addAction(QStringLiteral("Open in Separate Window"), this, [this]() {
+            if (!m_currentRef.isEmpty())
+            {
+                openPopoutFor(m_currentRef);
+            }
+        })->setEnabled(has);
+        moreMenu->addSeparator();
+        QAction* rawAct = moreMenu->addAction(QStringLiteral("Raw Markdown View"), this,
+                                              [this](bool checked) { toggleRawMarkdown(checked); });
+        rawAct->setCheckable(true);
+        rawAct->setChecked(m_rawMdMode);
+        rawAct->setEnabled(has && !locked);
+        moreMenu->addSeparator();
+        moreMenu->addAction(QStringLiteral("Move to Recently Deleted"), this,
+                            &NotesWindow::deleteCurrentNote)->setEnabled(has && !trashed);
+    });
+    m_moreBtn->setMenu(moreMenu);
+    acLay->addWidget(m_moreBtn);
+    etb->addWidget(m_actionCapsule);
+
+    m_searchEdit = new QLineEdit(m_editorToolbar);
+    m_searchEdit->setPlaceholderText(QStringLiteral("Search"));
+    m_searchEdit->setClearButtonEnabled(true);
+    m_searchEdit->setMinimumWidth(130);
+    m_searchEdit->setMaximumWidth(190);
+    connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (m_gallerySearchEdit && m_gallerySearchEdit->text() != text)
+        {
+            const QSignalBlocker b(m_gallerySearchEdit);
+            m_gallerySearchEdit->setText(text);
+        }
+        rebuildNotesView();
+    });
+    etb->addWidget(m_searchEdit);
+
+    edLay->addWidget(m_editorToolbar);
+
+    // Optional unobtrusive banner when mavernix-gdrive.service exists but Drive isn't mounted
+    m_driveBanner = new QFrame(m_editorPane);
+    m_driveBanner->setObjectName(QStringLiteral("notesDriveBanner"));
+    auto* dbLay = new QHBoxLayout(m_driveBanner);
+    dbLay->setContentsMargins(16, 6, 12, 6);
+    dbLay->setSpacing(8);
+    auto* dbLbl = new QLabel(QStringLiteral("Google Drive isn\u2019t mounted \u2014 showing On My Mac notes."), m_driveBanner);
+    dbLbl->setWordWrap(true);
+    dbLay->addWidget(dbLbl, 1);
+    auto* dbAcctBtn = new QPushButton(QStringLiteral("Open Internet Accounts"), m_driveBanner);
+    dbAcctBtn->setCursor(Qt::PointingHandCursor);
+    connect(dbAcctBtn, &QPushButton::clicked, this, []() {
+        QProcess::startDetached(QStringLiteral("mavernix-settings"), {QStringLiteral("accounts")});
+    });
+    dbLay->addWidget(dbAcctBtn);
+    auto* dbCloseBtn = new QPushButton(QStringLiteral("\u00D7"), m_driveBanner);
+    dbCloseBtn->setFixedSize(22, 22);
+    dbCloseBtn->setFlat(true);
+    dbCloseBtn->setCursor(Qt::PointingHandCursor);
+    connect(dbCloseBtn, &QPushButton::clicked, this, [this]() {
+        m_driveBannerDismissed = true;
+        updateDriveBannerVisibility();
+    });
+    dbLay->addWidget(dbCloseBtn);
+    m_driveBanner->setVisible(false);
+    edLay->addWidget(m_driveBanner);
+
+    auto* edBody = new QWidget(m_editorPane);
+    auto* edBodyLay = new QVBoxLayout(edBody);
+    edBodyLay->setContentsMargins(24, 6, 24, 10);
+    edBodyLay->setSpacing(6);
+
+    m_metaBtn = new QPushButton(edBody);
     m_metaBtn->setFlat(true);
     m_metaBtn->setCursor(Qt::PointingHandCursor);
     m_metaBtn->setToolTip(QStringLiteral("Click to toggle Edited / Created date"));
@@ -1908,16 +2429,16 @@ void NotesWindow::setupUi()
         m_showCreatedDate = !m_showCreatedDate;
         updateDateHeaderLabel(findNote(m_currentRef));
     });
-    edLay->addWidget(m_metaBtn, 0, Qt::AlignCenter);
+    edBodyLay->addWidget(m_metaBtn, 0, Qt::AlignCenter);
 
-    m_noteTagsRow = new QWidget(m_editorPane);
+    m_noteTagsRow = new QWidget(edBody);
     m_noteTagsRow->setLayout(new QHBoxLayout(m_noteTagsRow));
     m_noteTagsRow->layout()->setContentsMargins(4, 0, 4, 0);
     m_noteTagsRow->layout()->setSpacing(4);
     m_noteTagsRow->setVisible(false);
-    edLay->addWidget(m_noteTagsRow);
+    edBodyLay->addWidget(m_noteTagsRow);
 
-    m_recorderBar = new AudioRecorderBar(m_theme, m_editorPane);
+    m_recorderBar = new AudioRecorderBar(m_theme, edBody);
     connect(m_recorderBar, &AudioRecorderBar::recordingFinished, this,
             [this](const QString& relPath, const QString& displayName) {
                 NotesStore* store = storeForAccount(m_currentRef.accountId);
@@ -1929,12 +2450,12 @@ void NotesWindow::setupUi()
                 m_richEditor->insertAttachmentMarkdown(snippet, store->rootDir());
                 flushPendingSave();
                 rebuildAttachmentsStrip(m_currentRef.accountId,
-                                        m_rawMdBtn->isChecked() ? m_rawEditor->toPlainText()
-                                                                : m_richEditor->toMarkdown());
+                                        m_rawMdMode ? m_rawEditor->toPlainText()
+                                                    : m_richEditor->toMarkdown());
             });
-    edLay->addWidget(m_recorderBar);
+    edBodyLay->addWidget(m_recorderBar);
 
-    m_editorStack = new QStackedWidget(m_editorPane);
+    m_editorStack = new QStackedWidget(edBody);
 
     // Page 0: Live Rich WYSIWYG editor + optional Math Suggestion banner
     auto* richPage = new QWidget(m_editorStack);
@@ -1990,7 +2511,7 @@ void NotesWindow::setupUi()
     m_rawEditor = new QPlainTextEdit(m_editorStack);
     m_rawEditor->setFrameShape(QFrame::NoFrame);
     connect(m_rawEditor, &QPlainTextEdit::textChanged, this, [this]() {
-        if (m_loadingEditor || m_currentRef.isEmpty() || !m_rawMdBtn->isChecked())
+        if (m_loadingEditor || m_currentRef.isEmpty() || !m_rawMdMode)
         {
             return;
         }
@@ -2006,9 +2527,14 @@ void NotesWindow::setupUi()
     m_emptyTitleLabel = new QLabel(QStringLiteral("No Note Selected"), emptyPage);
     m_emptyTitleLabel->setAlignment(Qt::AlignCenter);
     emptyLay->addWidget(m_emptyTitleLabel);
-    auto* createBtn = new QPushButton(QStringLiteral("Create a Note"), emptyPage);
+    auto* createBtn = new QPushButton(QStringLiteral("New Note"), emptyPage);
     connect(createBtn, &QPushButton::clicked, this, [this]() { createNewNote(); });
     emptyLay->addWidget(createBtn, 0, Qt::AlignCenter);
+    auto* importKeepBtn = new QPushButton(QStringLiteral("Import from Google Keep…"), emptyPage);
+    importKeepBtn->setFlat(true);
+    importKeepBtn->setCursor(Qt::PointingHandCursor);
+    connect(importKeepBtn, &QPushButton::clicked, this, &NotesWindow::importFromGoogleKeepDialog);
+    emptyLay->addWidget(importKeepBtn, 0, Qt::AlignCenter);
     emptyLay->addStretch();
     m_editorStack->addWidget(emptyPage);
 
@@ -2051,28 +2577,16 @@ void NotesWindow::setupUi()
     lkLay->addStretch();
     m_editorStack->addWidget(m_lockedPage);
 
-    edLay->addWidget(m_editorStack, 1);
+    edBodyLay->addWidget(m_editorStack, 1);
 
-    m_attachmentsStrip = new QWidget(m_editorPane);
+    m_attachmentsStrip = new QWidget(edBody);
     auto* attStripLay = new QVBoxLayout(m_attachmentsStrip);
     attStripLay->setContentsMargins(6, 4, 6, 4);
     attStripLay->setSpacing(6);
     m_attachmentsStrip->setVisible(false);
-    edLay->addWidget(m_attachmentsStrip);
+    edBodyLay->addWidget(m_attachmentsStrip);
 
-    m_openDirBtn = new QPushButton(QStringLiteral("Open Folder"), m_editorPane);
-    m_openDirBtn->setFlat(true);
-    connect(m_openDirBtn, &QPushButton::clicked, this, [this]() {
-        NotesStore* s = storeForAccount(m_currentRef.isEmpty() ? m_selection.accountId : m_currentRef.accountId);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(s ? s->rootDir() : m_primaryStore.rootDir()));
-    });
-
-    auto* statusRow = new QHBoxLayout();
-    m_statusLabel = new QLabel(m_editorPane);
-    m_statusLabel->setTextFormat(Qt::PlainText);
-    statusRow->addWidget(m_statusLabel, 1);
-    statusRow->addWidget(m_openDirBtn);
-    edLay->addLayout(statusRow);
+    edLay->addWidget(edBody, 1);
 
     m_splitter->addWidget(m_sidebarPane);
     m_splitter->addWidget(m_listPane);
@@ -2129,119 +2643,169 @@ void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
                             finderMenuStylesheet(spec);
     setStyleSheet(baseCss);
 
-    const QString tbBg = isGlass
-                             ? finderCssColor(spec.contentBg)
-                             : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2)")
-                                   .arg(finderCssColor(spec.toolbarTop), finderCssColor(spec.toolbarBottom));
-    m_toolbar->setStyleSheet(
-        QStringLiteral("QWidget#notesToolbar { background: %1; border-bottom: %2; color: %3; }"
-                       "QPushButton { background-color: %4; border: 1px solid %5; border-radius: %6px;"
-                       "padding: 4px 9px; color: %3; font-size: 12px; }"
-                       "QPushButton:hover { background-color: %7; }"
-                       "QPushButton:checked { background-color: %8; color: #1a1a1a; border-color: %8; font-weight: 600; }"
-                       "QPushButton:disabled { color: %9; }"
-                       "QLineEdit { background-color: %10; border: 1px solid %11; border-radius: %6px;"
-                       "padding: 3px 10px; color: %3; font-size: 12px; }")
-            .arg(tbBg)
-            .arg(isGlass ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(finderCssColor(spec.toolbarBorder)))
-            .arg(finderCssColor(spec.textColor))
-            .arg(finderCssColor(spec.buttonBg))
-            .arg(finderCssColor(spec.buttonBorder))
-            .arg(spec.controlRadius)
-            .arg(finderCssColor(spec.buttonHover))
-            .arg(gold)
-            .arg(finderCssColor(spec.mutedText))
-            .arg(finderCssColor(spec.searchBg))
-            .arg(finderCssColor(spec.searchBorder)) +
-        finderComboStylesheet(spec));
+    const QString capBg = isGlass
+                              ? (spec.dark ? QStringLiteral("rgba(255,255,255,0.10)") : QStringLiteral("rgba(255,255,255,0.92)"))
+                              : finderCssColor(spec.buttonBg);
+    const QString capBorder = isGlass ? finderCssColor(spec.buttonBorder) : finderCssColor(spec.buttonBorder);
+    const QString capRadius = isGlass ? QStringLiteral("17px") : QStringLiteral("%1px").arg(qMax(5, spec.controlRadius));
+    const QString circleRadius = isGlass ? QStringLiteral("15px") : QStringLiteral("%1px").arg(qMax(5, spec.controlRadius));
+    const QString hoverFill = spec.dark ? QStringLiteral("rgba(255,255,255,0.14)") : QStringLiteral("rgba(0,0,0,0.08)");
+    const QString headerBg = isGlass
+                                 ? finderCssColor(spec.contentBg)
+                                 : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %1,stop:1 %2)")
+                                       .arg(finderCssColor(spec.toolbarTop), finderCssColor(spec.toolbarBottom));
+    const QString headerBorder = isGlass ? QStringLiteral("none")
+                                         : QStringLiteral("1px solid %1").arg(finderCssColor(spec.toolbarBorder));
 
-    applyFinderComboPalette(m_sortCombo, spec);
+    const QString circleBtnCss = QStringLiteral(
+                                     "QPushButton#notesCircleBtn { background-color: %1; border: 1px solid %2; "
+                                     "border-radius: %3; padding: 0px; color: %4; }"
+                                     "QPushButton#notesCircleBtn:hover { background-color: %5; }"
+                                     "QPushButton#notesCircleBtn:disabled { color: %6; }"
+                                     "QPushButton#notesCircleBtn::menu-indicator { image: none; width: 0px; }")
+                                     .arg(capBg, capBorder, circleRadius, finderCssColor(spec.textColor),
+                                          hoverFill, finderCssColor(spec.mutedText));
+
+    const QString searchCss = QStringLiteral(
+                                  "QLineEdit { background-color: %1; border: 1px solid %2; border-radius: %3px; "
+                                  "padding: 4px 10px 4px 6px; color: %4; font-size: 12px; }"
+                                  "QLineEdit:focus { border-color: %5; }")
+                                  .arg(finderCssColor(spec.searchBg), finderCssColor(spec.searchBorder))
+                                  .arg(isGlass ? 15 : qMax(6, spec.controlRadius))
+                                  .arg(finderCssColor(spec.textColor), gold);
 
     if (auto* sbOuter = qobject_cast<QVBoxLayout*>(m_sidebarPane->layout()))
     {
         sbOuter->setContentsMargins(isGlass ? 8 : 0, isGlass ? 8 : 0, isGlass ? 4 : 0, isGlass ? 8 : 0);
     }
+    if (auto* del = static_cast<NotesSidebarDelegate*>(m_sidebarTree->itemDelegate()))
+    {
+        del->setTheme(spec);
+    }
     m_sidebarPane->setStyleSheet(
         QStringLiteral("QWidget#notesSidebarHost { background-color: %1; }"
                        "QFrame#notesSidebarCard { background-color: %2; border: %3; border-radius: %4px; }"
+                       "QWidget#notesSidebarHeader { background: transparent; border: none; }"
                        "QWidget { color: %5; }"
                        "QTreeWidget { background-color: transparent; border: none; outline: 0; color: %5; }"
-                       "QTreeWidget::item { padding: 4px 6px; border-radius: %6px; }"
-                       "QTreeWidget::item:hover:!selected { background-color: %7; }"
-                       "QTreeWidget::item:selected { background-color: %8; color: #1a1a1a; font-weight: 600; }"
+                       "QTreeWidget::item { background: transparent; border: none; padding: 0px; }"
                        "QScrollArea { background: transparent; border: none; }")
             .arg(isGlass ? finderCssColor(spec.contentBg) : QStringLiteral("transparent"))
             .arg(sbBg)
             .arg(isGlass ? QStringLiteral("1px solid %1").arg(divCss) : QStringLiteral("none"))
             .arg(isGlass ? 12 : 0)
-            .arg(finderCssColor(spec.sidebarText))
-            .arg(spec.selectionRadius)
-            .arg(rgbaCss(spec.dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 14)))
-            .arg(gold));
+            .arg(finderCssColor(spec.sidebarText)) +
+        circleBtnCss);
 
     m_tagsHeaderLabel->setStyleSheet(
-        QStringLiteral("font-size: 10px; font-weight: 700; color: %1; letter-spacing: 0.6px; padding-left: 4px;"
-                       "background: transparent;")
+        QStringLiteral("font-size: 11px; font-weight: 600; color: %1; padding-left: 8px; background: transparent;")
             .arg(finderCssColor(spec.sidebarMuted)));
     m_newFolderBtn->setStyleSheet(
-        QStringLiteral("QPushButton { text-align: left; padding: 5px 10px; border: 1px solid %1; border-radius: %2px;"
-                       "background-color: %3; color: %4; font-size: 12px; }"
-                       "QPushButton:hover { background-color: %5; }"
-                       "QPushButton::menu-indicator { subcontrol-position: right center; right: 6px; }")
-            .arg(finderCssColor(spec.buttonBorder))
-            .arg(spec.controlRadius)
-            .arg(finderCssColor(spec.buttonBg))
-            .arg(finderCssColor(spec.textColor))
-            .arg(finderCssColor(spec.buttonHover)));
+        QStringLiteral("QPushButton { text-align: left; padding: 4px 8px; border: none; border-radius: 6px; "
+                       "background: transparent; color: %1; font-size: 12px; }"
+                       "QPushButton:hover { background-color: %2; color: %3; }"
+                       "QPushButton::menu-indicator { image: none; width: 0px; }")
+            .arg(finderCssColor(spec.sidebarMuted), hoverFill, finderCssColor(spec.sidebarText)));
+    m_newFolderBtn->setIcon(makeNotesIcon(QStringLiteral("new_folder"), spec.sidebarMuted, 14));
 
     m_listPane->setStyleSheet(
         QStringLiteral("QWidget#notesListPane { background-color: %1; color: %2; }"
+                       "QWidget#notesListHeader { background: %3; border-bottom: %4; }"
                        "QListWidget { background-color: %1; border: none; outline: 0; color: %2; }"
-                       "QListWidget::item { border-bottom: 1px solid %3; }"
-                       "QListWidget::item:selected { background-color: %4; border-radius: %5px; }"
+                       "QListWidget::item { border: none; background: transparent; padding: 0px; }"
+                       "QListWidget::item:selected { background: transparent; }"
                        "QScrollArea { background-color: %1; border: none; }")
-            .arg(finderCssColor(spec.contentBg))
-            .arg(finderCssColor(spec.textColor))
-            .arg(finderCssColor(isGlass ? finderScaledAlpha(spec.divider, 0.6) : spec.divider))
-            .arg(isGlass ? (spec.dark ? QStringLiteral("rgba(255,214,10,0.28)") : QStringLiteral("rgba(255,214,10,0.32)"))
-                         : rgbaCss(spec.dark ? QColor(255, 214, 10, 56) : QColor(214, 152, 0, 56)))
-            .arg(isGlass ? 10 : 6));
+            .arg(finderCssColor(spec.contentBg), finderCssColor(spec.textColor), headerBg, headerBorder) +
+        circleBtnCss + searchCss);
 
     m_folderTitleLabel->setStyleSheet(
-        QStringLiteral("font-size: 15px; font-weight: 700; color: %1; background: transparent;")
+        QStringLiteral("font-size: 13px; font-weight: 700; color: %1; background: transparent;")
             .arg(finderCssColor(spec.textColor)));
     m_notesCountLabel->setStyleSheet(
-        QStringLiteral("font-size: 12px; color: %1; background: transparent;")
+        QStringLiteral("font-size: 11px; color: %1; background: transparent;")
             .arg(finderCssColor(spec.mutedText)));
     m_trashBanner->setStyleSheet(
         QStringLiteral("QFrame { background-color: %1; border-bottom: 1px solid %2; }"
                        "QLabel { font-size: 11px; color: %3; background: transparent; border: none; }"
                        "QPushButton { padding: 3px 10px; border: 1px solid %2; border-radius: 5px; font-size: 11px;"
                        "background-color: %4; color: %5; }")
-            .arg(finderCssColor(spec.altRowBg))
-            .arg(divCss)
-            .arg(finderCssColor(spec.mutedText))
-            .arg(finderCssColor(spec.buttonBg))
-            .arg(finderCssColor(spec.textColor)));
+            .arg(finderCssColor(spec.altRowBg), divCss, finderCssColor(spec.mutedText),
+                 finderCssColor(spec.buttonBg), finderCssColor(spec.textColor)));
 
     m_editorPane->setStyleSheet(QStringLiteral("QWidget#notesEditorPane { background-color: %1; color: %2; }")
-                                    .arg(finderCssColor(spec.contentBg))
-                                    .arg(finderCssColor(spec.textColor)));
+                                    .arg(finderCssColor(spec.contentBg), finderCssColor(spec.textColor)));
+    m_editorToolbar->setStyleSheet(
+        QStringLiteral("QWidget#notesEditorToolbar { background: %1; border-bottom: %2; }"
+                       "QFrame#notesFormatCapsule, QFrame#notesActionCapsule { "
+                       "background-color: %3; border: 1px solid %4; border-radius: %5; }"
+                       "QPushButton#notesCapsuleIconBtn, QPushButton#notesCapsuleTextBtn { "
+                       "background: transparent; border: none; border-radius: 12px; padding: 0px; color: %6; "
+                       "font-size: 13px; font-weight: 500; }"
+                       "QPushButton#notesCapsuleIconBtn:hover, QPushButton#notesCapsuleTextBtn:hover { "
+                       "background-color: %7; }"
+                       "QPushButton#notesCapsuleIconBtn:disabled, QPushButton#notesCapsuleTextBtn:disabled { "
+                       "color: %8; }"
+                       "QPushButton#notesCapsuleIconBtn::menu-indicator, "
+                       "QPushButton#notesCapsuleTextBtn::menu-indicator { image: none; width: 0px; }"
+                       "QPushButton#notesBackBtn { background-color: %3; border: 1px solid %4; "
+                       "border-radius: %9; padding: 4px 12px; color: %6; font-size: 12px; font-weight: 500; }"
+                       "QPushButton#notesBackBtn:hover { background-color: %7; }")
+            .arg(headerBg, headerBorder, capBg, capBorder, capRadius,
+                 finderCssColor(spec.textColor), hoverFill, finderCssColor(spec.mutedText), circleRadius) +
+        circleBtnCss + searchCss);
+
+    m_driveBanner->setStyleSheet(
+        QStringLiteral("QFrame#notesDriveBanner { background-color: %1; border-bottom: 1px solid %2; }"
+                       "QLabel { font-size: 12px; color: %3; background: transparent; border: none; }"
+                       "QPushButton { background-color: %4; color: %3; border: 1px solid %2; "
+                       "border-radius: 6px; padding: 3px 10px; font-size: 11px; }"
+                       "QPushButton:hover { background-color: %5; }")
+            .arg(spec.dark ? QStringLiteral("#2d2c28") : QStringLiteral("#fff9e6"),
+                 divCss, finderCssColor(spec.textColor), finderCssColor(spec.buttonBg), hoverFill));
+
+    // Refresh crisp monochrome vector icons to match the active theme color.
+    const QColor icCol = spec.textColor;
+    m_sideNewFolderBtn->setIcon(makeNotesIcon(QStringLiteral("new_folder"), icCol, 16));
+    m_sidebarToggleBtn->setIcon(makeNotesIcon(QStringLiteral("sidebar"), icCol, 16));
+    m_listSidebarToggleBtn->setIcon(makeNotesIcon(QStringLiteral("sidebar"), icCol, 16));
+    m_listMoreBtn->setIcon(makeNotesIcon(QStringLiteral("more"), icCol, 16));
+    m_galleryComposeBtn->setIcon(makeNotesIcon(QStringLiteral("compose"), icCol, 16));
+    m_backToGalleryBtn->setIcon(makeNotesIcon(QStringLiteral("back"), icCol, 14));
+    m_newNoteBtn->setIcon(makeNotesIcon(QStringLiteral("compose"), icCol, 16));
+    m_chkBtn->setIcon(makeNotesIcon(QStringLiteral("checklist"), icCol, 16));
+    m_tblBtn->setIcon(makeNotesIcon(QStringLiteral("table"), icCol, 16));
+    m_attachBtn->setIcon(makeNotesIcon(QStringLiteral("attach"), icCol, 16));
+    m_hlBtn->setIcon(makeNotesIcon(QStringLiteral("highlight"), icCol, 16));
+    m_recordBtn->setIcon(makeNotesIcon(QStringLiteral("mic"), icCol, 16));
+    m_lockBtn->setIcon(makeNotesIcon(QStringLiteral("lock"), icCol, 16));
+    m_shareBtn->setIcon(makeNotesIcon(QStringLiteral("share"), icCol, 16));
+    m_moreBtn->setIcon(makeNotesIcon(QStringLiteral("more"), icCol, 16));
+
+    // Add/update leading monochrome search icons
+    for (QLineEdit* se : {m_searchEdit, m_gallerySearchEdit})
+    {
+        if (!se) continue;
+        const auto acts = se->actions();
+        for (QAction* a : acts)
+        {
+            if (a->property("notesSearchIcon").toBool())
+            {
+                se->removeAction(a);
+                a->deleteLater();
+            }
+        }
+        QAction* sAct = se->addAction(makeNotesIcon(QStringLiteral("search"), spec.mutedText, 14),
+                                      QLineEdit::LeadingPosition);
+        sAct->setProperty("notesSearchIcon", true);
+    }
+
     m_metaBtn->setStyleSheet(
         QStringLiteral("QPushButton { color: %1; font-size: 11px; border: none; background: transparent; padding: 2px 6px; }"
                        "QPushButton:hover { color: %2; }")
-            .arg(finderCssColor(spec.mutedText))
-            .arg(finderCssColor(spec.textColor)));
+            .arg(finderCssColor(spec.mutedText), finderCssColor(spec.textColor)));
     m_emptyTitleLabel->setStyleSheet(
         QStringLiteral("font-size: 18px; font-weight: 600; color: %1; background: transparent;")
             .arg(finderCssColor(spec.mutedText)));
-    m_statusLabel->setStyleSheet(
-        QStringLiteral("font-size: 11px; color: %1; background: transparent;")
-            .arg(finderCssColor(spec.mutedText)));
-    m_openDirBtn->setStyleSheet(
-        QStringLiteral("QPushButton { font-size: 11px; color: %1; border: none; background: transparent; }"
-                       "QPushButton:hover { text-decoration: underline; }")
-            .arg(gold));
     m_permDeleteBtn->setStyleSheet(QStringLiteral("color: #ff3b30; font-weight: 600;"));
 
     applyEditorFontSize();
@@ -2249,9 +2813,11 @@ void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
     {
         m_recorderBar->applyTheme(spec);
     }
+    updateDriveBannerVisibility();
     rebuildTagsBar();
     rebuildNotesView();
     rebuildNoteTagsBar(findNote(m_currentRef));
+    m_sidebarTree->viewport()->update();
     update();
 }
 
@@ -2306,8 +2872,10 @@ void NotesWindow::rebuildSidebar()
             }
         }
     }
-    auto* quickItem = new QTreeWidgetItem(m_sidebarTree, {QStringLiteral("Quick Notes  (%1)").arg(quickCount)});
+    auto* quickItem = new QTreeWidgetItem(m_sidebarTree);
     quickItem->setData(0, Qt::UserRole, QStringLiteral("quick_notes"));
+    quickItem->setData(0, Qt::UserRole + 3, quickCount);
+    quickItem->setData(0, Qt::UserRole + 4, QStringLiteral("Quick Notes"));
     if (m_selection.mode == SidebarMode::QuickNotes)
     {
         toSelect = quickItem;
@@ -2356,27 +2924,26 @@ void NotesWindow::rebuildSidebar()
             return total;
         };
 
-        auto* header = new QTreeWidgetItem(m_sidebarTree, {title.toUpper()});
+        auto* header = new QTreeWidgetItem(m_sidebarTree);
         header->setFlags(Qt::ItemIsEnabled);
         header->setData(0, Qt::UserRole, QStringLiteral("header"));
-        QFont hf = header->font(0);
-        hf.setPointSize(9);
-        hf.setBold(true);
-        header->setFont(0, hf);
-        header->setForeground(0, m_theme.sidebarMuted);
+        header->setData(0, Qt::UserRole + 4, title);
 
-        auto* allItem = new QTreeWidgetItem(
-            m_sidebarTree, {QStringLiteral("All %1  (%2)").arg(title).arg(allCount)});
+        auto* allItem = new QTreeWidgetItem(m_sidebarTree);
         allItem->setData(0, Qt::UserRole, QStringLiteral("all"));
         allItem->setData(0, Qt::UserRole + 1, acctId);
+        allItem->setData(0, Qt::UserRole + 3, allCount);
+        allItem->setData(0, Qt::UserRole + 4, QStringLiteral("All %1").arg(title));
         if (m_selection.mode == SidebarMode::AccountAll && m_selection.accountId == acctId)
         {
             toSelect = allItem;
         }
 
-        auto* rootItem = new QTreeWidgetItem(m_sidebarTree, {QStringLiteral("Notes  (%1)").arg(rootCount)});
+        auto* rootItem = new QTreeWidgetItem(m_sidebarTree);
         rootItem->setData(0, Qt::UserRole, QStringLiteral("root"));
         rootItem->setData(0, Qt::UserRole + 1, acctId);
+        rootItem->setData(0, Qt::UserRole + 3, rootCount);
+        rootItem->setData(0, Qt::UserRole + 4, QStringLiteral("Notes"));
         if (m_selection.mode == SidebarMode::AccountRoot && m_selection.accountId == acctId)
         {
             toSelect = rootItem;
@@ -2390,12 +2957,12 @@ void NotesWindow::rebuildSidebar()
             const QString parentPath = (slash >= 0) ? folderPath.left(slash) : QString();
             const int count = recursiveCount(folderPath);
             QTreeWidgetItem* parentItem = folderItems.value(parentPath, nullptr);
-            auto* fItem = parentItem
-                              ? new QTreeWidgetItem(parentItem, {QStringLiteral("%1  (%2)").arg(leaf).arg(count)})
-                              : new QTreeWidgetItem(m_sidebarTree, {QStringLiteral("%1  (%2)").arg(leaf).arg(count)});
+            auto* fItem = parentItem ? new QTreeWidgetItem(parentItem) : new QTreeWidgetItem(m_sidebarTree);
             fItem->setData(0, Qt::UserRole, QStringLiteral("folder"));
             fItem->setData(0, Qt::UserRole + 1, acctId);
             fItem->setData(0, Qt::UserRole + 2, folderPath);
+            fItem->setData(0, Qt::UserRole + 3, count);
+            fItem->setData(0, Qt::UserRole + 4, leaf);
             fItem->setExpanded(true);
             folderItems.insert(folderPath, fItem);
             if (m_selection.mode == SidebarMode::AccountFolder && m_selection.accountId == acctId &&
@@ -2405,10 +2972,11 @@ void NotesWindow::rebuildSidebar()
             }
         }
 
-        auto* trashItem =
-            new QTreeWidgetItem(m_sidebarTree, {QStringLiteral("Recently Deleted  (%1)").arg(trashCount)});
+        auto* trashItem = new QTreeWidgetItem(m_sidebarTree);
         trashItem->setData(0, Qt::UserRole, QStringLiteral("trash"));
         trashItem->setData(0, Qt::UserRole + 1, acctId);
+        trashItem->setData(0, Qt::UserRole + 3, trashCount);
+        trashItem->setData(0, Qt::UserRole + 4, QStringLiteral("Recently Deleted"));
         if (m_selection.mode == SidebarMode::AccountTrash && m_selection.accountId == acctId)
         {
             toSelect = trashItem;
@@ -2430,14 +2998,10 @@ void NotesWindow::rebuildSidebar()
 
     if (!m_prefs.smartFolders.isEmpty())
     {
-        auto* sfHeader = new QTreeWidgetItem(m_sidebarTree, {QStringLiteral("SMART FOLDERS")});
+        auto* sfHeader = new QTreeWidgetItem(m_sidebarTree);
         sfHeader->setFlags(Qt::ItemIsEnabled);
         sfHeader->setData(0, Qt::UserRole, QStringLiteral("header"));
-        QFont hf = sfHeader->font(0);
-        hf.setPointSize(9);
-        hf.setBold(true);
-        sfHeader->setFont(0, hf);
-        sfHeader->setForeground(0, m_theme.sidebarMuted);
+        sfHeader->setData(0, Qt::UserRole + 4, QStringLiteral("Smart Folders"));
 
         for (const auto& sf : m_prefs.smartFolders)
         {
@@ -2452,9 +3016,11 @@ void NotesWindow::rebuildSidebar()
                     }
                 }
             }
-            auto* sfItem = new QTreeWidgetItem(m_sidebarTree, {QStringLiteral("%1  (%2)").arg(sf.name).arg(count)});
+            auto* sfItem = new QTreeWidgetItem(m_sidebarTree);
             sfItem->setData(0, Qt::UserRole, QStringLiteral("smart"));
             sfItem->setData(0, Qt::UserRole + 2, sf.id);
+            sfItem->setData(0, Qt::UserRole + 3, count);
+            sfItem->setData(0, Qt::UserRole + 4, sf.name);
             if (m_selection.mode == SidebarMode::SmartFolder && m_selection.smartFolderId == sf.id)
             {
                 toSelect = sfItem;
@@ -2570,33 +3136,7 @@ void NotesWindow::updateHeaderAndBanner(int count)
     m_trashBanner->setVisible(isTrash);
     m_emptyTrashBtn->setEnabled(isTrash && count > 0);
 
-    // Sync sort combo
-    bool asc = false;
-    const auto sortBy = currentSortBy(&asc);
-    int code = 0;
-    if (sortBy == NotesStoreUtil::NoteSortBy::DateEdited)
-    {
-        code = asc ? 1 : 0;
-    }
-    else if (sortBy == NotesStoreUtil::NoteSortBy::DateCreated)
-    {
-        code = asc ? 3 : 2;
-    }
-    else
-    {
-        code = asc ? 4 : 5;
-    }
-    const QSignalBlocker blocker(m_sortCombo);
-    const int idx = m_sortCombo->findData(code);
-    if (idx >= 0)
-    {
-        m_sortCombo->setCurrentIndex(idx);
-    }
-
-    NotesStore* activeStore = storeForAccount(m_selection.accountId);
-    const bool isCloud = activeStore && activeStore->usingGoogleDrive();
-    m_statusLabel->setText(isCloud ? QStringLiteral("Google Drive \u00B7 ~/Google Drive/Notes")
-                                   : QStringLiteral("On My Mac \u00B7 ~/.local/share/mavernix/notes"));
+    updateDriveBannerVisibility();
 }
 
 void NotesWindow::rebuildNotesView()
@@ -2627,11 +3167,16 @@ void NotesWindow::rebuildListView(const QList<ScopedEntry>& entries, bool trashO
     const bool groupByDate = (sortBy != NotesStoreUtil::NoteSortBy::Title);
     const qint64 nowEpoch = QDateTime::currentSecsSinceEpoch();
 
+    const QString selFill = m_theme.dark ? QStringLiteral("rgba(255,214,10,0.28)") : QStringLiteral("#fce89c");
+    const QString sepColor = m_theme.dark ? QStringLiteral("rgba(255,255,255,0.09)") : QStringLiteral("rgba(0,0,0,0.08)");
+    const QIcon folderIcon = makeNotesIcon(QStringLiteral("folder"), m_theme.mutedText, 11);
+
     QString lastGroup;
     QListWidgetItem* restoreItem = nullptr;
 
-    for (const ScopedEntry& se : entries)
+    for (int idx = 0; idx < entries.size(); ++idx)
     {
+        const ScopedEntry& se = entries[idx];
         const auto& n = se.entry;
         QString group;
         if (!trashOnly && n.pinned)
@@ -2651,28 +3196,40 @@ void NotesWindow::rebuildListView(const QList<ScopedEntry>& entries, bool trashO
             lastGroup = group;
             auto* hdr = new QListWidgetItem(m_notesList);
             hdr->setFlags(Qt::NoItemFlags);
-            hdr->setSizeHint(QSize(0, 26));
+            hdr->setSizeHint(QSize(0, 32));
             auto* hdrLbl = new QLabel(group, m_notesList);
             hdrLbl->setTextFormat(Qt::PlainText);
             hdrLbl->setStyleSheet(
-                QStringLiteral("font-size: 11px; font-weight: 700; color: %1; padding: 6px 10px 2px 10px;"
-                               "background-color: %2;")
-                    .arg(m_theme.mutedText.name(QColor::HexRgb))
-                    .arg(m_theme.contentBg.name(QColor::HexRgb)));
+                QStringLiteral("font-size: 13px; font-weight: 700; color: %1; padding: 10px 14px 4px 14px; "
+                               "background: transparent;")
+                    .arg(finderCssColor(m_theme.textColor)));
             m_notesList->setItemWidget(hdr, hdrLbl);
         }
 
         const NoteRef ref{se.accountId, n.relPath};
+        const bool isSelected = (ref == m_currentRef);
+        const bool nextSelected = (idx + 1 < entries.size()) &&
+                                  (NoteRef{entries[idx + 1].accountId, entries[idx + 1].entry.relPath} == m_currentRef);
+
         auto* item = new QListWidgetItem(m_notesList);
         item->setData(Qt::UserRole, ref.key());
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
-        item->setSizeHint(QSize(0, 68));
+        item->setSizeHint(QSize(0, 78));
 
-        auto* row = new QWidget(m_notesList);
-        row->setStyleSheet(QStringLiteral("background: transparent;"));
-        auto* hLay = new QHBoxLayout(row);
-        hLay->setContentsMargins(10, 7, 10, 7);
-        hLay->setSpacing(8);
+        auto* outer = new QWidget(m_notesList);
+        outer->setStyleSheet(QStringLiteral("background: transparent;"));
+        auto* outerLay = new QVBoxLayout(outer);
+        outerLay->setContentsMargins(8, 2, 8, 2);
+        outerLay->setSpacing(0);
+
+        auto* card = new QFrame(outer);
+        card->setObjectName(QStringLiteral("noteRowCard"));
+        card->setStyleSheet(
+            QStringLiteral("QFrame#noteRowCard { background-color: %1; border-radius: 10px; border: none; }")
+                .arg(isSelected ? selFill : QStringLiteral("transparent")));
+        auto* hLay = new QHBoxLayout(card);
+        hLay->setContentsMargins(12, 8, 12, 7);
+        hLay->setSpacing(10);
 
         auto* textCol = new QVBoxLayout();
         textCol->setContentsMargins(0, 0, 0, 0);
@@ -2680,11 +3237,11 @@ void NotesWindow::rebuildListView(const QList<ScopedEntry>& entries, bool trashO
 
         const QString titlePrefix =
             (n.locked ? QStringLiteral("\U0001F512 ") : QString()) + (n.pinned ? QStringLiteral("\u2605 ") : QString());
-        auto* titleLbl = new QLabel(titlePrefix + n.title, row);
+        auto* titleLbl = new QLabel(titlePrefix + n.title, card);
         titleLbl->setTextFormat(Qt::PlainText);
         titleLbl->setStyleSheet(
-            QStringLiteral("font-size: 13px; font-weight: 600; color: %1; background: transparent;")
-                .arg(m_theme.textColor.name(QColor::HexRgb)));
+            QStringLiteral("font-size: 13px; font-weight: 700; color: %1; background: transparent;")
+                .arg(finderCssColor(m_theme.textColor)));
         textCol->addWidget(titleLbl);
 
         const QString when = formatModified(sortBy == NotesStoreUtil::NoteSortBy::DateCreated && n.createdEpoch > 0
@@ -2695,11 +3252,11 @@ void NotesWindow::rebuildListView(const QList<ScopedEntry>& entries, bool trashO
         {
             subText += (subText.isEmpty() ? QString() : QStringLiteral("  ")) + n.snippet;
         }
-        auto* subLbl = new QLabel(subText, row);
+        auto* subLbl = new QLabel(subText, card);
         subLbl->setTextFormat(Qt::PlainText);
         subLbl->setStyleSheet(
             QStringLiteral("font-size: 11px; color: %1; background: transparent;")
-                .arg(m_theme.mutedText.name(QColor::HexRgb)));
+                .arg(finderCssColor(m_theme.mutedText)));
         textCol->addWidget(subLbl);
 
         QStringList metaParts;
@@ -2726,31 +3283,49 @@ void NotesWindow::rebuildListView(const QList<ScopedEntry>& entries, bool trashO
                 metaParts.append(accountDisplayName(se.accountId));
             }
         }
-        auto* metaLbl = new QLabel(metaParts.join(QStringLiteral("  \u00B7  ")), row);
+        auto* metaRow = new QHBoxLayout();
+        metaRow->setContentsMargins(0, 1, 0, 0);
+        metaRow->setSpacing(4);
+        auto* fIconLbl = new QLabel(card);
+        fIconLbl->setPixmap(folderIcon.pixmap(QSize(11, 11)));
+        fIconLbl->setStyleSheet(QStringLiteral("background: transparent;"));
+        metaRow->addWidget(fIconLbl);
+        auto* metaLbl = new QLabel(metaParts.join(QStringLiteral("  \u00B7  ")), card);
         metaLbl->setTextFormat(Qt::PlainText);
         metaLbl->setStyleSheet(
-            QStringLiteral("font-size: 10px; color: %1; background: transparent;")
-                .arg(m_theme.mutedText.name(QColor::HexRgb)));
-        textCol->addWidget(metaLbl);
+            QStringLiteral("font-size: 11px; color: %1; background: transparent;")
+                .arg(finderCssColor(m_theme.mutedText)));
+        metaRow->addWidget(metaLbl, 1);
+        textCol->addLayout(metaRow);
 
         hLay->addLayout(textCol, 1);
 
         const QString thumbPath = resolveThumbnailPath(se.accountId, n.firstImageRelPath);
         if (!thumbPath.isEmpty())
         {
-            const QPixmap pm = roundedThumbnail(thumbPath, 44);
+            const QPixmap pm = roundedThumbnail(thumbPath, 48);
             if (!pm.isNull())
             {
-                auto* imgLbl = new QLabel(row);
-                imgLbl->setFixedSize(44, 44);
+                auto* imgLbl = new QLabel(card);
+                imgLbl->setFixedSize(48, 48);
                 imgLbl->setPixmap(pm);
                 imgLbl->setStyleSheet(QStringLiteral("background: transparent;"));
                 hLay->addWidget(imgLbl);
             }
         }
 
-        m_notesList->setItemWidget(item, row);
-        if (ref == m_currentRef)
+        outerLay->addWidget(card, 1);
+
+        if (!isSelected && !nextSelected && idx + 1 < entries.size())
+        {
+            auto* div = new QFrame(outer);
+            div->setFixedHeight(1);
+            div->setStyleSheet(QStringLiteral("background-color: %1; border: none; margin: 0 12px;").arg(sepColor));
+            outerLay->addWidget(div);
+        }
+
+        m_notesList->setItemWidget(item, outer);
+        if (isSelected)
         {
             restoreItem = item;
         }
@@ -2785,7 +3360,12 @@ void NotesWindow::rebuildGalleryView(const QList<ScopedEntry>& entries, bool tra
                     rebuildGalleryView(filteredEntries(), m_selection.mode == SidebarMode::AccountTrash);
                 }
             },
-            [this](const NoteRef& dbl) { openPopoutFor(dbl); },
+            [this](const NoteRef& dbl) {
+                flushPendingSave();
+                loadNoteIntoEditor(dbl);
+                m_galleryEditingNote = true;
+                updateGalleryLayoutState();
+            },
             [this](const NoteRef& ctxRef, const QPoint& gp) { showNoteContextMenu(ctxRef, gp); }, m_galleryGridHost);
         lay->addWidget(card);
     }
@@ -2875,7 +3455,6 @@ void NotesWindow::loadNoteIntoEditor(const NoteRef& ref)
         m_lockedHintLabel->setVisible(!m_prefs.lockPasswordHint.isEmpty());
         m_unlockPwEdit->clear();
         m_unlockErrorLabel->clear();
-        m_pinBtn->setChecked(note->pinned);
         m_editorStack->setCurrentIndex(3);
         updateToolbarState();
         return;
@@ -2898,8 +3477,7 @@ void NotesWindow::loadNoteIntoEditor(const NoteRef& ref)
     updateDateHeaderLabel(note);
     rebuildNoteTagsBar(note);
     rebuildAttachmentsStrip(ref.accountId, displayContent);
-    m_pinBtn->setChecked(note->pinned);
-    m_editorStack->setCurrentIndex(m_rawMdBtn->isChecked() ? 1 : 0);
+    m_editorStack->setCurrentIndex(m_rawMdMode ? 1 : 0);
     updateToolbarState();
 }
 
@@ -2917,7 +3495,7 @@ void NotesWindow::flushPendingSave()
         m_dirty = false;
         return;
     }
-    const QString text = m_rawMdBtn->isChecked() ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown();
+    const QString text = m_rawMdMode ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown();
     m_dirty = false;
     bool ok = false;
     if (note->locked)
@@ -2955,26 +3533,21 @@ void NotesWindow::updateToolbarState()
     const bool hasNote = (note != nullptr);
     const bool trashed = hasNote && note->trashed;
     const bool stillLocked = hasNote && note->locked && !m_unlockedPasswords.contains(m_currentRef.key());
-    const bool editingRich = hasNote && !trashed && !stillLocked && !m_rawMdBtn->isChecked();
+    const bool editingRich = hasNote && !trashed && !stillLocked && !m_rawMdMode;
 
     for (QPushButton* btn : m_formatButtons)
     {
         btn->setEnabled(editingRich);
     }
-    m_rawMdBtn->setEnabled(hasNote && !stillLocked);
     m_toggleRawMdAct->setEnabled(hasNote && !stillLocked);
-    m_toggleRawMdAct->setChecked(m_rawMdBtn->isChecked());
-    m_pinBtn->setVisible(!trashed);
-    m_pinBtn->setEnabled(hasNote && !trashed);
-    m_deleteBtn->setVisible(!trashed);
-    m_deleteBtn->setEnabled(hasNote && !trashed);
+    m_toggleRawMdAct->setChecked(m_rawMdMode);
     m_restoreBtn->setVisible(trashed);
     m_permDeleteBtn->setVisible(trashed);
 }
 
 void NotesWindow::applyLinePrefix(const QString& prefix)
 {
-    if (!m_rawMdBtn->isChecked())
+    if (!m_rawMdMode)
     {
         if (prefix == QLatin1String("# "))
         {
@@ -3009,7 +3582,7 @@ void NotesWindow::applyLinePrefix(const QString& prefix)
 
 void NotesWindow::wrapSelection(const QString& marker)
 {
-    if (!m_rawMdBtn->isChecked())
+    if (!m_rawMdMode)
     {
         if (marker == QLatin1String("**"))
         {
@@ -3092,12 +3665,12 @@ void NotesWindow::navigateToNoteLink(const QString& target)
             }
         }
     }
-    m_statusLabel->setText(QStringLiteral("Linked note not found: %1").arg(trimmed));
+    m_metaBtn->setText(QStringLiteral("Linked note not found: %1").arg(trimmed));
 }
 
 void NotesWindow::promptInsertCustomTable()
 {
-    if (m_rawMdBtn->isChecked() || m_currentRef.isEmpty())
+    if (m_rawMdMode || m_currentRef.isEmpty())
     {
         return;
     }
@@ -3162,9 +3735,14 @@ void NotesWindow::createNewNote(const QString& forcedFolder, const QString& forc
     const QString rel = store->createNote(targetFolder, initContent);
     if (!rel.isEmpty())
     {
-        m_rawMdBtn->setChecked(false);
+        m_rawMdMode = false;
         const NoteRef ref{accountId, rel};
         loadNoteIntoEditor(ref);
+        if (m_prefs.galleryView)
+        {
+            m_galleryEditingNote = true;
+            updateGalleryLayoutState();
+        }
         refreshNoteLinkCandidates();
         rebuildSidebar();
         rebuildNotesView();
@@ -3805,6 +4383,7 @@ void NotesWindow::showNoteContextMenu(const NoteRef& ref, const QPoint& globalPo
 
 void NotesWindow::toggleRawMarkdown(bool enabled)
 {
+    m_rawMdMode = enabled;
     const auto* note = findNote(m_currentRef);
     NotesStore* store = storeForAccount(m_currentRef.accountId);
     if (!note || !store)
@@ -3848,21 +4427,205 @@ void NotesWindow::toggleRawMarkdown(bool enabled)
 void NotesWindow::setViewMode(bool gallery)
 {
     m_prefs.galleryView = gallery;
-    m_listViewBtn->setChecked(!gallery);
-    m_galleryViewBtn->setChecked(gallery);
+    if (!gallery)
+    {
+        m_galleryEditingNote = false;
+    }
     m_viewListAct->setChecked(!gallery);
     m_viewGalleryAct->setChecked(gallery);
+    updateGalleryLayoutState();
     savePrefs();
     rebuildNotesView();
+}
+
+void NotesWindow::updateGalleryLayoutState()
+{
+    const bool showFullGallery = m_prefs.galleryView && !m_galleryEditingNote;
+    const bool editingFromGallery = m_prefs.galleryView && m_galleryEditingNote;
+
+    if (showFullGallery)
+    {
+        m_listPane->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_listPane->setVisible(true);
+        m_editorPane->setVisible(false);
+        m_backToGalleryBtn->setVisible(false);
+        if (m_galleryComposeBtn) m_galleryComposeBtn->setVisible(true);
+        if (m_gallerySearchEdit) m_gallerySearchEdit->setVisible(true);
+    }
+    else if (editingFromGallery)
+    {
+        m_listPane->setVisible(false);
+        m_editorPane->setVisible(true);
+        m_backToGalleryBtn->setVisible(true);
+        if (m_galleryComposeBtn) m_galleryComposeBtn->setVisible(false);
+        if (m_gallerySearchEdit) m_gallerySearchEdit->setVisible(false);
+    }
+    else
+    {
+        m_listPane->setMaximumWidth(420);
+        m_listPane->setVisible(true);
+        m_editorPane->setVisible(true);
+        m_backToGalleryBtn->setVisible(false);
+        if (m_galleryComposeBtn) m_galleryComposeBtn->setVisible(false);
+        if (m_gallerySearchEdit) m_gallerySearchEdit->setVisible(false);
+    }
 }
 
 void NotesWindow::setSidebarVisible(bool visible)
 {
     m_prefs.sidebarVisible = visible;
     m_sidebarPane->setVisible(visible);
-    m_sidebarToggleBtn->setChecked(visible);
+    if (m_listSidebarToggleBtn)
+    {
+        m_listSidebarToggleBtn->setVisible(!visible);
+    }
     m_toggleSidebarAct->setChecked(visible);
     savePrefs();
+}
+
+void NotesWindow::updateDriveBannerVisibility()
+{
+    if (!m_driveBanner)
+    {
+        return;
+    }
+    const QString unitPath = QDir::homePath() + QStringLiteral("/.config/systemd/user/mavernix-gdrive.service");
+    const bool unitExists = QFileInfo::exists(unitPath);
+    const bool shouldShow = unitExists && !m_primaryStore.usingGoogleDrive() && !m_driveBannerDismissed;
+    m_driveBanner->setVisible(shouldShow);
+}
+
+void NotesWindow::importFromGoogleKeepDialog()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Import from Google Keep (Takeout)"));
+    dlg.setMinimumWidth(460);
+    dlg.setStyleSheet(finderDialogStylesheet(m_theme));
+
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel(
+        QStringLiteral("Google Keep has no public consumer OAuth API, so import uses a one-time export from "
+                       "takeout.google.com (select <b>Keep</b>, download the ZIP or extract the <b>Keep/</b> folder)."),
+        &dlg);
+    intro->setWordWrap(true);
+    lay->addWidget(intro);
+
+    auto* form = new QFormLayout();
+    auto* pathEdit = new QLineEdit(&dlg);
+    pathEdit->setPlaceholderText(QStringLiteral("Select Takeout .zip or Keep/ folder…"));
+    auto* pickRow = new QHBoxLayout();
+    pickRow->addWidget(pathEdit, 1);
+    auto* zipBtn = new QPushButton(QStringLiteral("Choose ZIP…"), &dlg);
+    auto* dirBtn = new QPushButton(QStringLiteral("Choose Folder…"), &dlg);
+    pickRow->addWidget(zipBtn);
+    pickRow->addWidget(dirBtn);
+    connect(zipBtn, &QPushButton::clicked, &dlg, [this, pathEdit]() {
+        const QString p = QFileDialog::getOpenFileName(
+            this, QStringLiteral("Select Google Takeout ZIP"), QDir::homePath() + QStringLiteral("/Downloads"),
+            QStringLiteral("ZIP Archives (*.zip);;All Files (*)"));
+        if (!p.isEmpty()) pathEdit->setText(p);
+    });
+    connect(dirBtn, &QPushButton::clicked, &dlg, [this, pathEdit]() {
+        const QString p = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("Select Extracted Keep Folder"), QDir::homePath() + QStringLiteral("/Downloads"));
+        if (!p.isEmpty()) pathEdit->setText(p);
+    });
+    form->addRow(QStringLiteral("Source:"), pickRow);
+
+    auto* folderEdit = new QLineEdit(QStringLiteral("Google Keep"), &dlg);
+    folderEdit->setPlaceholderText(QStringLiteral("Leave blank for root Notes"));
+    form->addRow(QStringLiteral("Target Folder:"), folderEdit);
+
+    auto* labelsAsFoldersChk = new QCheckBox(QStringLiteral("Use Keep labels as folders (otherwise #tags)"), &dlg);
+    form->addRow(QString(), labelsAsFoldersChk);
+    auto* archivedChk = new QCheckBox(QStringLiteral("Import archived notes into 'Archived' folder"), &dlg);
+    archivedChk->setChecked(true);
+    form->addRow(QString(), archivedChk);
+    auto* trashedChk = new QCheckBox(QStringLiteral("Include trashed notes (placed in Recently Deleted)"), &dlg);
+    form->addRow(QString(), trashedChk);
+    auto* dedupeChk = new QCheckBox(QStringLiteral("Skip duplicates already in Notes"), &dlg);
+    dedupeChk->setChecked(true);
+    form->addRow(QString(), dedupeChk);
+    lay->addLayout(form);
+
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    clearDialogButtonIcons(box);
+    box->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Import"));
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(box);
+
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    const QString srcPath = pathEdit->text().trimmed();
+    if (srcPath.isEmpty())
+    {
+        return;
+    }
+    NotesStore* targetStore = storeForAccount(defaultAccountId());
+    if (!targetStore)
+    {
+        return;
+    }
+
+    NotesKeepImport::KeepImportOptions opts;
+    opts.targetFolder = NotesStoreUtil::sanitizeFolderPath(folderEdit->text());
+    opts.labelsAsFolders = labelsAsFoldersChk->isChecked();
+    opts.importArchived = archivedChk->isChecked();
+    opts.importTrashed = trashedChk->isChecked();
+    opts.skipDuplicates = dedupeChk->isChecked();
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QFileInfo fi(srcPath);
+    const auto res = (fi.isFile() && srcPath.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive))
+                         ? NotesKeepImport::importFromZip(srcPath, targetStore, opts)
+                         : NotesKeepImport::importFromDirectory(srcPath, targetStore, opts);
+    QApplication::restoreOverrideCursor();
+
+    if (!res.ok)
+    {
+        QMessageBox::warning(this, QStringLiteral("Google Keep Import Failed"), res.errorMessage);
+        return;
+    }
+
+    refreshNoteLinkCandidates();
+    rebuildSidebar();
+    rebuildTagsBar();
+    rebuildNotesView();
+    const auto entries = filteredEntries();
+    if (!entries.isEmpty())
+    {
+        loadNoteIntoEditor(NoteRef{entries.first().accountId, entries.first().entry.relPath});
+    }
+
+    QString summary = QStringLiteral("Imported %1 note%2 (%3 attachment%4).")
+                          .arg(res.imported)
+                          .arg(res.imported == 1 ? QString() : QStringLiteral("s"))
+                          .arg(res.attachmentsImported)
+                          .arg(res.attachmentsImported == 1 ? QString() : QStringLiteral("s"));
+    if (res.archivedCount > 0)
+    {
+        summary += QStringLiteral("\nArchived: %1").arg(res.archivedCount);
+    }
+    if (res.trashedCount > 0)
+    {
+        summary += QStringLiteral("\nMoved to Recently Deleted: %1").arg(res.trashedCount);
+    }
+    if (res.skippedDuplicates > 0)
+    {
+        summary += QStringLiteral("\nSkipped duplicates: %1").arg(res.skippedDuplicates);
+    }
+    if (res.skippedTrashed > 0)
+    {
+        summary += QStringLiteral("\nSkipped trashed: %1").arg(res.skippedTrashed);
+    }
+    if (res.errors > 0)
+    {
+        summary += QStringLiteral("\nErrors: %1").arg(res.errors);
+    }
+    QMessageBox::information(this, QStringLiteral("Google Keep Import Complete"), summary);
 }
 
 void NotesWindow::openPreferencesDialog()
@@ -4132,7 +4895,7 @@ void NotesWindow::handleAttachmentImported(const QString& relPath, const QString
     m_richEditor->insertAttachmentMarkdown(snippet, store->rootDir());
     flushPendingSave();
     rebuildAttachmentsStrip(m_currentRef.accountId,
-                            m_rawMdBtn->isChecked() ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown());
+                            m_rawMdMode ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown());
 
     if (kind == NotesAttachments::AttachmentKind::Image || kind == NotesAttachments::AttachmentKind::Pdf)
     {
@@ -4682,7 +5445,7 @@ void NotesWindow::exportAsMarkdown()
     {
         return;
     }
-    const QString md = m_rawMdBtn->isChecked() ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown();
+    const QString md = m_rawMdMode ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown();
     QSaveFile sf(path);
     if (sf.open(QIODevice::WriteOnly))
     {
