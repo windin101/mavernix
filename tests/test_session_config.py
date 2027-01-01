@@ -2332,6 +2332,83 @@ class TestRetroOsxThemes(SessionTestCase):
         self.assertFalse(first.exists())
         self.assertTrue((second / "theme.toml").is_file())
 
+    def test_find_theme_applies_user_theme_overrides(self):
+        user_themes = self.home / ".local" / "share" / "mavernix" / "themes"
+        overrides = self.home / ".local" / "share" / "mavernix" / "theme-overrides"
+
+        base_dir = user_themes / "override-base"
+        child_dir = user_themes / "override-child"
+        grandchild_dir = user_themes / "override-grandchild"
+        (base_dir / "images").mkdir(parents=True, exist_ok=True)
+        child_dir.mkdir(parents=True, exist_ok=True)
+        (grandchild_dir / "images").mkdir(parents=True, exist_ok=True)
+
+        (base_dir / "theme.toml").write_text('[theme]\nname = "Base"\nformat = 0\n', encoding="utf-8")
+        (base_dir / "images" / "panel-logo.png").write_bytes(b"base-logo")
+        (base_dir / "images" / "other.png").write_bytes(b"other")
+
+        (child_dir / "theme.toml").write_text(
+            'based_on = "override-base"\n[theme]\nname = "Child"\nformat = 0\n',
+            encoding="utf-8",
+        )
+        (grandchild_dir / "theme.toml").write_text(
+            'based_on = "override-child"\n[theme]\nname = "Grandchild"\nformat = 0\n',
+            encoding="utf-8",
+        )
+        (grandchild_dir / "images" / "panel-logo.png").write_bytes(b"grandchild-logo")
+
+        base_override = overrides / "override-base"
+        (base_override / "images").mkdir(parents=True, exist_ok=True)
+        (base_override / "images" / "panel-logo.png").write_bytes(b"user-apple-base")
+        (base_override / "theme.toml").write_text(
+            '[theme]\nname = "Poison"\nformat = 0\n',
+            encoding="utf-8",
+        )
+
+        env = {
+            **self.environment,
+            "XDG_CACHE_HOME": str(self.home / ".cache"),
+            "PYTHONPATH": f"{self.environment['PYTHONPATH']}:{SESSION_SOURCE_DIR}",
+        }
+
+        def resolve(name):
+            proc = subprocess.run(
+                [sys.executable, "-c", f"import themes; print(themes.find_theme({name!r}))"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            return Path(proc.stdout.strip())
+
+        # 1. Standalone base theme picks up asset override without poisoning theme.toml.
+        resolved_base = resolve("override-base")
+        self.assertNotEqual(resolved_base, base_dir)
+        self.assertEqual((resolved_base / "images" / "panel-logo.png").read_bytes(), b"user-apple-base")
+        self.assertEqual((resolved_base / "images" / "other.png").read_bytes(), b"other")
+        self.assertIn('name = "Base"', (resolved_base / "theme.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("Poison", (resolved_base / "theme.toml").read_text(encoding="utf-8"))
+
+        # 2. Child with no image of its own inherits parent's override.
+        resolved_child = resolve("override-child")
+        self.assertEqual((resolved_child / "images" / "panel-logo.png").read_bytes(), b"user-apple-base")
+
+        # 3. Grandchild with its own image beats parent override, and its own override wins over both.
+        resolved_gc_1 = resolve("override-grandchild")
+        self.assertEqual((resolved_gc_1 / "images" / "panel-logo.png").read_bytes(), b"grandchild-logo")
+
+        gc_override = overrides / "override-grandchild"
+        (gc_override / "images").mkdir(parents=True, exist_ok=True)
+        gc_logo = gc_override / "images" / "panel-logo.png"
+        gc_logo.write_bytes(b"user-apple-grandchild")
+
+        resolved_gc_2 = resolve("override-grandchild")
+        self.assertNotEqual(resolved_gc_1, resolved_gc_2)
+        self.assertEqual((resolved_gc_2 / "images" / "panel-logo.png").read_bytes(), b"user-apple-grandchild")
+
+        # 4. Removing the override restores the original asset and invalidates the cache.
+        gc_logo.unlink()
+        resolved_gc_3 = resolve("override-grandchild")
+        self.assertNotEqual(resolved_gc_2, resolved_gc_3)
+        self.assertEqual((resolved_gc_3 / "images" / "panel-logo.png").read_bytes(), b"grandchild-logo")
+
     def test_dynamic_wallpaper_xmp_and_reset_keys(self):
         import base64
         import plistlib

@@ -174,6 +174,28 @@ def user_themes_dir():
     return Path(data_home) / "mavernix" / "themes"
 
 
+def user_theme_overrides_dir():
+    """Per-theme asset overrides (e.g. locally generated logos), layered above
+    each matching theme in a chain without shadowing its theme.toml."""
+    data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(data_home) / "mavernix" / "theme-overrides"
+
+
+def asset_layers_for_chain(chain):
+    """Interleaves any user asset override directory right before each theme
+    folder in `chain`, so overrides win over their own theme while child
+    themes (and child overrides) still win over base themes."""
+    overrides_root = user_theme_overrides_dir()
+    layers = []
+    for folder in chain:
+        if is_safe_name(folder.name):
+            override = overrides_root / folder.name
+            if override.is_dir() and not override.is_symlink():
+                layers.append(override)
+        layers.append(folder)
+    return layers
+
+
 def theme_folders():
     """Where themes are looked for: the user's own first, then the installed ones."""
     return [user_themes_dir(), THEMES_DIR]
@@ -478,7 +500,8 @@ def find_theme(name):
     if not is_safe_name(name):
         fail(f'theme name "{name}" contains invalid characters')
     chain = theme_chain(name)
-    if len(chain) == 1:
+    layers = asset_layers_for_chain(chain)
+    if len(layers) == 1:
         return chain[0]
 
     tables = format_tables()
@@ -490,9 +513,10 @@ def find_theme(name):
 
     hasher = hashlib.sha256()
     hasher.update(joined_toml.encode("utf-8"))
-    for chain_folder in chain:
-        for entry in sorted(chain_folder.rglob("*")):
-            rel = entry.relative_to(chain_folder).as_posix()
+    for layer in layers:
+        hasher.update(f"\0@layer\0{layer}\0".encode("utf-8"))
+        for entry in sorted(layer.rglob("*")):
+            rel = entry.relative_to(layer).as_posix()
             if rel == THEME_FILE:
                 continue
             try:
@@ -513,7 +537,7 @@ def find_theme(name):
     folder.parent.mkdir(parents=True, exist_ok=True)
     fresh = folder.parent / f"{name}.new.{os.getpid()}"
     shutil.rmtree(fresh, ignore_errors=True)
-    link_files(chain, fresh)
+    link_files(layers, fresh)
     (fresh / THEME_FILE).write_text(joined_toml)
     shutil.rmtree(folder, ignore_errors=True)
     fresh.rename(folder)
