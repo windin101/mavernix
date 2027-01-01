@@ -262,6 +262,13 @@ tests = {
         'include': test_sources / 'apps/common',
         'dependencies': [qt_widgets],
     },
+    'users-admin': {
+        'sources': [
+            test_sources / 'apps/settings/users-admin.cpp',
+        ],
+        'include': test_sources / 'apps/settings',
+        'dependencies': [qt_widgets, meson.get_compiler('cpp').find_library('crypt')],
+    },
     'settings-controls': {
         'sources': [
             test_sources / 'apps/settings/pane-parts.cpp',

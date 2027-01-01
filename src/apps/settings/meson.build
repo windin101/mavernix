@@ -74,6 +74,7 @@ executable(
         'search-pane.cpp',
         'clock-format.cpp',
         'users-pane.cpp',
+        'users-admin.cpp',
         'avatar-picker.cpp',
         'printers-pane.cpp',
         'accessibility-pane.cpp',
@@ -88,7 +89,7 @@ executable(
     ],
     include_directories: include_directories('../common', '../about'),
     cpp_args: ['-DMAVERNIX_VERSION="' + meson.project_version() + '"'],
-    dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio, libsecret],
+    dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio, libsecret, meson.get_compiler('cpp').find_library('crypt')],
     install: true,
     install_dir: mavernix_bindir,
 )
