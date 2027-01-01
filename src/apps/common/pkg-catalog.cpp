@@ -23,6 +23,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <unistd.h>
 
 namespace PkgBackend
 {
@@ -2029,6 +2030,7 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
         emit operationFinished(true, {});
     });
 
+    proc->setChildProcessModifier([]() { ::setsid(); });
     proc->start(program, args);
 }
 

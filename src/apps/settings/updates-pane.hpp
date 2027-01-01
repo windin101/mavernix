@@ -32,6 +32,8 @@ class UpdatesPane : public QWidget
     void startCheck();
     void startUpdateAll();
     void startSingleFlatpak(const QString& appId, bool isUser);
+    void startSingleAur(const QString& pkgName);
+    void setRowUpdateButtonsEnabled(bool enabled);
     void openAutoUpdateSettings();
     void showErrorCard(const QString& title, const QVector<PkgBackend::PkgErrorInfo>& errors);
     void hideErrorCard();
@@ -52,6 +54,7 @@ class UpdatesPane : public QWidget
     bool m_moreInfoExpanded = false;
     bool m_logExpanded = false;
     bool m_rebootRequired = false;
+    bool m_preserveErrorOnNextCheck = false;
 
     // Hero card widgets
     QLabel* m_heroTitle = nullptr;
@@ -60,8 +63,10 @@ class UpdatesPane : public QWidget
     QPushButton* m_updateNowBtn = nullptr;
     QPushButton* m_checkNowBtn = nullptr;
     QPushButton* m_moreInfoBtn = nullptr;
+    QFrame* m_detailsCard = nullptr;
     QWidget* m_detailsHost = nullptr;
     QVBoxLayout* m_detailsLayout = nullptr;
+    QVector<QPointer<QPushButton>> m_rowUpdateBtns;
 
     // Progress card widgets
     QFrame* m_progressCard = nullptr;

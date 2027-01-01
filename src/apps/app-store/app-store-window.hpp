@@ -143,6 +143,7 @@ class AppStoreWindow : public QMainWindow
     bool m_lastErrorWasCatalog = false;
     bool m_lastErrorWasArtcraft = false;
     bool m_lastErrorWasUpdates = false;
+    bool m_preserveUpdateErrorOnCheck = false;
     SourceFilter m_sourceFilter = SourceFilter::All;
     QString m_activeSearchQuery;
     PkgBackend::CatalogApp m_detailApp;

@@ -865,6 +865,7 @@ void AppStoreWindow::buildUi()
         m_catalogMgr.loadArtcraftCatalogAsync(true);
         if (!m_updateMgr.isBusy())
         {
+            m_updatePrefs = PkgBackend::loadUpdatePrefs();
             m_updateMgr.checkForUpdates(m_updatePrefs);
         }
         if (m_mavernixStore)
@@ -1174,8 +1175,18 @@ void AppStoreWindow::wireBackendSignals()
             {
                 m_lastErrorWasUpdates = true;
                 m_lastErrorWasCatalog = false;
-                showErrorBanner(QStringLiteral("Update check reported errors"), res.errors);
+                if (m_preserveUpdateErrorOnCheck && !m_activeErrors.isEmpty())
+                {
+                    QVector<PkgBackend::PkgErrorInfo> combined = m_activeErrors;
+                    combined += res.errors;
+                    showErrorBanner(QStringLiteral("Update finished with errors"), combined);
+                }
+                else
+                {
+                    showErrorBanner(QStringLiteral("Update check reported errors"), res.errors);
+                }
             }
+            m_preserveUpdateErrorOnCheck = false;
             updateSidebarBadges();
             if (m_historyIndex >= 0 && m_history[m_historyIndex].kind == PageKind::Updates)
             {
@@ -1204,9 +1215,22 @@ void AppStoreWindow::wireBackendSignals()
             {
                 m_lastErrorWasUpdates = true;
                 m_lastErrorWasCatalog = false;
-                showErrorBanner(err.title.isEmpty() ? QStringLiteral("Update failed") : err.title, {err});
+                QVector<PkgBackend::PkgErrorInfo> errs = m_updateMgr.lastOperationErrors();
+                if (errs.isEmpty())
+                {
+                    errs.push_back(err);
+                }
+                showErrorBanner(err.title.isEmpty() ? QStringLiteral("Update failed") : err.title, errs);
+                if (m_updateMgr.lastOperationHadPartialSuccess())
+                {
+                    m_preserveUpdateErrorOnCheck = true;
+                    m_updatePrefs = PkgBackend::loadUpdatePrefs();
+                    m_updateMgr.checkForUpdates(m_updatePrefs);
+                }
                 return;
             }
+            m_preserveUpdateErrorOnCheck = false;
+            m_updatePrefs = PkgBackend::loadUpdatePrefs();
             m_updateMgr.checkForUpdates(m_updatePrefs);
         });
 
@@ -2261,8 +2285,9 @@ void AppStoreWindow::rebuildUpdatesPage()
     {
         auto* updateBtn = new QPushButton(QStringLiteral("Update All"), hero);
         updateBtn->setObjectName(QStringLiteral("storePrimaryBtn"));
-        updateBtn->setEnabled(!m_checkingUpdates && !m_updateMgr.isBusy());
+        updateBtn->setEnabled(!m_checkingUpdates && !m_updateMgr.isBusy() && !m_catalogMgr.isBusy());
         connect(updateBtn, &QPushButton::clicked, this, [this]() {
+            m_updatePrefs = PkgBackend::loadUpdatePrefs();
             m_updateMgr.runAllUpdates(m_lastUpdateResult, m_updatePrefs.includeAur);
         });
         topRow->addWidget(updateBtn);
@@ -2333,11 +2358,21 @@ void AppStoreWindow::rebuildUpdatesPage()
             if (item.source == PkgBackend::PkgSource::Flatpak)
             {
                 auto* btn = new QPushButton(QStringLiteral("Update"), listCard);
-                btn->setEnabled(!m_updateMgr.isBusy());
+                btn->setEnabled(!m_updateMgr.isBusy() && !m_catalogMgr.isBusy());
                 const QString fpId = item.id;
                 const bool isUser = item.isUserFlatpak;
                 connect(btn, &QPushButton::clicked, this, [this, fpId, isUser]() {
                     m_updateMgr.runSingleFlatpakUpdate(fpId, isUser);
+                });
+                row->addWidget(btn);
+            }
+            else if (item.source == PkgBackend::PkgSource::Aur)
+            {
+                auto* btn = new QPushButton(QStringLiteral("Update"), listCard);
+                btn->setEnabled(!m_updateMgr.isBusy() && !m_catalogMgr.isBusy());
+                const QString pkgName = item.id;
+                connect(btn, &QPushButton::clicked, this, [this, pkgName]() {
+                    m_updateMgr.runSingleAurUpdate(pkgName);
                 });
                 row->addWidget(btn);
             }

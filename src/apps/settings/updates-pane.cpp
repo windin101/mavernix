@@ -150,12 +150,22 @@ UpdatesPane::UpdatesPane(Choices& choices, QWidget* parent)
                 m_rebootRequired = result.rebootRequired || PkgBackend::detectRunningKernelMismatch();
                 if (!result.errors.isEmpty())
                 {
-                    showErrorCard(QStringLiteral("Update check reported errors"), result.errors);
+                    if (m_preserveErrorOnNextCheck && !m_activeErrors.isEmpty())
+                    {
+                        QVector<PkgBackend::PkgErrorInfo> combined = m_activeErrors;
+                        combined += result.errors;
+                        showErrorCard(QStringLiteral("Update finished with errors"), combined);
+                    }
+                    else
+                    {
+                        showErrorCard(QStringLiteral("Update check reported errors"), result.errors);
+                    }
                 }
-                else
+                else if (!m_preserveErrorOnNextCheck)
                 {
                     hideErrorCard();
                 }
+                m_preserveErrorOnNextCheck = false;
                 refreshHeroSummary();
                 rebuildDetailsList();
                 if (m_restartCard)
@@ -167,6 +177,7 @@ UpdatesPane::UpdatesPane(Choices& choices, QWidget* parent)
 
     connect(&m_manager, &PkgBackend::PkgUpdateManager::operationStarted, this, [this](const QString& title) {
         m_updating = true;
+        m_preserveErrorOnNextCheck = false;
         hideErrorCard();
         m_liveLogEdit->clear();
         m_progressPhase->setText(title);
@@ -174,6 +185,7 @@ UpdatesPane::UpdatesPane(Choices& choices, QWidget* parent)
         m_progressCard->setVisible(true);
         m_updateNowBtn->setEnabled(false);
         m_checkNowBtn->setEnabled(false);
+        setRowUpdateButtonsEnabled(false);
     });
     connect(&m_manager, &PkgBackend::PkgUpdateManager::operationProgress, this,
             [this](const QString& phase, int percent) {
@@ -195,6 +207,7 @@ UpdatesPane::UpdatesPane(Choices& choices, QWidget* parent)
                 m_progressCard->setVisible(false);
                 m_updateNowBtn->setEnabled(true);
                 m_checkNowBtn->setEnabled(true);
+                setRowUpdateButtonsEnabled(true);
                 if (rebootRequired)
                 {
                     m_rebootRequired = true;
@@ -205,8 +218,18 @@ UpdatesPane::UpdatesPane(Choices& choices, QWidget* parent)
                 }
                 if (!ok)
                 {
-                    showErrorCard(error.title.isEmpty() ? QStringLiteral("Update failed") : error.title, {error});
+                    QVector<PkgBackend::PkgErrorInfo> errs = m_manager.lastOperationErrors();
+                    if (errs.isEmpty())
+                    {
+                        errs.push_back(error);
+                    }
+                    showErrorCard(error.title.isEmpty() ? QStringLiteral("Update failed") : error.title, errs);
                     refreshHeroSummary();
+                    if (m_manager.lastOperationHadPartialSuccess())
+                    {
+                        m_preserveErrorOnNextCheck = true;
+                        startCheck();
+                    }
                     return;
                 }
                 startCheck();
@@ -324,18 +347,14 @@ void UpdatesPane::populate()
             .arg(accent.name(QColor::HexRgb)));
     connect(m_moreInfoBtn, &QPushButton::clicked, this, [this]() {
         m_moreInfoExpanded = !m_moreInfoExpanded;
-        m_detailsHost->setVisible(m_moreInfoExpanded);
+        if (m_detailsCard)
+        {
+            m_detailsCard->setVisible(m_moreInfoExpanded);
+        }
         m_moreInfoBtn->setText(m_moreInfoExpanded ? QStringLiteral("Hide Details") : QStringLiteral("More Info\u2026"));
     });
     infoRow->addWidget(m_moreInfoBtn);
     heroLay->addLayout(infoRow);
-
-    m_detailsHost = new QWidget(heroBody);
-    m_detailsLayout = new QVBoxLayout(m_detailsHost);
-    m_detailsLayout->setContentsMargins(0, 6, 0, 0);
-    m_detailsLayout->setSpacing(6);
-    m_detailsHost->setVisible(false);
-    heroLay->addWidget(m_detailsHost);
 
     heroCard->addCustomWidget(heroBody, 16, 16);
     root->addWidget(heroCard);
@@ -474,6 +493,17 @@ void UpdatesPane::populate()
     m_restartCard->setVisible(m_rebootRequired);
     root->addWidget(m_restartCard);
 
+    // --- Expandable Package Details Card (placed below progress & error cards) ---
+    auto* detailsCard = new SettingsUI::SettingsCard(this);
+    m_detailsCard = detailsCard;
+    m_detailsHost = new QWidget(detailsCard);
+    m_detailsLayout = new QVBoxLayout(m_detailsHost);
+    m_detailsLayout->setContentsMargins(0, 0, 0, 0);
+    m_detailsLayout->setSpacing(6);
+    detailsCard->addCustomWidget(m_detailsHost, 16, 14);
+    m_detailsCard->setVisible(false);
+    root->addWidget(m_detailsCard);
+
     // --- Installed Card ---
     auto* installedCard = new SettingsUI::SettingsCard(this);
     m_installedVal = new QLabel(buildOsSummary(), installedCard);
@@ -503,7 +533,7 @@ void UpdatesPane::populate()
 
     auto* footnote = new QLabel(
         QStringLiteral("System repository updates always install together as a single transaction to keep Arch/Manjaro "
-                       "packages consistent. Flatpak apps can be updated individually under More Info."),
+                       "packages consistent. Flatpak apps and AUR packages can be updated individually under More Info."),
         this);
     footnote->setWordWrap(true);
     footnote->setStyleSheet(QStringLiteral("font-size: 11px; color: %1; padding: 0 4px;").arg(mutedCss));
@@ -553,7 +583,10 @@ void UpdatesPane::refreshHeroSummary()
                                       : QStringLiteral("No pending updates were found across your enabled package sources."));
         m_updateNowBtn->setVisible(false);
         m_moreInfoBtn->setVisible(false);
-        m_detailsHost->setVisible(false);
+        if (m_detailsCard)
+        {
+            m_detailsCard->setVisible(false);
+        }
         m_moreInfoExpanded = false;
         return;
     }
@@ -611,6 +644,7 @@ void UpdatesPane::rebuildDetailsList()
         return;
     }
     clearLayout(m_detailsLayout);
+    m_rowUpdateBtns.clear();
 
     const QPalette pal = palette();
     const QString divCss = SettingsUI::cssRgba(SettingsUI::dividerColor(pal));
@@ -651,7 +685,14 @@ void UpdatesPane::rebuildDetailsList()
         }
     }
 
-    auto addGroup = [&](const QString& title, const QVector<PkgBackend::PkgUpdateItem>& items, bool allowSingleBtn) {
+    enum class RowAction
+    {
+        None,
+        Flatpak,
+        Aur,
+    };
+
+    auto addGroup = [&](const QString& title, const QVector<PkgBackend::PkgUpdateItem>& items, RowAction rowAction) {
         if (items.isEmpty())
         {
             return;
@@ -709,16 +750,26 @@ void UpdatesPane::rebuildDetailsList()
             textCol->addWidget(verLbl);
             rl->addLayout(textCol, 1);
 
-            if (allowSingleBtn)
+            if (rowAction == RowAction::Flatpak || rowAction == RowAction::Aur)
             {
                 auto* btn = new QPushButton(QStringLiteral("Update"), row);
                 btn->setCursor(Qt::PointingHandCursor);
                 btn->setEnabled(!m_updating);
-                const QString appId = item.id;
-                const bool isUser = item.isUserFlatpak;
-                connect(btn, &QPushButton::clicked, this, [this, appId, isUser]() {
-                    startSingleFlatpak(appId, isUser);
-                });
+                const QString itemId = item.id;
+                if (rowAction == RowAction::Flatpak)
+                {
+                    const bool isUser = item.isUserFlatpak;
+                    connect(btn, &QPushButton::clicked, this, [this, itemId, isUser]() {
+                        startSingleFlatpak(itemId, isUser);
+                    });
+                }
+                else
+                {
+                    connect(btn, &QPushButton::clicked, this, [this, itemId]() {
+                        startSingleAur(itemId);
+                    });
+                }
+                m_rowUpdateBtns.push_back(btn);
                 rl->addWidget(btn);
             }
             m_detailsLayout->addWidget(row);
@@ -731,12 +782,23 @@ void UpdatesPane::rebuildDetailsList()
         }
     };
 
-    addGroup(QStringLiteral("System & Kernel"), kernels, false);
-    addGroup(QStringLiteral("Applications"), apps, false);
-    addGroup(QStringLiteral("Flatpak Apps"), flatpaks, true);
-    addGroup(QStringLiteral("AUR Packages"), aurs, false);
-    addGroup(QStringLiteral("Firmware"), firmware, false);
-    addGroup(QStringLiteral("Libraries & System Packages"), libs, false);
+    addGroup(QStringLiteral("System & Kernel"), kernels, RowAction::None);
+    addGroup(QStringLiteral("Applications"), apps, RowAction::None);
+    addGroup(QStringLiteral("Flatpak Apps"), flatpaks, RowAction::Flatpak);
+    addGroup(QStringLiteral("AUR Packages"), aurs, RowAction::Aur);
+    addGroup(QStringLiteral("Firmware"), firmware, RowAction::None);
+    addGroup(QStringLiteral("Libraries & System Packages"), libs, RowAction::None);
+}
+
+void UpdatesPane::setRowUpdateButtonsEnabled(bool enabled)
+{
+    for (auto& btn : m_rowUpdateBtns)
+    {
+        if (btn)
+        {
+            btn->setEnabled(enabled);
+        }
+    }
 }
 
 void UpdatesPane::startCheck()
@@ -755,6 +817,7 @@ void UpdatesPane::startUpdateAll()
     {
         return;
     }
+    m_prefs = PkgBackend::loadUpdatePrefs();
     m_manager.runAllUpdates(m_lastResult, m_prefs.includeAur);
 }
 
@@ -765,6 +828,15 @@ void UpdatesPane::startSingleFlatpak(const QString& appId, bool isUser)
         return;
     }
     m_manager.runSingleFlatpakUpdate(appId, isUser);
+}
+
+void UpdatesPane::startSingleAur(const QString& pkgName)
+{
+    if (m_manager.isBusy())
+    {
+        return;
+    }
+    m_manager.runSingleAurUpdate(pkgName);
 }
 
 void UpdatesPane::showErrorCard(const QString& title, const QVector<PkgBackend::PkgErrorInfo>& errors)

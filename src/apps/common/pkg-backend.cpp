@@ -9,11 +9,13 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QXmlStreamReader>
 
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <unistd.h>
 
 namespace PkgBackend
 {
@@ -119,9 +121,13 @@ PkgSource sourceFromString(const QString& raw)
 
 qint64 parseHumanSize(const QString& text)
 {
-    QString s = text.trimmed();
+    QString s = text;
+    s.replace(QChar(0x00A0), QLatin1Char(' '));
+    s.replace(QChar(0x202F), QLatin1Char(' '));
+    s = s.trimmed();
     s.remove(QLatin1Char(','));
-    static const QRegularExpression re(QStringLiteral("^([0-9]+(?:\\.[0-9]+)?)\\s*([A-Za-z]*)$"));
+    static const QRegularExpression re(QStringLiteral("^([0-9]+(?:\\.[0-9]+)?)\\s*([A-Za-z]*)$"),
+                                       QRegularExpression::UseUnicodePropertiesOption);
     const QRegularExpressionMatch m = re.match(s);
     if (!m.hasMatch())
     {
@@ -211,6 +217,148 @@ bool isKernelPackageName(const QString& pkgName)
     }
     static const QRegularExpression manjaroKernelRe(QStringLiteral("^linux[0-9]{2,3}(?:-rt)?$"));
     return manjaroKernelRe.match(name).hasMatch();
+}
+
+bool isValidPkgName(const QString& name)
+{
+    const QString s = name.trimmed();
+    if (s.isEmpty() || s.size() > 128 || s.startsWith(QLatin1Char('-')) || s != name)
+    {
+        return false;
+    }
+    static const QRegularExpression re(QStringLiteral("^[a-zA-Z0-9@._+-]+$"));
+    return re.match(s).hasMatch();
+}
+
+bool isValidFlatpakAppId(const QString& appId)
+{
+    const QString s = appId.trimmed();
+    if (s.isEmpty() || s.size() > 255 || s.startsWith(QLatin1Char('-')) || !s.contains(QLatin1Char('.')) || s != appId)
+    {
+        return false;
+    }
+    static const QRegularExpression re(QStringLiteral("^[a-zA-Z0-9_.-]+$"));
+    return re.match(s).hasMatch();
+}
+
+QVector<UpdateStepSpec> planAllUpdateSteps(const UpdateCheckResult& current, bool includeAur,
+                                           const QString& pamacBin, const QString& pkexecBin,
+                                           const QString& pacmanBin, const QString& flatpakBin,
+                                           const QString& fwupdBin, QVector<PkgErrorInfo>* planningErrors)
+{
+    QVector<UpdateStepSpec> queue;
+    bool needRepo = false;
+    QStringList aurPkgs;
+    QSet<QString> seenAur;
+    bool needFpSys = false;
+    bool needFpUser = false;
+    bool needFw = false;
+
+    for (const PkgUpdateItem& item : current.items)
+    {
+        if (item.source == PkgSource::Repo)
+        {
+            needRepo = true;
+        }
+        else if (item.source == PkgSource::Aur && includeAur)
+        {
+            if (isValidPkgName(item.id))
+            {
+                if (!seenAur.contains(item.id))
+                {
+                    seenAur.insert(item.id);
+                    aurPkgs.append(item.id);
+                }
+            }
+            else if (planningErrors)
+            {
+                PkgErrorInfo err;
+                err.failed = true;
+                err.title = QStringLiteral("Skipped invalid AUR package name: %1").arg(item.id);
+                err.exitCode = -1;
+                err.timestamp = nowIsoStamp();
+                planningErrors->push_back(err);
+            }
+        }
+        else if (item.source == PkgSource::Flatpak)
+        {
+            if (item.isUserFlatpak) needFpUser = true;
+            else needFpSys = true;
+        }
+        else if (item.source == PkgSource::Firmware)
+        {
+            needFw = true;
+        }
+    }
+
+    if (needRepo)
+    {
+        if (!pamacBin.isEmpty())
+        {
+            queue.push_back({QStringLiteral("Upgrading system packages"), pamacBin,
+                             {QStringLiteral("upgrade"), QStringLiteral("--no-confirm"), QStringLiteral("--no-aur")},
+                             true, false, false, false, false});
+        }
+        else if (!pkexecBin.isEmpty() && !pacmanBin.isEmpty())
+        {
+            queue.push_back({QStringLiteral("Upgrading system packages"), pkexecBin,
+                             {pacmanBin, QStringLiteral("-Syu"), QStringLiteral("--noconfirm")},
+                             true, false, false, false, false});
+        }
+        else if (planningErrors)
+        {
+            PkgErrorInfo err;
+            err.failed = true;
+            err.title = QStringLiteral("No supported upgrade tool found (expected pamac or pkexec + pacman).");
+            err.exitCode = -1;
+            err.timestamp = nowIsoStamp();
+            planningErrors->push_back(err);
+        }
+    }
+
+    if (!aurPkgs.isEmpty())
+    {
+        if (!pamacBin.isEmpty())
+        {
+            QStringList args = {QStringLiteral("build"), QStringLiteral("--no-confirm")};
+            args.append(aurPkgs);
+            queue.push_back({QStringLiteral("Building AUR packages (%1)").arg(aurPkgs.size()), pamacBin, args,
+                             false, true, false, false, false});
+        }
+        else if (planningErrors)
+        {
+            PkgErrorInfo err;
+            err.failed = true;
+            err.title = QStringLiteral("AUR updates require pamac, which was not found.");
+            err.exitCode = -1;
+            err.timestamp = nowIsoStamp();
+            planningErrors->push_back(err);
+        }
+    }
+
+    if (needFpSys && !flatpakBin.isEmpty())
+    {
+        queue.push_back({QStringLiteral("Updating Flatpak apps (system)"), flatpakBin,
+                         {QStringLiteral("update"), QStringLiteral("-y"), QStringLiteral("--noninteractive"),
+                          QStringLiteral("--system")},
+                         false, false, true, false, false});
+    }
+    if (needFpUser && !flatpakBin.isEmpty())
+    {
+        queue.push_back({QStringLiteral("Updating Flatpak apps (user)"), flatpakBin,
+                         {QStringLiteral("update"), QStringLiteral("-y"), QStringLiteral("--noninteractive"),
+                          QStringLiteral("--user")},
+                         false, false, false, true, false});
+    }
+
+    if (needFw && !fwupdBin.isEmpty())
+    {
+        queue.push_back({QStringLiteral("Updating device firmware"), fwupdBin,
+                         {QStringLiteral("update"), QStringLiteral("-y")},
+                         false, false, false, false, true});
+    }
+
+    return queue;
 }
 
 QVector<PkgUpdateItem> parsePamacCheckUpdates(const QString& text)
@@ -770,15 +918,15 @@ void PkgUpdateManager::checkForUpdates(const UpdatePrefs& prefs)
     {
         QStringList args = {QStringLiteral("checkupdates"), QStringLiteral("--details")};
         args.append(prefs.includeAur ? QStringLiteral("--aur") : QStringLiteral("--no-aur"));
-        m_checkQueue.push_back({QStringLiteral("System packages (pamac)"), pamacBin, args, true, false, false, false});
+        m_checkQueue.push_back({QStringLiteral("System packages (pamac)"), pamacBin, args, true, false, false, false, false});
     }
     else if (!checkupdatesBin.isEmpty())
     {
-        m_checkQueue.push_back({QStringLiteral("System packages (checkupdates)"), checkupdatesBin, {}, true, false, false, false});
+        m_checkQueue.push_back({QStringLiteral("System packages (checkupdates)"), checkupdatesBin, {}, true, false, false, false, false});
     }
     else if (!pacmanBin.isEmpty())
     {
-        m_checkQueue.push_back({QStringLiteral("System packages (pacman)"), pacmanBin, {QStringLiteral("-Qu")}, true, false, false, false});
+        m_checkQueue.push_back({QStringLiteral("System packages (pacman)"), pacmanBin, {QStringLiteral("-Qu")}, true, false, false, false, false});
     }
     else
     {
@@ -800,18 +948,18 @@ void PkgUpdateManager::checkForUpdates(const UpdatePrefs& prefs)
         };
         QStringList sysArgs = fpCols;
         sysArgs.insert(2, QStringLiteral("--system"));
-        m_checkQueue.push_back({QStringLiteral("Flatpak apps (system)"), flatpakBin, sysArgs, false, true, false, false});
+        m_checkQueue.push_back({QStringLiteral("Flatpak apps (system)"), flatpakBin, sysArgs, false, false, true, false, false});
 
         QStringList userArgs = fpCols;
         userArgs.insert(2, QStringLiteral("--user"));
-        m_checkQueue.push_back({QStringLiteral("Flatpak apps (user)"), flatpakBin, userArgs, false, false, true, false});
+        m_checkQueue.push_back({QStringLiteral("Flatpak apps (user)"), flatpakBin, userArgs, false, false, false, true, false});
     }
 
     const QString fwupdBin = QStandardPaths::findExecutable(QStringLiteral("fwupdmgr"));
     if (prefs.includeFirmware && !fwupdBin.isEmpty())
     {
         m_checkQueue.push_back({QStringLiteral("Device firmware (fwupdmgr)"), fwupdBin,
-                                {QStringLiteral("get-updates"), QStringLiteral("--json")}, false, false, false, true});
+                                {QStringLiteral("get-updates"), QStringLiteral("--json")}, false, false, false, false, true});
     }
 
     emit checkStarted();
@@ -996,6 +1144,7 @@ void PkgUpdateManager::runNextCheckStep()
         runNextCheckStep();
     });
 
+    proc->setChildProcessModifier([]() { ::setsid(); });
     proc->start(step.program, step.args);
 }
 
@@ -1008,104 +1157,47 @@ void PkgUpdateManager::runAllUpdates(const UpdateCheckResult& current, bool incl
     m_cancelled = false;
     m_checking = false;
     m_opQueue.clear();
+    m_opErrors.clear();
+    m_opSucceededSteps = 0;
     m_opSawKernelUpdate = false;
     m_opStdoutAccum.clear();
     m_opStderrAccum.clear();
 
-    bool needRepo = false;
-    bool needAur = false;
-    bool needFpSys = false;
-    bool needFpUser = false;
-    bool needFw = false;
-
     for (const PkgUpdateItem& item : current.items)
     {
-        if (item.source == PkgSource::Repo)
+        if (item.source == PkgSource::Repo && item.isKernel)
         {
-            needRepo = true;
-            if (item.isKernel)
-            {
-                m_opSawKernelUpdate = true;
-            }
-        }
-        else if (item.source == PkgSource::Aur && includeAur)
-        {
-            needAur = true;
-        }
-        else if (item.source == PkgSource::Flatpak)
-        {
-            if (item.isUserFlatpak) needFpUser = true;
-            else needFpSys = true;
-        }
-        else if (item.source == PkgSource::Firmware)
-        {
-            needFw = true;
+            m_opSawKernelUpdate = true;
+            break;
         }
     }
 
-    if (needRepo || needAur)
-    {
-        const QString pamacBin = QStandardPaths::findExecutable(QStringLiteral("pamac"));
-        if (!pamacBin.isEmpty())
-        {
-            QStringList args = {QStringLiteral("upgrade"), QStringLiteral("--no-confirm")};
-            args.append((includeAur && needAur) ? QStringLiteral("--aur") : QStringLiteral("--no-aur"));
-            m_opQueue.push_back({QStringLiteral("Upgrading system packages"), pamacBin, args, true, false, false, false});
-        }
-        else
-        {
-            const QString pkexecBin = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
-            const QString pacmanBin = QStandardPaths::findExecutable(QStringLiteral("pacman"));
-            if (!pkexecBin.isEmpty() && !pacmanBin.isEmpty())
-            {
-                m_opQueue.push_back({QStringLiteral("Upgrading system packages"), pkexecBin,
-                                     {pacmanBin, QStringLiteral("-Syu"), QStringLiteral("--noconfirm")},
-                                     true, false, false, false});
-            }
-            else
-            {
-                PkgErrorInfo err;
-                err.failed = true;
-                err.title = QStringLiteral("No supported upgrade tool found (expected pamac or pkexec + pacman).");
-                err.exitCode = -1;
-                err.timestamp = nowIsoStamp();
-                emit operationFinished(false, err, false);
-                return;
-            }
-        }
-    }
-
-    const QString flatpakBin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
-    if (needFpSys && !flatpakBin.isEmpty())
-    {
-        m_opQueue.push_back({QStringLiteral("Updating Flatpak apps (system)"), flatpakBin,
-                             {QStringLiteral("update"), QStringLiteral("-y"), QStringLiteral("--system")},
-                             false, true, false, false});
-    }
-    if (needFpUser && !flatpakBin.isEmpty())
-    {
-        m_opQueue.push_back({QStringLiteral("Updating Flatpak apps (user)"), flatpakBin,
-                             {QStringLiteral("update"), QStringLiteral("-y"), QStringLiteral("--user")},
-                             false, false, true, false});
-    }
-
-    const QString fwupdBin = QStandardPaths::findExecutable(QStringLiteral("fwupdmgr"));
-    if (needFw && !fwupdBin.isEmpty())
-    {
-        m_opQueue.push_back({QStringLiteral("Updating device firmware"), fwupdBin,
-                             {QStringLiteral("update"), QStringLiteral("-y")},
-                             false, false, false, true});
-    }
+    m_opQueue = planAllUpdateSteps(
+        current,
+        includeAur,
+        QStandardPaths::findExecutable(QStringLiteral("pamac")),
+        QStandardPaths::findExecutable(QStringLiteral("pkexec")),
+        QStandardPaths::findExecutable(QStringLiteral("pacman")),
+        QStandardPaths::findExecutable(QStringLiteral("flatpak")),
+        QStandardPaths::findExecutable(QStringLiteral("fwupdmgr")),
+        &m_opErrors);
 
     if (m_opQueue.isEmpty())
     {
-        emit operationFinished(true, {}, detectRunningKernelMismatch());
+        if (!m_opErrors.isEmpty())
+        {
+            emit operationFinished(false, m_opErrors.first(), detectRunningKernelMismatch());
+        }
+        else
+        {
+            emit operationFinished(true, {}, detectRunningKernelMismatch());
+        }
         return;
     }
 
     m_opTotalSteps = m_opQueue.size();
     m_opDoneSteps = 0;
-    emit operationStarted(QStringLiteral("Installing Updates…"));
+    emit operationStarted(QStringLiteral("Installing Updates\u2026"));
     runNextOpStep();
 }
 
@@ -1115,6 +1207,21 @@ void PkgUpdateManager::runSingleFlatpakUpdate(const QString& appId, bool isUser)
     {
         return;
     }
+    m_opErrors.clear();
+    m_opSucceededSteps = 0;
+
+    if (!isValidFlatpakAppId(appId))
+    {
+        PkgErrorInfo err;
+        err.failed = true;
+        err.title = QStringLiteral("Invalid Flatpak application ID: %1").arg(appId);
+        err.exitCode = -1;
+        err.timestamp = nowIsoStamp();
+        m_opErrors.push_back(err);
+        emit operationFinished(false, err, false);
+        return;
+    }
+
     const QString flatpakBin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
     if (flatpakBin.isEmpty())
     {
@@ -1123,6 +1230,7 @@ void PkgUpdateManager::runSingleFlatpakUpdate(const QString& appId, bool isUser)
         err.title = QStringLiteral("Flatpak is not installed.");
         err.exitCode = -1;
         err.timestamp = nowIsoStamp();
+        m_opErrors.push_back(err);
         emit operationFinished(false, err, false);
         return;
     }
@@ -1137,7 +1245,9 @@ void PkgUpdateManager::runSingleFlatpakUpdate(const QString& appId, bool isUser)
     m_opQueue.push_back({
         QStringLiteral("Updating %1").arg(appId),
         flatpakBin,
-        {QStringLiteral("update"), QStringLiteral("-y"), isUser ? QStringLiteral("--user") : QStringLiteral("--system"), appId},
+        {QStringLiteral("update"), QStringLiteral("-y"), QStringLiteral("--noninteractive"),
+         isUser ? QStringLiteral("--user") : QStringLiteral("--system"), appId},
+        false,
         false,
         !isUser,
         isUser,
@@ -1145,7 +1255,64 @@ void PkgUpdateManager::runSingleFlatpakUpdate(const QString& appId, bool isUser)
     });
     m_opTotalSteps = 1;
     m_opDoneSteps = 0;
-    emit operationStarted(QStringLiteral("Updating %1…").arg(appId));
+    emit operationStarted(QStringLiteral("Updating %1\u2026").arg(appId));
+    runNextOpStep();
+}
+
+void PkgUpdateManager::runSingleAurUpdate(const QString& pkgName)
+{
+    if (isBusy() || pkgName.trimmed().isEmpty())
+    {
+        return;
+    }
+    m_opErrors.clear();
+    m_opSucceededSteps = 0;
+
+    if (!isValidPkgName(pkgName))
+    {
+        PkgErrorInfo err;
+        err.failed = true;
+        err.title = QStringLiteral("Invalid AUR package name: %1").arg(pkgName);
+        err.exitCode = -1;
+        err.timestamp = nowIsoStamp();
+        m_opErrors.push_back(err);
+        emit operationFinished(false, err, false);
+        return;
+    }
+
+    const QString pamacBin = QStandardPaths::findExecutable(QStringLiteral("pamac"));
+    if (pamacBin.isEmpty())
+    {
+        PkgErrorInfo err;
+        err.failed = true;
+        err.title = QStringLiteral("pamac is not installed (required for AUR updates).");
+        err.exitCode = -1;
+        err.timestamp = nowIsoStamp();
+        m_opErrors.push_back(err);
+        emit operationFinished(false, err, false);
+        return;
+    }
+
+    m_cancelled = false;
+    m_checking = false;
+    m_opQueue.clear();
+    m_opSawKernelUpdate = false;
+    m_opStdoutAccum.clear();
+    m_opStderrAccum.clear();
+
+    m_opQueue.push_back({
+        QStringLiteral("Building AUR package %1").arg(pkgName),
+        pamacBin,
+        {QStringLiteral("build"), QStringLiteral("--no-confirm"), pkgName},
+        false,
+        true,
+        false,
+        false,
+        false,
+    });
+    m_opTotalSteps = 1;
+    m_opDoneSteps = 0;
+    emit operationStarted(QStringLiteral("Building %1\u2026").arg(pkgName));
     runNextOpStep();
 }
 
@@ -1201,8 +1368,45 @@ void PkgUpdateManager::runNextOpStep()
     {
         m_activeProc = nullptr;
         const bool reboot = m_opSawKernelUpdate || detectRunningKernelMismatch();
-        emit operationProgress(QStringLiteral("Finished"), 100);
-        emit operationFinished(true, {}, reboot);
+        if (m_opErrors.isEmpty())
+        {
+            emit operationProgress(QStringLiteral("Finished"), 100);
+            emit operationFinished(true, {}, reboot);
+        }
+        else if (m_opErrors.size() == 1)
+        {
+            emit operationFinished(false, m_opErrors.first(), reboot);
+        }
+        else
+        {
+            PkgErrorInfo summary;
+            summary.failed = true;
+            summary.title = QStringLiteral("%1 update step(s) failed").arg(m_opErrors.size());
+            QStringList cmds;
+            QStringList outParts;
+            QStringList errParts;
+            for (const PkgErrorInfo& e : m_opErrors)
+            {
+                if (!e.command.isEmpty())
+                {
+                    cmds.append(e.command);
+                }
+                if (!e.stdoutText.isEmpty())
+                {
+                    outParts.append(QStringLiteral("[%1]\n%2").arg(e.title, e.stdoutText));
+                }
+                if (!e.stderrText.isEmpty())
+                {
+                    errParts.append(QStringLiteral("[%1]\n%2").arg(e.title, e.stderrText));
+                }
+            }
+            summary.command = cmds.join(QStringLiteral(" ; "));
+            summary.exitCode = m_opErrors.first().exitCode;
+            summary.stdoutText = outParts.join(QStringLiteral("\n\n"));
+            summary.stderrText = errParts.join(QStringLiteral("\n\n"));
+            summary.timestamp = nowIsoStamp();
+            emit operationFinished(false, summary, reboot);
+        }
         return;
     }
 
@@ -1251,7 +1455,9 @@ void PkgUpdateManager::runNextOpStep()
             err.timestamp = nowIsoStamp();
             proc->deleteLater();
             m_activeProc = nullptr;
-            emit operationFinished(false, err, detectRunningKernelMismatch());
+            m_opErrors.push_back(err);
+            m_opDoneSteps++;
+            runNextOpStep();
         }
     });
 
@@ -1292,14 +1498,18 @@ void PkgUpdateManager::runNextOpStep()
             err.stdoutText = capOutput(m_opStdoutAccum);
             err.stderrText = capOutput(m_opStderrAccum);
             err.timestamp = nowIsoStamp();
-            emit operationFinished(false, err, detectRunningKernelMismatch());
+            m_opErrors.push_back(err);
+            m_opDoneSteps++;
+            runNextOpStep();
             return;
         }
 
+        m_opSucceededSteps++;
         m_opDoneSteps++;
         runNextOpStep();
     });
 
+    proc->setChildProcessModifier([]() { ::setsid(); });
     proc->start(step.program, step.args);
 }
 

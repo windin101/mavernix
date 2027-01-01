@@ -134,6 +134,102 @@ class TestPkgBackend : public QObject
         QVERIFY(lp.includeAur);
         QVERIFY(!lp.includeFirmware);
     }
+
+    void nbspSizesAndFlatpakParsing()
+    {
+        QCOMPARE(PkgBackend::parseHumanSize(QString::fromUtf8("42.4\xc2\xa0MB")), 42400000LL);
+        QCOMPARE(PkgBackend::parseHumanSize(QString::fromUtf8("137.7\xe2\x80\xafMB")), 137700000LL);
+
+        const QString fpText = QString::fromUtf8(
+            "org.prismlauncher.PrismLauncher\tPrism Launcher\t12.0.0\tstable\tflathub\t42.4\xc2\xa0MB\n"
+            "ai.storyteller.lightcraft\tlightcraft\t\tstable\tartcraft-oci\t174.1\xc2\xa0MB\n");
+        const auto items = PkgBackend::parseFlatpakUpdates(fpText, false);
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items[0].downloadBytes, 42400000LL);
+        QCOMPARE(items[1].downloadBytes, 174100000LL);
+    }
+
+    void packageAndFlatpakValidators()
+    {
+        QVERIFY(PkgBackend::isValidPkgName(QStringLiteral("antigravity")));
+        QVERIFY(PkgBackend::isValidPkgName(QStringLiteral("visual-studio-code-bin")));
+        QVERIFY(PkgBackend::isValidPkgName(QStringLiteral("lib32-tdb")));
+        QVERIFY(PkgBackend::isValidPkgName(QStringLiteral("python@3.14+git_1")));
+        QVERIFY(!PkgBackend::isValidPkgName(QString()));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("--no-confirm")));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("foo bar")));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("foo;rm")));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral(" pkg")));
+
+        QVERIFY(PkgBackend::isValidFlatpakAppId(QStringLiteral("org.prismlauncher.PrismLauncher")));
+        QVERIFY(PkgBackend::isValidFlatpakAppId(QStringLiteral("ai.storyteller.lightcraft")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QString()));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("-y")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("nodots")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("org.foo/bar")));
+    }
+
+    void planAllUpdateStepsSplitsRepoAurAndFlatpak()
+    {
+        PkgBackend::UpdateCheckResult res;
+        res.items.push_back({QStringLiteral("firefox"), QStringLiteral("Firefox"), QString(), QString(),
+                             QStringLiteral("132"), QStringLiteral("133"), 0,
+                             PkgBackend::PkgSource::Repo, QStringLiteral("extra"), false, false});
+        res.items.push_back({QStringLiteral("antigravity"), QStringLiteral("antigravity"), QString(), QString(),
+                             QStringLiteral("2.36"), QStringLiteral("2.43"), 0,
+                             PkgBackend::PkgSource::Aur, QStringLiteral("aur"), false, false});
+        res.items.push_back({QStringLiteral("antigravity"), QStringLiteral("antigravity"), QString(), QString(),
+                             QStringLiteral("2.36"), QStringLiteral("2.43"), 0,
+                             PkgBackend::PkgSource::Aur, QStringLiteral("aur"), false, false});
+        res.items.push_back({QStringLiteral("codeburn"), QStringLiteral("codeburn"), QString(), QString(),
+                             QStringLiteral("0.9"), QStringLiteral("0.10"), 0,
+                             PkgBackend::PkgSource::Aur, QStringLiteral("aur"), false, false});
+        res.items.push_back({QStringLiteral("org.prismlauncher.PrismLauncher"), QStringLiteral("Prism"), QString(), QString(),
+                             QStringLiteral("branch stable"), QStringLiteral("12.0.0"), 0,
+                             PkgBackend::PkgSource::Flatpak, QStringLiteral("flathub"), false, false});
+        res.items.push_back({QStringLiteral("ai.storyteller.lightcraft"), QStringLiteral("lightcraft"), QString(), QString(),
+                             QStringLiteral("branch stable"), QString(), 0,
+                             PkgBackend::PkgSource::Flatpak, QStringLiteral("artcraft-oci"), false, true});
+
+        QVector<PkgBackend::PkgErrorInfo> errs;
+        const auto steps = PkgBackend::planAllUpdateSteps(
+            res, true, QStringLiteral("/usr/bin/pamac"), QStringLiteral("/usr/bin/pkexec"),
+            QStringLiteral("/usr/bin/pacman"), QStringLiteral("/usr/bin/flatpak"),
+            QStringLiteral("/usr/bin/fwupdmgr"), &errs);
+        QVERIFY(errs.isEmpty());
+        QCOMPARE(steps.size(), 4);
+        QVERIFY(steps[0].isSystemRepo);
+        QCOMPARE(steps[0].args, (QStringList{QStringLiteral("upgrade"), QStringLiteral("--no-confirm"), QStringLiteral("--no-aur")}));
+        QVERIFY(steps[1].isAur);
+        QCOMPARE(steps[1].args, (QStringList{QStringLiteral("build"), QStringLiteral("--no-confirm"),
+                                             QStringLiteral("antigravity"), QStringLiteral("codeburn")}));
+        QVERIFY(steps[2].isFlatpakSystem);
+        QVERIFY(steps[2].args.contains(QStringLiteral("--noninteractive")));
+        QVERIFY(steps[3].isFlatpakUser);
+        QVERIFY(steps[3].args.contains(QStringLiteral("--noninteractive")));
+
+        // includeAur = false omits AUR build step.
+        const auto noAurSteps = PkgBackend::planAllUpdateSteps(
+            res, false, QStringLiteral("/usr/bin/pamac"), QStringLiteral("/usr/bin/pkexec"),
+            QStringLiteral("/usr/bin/pacman"), QStringLiteral("/usr/bin/flatpak"),
+            QStringLiteral("/usr/bin/fwupdmgr"), &errs);
+        QVERIFY(errs.isEmpty());
+        QCOMPARE(noAurSteps.size(), 3);
+        QVERIFY(!noAurSteps[1].isAur);
+
+        // Missing pamac reports planning error for AUR while still planning Flatpak.
+        PkgBackend::UpdateCheckResult aurAndFp;
+        aurAndFp.items.push_back(res.items[1]);
+        aurAndFp.items.push_back(res.items[5]);
+        QVector<PkgBackend::PkgErrorInfo> missingErrs;
+        const auto partialSteps = PkgBackend::planAllUpdateSteps(
+            aurAndFp, true, QString(), QStringLiteral("/usr/bin/pkexec"),
+            QStringLiteral("/usr/bin/pacman"), QStringLiteral("/usr/bin/flatpak"),
+            QString(), &missingErrs);
+        QCOMPARE(missingErrs.size(), 1);
+        QCOMPARE(partialSteps.size(), 1);
+        QVERIFY(partialSteps[0].isFlatpakUser);
+    }
 };
 
 QTEST_MAIN(TestPkgBackend)
