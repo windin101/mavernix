@@ -370,6 +370,10 @@ void AboutPane::populate()
     connect(refresh_btn, &QPushButton::clicked, this, &AboutPane::populate);
     btn_col->addWidget(refresh_btn);
 
+    auto* update_btn = new QPushButton(QStringLiteral("Software Update\u2026"));
+    connect(update_btn, &QPushButton::clicked, this, [this]() { emit openPaneRequested(QStringLiteral("updates")); });
+    btn_col->addWidget(update_btn);
+
     hero_row->addLayout(btn_col);
     content_layout->addWidget(hero_card);
 

@@ -90,6 +90,7 @@ name = "Desktop"
 [[desktop_menus.menus]]
 entries = [
     { label = "About This Computer", command = ["mavernix-about"] },
+    { label = "Software Update…", command = ["mavernix-settings", "updates"] },
     { label = "Settings…", command = ["mavernix-settings", "desktop"] },
     { separator = true },
     { label = "Empty Wastebasket…", action = "empty_trash" },
@@ -500,7 +501,7 @@ more_rows = []
 # What the two buttons start: a program with its arguments. A button
 # with nothing to do is left out (`keep_idle_buttons = true` keeps it,
 # greyed).
-# update_command = ["…"]
+update_command = ["mavernix-settings", "updates"]
 more_command = ["mavernix-settings", "about"]
 footer = ["Mavernix"]
 
@@ -548,11 +549,12 @@ groups = [
     ["theme", "desktop", "dock", "notifications", "search", "icons", "desktops", "windows", "defaults", "startup", "toolkits"],
     ["display", "energy", "keyboard", "mouse", "trackpad", "printers", "sound"],
     ["network", "bluetooth"],
-    ["users", "accounts", "accessibility", "datetime", "extensions", "about"],
+    ["users", "accounts", "accessibility", "datetime", "extensions", "updates", "about"],
 ]
 
 [settings.words]
 about_title = "About"
+updates_title = "Software Update"
 accounts_title = "Internet Accounts"
 notifications_title = "Notifications"
 notifications_dnd = "Turn on Do Not Disturb"

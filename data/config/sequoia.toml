@@ -26,7 +26,7 @@ layout = "sidebar"
 groups = [
     ["network", "bluetooth"],
     ["notifications", "sound"],
-    ["about", "theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
+    ["about", "updates", "theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
     ["users", "accounts", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
     ["keyboard", "trackpad", "mouse", "printers"],
 ]

@@ -33,6 +33,7 @@ class SettingsSidebar : public QWidget
     void selectPane(const QString& name);
     void focusSearch();
     void setIconStyle(const QString& style, const QString& tone, const QColor& accent);
+    void setUpdateCount(int count);
     QString firstPaneName() const;
     QLineEdit* searchEdit() const { return search_edit; }
 
@@ -58,6 +59,9 @@ class SettingsSidebar : public QWidget
     QLabel* profile_avatar = nullptr;
     QLabel* profile_name = nullptr;
     QLabel* profile_role = nullptr;
+    QPushButton* updates_banner_btn = nullptr;
+    QLabel* updates_banner_badge = nullptr;
+    int update_count = 0;
     QListWidget* list = nullptr;
     QFileSystemWatcher* face_watcher = nullptr;
 };

@@ -34,6 +34,7 @@ logo_menu = [
     { label = "About This PC", command = ["mavernix-about"] },
     { separator = true },
     { label = "System Preferences…", command = ["mavernix-settings"] },
+    { label = "Software Update…", command = ["mavernix-settings", "updates"] },
     { label = "App Store…", command = ["mavernix-app-store"] },
     { separator = true },
     { label = "Dock", special = "dock" },
@@ -132,7 +133,7 @@ version_lines = ["Version {os_version}", "{os_name}", "Kernel {kernel}", "{host_
 rows = ["processor", "memory", "startup_disk"]
 more_rows = ["graphics", "computer"]
 keep_idle_buttons = true
-update_command = ["mavernix-app-store"]
+update_command = ["mavernix-settings", "updates"]
 more_command = ["mavernix-settings", "about"]
 footer = ["Mavernix", "After Mac OS X 10.0 Cheetah"]
 

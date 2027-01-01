@@ -43,6 +43,8 @@
 #include "about-pane.hpp"
 #include "accessibility-pane.hpp"
 #include "accounts-pane.hpp"
+#include "pkg-backend.hpp"
+#include "updates-pane.hpp"
 #include "bluetooth-pane.hpp"
 #include "choices.hpp"
 #include "datetime-pane.hpp"
@@ -270,6 +272,8 @@ struct KnownPane
 static const KnownPane known_panes[] = {
     {"about", "help-about", "About",
         "about this pc mac computer hardware cpu gpu ram memory disk storage displays kernel os version bios motherboard system report info"},
+    {"updates", "system-software-update", "Software Update",
+        "software update upgrade pacman pamac flatpak aur firmware kernel packages"},
     {"dock", "preferences-dock", "Dock & Menu Bar",
         "taskbar launcher magnification hide autohide size menu bar status icons"},
     {"notifications", "preferences-system-notifications", "Notifications",
@@ -413,6 +417,36 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         wanted_groups.append(wanted);
     }
 
+    // Ensure "updates" is always present even when running against an older
+    // session shell.json or custom [settings] groups list that omits it.
+    bool has_updates = false;
+    for (const QStringList& group : wanted_groups)
+    {
+        if (group.contains(QStringLiteral("updates")))
+        {
+            has_updates = true;
+            break;
+        }
+    }
+    if (!has_updates && !wanted_groups.isEmpty())
+    {
+        bool inserted = false;
+        for (QStringList& group : wanted_groups)
+        {
+            const qsizetype about_idx = group.indexOf(QStringLiteral("about"));
+            if (about_idx >= 0)
+            {
+                group.insert(about_idx + 1, QStringLiteral("updates"));
+                inserted = true;
+                break;
+            }
+        }
+        if (!inserted)
+        {
+            wanted_groups.last().append(QStringLiteral("updates"));
+        }
+    }
+
     QList<QList<Overview::Entry>> groups;
     if (!sidebar_mode)
     {
@@ -428,7 +462,8 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             {
                 std::fprintf(stderr,
                     "mavernix-settings: the config asks for a pane \"%s\", "
-                    "which this program does not have; known: about, theme, desktop, dock, icons, sound, trackpad, mouse, "
+                    "which this program does not have; known: about, updates, theme, desktop, dock, icons, sound, "
+                    "trackpad, mouse, "
                     "energy, "
                     "display, desktops, windows, toolkits, extensions, network, bluetooth, keyboard, defaults, "
                     "notifications, search, datetime, users, printers, accessibility\n",
@@ -550,6 +585,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         }
         connect(sidebar, &SettingsSidebar::paneSelected, this, &SettingsWindow::showPane);
         connect(sidebar, &SettingsSidebar::resetAllRequested, this, &SettingsWindow::resetAll);
+        sidebar->setUpdateCount(PkgBackend::loadCachedUpdateStatus().items.size());
 
         auto* split_host = new QWidget;
         auto* split = new QHBoxLayout(split_host);
@@ -1163,6 +1199,17 @@ QWidget* SettingsWindow::makePane(const QString& name)
     {
         auto* pane = new AboutPane(choices);
         connect(pane, &AboutPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
+    if (name == QLatin1String("updates"))
+    {
+        auto* pane = new UpdatesPane(choices);
+        connect(pane, &UpdatesPane::updateCountChanged, this, [this](int count) {
+            if (sidebar != nullptr)
+            {
+                sidebar->setUpdateCount(count);
+            }
+        });
         return pane;
     }
     if (name == QLatin1String("dock"))

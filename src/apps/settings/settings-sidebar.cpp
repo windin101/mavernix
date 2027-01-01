@@ -34,6 +34,7 @@ enum SidebarRoles
     RoleKeywords = Qt::UserRole + 2,
     RoleSearchTitle = Qt::UserRole + 3,
     RoleIconName = Qt::UserRole + 4,
+    RoleBadgeCount = Qt::UserRole + 5,
 };
 
 constexpr int kKindPane = 1;
@@ -62,6 +63,7 @@ QIcon smallSearchIcon(const QColor& color)
 QColor badgeColorForPane(const QString& name)
 {
     if (name == QLatin1String("about")) return QColor(0x8e, 0x8e, 0x93);
+    if (name == QLatin1String("updates")) return QColor(0x63, 0x63, 0x66);
     if (name == QLatin1String("network")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("bluetooth")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("notifications")) return QColor(0xff, 0x3b, 0x30);
@@ -216,6 +218,15 @@ QIcon makeSidebarBadge(const QString& paneName, const QString& iconName, const Q
             p.setPen(glyphColor);
             p.drawText(glyphRect.adjusted(0.0, -1.0, 0.0, 0.0), Qt::AlignCenter, QStringLiteral("@"));
         }
+        else if (paneName == QLatin1String("updates"))
+        {
+            // Crisp circular sync arrows for Software Update.
+            p.setPen(QPen(glyphColor, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            const QRectF arcR = glyphRect.adjusted(1.5, 1.5, -1.5, -1.5);
+            p.drawArc(arcR, 35 * 16, 130 * 16);
+            p.drawArc(arcR, 215 * 16, 130 * 16);
+        }
         else
         {
             QPixmap glyph = source.pixmap(glyphSize * dpr, glyphSize * dpr);
@@ -318,12 +329,34 @@ class SidebarItemDelegate : public QStyledItemDelegate
         }
 
         const QString text = index.data(Qt::DisplayRole).toString();
+        const int badgeCount = index.data(RoleBadgeCount).toInt();
+        const int badgeReserve = (badgeCount > 0) ? 28 : 0;
         const int textLeft = iconX + iconSize + 9;
-        const QRect textRect(textLeft, option.rect.top(), option.rect.right() - textLeft - 8, option.rect.height());
+        const QRect textRect(textLeft, option.rect.top(),
+                             option.rect.right() - textLeft - 8 - badgeReserve, option.rect.height());
         painter->setPen(selected ? option.palette.color(QPalette::HighlightedText)
                                  : option.palette.color(QPalette::Text));
         const QString elided = option.fontMetrics.elidedText(text, Qt::ElideRight, textRect.width());
         painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
+
+        if (badgeCount > 0)
+        {
+            const QString num = (badgeCount > 99) ? QStringLiteral("99+") : QString::number(badgeCount);
+            QFont bf = option.font;
+            bf.setPixelSize(10);
+            bf.setBold(true);
+            painter->setFont(bf);
+            const QFontMetrics bfm(bf);
+            const int bw = qMax(18, bfm.horizontalAdvance(num) + 10);
+            const int bh = 18;
+            const QRectF br(option.rect.right() - bw - 8,
+                            option.rect.top() + (option.rect.height() - bh) / 2.0, bw, bh);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0xff, 0x3b, 0x30));
+            painter->drawRoundedRect(br, bh / 2.0, bh / 2.0);
+            painter->setPen(Qt::white);
+            painter->drawText(br, Qt::AlignCenter, num);
+        }
 
         painter->restore();
     }
@@ -412,6 +445,37 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     layout->addWidget(profile_button);
 
     connect(profile_button, &QPushButton::clicked, this, [this]() { emit paneSelected(QStringLiteral("users")); });
+
+    // macOS Tahoe-style "Software Update Available  (N)" banner right under profile card.
+    updates_banner_btn = new QPushButton(this);
+    updates_banner_btn->setFlat(true);
+    updates_banner_btn->setCursor(Qt::PointingHandCursor);
+    updates_banner_btn->setFixedHeight(32);
+    updates_banner_btn->setStyleSheet(QStringLiteral(
+        "QPushButton { background: transparent; border: none; border-radius: 7px; padding: 0 6px; }"
+        "QPushButton:hover { background: rgba(128, 128, 128, 22); }"));
+    auto* ubLay = new QHBoxLayout(updates_banner_btn);
+    ubLay->setContentsMargins(6, 0, 6, 0);
+    ubLay->setSpacing(6);
+    auto* ubLbl = new QLabel(QStringLiteral("Software Update Available"), updates_banner_btn);
+    ubLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    QFont ubf = ubLbl->font();
+    ubf.setPixelSize(12);
+    ubf.setWeight(QFont::Medium);
+    ubLbl->setFont(ubf);
+    ubLay->addWidget(ubLbl, 1);
+    updates_banner_badge = new QLabel(updates_banner_btn);
+    updates_banner_badge->setAttribute(Qt::WA_TransparentForMouseEvents);
+    updates_banner_badge->setAlignment(Qt::AlignCenter);
+    updates_banner_badge->setFixedHeight(18);
+    updates_banner_badge->setMinimumWidth(18);
+    updates_banner_badge->setStyleSheet(QStringLiteral(
+        "background-color: #ff3b30; color: #ffffff; border-radius: 9px; "
+        "font-size: 10px; font-weight: 700; padding: 0 5px;"));
+    ubLay->addWidget(updates_banner_badge);
+    updates_banner_btn->setVisible(false);
+    connect(updates_banner_btn, &QPushButton::clicked, this, [this]() { emit paneSelected(QStringLiteral("updates")); });
+    layout->addWidget(updates_banner_btn);
 
     refreshProfileCard();
     updateProfileCardStyle();
@@ -743,4 +807,28 @@ void SettingsSidebar::setIconStyle(const QString& style, const QString& tone, co
 QString SettingsSidebar::firstPaneName() const
 {
     return first_pane_name;
+}
+
+void SettingsSidebar::setUpdateCount(int count)
+{
+    update_count = qMax(0, count);
+    if (updates_banner_btn && updates_banner_badge)
+    {
+        updates_banner_btn->setVisible(update_count > 0);
+        updates_banner_badge->setText(update_count > 99 ? QStringLiteral("99+") : QString::number(update_count));
+    }
+    if (list)
+    {
+        for (int i = 0; i < list->count(); ++i)
+        {
+            QListWidgetItem* item = list->item(i);
+            if (item->data(RoleKind).toInt() == kKindPane &&
+                item->data(RolePaneName).toString() == QLatin1String("updates"))
+            {
+                item->setData(RoleBadgeCount, update_count);
+                break;
+            }
+        }
+        list->viewport()->update();
+    }
 }

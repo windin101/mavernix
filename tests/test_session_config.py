@@ -2226,7 +2226,7 @@ class TestRetroOsxThemes(SessionTestCase):
         import tomllib
 
         expected_panes = {
-            "about", "dock", "notifications", "search", "datetime", "users", "accounts",
+            "about", "updates", "dock", "notifications", "search", "datetime", "users", "accounts",
             "printers", "accessibility", "icons", "theme", "desktop", "sound", "trackpad",
             "mouse", "energy", "display", "desktops", "windows", "extensions", "toolkits",
             "network", "bluetooth", "keyboard", "defaults", "startup",
