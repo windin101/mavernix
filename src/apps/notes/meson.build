@@ -34,7 +34,7 @@ executable(
         mavernix_controls_res,
     ],
     include_directories: include_directories('../common', '../finder'),
-    dependencies: [qt_widgets, qt_notes_media, libsecret, libsodium],
+    dependencies: [qt_widgets, qt_notes_media, libsecret, libsodium, libarchive],
     install: true,
     install_dir: mavernix_bindir,
 )

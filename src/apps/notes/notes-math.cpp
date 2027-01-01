@@ -878,9 +878,24 @@ QHash<QString, double> collectVariables(const QStringList& priorLines)
     return vars;
 }
 
-EvalResult evaluateExpression(const QString& exprRaw, const QHash<QString, double>& vars)
+namespace
+{
+constexpr int kMaxMathInputChars = 2048;
+constexpr int kMaxUnitConversionDepth = 4;
+
+EvalResult evaluateExpressionImpl(const QString& exprRaw, const QHash<QString, double>& vars, int depth)
 {
     EvalResult res;
+    if (depth > kMaxUnitConversionDepth)
+    {
+        res.error = QStringLiteral("Conversion nesting limit exceeded");
+        return res;
+    }
+    if (exprRaw.size() > kMaxMathInputChars)
+    {
+        res.error = QStringLiteral("Expression too long");
+        return res;
+    }
     QString expr = exprRaw.trimmed();
     if (expr.isEmpty())
     {
@@ -899,7 +914,7 @@ EvalResult evaluateExpression(const QString& exprRaw, const QHash<QString, doubl
         UnitInfo toUnit;
         if (lookupUnit(convMatch.captured(2), fromUnit) && lookupUnit(convMatch.captured(3), toUnit))
         {
-            const EvalResult baseRes = evaluateExpression(convMatch.captured(1), vars);
+            const EvalResult baseRes = evaluateExpressionImpl(convMatch.captured(1), vars, depth + 1);
             if (!baseRes.ok)
             {
                 return baseRes;
@@ -958,6 +973,12 @@ EvalResult evaluateExpression(const QString& exprRaw, const QHash<QString, doubl
     res.value = val;
     res.formatted = currencyPrefix + formatNumber(val);
     return res;
+}
+} // namespace
+
+EvalResult evaluateExpression(const QString& exprRaw, const QHash<QString, double>& vars)
+{
+    return evaluateExpressionImpl(exprRaw, vars, 0);
 }
 
 EvalResult evaluateLineBeforeEquals(const QString& lineBeforeEq, const QStringList& priorLines)

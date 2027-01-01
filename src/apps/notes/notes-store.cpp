@@ -31,6 +31,55 @@ constexpr qint64 kMaxNoteBytes = 5 * 1024 * 1024;
 constexpr int kMaxFolderDepth = 4;
 constexpr qint64 kSecondsPerDay = 86400;
 
+bool readPrivateFileBoundedLocal(const QString& absPath, qint64 maxBytes, QByteArray& out)
+{
+    out.clear();
+    if (maxBytes <= 0)
+    {
+        return false;
+    }
+    const QByteArray native = QFile::encodeName(absPath);
+    const int fd = ::open(native.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > maxBytes)
+    {
+        ::close(fd);
+        return false;
+    }
+    QByteArray buf;
+    char chunk[16384];
+    while (true)
+    {
+        const ssize_t n = ::read(fd, chunk, sizeof(chunk));
+        if (n == 0)
+        {
+            break;
+        }
+        if (n < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            ::close(fd);
+            return false;
+        }
+        if (buf.size() + n > maxBytes)
+        {
+            ::close(fd);
+            return false;
+        }
+        buf.append(chunk, static_cast<qsizetype>(n));
+    }
+    ::close(fd);
+    out = buf;
+    return true;
+}
+
 QString unescapeProcMountPath(const QByteArray& raw)
 {
     QByteArray out;
@@ -331,6 +380,13 @@ QString sanitizeFolderName(const QString& raw)
     if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) || name.contains(QLatin1String("..")))
     {
         return QString();
+    }
+    for (const QChar ch : name)
+    {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+        {
+            return QString();
+        }
     }
     return name;
 }
@@ -774,7 +830,7 @@ NotesPrefs loadNotesPrefs(const QString& pathOverride)
     }
     prefs.lockPasswordHash = obj.value(QStringLiteral("lockPasswordHash")).toString();
     prefs.lockPasswordHint = obj.value(QStringLiteral("lockPasswordHint")).toString();
-    prefs.lockTimeoutMinutes = qMax(0, obj.value(QStringLiteral("lockTimeoutMinutes")).toInt(15));
+    prefs.lockTimeoutMinutes = qBound(0, obj.value(QStringLiteral("lockTimeoutMinutes")).toInt(15), 1440);
     prefs.lastQuickNoteKey = obj.value(QStringLiteral("lastQuickNoteKey")).toString();
 
     const QJsonArray sfArr = obj.value(QStringLiteral("smartFolders")).toArray();
@@ -837,7 +893,7 @@ bool saveNotesPrefs(const NotesPrefs& prefs, const QString& pathOverride)
     obj.insert(QStringLiteral("mathNotesMode"), prefs.mathNotesMode);
     obj.insert(QStringLiteral("lockPasswordHash"), prefs.lockPasswordHash);
     obj.insert(QStringLiteral("lockPasswordHint"), prefs.lockPasswordHint);
-    obj.insert(QStringLiteral("lockTimeoutMinutes"), qMax(0, prefs.lockTimeoutMinutes));
+    obj.insert(QStringLiteral("lockTimeoutMinutes"), qBound(0, prefs.lockTimeoutMinutes, 1440));
     obj.insert(QStringLiteral("lastQuickNoteKey"), prefs.lastQuickNoteKey);
 
     QJsonArray sfArr;
@@ -923,6 +979,10 @@ NotesStore::NotesStore(const QString& overrideRoot, QObject* parent) : QObject(p
     }
 
     QDir().mkpath(m_rootDir);
+    if (!m_usingGoogleDrive && !m_usingOneDrive && !QFileInfo(m_rootDir).isSymLink())
+    {
+        ::chmod(QFile::encodeName(m_rootDir).constData(), 0700);
+    }
     reload();
 }
 
@@ -939,6 +999,165 @@ QByteArray NotesStore::readProcMounts() const
 QString NotesStore::absolutePathFor(const QString& relPath) const
 {
     return m_rootDir + QLatin1Char('/') + relPath;
+}
+
+QString NotesStore::resolveSafePath(const QString& relPath, bool mustExist, bool allowDir) const
+{
+    if (relPath.isEmpty() || relPath.startsWith(QLatin1Char('/')) || relPath.contains(QLatin1Char('\\')))
+    {
+        return QString();
+    }
+    for (const QChar ch : relPath)
+    {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+        {
+            return QString();
+        }
+    }
+    const QStringList parts = relPath.split(QLatin1Char('/'));
+    for (const QString& p : parts)
+    {
+        if (p.isEmpty() || p == QLatin1String(".") || p == QLatin1String(".."))
+        {
+            return QString();
+        }
+    }
+    const QFileInfo rootInfo(m_rootDir);
+    if (rootInfo.isSymLink())
+    {
+        return QString();
+    }
+    const QString rootCanon = rootInfo.canonicalFilePath();
+    if (rootCanon.isEmpty())
+    {
+        return QString();
+    }
+
+    QString cur = rootCanon;
+    for (int i = 0; i < parts.size(); ++i)
+    {
+        const bool isLast = (i == parts.size() - 1);
+        cur += QLatin1Char('/') + parts[i];
+        const QByteArray native = QFile::encodeName(cur);
+        struct stat st{};
+        if (::lstat(native.constData(), &st) == 0)
+        {
+            if (S_ISLNK(st.st_mode))
+            {
+                return QString();
+            }
+            if (!isLast)
+            {
+                if (!S_ISDIR(st.st_mode))
+                {
+                    return QString();
+                }
+            }
+            else
+            {
+                if (allowDir)
+                {
+                    if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))
+                    {
+                        return QString();
+                    }
+                }
+                else if (!S_ISREG(st.st_mode))
+                {
+                    return QString();
+                }
+            }
+        }
+        else if (errno == ENOENT)
+        {
+            if (!isLast || mustExist)
+            {
+                return QString();
+            }
+        }
+        else
+        {
+            return QString();
+        }
+    }
+
+    const QString parentCanon = QFileInfo(QFileInfo(cur).absolutePath()).canonicalFilePath();
+    if (parentCanon.isEmpty() || (parentCanon != rootCanon && !parentCanon.startsWith(rootCanon + QLatin1Char('/'))))
+    {
+        return QString();
+    }
+    if (mustExist)
+    {
+        const QString fullCanon = QFileInfo(cur).canonicalFilePath();
+        if (fullCanon.isEmpty() || !fullCanon.startsWith(rootCanon + QLatin1Char('/')))
+        {
+            return QString();
+        }
+        return fullCanon;
+    }
+    return parentCanon + QLatin1Char('/') + parts.last();
+}
+
+QString NotesStore::ensurePrivateDirPath(const QString& relDir) const
+{
+    const QFileInfo rootInfo(m_rootDir);
+    if (rootInfo.isSymLink())
+    {
+        return QString();
+    }
+    const QString rootCanon = rootInfo.canonicalFilePath();
+    if (rootCanon.isEmpty())
+    {
+        return QString();
+    }
+    if (relDir.isEmpty())
+    {
+        return rootCanon;
+    }
+    if (relDir.startsWith(QLatin1Char('/')) || relDir.contains(QLatin1Char('\\')))
+    {
+        return QString();
+    }
+    const QStringList parts = relDir.split(QLatin1Char('/'));
+    QString cur = rootCanon;
+    for (const QString& p : parts)
+    {
+        if (p.isEmpty() || p == QLatin1String(".") || p == QLatin1String(".."))
+        {
+            return QString();
+        }
+        cur += QLatin1Char('/') + p;
+        const QByteArray native = QFile::encodeName(cur);
+        struct stat st{};
+        if (::lstat(native.constData(), &st) == 0)
+        {
+            if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+            {
+                return QString();
+            }
+        }
+        else if (errno == ENOENT)
+        {
+            if (::mkdir(native.constData(), 0700) != 0)
+            {
+                return QString();
+            }
+            if (!m_usingGoogleDrive && !m_usingOneDrive)
+            {
+                ::chmod(native.constData(), 0700);
+            }
+        }
+        else
+        {
+            return QString();
+        }
+    }
+    const QString canon = QFileInfo(cur).canonicalFilePath();
+    if (canon.isEmpty() || !canon.startsWith(rootCanon + QLatin1Char('/')))
+    {
+        return QString();
+    }
+    return canon;
 }
 
 QString NotesStore::uniqueFileName(const QString& targetDir, const QString& baseName) const
@@ -977,7 +1196,7 @@ bool NotesStore::moveFileSafe(const QString& srcPath, const QString& dstPath) co
     {
         return true;
     }
-    if (QFile::copy(srcPath, dstPath))
+    if (copyFileSafe(srcPath, dstPath))
     {
         if (QFile::remove(srcPath))
         {
@@ -990,12 +1209,12 @@ bool NotesStore::moveFileSafe(const QString& srcPath, const QString& dstPath) co
 
 bool NotesStore::copyFileSafe(const QString& srcPath, const QString& dstPath) const
 {
-    QFile src(srcPath);
-    if (!src.open(QIODevice::ReadOnly))
+    QByteArray bytes;
+    if (!readPrivateFileBoundedLocal(srcPath, kMaxNoteBytes, bytes))
     {
         return false;
     }
-    return writeFileAtomically(dstPath, src.readAll());
+    return writeFileAtomically(dstPath, bytes);
 }
 
 void NotesStore::loadMetadata()
@@ -1428,21 +1647,29 @@ QString NotesStore::createNote(const QString& folder, const QString& initialCont
         }
     }
 
-    const QString targetDir = safeFolder.isEmpty() ? m_rootDir : (m_rootDir + QLatin1Char('/') + safeFolder);
-    QDir().mkpath(targetDir);
-
-    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-    const QString fileName = uniqueFileName(targetDir, stamp + QStringLiteral("-note.md"));
-    const QString body = initialContent.isNull() ? QStringLiteral("# New Note\n\n")
-                                                 : (initialContent.isEmpty() ? QString() : initialContent);
-    const QString writeBody = body;
-
-    if (!writeFileAtomically(targetDir + QLatin1Char('/') + fileName, writeBody.toUtf8()))
+    const QString targetDir = ensurePrivateDirPath(safeFolder);
+    if (targetDir.isEmpty())
     {
         return QString();
     }
 
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString fileName = uniqueFileName(targetDir, stamp + QStringLiteral("-note.md"));
     const QString relPath = safeFolder.isEmpty() ? fileName : (safeFolder + QLatin1Char('/') + fileName);
+    const QString absPath = resolveSafePath(relPath, false, false);
+    if (absPath.isEmpty())
+    {
+        return QString();
+    }
+    const QString body = initialContent.isNull() ? QStringLiteral("# New Note\n\n")
+                                                 : (initialContent.isEmpty() ? QString() : initialContent);
+    const QString writeBody = body;
+
+    if (!writeFileAtomically(absPath, writeBody.toUtf8()))
+    {
+        return QString();
+    }
+
     m_createdAt.insert(relPath, QDateTime::currentSecsSinceEpoch());
     saveMetadata();
     reload();
@@ -1451,11 +1678,15 @@ QString NotesStore::createNote(const QString& folder, const QString& initialCont
 
 bool NotesStore::saveNote(const QString& relPath, const QString& content)
 {
-    if (!isSafeRelativePath(relPath))
+    if (!isSafeRelativePath(relPath) || relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive))
     {
         return false;
     }
-    const QString absPath = absolutePathFor(relPath);
+    const QString absPath = resolveSafePath(relPath, false, false);
+    if (absPath.isEmpty())
+    {
+        return false;
+    }
     if (!writeFileAtomically(absPath, content.toUtf8()))
     {
         return false;
@@ -1516,8 +1747,8 @@ bool NotesStore::setTimestamps(const QString& relPath, qint64 createdEpoch, qint
     {
         return false;
     }
-    const QString absPath = absolutePathFor(relPath);
-    if (!QFileInfo::exists(absPath))
+    const QString absPath = resolveSafePath(relPath, true, false);
+    if (absPath.isEmpty())
     {
         return false;
     }
@@ -1567,8 +1798,7 @@ bool NotesStore::createFolder(const QString& name)
     {
         return false;
     }
-    const QString path = m_rootDir + QLatin1Char('/') + safe;
-    if (!QDir().mkpath(path))
+    if (ensurePrivateDirPath(safe).isEmpty())
     {
         return false;
     }
@@ -1583,8 +1813,7 @@ bool NotesStore::createFolderPath(const QString& folderPath)
     {
         return false;
     }
-    const QString path = m_rootDir + QLatin1Char('/') + safe;
-    if (!QDir().mkpath(path))
+    if (ensurePrivateDirPath(safe).isEmpty())
     {
         return false;
     }
@@ -1610,20 +1839,26 @@ bool NotesStore::renameFolder(const QString& oldPath, const QString& newPath)
         return false;
     }
 
-    const QString srcAbs = absolutePathFor(safeOld);
-    const QString dstAbs = absolutePathFor(safeNew);
-    if (!QFileInfo::exists(srcAbs) || QFileInfo::exists(dstAbs))
+    const QString srcAbs = resolveSafePath(safeOld, true, true);
+    const QString dstAbs = resolveSafePath(safeNew, false, true);
+    if (srcAbs.isEmpty() || !QFileInfo(srcAbs).isDir())
+    {
+        return false;
+    }
+    const int newSlash = safeNew.lastIndexOf(QLatin1Char('/'));
+    const QString dstParentRel = (newSlash >= 0) ? safeNew.left(newSlash) : QString();
+    const QString dstParentAbs = ensurePrivateDirPath(dstParentRel);
+    if (dstParentAbs.isEmpty())
+    {
+        return false;
+    }
+    const QString dstFinal = resolveSafePath(safeNew, false, true);
+    if (dstFinal.isEmpty() || QFileInfo::exists(dstFinal) || (!dstAbs.isEmpty() && QFileInfo::exists(dstAbs)))
     {
         return false;
     }
 
-    const QString dstParent = QFileInfo(dstAbs).absolutePath();
-    if (!QDir().mkpath(dstParent))
-    {
-        return false;
-    }
-
-    if (!QDir().rename(srcAbs, dstAbs))
+    if (!QDir().rename(srcAbs, dstFinal))
     {
         return false;
     }
@@ -1671,8 +1906,8 @@ bool NotesStore::deleteFolder(const QString& folderPath)
     {
         return false;
     }
-    const QString dirAbs = absolutePathFor(safe);
-    if (!QFileInfo(dirAbs).isDir())
+    const QString dirAbs = resolveSafePath(safe, true, true);
+    if (dirAbs.isEmpty() || !QFileInfo(dirAbs).isDir())
     {
         return false;
     }
@@ -1687,24 +1922,28 @@ bool NotesStore::deleteFolder(const QString& folderPath)
         }
     }
 
-    const QString trashDir = m_rootDir + QLatin1Char('/') + QLatin1String(kTrashDirName);
-    QDir().mkpath(trashDir);
+    const QString trashDir = ensurePrivateDirPath(QLatin1String(kTrashDirName));
+    if (trashDir.isEmpty())
+    {
+        return false;
+    }
     const qint64 now = QDateTime::currentSecsSinceEpoch();
 
     for (const auto& note : toTrash)
     {
-        const QString srcAbs = absolutePathFor(note.relPath);
-        const QFileInfo srcInfo(srcAbs);
-        if (!srcInfo.exists())
+        const QString srcAbs = resolveSafePath(note.relPath, true, false);
+        if (srcAbs.isEmpty())
         {
             continue;
         }
+        const QFileInfo srcInfo(srcAbs);
         const QString dstName = uniqueFileName(trashDir, srcInfo.fileName());
-        if (!moveFileSafe(srcAbs, trashDir + QLatin1Char('/') + dstName))
+        const QString trashRel = QLatin1String(kTrashDirName) + QLatin1Char('/') + dstName;
+        const QString dstAbs = resolveSafePath(trashRel, false, false);
+        if (dstAbs.isEmpty() || !moveFileSafe(srcAbs, dstAbs))
         {
             return false;
         }
-        const QString trashRel = QLatin1String(kTrashDirName) + QLatin1Char('/') + dstName;
         m_pinnedPaths.remove(note.relPath);
         m_trashedAt.insert(trashRel, now);
         m_trashedFrom.insert(trashRel, note.folder);
@@ -1726,12 +1965,12 @@ QString NotesStore::duplicateNote(const QString& relPath)
     {
         return QString();
     }
-    const QString srcAbs = absolutePathFor(relPath);
-    const QFileInfo srcInfo(srcAbs);
-    if (!srcInfo.exists() || srcInfo.isSymLink())
+    const QString srcAbs = resolveSafePath(relPath, true, false);
+    if (srcAbs.isEmpty())
     {
         return QString();
     }
+    const QFileInfo srcInfo(srcAbs);
 
     const QString targetDir = srcInfo.absolutePath();
     QString baseName = srcInfo.fileName();
@@ -1744,15 +1983,14 @@ QString NotesStore::duplicateNote(const QString& relPath)
         baseName = baseName.left(baseName.size() - 3) + QStringLiteral("-copy.md");
     }
     const QString dstName = uniqueFileName(targetDir, baseName);
-    const QString dstAbs = targetDir + QLatin1Char('/') + dstName;
-
-    if (!copyFileSafe(srcAbs, dstAbs))
+    const int slash = relPath.lastIndexOf(QLatin1Char('/'));
+    const QString newRel = (slash >= 0) ? (relPath.left(slash + 1) + dstName) : dstName;
+    const QString dstAbs = resolveSafePath(newRel, false, false);
+    if (dstAbs.isEmpty() || !copyFileSafe(srcAbs, dstAbs))
     {
         return QString();
     }
 
-    const int slash = relPath.lastIndexOf(QLatin1Char('/'));
-    const QString newRel = (slash >= 0) ? (relPath.left(slash + 1) + dstName) : dstName;
     m_createdAt.insert(newRel, QDateTime::currentSecsSinceEpoch());
     saveMetadata();
     reload();
@@ -1775,17 +2013,25 @@ QString NotesStore::moveNoteToFolder(const QString& relPath, const QString& targ
         }
     }
 
-    const QString srcAbs = absolutePathFor(relPath);
-    const QFileInfo srcInfo(srcAbs);
-    if (!srcInfo.exists())
+    const QString srcAbs = resolveSafePath(relPath, true, false);
+    if (srcAbs.isEmpty())
     {
         return QString();
     }
+    const QFileInfo srcInfo(srcAbs);
 
-    const QString dstDir = safeFolder.isEmpty() ? m_rootDir : (m_rootDir + QLatin1Char('/') + safeFolder);
-    QDir().mkpath(dstDir);
+    const QString dstDir = ensurePrivateDirPath(safeFolder);
+    if (dstDir.isEmpty())
+    {
+        return QString();
+    }
     const QString dstName = uniqueFileName(dstDir, srcInfo.fileName());
-    const QString dstAbs = dstDir + QLatin1Char('/') + dstName;
+    const QString newRel = safeFolder.isEmpty() ? dstName : (safeFolder + QLatin1Char('/') + dstName);
+    const QString dstAbs = resolveSafePath(newRel, false, false);
+    if (dstAbs.isEmpty())
+    {
+        return QString();
+    }
     if (QDir::cleanPath(srcAbs) == QDir::cleanPath(dstAbs))
     {
         return relPath;
@@ -1796,7 +2042,6 @@ QString NotesStore::moveNoteToFolder(const QString& relPath, const QString& targ
         return QString();
     }
 
-    const QString newRel = safeFolder.isEmpty() ? dstName : (safeFolder + QLatin1Char('/') + dstName);
     bool metaChanged = false;
     if (m_pinnedPaths.remove(relPath))
     {
@@ -1822,25 +2067,29 @@ bool NotesStore::moveToTrash(const QString& relPath)
     {
         return false;
     }
-    const QString srcAbs = absolutePathFor(relPath);
-    const QFileInfo srcInfo(srcAbs);
-    if (!srcInfo.exists())
+    const QString srcAbs = resolveSafePath(relPath, true, false);
+    if (srcAbs.isEmpty())
     {
         return false;
     }
+    const QFileInfo srcInfo(srcAbs);
 
     const int slash = relPath.lastIndexOf(QLatin1Char('/'));
     const QString origFolder = (slash >= 0) ? relPath.left(slash) : QString();
 
-    const QString trashDir = m_rootDir + QLatin1Char('/') + QLatin1String(kTrashDirName);
-    QDir().mkpath(trashDir);
+    const QString trashDir = ensurePrivateDirPath(QLatin1String(kTrashDirName));
+    if (trashDir.isEmpty())
+    {
+        return false;
+    }
     const QString dstName = uniqueFileName(trashDir, srcInfo.fileName());
-    if (!moveFileSafe(srcAbs, trashDir + QLatin1Char('/') + dstName))
+    const QString trashRel = QLatin1String(kTrashDirName) + QLatin1Char('/') + dstName;
+    const QString dstAbs = resolveSafePath(trashRel, false, false);
+    if (dstAbs.isEmpty() || !moveFileSafe(srcAbs, dstAbs))
     {
         return false;
     }
 
-    const QString trashRel = QLatin1String(kTrashDirName) + QLatin1Char('/') + dstName;
     m_pinnedPaths.remove(relPath);
     m_trashedAt.insert(trashRel, QDateTime::currentSecsSinceEpoch());
     if (!origFolder.isEmpty())
@@ -1862,25 +2111,29 @@ QString NotesStore::restoreFromTrash(const QString& relPath)
     {
         return QString();
     }
-    const QString srcAbs = absolutePathFor(relPath);
-    const QFileInfo srcInfo(srcAbs);
-    if (!srcInfo.exists())
+    const QString srcAbs = resolveSafePath(relPath, true, false);
+    if (srcAbs.isEmpty())
     {
         return QString();
     }
+    const QFileInfo srcInfo(srcAbs);
 
     const QString rawOrig = m_trashedFrom.value(relPath);
     const QString safeOrig = rawOrig.isEmpty() ? QString() : NotesStoreUtil::sanitizeFolderPath(rawOrig);
-    const QString targetDir = safeOrig.isEmpty() ? m_rootDir : (m_rootDir + QLatin1Char('/') + safeOrig);
-    QDir().mkpath(targetDir);
-
-    const QString dstName = uniqueFileName(targetDir, srcInfo.fileName());
-    if (!moveFileSafe(srcAbs, targetDir + QLatin1Char('/') + dstName))
+    const QString targetDir = ensurePrivateDirPath(safeOrig);
+    if (targetDir.isEmpty())
     {
         return QString();
     }
 
+    const QString dstName = uniqueFileName(targetDir, srcInfo.fileName());
     const QString newRel = safeOrig.isEmpty() ? dstName : (safeOrig + QLatin1Char('/') + dstName);
+    const QString dstAbs = resolveSafePath(newRel, false, false);
+    if (dstAbs.isEmpty() || !moveFileSafe(srcAbs, dstAbs))
+    {
+        return QString();
+    }
+
     m_trashedAt.remove(relPath);
     m_trashedFrom.remove(relPath);
     if (m_createdAt.contains(relPath))
@@ -1898,8 +2151,8 @@ bool NotesStore::deletePermanently(const QString& relPath)
     {
         return false;
     }
-    const QString absPath = absolutePathFor(relPath);
-    if (!QFileInfo::exists(absPath))
+    const QString absPath = resolveSafePath(relPath, true, false);
+    if (absPath.isEmpty())
     {
         return false;
     }
@@ -1942,8 +2195,8 @@ int NotesStore::emptyTrash()
     }
     for (const QString& rel : trashPaths)
     {
-        const QString absPath = absolutePathFor(rel);
-        if (QFileInfo::exists(absPath) && QFile::remove(absPath))
+        const QString absPath = resolveSafePath(rel, true, false);
+        if (!absPath.isEmpty() && QFile::remove(absPath))
         {
             m_trashedAt.remove(rel);
             m_trashedFrom.remove(rel);
@@ -1966,14 +2219,17 @@ QString NotesStore::lockNote(const QString& relPath, const QString& password, bo
     {
         return QString();
     }
-    const QString srcAbs = absolutePathFor(relPath);
-    QFile src(srcAbs);
-    if (!src.open(QIODevice::ReadOnly))
+    const QString srcAbs = resolveSafePath(relPath, true, false);
+    if (srcAbs.isEmpty())
     {
         return QString();
     }
-    const QString plaintext = QString::fromUtf8(src.readAll());
-    src.close();
+    QByteArray rawPlain;
+    if (!readPrivateFileBoundedLocal(srcAbs, kMaxNoteBytes, rawPlain))
+    {
+        return QString();
+    }
+    const QString plaintext = QString::fromUtf8(rawPlain);
 
     const QString titleHint = NotesStoreUtil::extractTitleAndSnippet(plaintext).first;
     const auto env = NotesCrypto::encryptNote(plaintext, titleHint, password, lightKdfForTest);
@@ -1983,8 +2239,8 @@ QString NotesStore::lockNote(const QString& relPath, const QString& password, bo
     }
 
     const QString newRel = relPath + QStringLiteral(".locked");
-    const QString dstAbs = absolutePathFor(newRel);
-    if (!writeFileAtomically(dstAbs, env.jsonBytes))
+    const QString dstAbs = resolveSafePath(newRel, false, false);
+    if (dstAbs.isEmpty() || !writeFileAtomically(dstAbs, env.jsonBytes))
     {
         return QString();
     }
@@ -1995,6 +2251,20 @@ QString NotesStore::lockNote(const QString& relPath, const QString& password, bo
         return QString();
     }
     QFile::remove(srcAbs);
+
+    // Purge any plaintext OCR index entries for attachments referenced by this now-locked note.
+    bool ocrChanged = false;
+    for (const QString& attRel : NotesAttachments::extractAttachmentRelPaths(plaintext))
+    {
+        if (m_ocrIndex.remove(attRel) > 0)
+        {
+            ocrChanged = true;
+        }
+    }
+    if (ocrChanged)
+    {
+        saveOcrIndex();
+    }
 
     if (m_pinnedPaths.remove(relPath))
     {
@@ -2016,12 +2286,17 @@ bool NotesStore::unlockNoteContent(const QString& relPath, const QString& passwo
     {
         return false;
     }
-    QFile f(absolutePathFor(relPath));
-    if (!f.open(QIODevice::ReadOnly))
+    const QString absPath = resolveSafePath(relPath, true, false);
+    if (absPath.isEmpty())
     {
         return false;
     }
-    const auto dec = NotesCrypto::decryptNote(f.readAll(), password);
+    QByteArray raw;
+    if (!readPrivateFileBoundedLocal(absPath, kMaxNoteBytes, raw))
+    {
+        return false;
+    }
+    const auto dec = NotesCrypto::decryptNote(raw, password);
     if (!dec.ok)
     {
         return false;
@@ -2041,13 +2316,18 @@ bool NotesStore::saveLockedNote(const QString& relPath, const QString& plaintext
     {
         return false;
     }
+    const QString absPath = resolveSafePath(relPath, false, false);
+    if (absPath.isEmpty())
+    {
+        return false;
+    }
     const QString titleHint = NotesStoreUtil::extractTitleAndSnippet(plaintext).first;
     const auto env = NotesCrypto::encryptNote(plaintext, titleHint, password, lightKdfForTest);
     if (!env.ok || env.jsonBytes.isEmpty())
     {
         return false;
     }
-    if (!writeFileAtomically(absolutePathFor(relPath), env.jsonBytes))
+    if (!writeFileAtomically(absPath, env.jsonBytes))
     {
         return false;
     }
@@ -2071,6 +2351,11 @@ QString NotesStore::removeLock(const QString& relPath, const QString& password)
     {
         return QString();
     }
+    const QString srcAbs = resolveSafePath(relPath, true, false);
+    if (srcAbs.isEmpty())
+    {
+        return QString();
+    }
     QString plaintext;
     if (!unlockNoteContent(relPath, password, &plaintext))
     {
@@ -2078,17 +2363,18 @@ QString NotesStore::removeLock(const QString& relPath, const QString& password)
     }
 
     const QString newRel = relPath.left(relPath.size() - 7); // strip ".locked"
-    const QString dstAbs = absolutePathFor(newRel);
-    if (!writeFileAtomically(dstAbs, plaintext.toUtf8()))
+    const QString dstAbs = resolveSafePath(newRel, false, false);
+    const QByteArray ptBytes = plaintext.toUtf8();
+    if (dstAbs.isEmpty() || !writeFileAtomically(dstAbs, ptBytes))
     {
         return QString();
     }
     const QFileInfo verify(dstAbs);
-    if (!verify.exists() || verify.size() != plaintext.toUtf8().size())
+    if (!verify.exists() || verify.size() != ptBytes.size())
     {
         return QString();
     }
-    QFile::remove(absolutePathFor(relPath));
+    QFile::remove(srcAbs);
 
     if (m_pinnedPaths.remove(relPath))
     {

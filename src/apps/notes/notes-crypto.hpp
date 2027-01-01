@@ -9,6 +9,8 @@
 namespace NotesCrypto
 {
 
+constexpr int kMinLockPasswordLength = 8;
+
 struct EncryptedEnvelope
 {
     bool ok = false;

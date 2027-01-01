@@ -108,14 +108,72 @@ bool writePrivateFile(const QString& absPath, const QByteArray& bytes)
 
 bool ensureScopeDir(const QString& storeRoot, const QString& safeScope, QString& dirOut)
 {
-    const QString attRoot = QDir::cleanPath(storeRoot) + QLatin1Char('/') + QLatin1String(kAttachmentsDir);
-    dirOut = attRoot + QLatin1Char('/') + safeScope;
-    if (!QDir().mkpath(dirOut))
+    const QFileInfo rootInfo(QDir::cleanPath(storeRoot));
+    if (rootInfo.isSymLink())
     {
         return false;
     }
-    ::chmod(QFile::encodeName(attRoot).constData(), 0700);
-    ::chmod(QFile::encodeName(dirOut).constData(), 0700);
+    const QString storeRootCanon = rootInfo.canonicalFilePath();
+    if (storeRootCanon.isEmpty())
+    {
+        return false;
+    }
+
+    const QString attRoot = storeRootCanon + QLatin1Char('/') + QLatin1String(kAttachmentsDir);
+    const QByteArray attNative = QFile::encodeName(attRoot);
+    struct stat st{};
+    if (::lstat(attNative.constData(), &st) == 0)
+    {
+        if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+        {
+            return false;
+        }
+    }
+    else if (errno == ENOENT)
+    {
+        if (::mkdir(attNative.constData(), 0700) != 0)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+    const QString attRootCanon = QFileInfo(attRoot).canonicalFilePath();
+    if (attRootCanon.isEmpty() || !attRootCanon.startsWith(storeRootCanon + QLatin1Char('/')))
+    {
+        return false;
+    }
+    ::chmod(attNative.constData(), 0700);
+
+    const QString scopePath = attRootCanon + QLatin1Char('/') + safeScope;
+    const QByteArray scopeNative = QFile::encodeName(scopePath);
+    if (::lstat(scopeNative.constData(), &st) == 0)
+    {
+        if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+        {
+            return false;
+        }
+    }
+    else if (errno == ENOENT)
+    {
+        if (::mkdir(scopeNative.constData(), 0700) != 0)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+    const QString scopeCanon = QFileInfo(scopePath).canonicalFilePath();
+    if (scopeCanon.isEmpty() || !scopeCanon.startsWith(attRootCanon + QLatin1Char('/')))
+    {
+        return false;
+    }
+    ::chmod(scopeNative.constData(), 0700);
+    dirOut = scopeCanon;
     return true;
 }
 
@@ -147,32 +205,68 @@ void runTesseractSequence(QPointer<QObject> guard, const QString& tesseractBin, 
         return;
     }
 
+    constexpr qint64 kMaxOcrBytes = static_cast<qint64>(NotesAttachments::kMaxOcrChars) * 4;
     auto* proc = new QProcess(guard.data());
     auto* timer = new QTimer(proc);
     timer->setSingleShot(true);
     timer->setInterval(20000);
     QObject::connect(timer, &QTimer::timeout, proc, &QProcess::kill);
 
-    QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), guard.data(),
-                     [guard, proc, timer, tesseractBin, imagePaths, index, accumulated, tempDir,
-                      callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) mutable {
-                         timer->stop();
-                         QString next = accumulated;
-                         if (status == QProcess::NormalExit && exitCode == 0)
+    auto outBuf = std::make_shared<QByteArray>();
+    auto done = std::make_shared<bool>(false);
+    auto sharedCb = std::make_shared<std::function<void(const QString&)>>(std::move(callback));
+
+    QObject::connect(proc, &QProcess::readyReadStandardOutput, guard.data(), [proc, outBuf, kMaxOcrBytes]() {
+        const QByteArray chunk = proc->readAllStandardOutput();
+        if (outBuf->size() + chunk.size() > kMaxOcrBytes)
+        {
+            outBuf->append(chunk.left(qMax<qsizetype>(0, kMaxOcrBytes - outBuf->size())));
+            proc->kill();
+            return;
+        }
+        outBuf->append(chunk);
+    });
+
+    auto advance = [guard, proc, timer, tesseractBin, imagePaths, index, accumulated, tempDir, outBuf, done, sharedCb](
+                       bool ok) {
+        if (*done)
+        {
+            return;
+        }
+        *done = true;
+        timer->stop();
+        QString next = accumulated;
+        if (ok)
+        {
+            const QByteArray tail = proc->readAllStandardOutput();
+            if (!tail.isEmpty() && outBuf->size() < kMaxOcrBytes)
+            {
+                outBuf->append(tail.left(qMax<qsizetype>(0, kMaxOcrBytes - outBuf->size())));
+            }
+            const QString chunk = QString::fromUtf8(*outBuf).trimmed();
+            if (!chunk.isEmpty())
+            {
+                if (!next.isEmpty())
+                {
+                    next += QLatin1Char('\n');
+                }
+                next += chunk;
+            }
+        }
+        proc->deleteLater();
+        runTesseractSequence(guard, tesseractBin, imagePaths, index + 1, next, tempDir, std::move(*sharedCb));
+    };
+
+    QObject::connect(proc, &QProcess::errorOccurred, guard.data(),
+                     [advance](QProcess::ProcessError err) {
+                         if (err == QProcess::FailedToStart)
                          {
-                             const QString chunk = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                             if (!chunk.isEmpty())
-                             {
-                                 if (!next.isEmpty())
-                                 {
-                                     next += QLatin1Char('\n');
-                                 }
-                                 next += chunk;
-                             }
+                             advance(false);
                          }
-                         proc->deleteLater();
-                         runTesseractSequence(guard, tesseractBin, imagePaths, index + 1, next, tempDir,
-                                              std::move(callback));
+                     });
+    QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), guard.data(),
+                     [advance](int exitCode, QProcess::ExitStatus status) {
+                         advance(status == QProcess::NormalExit && exitCode == 0);
                      });
     timer->start();
     proc->start(tesseractBin, {imagePaths[index], QStringLiteral("stdout"), QStringLiteral("--psm"),
@@ -284,35 +378,53 @@ QString sanitizeScopeId(const QString& raw)
 ImportedAttachment importFile(const QString& storeRoot, const QString& noteScopeId, const QString& srcFilePath)
 {
     ImportedAttachment res;
-    const QFileInfo srcInfo(srcFilePath);
-    if (!srcInfo.exists() || !srcInfo.isFile())
+    const QByteArray srcNative = QFile::encodeName(srcFilePath);
+    const int srcFd = ::open(srcNative.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (srcFd < 0)
     {
-        res.error = QStringLiteral("Source file does not exist");
+        res.error = (errno == ELOOP) ? QStringLiteral("Symlink attachments are not allowed")
+                                     : QStringLiteral("Source file does not exist");
         return res;
     }
-    if (srcInfo.isSymLink())
+    struct stat st{};
+    if (::fstat(srcFd, &st) != 0 || !S_ISREG(st.st_mode))
     {
-        res.error = QStringLiteral("Symlink attachments are not allowed");
+        ::close(srcFd);
+        res.error = QStringLiteral("Source file must be a regular file");
         return res;
     }
-    if (srcInfo.size() > kMaxAttachmentBytes)
+    if (st.st_size < 0 || st.st_size > kMaxAttachmentBytes)
     {
+        ::close(srcFd);
         res.error = QStringLiteral("File exceeds 25 MB attachment limit");
         return res;
     }
 
-    QFile src(srcInfo.canonicalFilePath());
-    if (!src.open(QIODevice::ReadOnly))
+    QByteArray bytes;
+    char chunk[16384];
+    while (true)
     {
-        res.error = QStringLiteral("Could not read source file");
-        return res;
+        const ssize_t n = ::read(srcFd, chunk, sizeof(chunk));
+        if (n == 0)
+        {
+            break;
+        }
+        if (n < 0)
+        {
+            if (errno == EINTR) continue;
+            ::close(srcFd);
+            res.error = QStringLiteral("Could not read source file");
+            return res;
+        }
+        if (bytes.size() + n > kMaxAttachmentBytes)
+        {
+            ::close(srcFd);
+            res.error = QStringLiteral("File exceeds 25 MB attachment limit");
+            return res;
+        }
+        bytes.append(chunk, static_cast<qsizetype>(n));
     }
-    const QByteArray bytes = src.readAll();
-    if (bytes.size() > kMaxAttachmentBytes)
-    {
-        res.error = QStringLiteral("File exceeds 25 MB attachment limit");
-        return res;
-    }
+    ::close(srcFd);
 
     const QString safeScope = sanitizeScopeId(noteScopeId);
     QString scopeDir;
@@ -322,7 +434,7 @@ ImportedAttachment importFile(const QString& storeRoot, const QString& noteScope
         return res;
     }
 
-    const QString safeName = sanitizeAttachmentFileName(srcInfo.fileName());
+    const QString safeName = sanitizeAttachmentFileName(QFileInfo(srcFilePath).fileName());
     const QString finalName = uniqueFileInDir(scopeDir, safeName);
     const QString absPath = scopeDir + QLatin1Char('/') + finalName;
     if (!writePrivateFile(absPath, bytes))
@@ -471,6 +583,11 @@ void runOcrAsync(QObject* context, const QString& absPath, AttachmentKind kind,
     {
         return;
     }
+    if (!QDir::isAbsolutePath(absPath))
+    {
+        callback(QString());
+        return;
+    }
     QPointer<QObject> guard(context);
     const QString tesseractBin = QStandardPaths::findExecutable(QStringLiteral("tesseract"));
 
@@ -490,79 +607,122 @@ void runOcrAsync(QObject* context, const QString& absPath, AttachmentKind kind,
         const QString pdftotextBin = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
         if (!pdftotextBin.isEmpty())
         {
+            constexpr qint64 kMaxOcrBytes = static_cast<qint64>(kMaxOcrChars) * 4;
             auto* proc = new QProcess(context);
             auto* timer = new QTimer(proc);
             timer->setSingleShot(true);
             timer->setInterval(10000);
             QObject::connect(timer, &QTimer::timeout, proc, &QProcess::kill);
-            QObject::connect(
-                proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), context,
-                [guard, proc, timer, absPath, tesseractBin, callback = std::move(callback)](
-                    int exitCode, QProcess::ExitStatus status) mutable {
-                    timer->stop();
-                    QString text;
-                    if (status == QProcess::NormalExit && exitCode == 0)
+
+            auto outBuf = std::make_shared<QByteArray>();
+            auto done = std::make_shared<bool>(false);
+            auto sharedCb = std::make_shared<std::function<void(const QString&)>>(std::move(callback));
+
+            QObject::connect(proc, &QProcess::readyReadStandardOutput, context, [proc, outBuf, kMaxOcrBytes]() {
+                const QByteArray chunk = proc->readAllStandardOutput();
+                if (outBuf->size() + chunk.size() > kMaxOcrBytes)
+                {
+                    outBuf->append(chunk.left(qMax<qsizetype>(0, kMaxOcrBytes - outBuf->size())));
+                    proc->kill();
+                    return;
+                }
+                outBuf->append(chunk);
+            });
+
+            auto handleDone = [guard, proc, timer, absPath, tesseractBin, outBuf, done, sharedCb](bool ok) {
+                if (*done)
+                {
+                    return;
+                }
+                *done = true;
+                timer->stop();
+                QString text;
+                if (ok)
+                {
+                    const QByteArray tail = proc->readAllStandardOutput();
+                    if (!tail.isEmpty() && outBuf->size() < kMaxOcrBytes)
                     {
-                        text = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+                        outBuf->append(tail.left(qMax<qsizetype>(0, kMaxOcrBytes - outBuf->size())));
                     }
-                    proc->deleteLater();
-                    QString compact = text;
-                    compact.remove(QRegularExpression(QStringLiteral("\\s+")));
-                    if (compact.size() >= 20 || tesseractBin.isEmpty())
+                    text = QString::fromUtf8(*outBuf).trimmed();
+                }
+                proc->deleteLater();
+                QString compact = text;
+                compact.remove(QRegularExpression(QStringLiteral("\\s+")));
+                if (compact.size() >= 20 || tesseractBin.isEmpty())
+                {
+                    if (guard)
                     {
-                        if (guard)
-                        {
-                            callback(text.left(kMaxOcrChars));
-                        }
+                        (*sharedCb)(text.left(kMaxOcrChars));
+                    }
+                    return;
+                }
+                // Fallback to pdftoppm + tesseract for scanned PDFs.
+                const QString pdftoppmBin = QStandardPaths::findExecutable(QStringLiteral("pdftoppm"));
+                if (pdftoppmBin.isEmpty() || !guard)
+                {
+                    if (guard)
+                    {
+                        (*sharedCb)(text.left(kMaxOcrChars));
+                    }
+                    return;
+                }
+                auto tempDir = std::make_shared<QTemporaryDir>();
+                if (!tempDir->isValid())
+                {
+                    (*sharedCb)(text.left(kMaxOcrChars));
+                    return;
+                }
+                ::chmod(QFile::encodeName(tempDir->path()).constData(), 0700);
+                const QString prefix = tempDir->filePath(QStringLiteral("page"));
+                auto* ppm = new QProcess(guard.data());
+                auto* pTimer = new QTimer(ppm);
+                pTimer->setSingleShot(true);
+                pTimer->setInterval(15000);
+                auto ppmDone = std::make_shared<bool>(false);
+                auto finishPpm = [guard, ppm, pTimer, tempDir, tesseractBin, ppmDone, sharedCb]() {
+                    if (*ppmDone)
+                    {
                         return;
                     }
-                    // Fallback to pdftoppm + tesseract for scanned PDFs.
-                    const QString pdftoppmBin = QStandardPaths::findExecutable(QStringLiteral("pdftoppm"));
-                    if (pdftoppmBin.isEmpty() || !guard)
+                    *ppmDone = true;
+                    pTimer->stop();
+                    ppm->deleteLater();
+                    if (!guard)
                     {
-                        if (guard)
-                        {
-                            callback(text.left(kMaxOcrChars));
-                        }
                         return;
                     }
-                    auto tempDir = std::make_shared<QTemporaryDir>();
-                    if (!tempDir->isValid())
+                    QDir td(tempDir->path());
+                    QStringList pages = td.entryList({QStringLiteral("page-*.png")}, QDir::Files | QDir::NoSymLinks, QDir::Name);
+                    QStringList absPages;
+                    for (const QString& p : pages)
                     {
-                        callback(text.left(kMaxOcrChars));
-                        return;
+                        absPages.append(td.filePath(p));
                     }
-                    const QString prefix = tempDir->filePath(QStringLiteral("page"));
-                    auto* ppm = new QProcess(guard.data());
-                    auto* pTimer = new QTimer(ppm);
-                    pTimer->setSingleShot(true);
-                    pTimer->setInterval(15000);
-                    QObject::connect(pTimer, &QTimer::timeout, ppm, &QProcess::kill);
-                    QObject::connect(
-                        ppm, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), guard.data(),
-                        [guard, ppm, pTimer, tempDir, tesseractBin, callback = std::move(callback)](
-                            int, QProcess::ExitStatus) mutable {
-                            pTimer->stop();
-                            ppm->deleteLater();
-                            if (!guard)
-                            {
-                                return;
-                            }
-                            QDir td(tempDir->path());
-                            QStringList pages = td.entryList({QStringLiteral("page-*.png")}, QDir::Files, QDir::Name);
-                            QStringList absPages;
-                            for (const QString& p : pages)
-                            {
-                                absPages.append(td.filePath(p));
-                            }
-                            runTesseractSequence(guard, tesseractBin, absPages, 0, QString(), tempDir,
-                                                 std::move(callback));
-                        });
-                    pTimer->start();
-                    ppm->start(pdftoppmBin, {QStringLiteral("-png"), QStringLiteral("-r"), QStringLiteral("150"),
-                                             QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"),
-                                             QStringLiteral("5"), absPath, prefix});
-                });
+                    runTesseractSequence(guard, tesseractBin, absPages, 0, QString(), tempDir,
+                                         std::move(*sharedCb));
+                };
+                QObject::connect(pTimer, &QTimer::timeout, ppm, &QProcess::kill);
+                QObject::connect(ppm, &QProcess::errorOccurred, guard.data(),
+                                 [finishPpm](QProcess::ProcessError err) {
+                                     if (err == QProcess::FailedToStart) finishPpm();
+                                 });
+                QObject::connect(ppm, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), guard.data(),
+                                 [finishPpm](int, QProcess::ExitStatus) { finishPpm(); });
+                pTimer->start();
+                ppm->start(pdftoppmBin, {QStringLiteral("-png"), QStringLiteral("-r"), QStringLiteral("150"),
+                                         QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"),
+                                         QStringLiteral("5"), absPath, prefix});
+            };
+
+            QObject::connect(proc, &QProcess::errorOccurred, context,
+                             [handleDone](QProcess::ProcessError err) {
+                                 if (err == QProcess::FailedToStart) handleDone(false);
+                             });
+            QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), context,
+                             [handleDone](int exitCode, QProcess::ExitStatus status) {
+                                 handleDone(status == QProcess::NormalExit && exitCode == 0);
+                             });
             timer->start();
             proc->start(pdftotextBin, {absPath, QStringLiteral("-")});
             return;

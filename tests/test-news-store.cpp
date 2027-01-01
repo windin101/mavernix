@@ -4,7 +4,10 @@
 #include "news-store.hpp"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -27,6 +30,7 @@ class TestNewsStore : public QObject
     void testPodcastParsingAndChannelArtwork();
     void testSportsLeagueFiltering();
     void testNotificationCollectionAndSeeding();
+    void testPhase50dHardening();
 };
 
 void TestNewsStore::testUrlValidation()
@@ -431,6 +435,97 @@ void TestNewsStore::testNotificationCollectionAndSeeding()
     // Repeating same batch yields zero duplicates.
     const QVector<NewsNotificationItem> repeat = collectNewNotifications(batch2, notified, enabled, false, 2);
     QVERIFY(repeat.isEmpty());
+}
+
+void TestNewsStore::testPhase50dHardening()
+{
+    // SSRF / internal IP / userinfo / single-label host rejections
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://127.0.0.1/rss")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://localhost/rss")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://[::1]/rss")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://[::ffff:127.0.0.1]/rss")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://169.254.169.254/latest/meta-data")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://10.0.0.1/feed")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://192.168.1.1/feed")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://172.16.0.1/feed")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://user@example.com/")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://printer.local/rss")));
+    QVERIFY(!isSafeHttpUrl(QStringLiteral("http://intranet/feed")));
+
+    // Entity-encoded and double-encoded HTML stripped cleanly
+    const QString cleaned = stripHtml(
+        QStringLiteral("&lt;img src=\"file:///etc/passwd\"&gt;News &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;"));
+    QVERIFY(!cleaned.contains(QStringLiteral("<img")));
+    QVERIFY(!cleaned.contains(QStringLiteral("<script")));
+    QVERIFY(!cleaned.contains(QLatin1Char('<')));
+    QVERIFY(!cleaned.contains(QLatin1Char('>')));
+
+    // og:title / og:description / author stripped + unclosed tags finish fast (linear scan)
+    QByteArray html =
+        "<html><head>"
+        "<meta property=\"og:title\" content=\"&lt;img src=file:///etc/passwd&gt;Headline\" />"
+        "<meta property=\"og:description\" content=\"&lt;b&gt;Lead&lt;/b&gt; text\" />"
+        "<meta name=\"author\" content=\"&lt;script&gt;x&lt;/script&gt;Jane\" />"
+        "</head><body><article>";
+    for (int i = 0; i < 5000; ++i)
+    {
+        html += "<p>unclosed paragraph ";
+    }
+    html += "</article></body></html>";
+    QElapsedTimer timer;
+    timer.start();
+    const NewsReaderContent rc = extractReaderArticle(
+        html, QUrl(QStringLiteral("https://example.com/story")),
+        QStringLiteral("id1"), QStringLiteral("Fallback"), QString(), QString());
+    QVERIFY(timer.elapsed() < 2000);
+    QVERIFY(!rc.title.contains(QLatin1Char('<')));
+    QVERIFY(!rc.standfirst.contains(QLatin1Char('<')));
+    QVERIFY(!rc.author.contains(QLatin1Char('<')));
+
+    // Offline saved reader bodyHtml re-sanitized on load from state.json
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString dataDir = dir.path() + QStringLiteral("/d");
+    NewsStore s1(dataDir, dir.path() + QStringLiteral("/c"));
+    NewsArticle art;
+    art.id = QStringLiteral("saved-evil");
+    art.title = QStringLiteral("Saved");
+    art.link = QStringLiteral("https://example.com/s");
+    NewsReaderContent dirty;
+    dirty.articleId = art.id;
+    dirty.title = QStringLiteral("<b>Title</b>");
+    dirty.sourceUrl = art.link;
+    dirty.bodyHtml = QStringLiteral("<p>Hello</p><img src=\"file:///etc/passwd\"/><script>alert(1)</script>");
+    s1.saveStory(art, dirty);
+
+    NewsStore s2(dataDir, dir.path() + QStringLiteral("/c"));
+    NewsReaderContent loaded;
+    QVERIFY(s2.findSavedReader(art.id, &loaded));
+    QVERIFY(!loaded.title.contains(QStringLiteral("<b>")));
+    QVERIFY(!loaded.bodyHtml.contains(QStringLiteral("<img")));
+    QVERIFY(!loaded.bodyHtml.contains(QStringLiteral("<script")));
+    QVERIFY(loaded.bodyHtml.contains(QStringLiteral("<p>Hello</p>")));
+
+    // OPML size cap (> 2 MiB) and custom channel cap (200)
+    QString err;
+    const QByteArray hugeOpml(2 * 1024 * 1024 + 10, ' ');
+    QCOMPARE(s2.importOpmlChannels(hugeOpml, &err), 0);
+    QVERIFY(!err.isEmpty());
+
+    QByteArray manyOpml = "<?xml version=\"1.0\"?><opml version=\"2.0\"><body>";
+    for (int i = 0; i < 230; ++i)
+    {
+        manyOpml += "<outline type=\"rss\" text=\"F";
+        manyOpml += QByteArray::number(i);
+        manyOpml += "\" xmlUrl=\"https://feed";
+        manyOpml += QByteArray::number(i);
+        manyOpml += ".example.com/rss.xml\"/>";
+    }
+    manyOpml += "</body></opml>";
+    err.clear();
+    const int added = s2.importOpmlChannels(manyOpml, &err);
+    QCOMPARE(added, 200);
+    QCOMPARE(s2.state().customChannels.size(), 200);
 }
 
 QTEST_GUILESS_MAIN(TestNewsStore)

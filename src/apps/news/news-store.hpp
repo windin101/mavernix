@@ -7,15 +7,20 @@
 #include <QByteArray>
 #include <QColor>
 #include <QHash>
+#include <QList>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
 #include <QPixmap>
+#include <QPointer>
 #include <QQueue>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
 #include <QVector>
+
+#include <functional>
 
 namespace NewsBackend
 {
@@ -226,6 +231,8 @@ class NewsStore : public QObject
     void refreshAll();
     void retryFailed();
     void requestReaderArticle(const NewsArticle& article, bool forceNetwork = false);
+    void resolvePublicMediaUrl(const QUrl& url,
+                               std::function<void(const QUrl& resolvedUrl, const QString& err)> done);
 
     // Thumbnail cache
     QPixmap cachedThumbnail(const QString& url) const;
@@ -248,6 +255,11 @@ class NewsStore : public QObject
     void scheduleOgImageDiscovery();
     void pumpOgImageQueue();
     void pumpThumbnailQueue();
+    void pruneThumbDiskCacheIfNeeded() const;
+    void startSafeGet(const QUrl& url, qint64 maxBytes, int timeoutMs, int maxRedirects,
+                      QList<QPointer<QNetworkReply>>* trackList,
+                      std::function<void(bool ok, int httpStatus, const QUrl& finalUrl,
+                                         const QByteArray& body, const QString& err)> done);
     QString diskCachePathForUrl(const QString& url) const;
     void pruneChannelArticles(const QString& channelId);
 
@@ -260,6 +272,8 @@ class NewsStore : public QObject
     QVector<NewsFetchError> m_lastErrors;
 
     QNetworkAccessManager m_net;
+    QList<QPointer<QNetworkReply>> m_activeFeedReplies;
+    QList<QPointer<QNetworkReply>> m_activeReaderReplies;
     bool m_refreshing = false;
     bool m_hasCompletedInitialRefresh = false;
     int m_refreshBatchId = 0;
@@ -267,6 +281,8 @@ class NewsStore : public QObject
 
     // Thumbnail download queue
     mutable QHash<QString, QPixmap> m_thumbMemory;
+    mutable QStringList m_thumbMemoryOrder;
+    mutable int m_thumbWritesSincePrune = 0;
     QSet<QString> m_thumbFailed;
     QSet<QString> m_thumbInFlight;
     QQueue<QString> m_thumbQueue;

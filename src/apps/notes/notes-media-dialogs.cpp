@@ -1,8 +1,10 @@
 #include "notes-media-dialogs.hpp"
+#include "oauth-common.hpp"
 
 #include <QAudioDevice>
 #include <QAudioInput>
 #include <QAudioOutput>
+#include <QBuffer>
 #include <QButtonGroup>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -32,6 +34,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace
@@ -355,9 +358,10 @@ ImageMarkupDialog::ImageMarkupDialog(const QString& imagePath, bool newBlankSket
     auto* box = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     clearBtnIcons(box);
     connect(box, &QDialogButtonBox::accepted, this, [this, canvas]() {
-        QSaveFile sf(m_imagePath);
-        sf.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        if (!sf.open(QIODevice::WriteOnly) || !canvas->image().save(&sf, "PNG") || !sf.commit())
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        if (!buf.open(QIODevice::WriteOnly) || !canvas->image().save(&buf, "PNG") ||
+            !OAuthCommon::writePrivateAtomicFile(m_imagePath, pngBytes))
         {
             QMessageBox::warning(this, QStringLiteral("Save Failed"),
                                  QStringLiteral("Could not save image markup to disk."));
@@ -458,8 +462,8 @@ void PdfViewerDialog::updatePageLabel()
 // ============================================================================
 
 AudioPlayerCard::AudioPlayerCard(const QString& audioAbsPath, const QString& audioRelPath, const QString& displayName,
-                                 const FinderThemeSpec& theme, QWidget* parent)
-    : QFrame(parent), m_absPath(audioAbsPath), m_relPath(audioRelPath)
+                                 const FinderThemeSpec& theme, QWidget* parent, bool lockedNote)
+    : QFrame(parent), m_absPath(audioAbsPath), m_relPath(audioRelPath), m_lockedNote(lockedNote)
 {
     setFrameShape(QFrame::StyledPanel);
     setStyleSheet(QStringLiteral("AudioPlayerCard { background-color: %1; border: 1px solid %2; border-radius: 10px; }"
@@ -508,12 +512,15 @@ AudioPlayerCard::AudioPlayerCard(const QString& audioAbsPath, const QString& aud
     root->addLayout(seekRow);
 
     m_transcriptEdit = new QPlainTextEdit(this);
-    m_transcriptEdit->setPlaceholderText(QStringLiteral("Transcript / call notes (auto-saved & searchable)…"));
+    m_transcriptEdit->setPlaceholderText(
+        m_lockedNote ? QStringLiteral("Transcripts are disabled for locked notes (would be stored unencrypted).")
+                     : QStringLiteral("Transcript / call notes (auto-saved & searchable)…"));
+    m_transcriptEdit->setReadOnly(m_lockedNote);
     m_transcriptEdit->setFixedHeight(86);
     m_transcriptEdit->setVisible(false);
     root->addWidget(m_transcriptEdit);
 
-    if (!QStandardPaths::findExecutable(QStringLiteral("whisper-cli")).isEmpty())
+    if (!m_lockedNote && !QStandardPaths::findExecutable(QStringLiteral("whisper-cli")).isEmpty())
     {
         auto* whisperBtn = new QPushButton(QStringLiteral("Transcribe (whisper-cli)"), this);
         whisperBtn->setVisible(false);
@@ -559,30 +566,37 @@ AudioPlayerCard::AudioPlayerCard(const QString& audioAbsPath, const QString& aud
 
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(600);
-    connect(&m_saveTimer, &QTimer::timeout, this, &AudioPlayerCard::saveTranscript);
-    connect(m_transcriptEdit, &QPlainTextEdit::textChanged, this, [this]() { m_saveTimer.start(); });
-    loadTranscript();
+    if (!m_lockedNote)
+    {
+        connect(&m_saveTimer, &QTimer::timeout, this, &AudioPlayerCard::saveTranscript);
+        connect(m_transcriptEdit, &QPlainTextEdit::textChanged, this, [this]() { m_saveTimer.start(); });
+        loadTranscript();
+    }
 }
 
 void AudioPlayerCard::loadTranscript()
 {
-    QFile f(m_absPath + QStringLiteral(".txt"));
-    if (f.open(QIODevice::ReadOnly))
+    if (m_lockedNote)
     {
-        m_transcriptEdit->setPlainText(QString::fromUtf8(f.readAll()));
+        return;
+    }
+    QByteArray data;
+    if (OAuthCommon::readPrivateFileBounded(m_absPath + QStringLiteral(".txt"), 512 * 1024, data))
+    {
+        m_transcriptEdit->setPlainText(QString::fromUtf8(data));
         m_saveTimer.stop();
     }
 }
 
 void AudioPlayerCard::saveTranscript()
 {
-    const QString text = m_transcriptEdit->toPlainText();
-    QSaveFile sf(m_absPath + QStringLiteral(".txt"));
-    sf.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    if (sf.open(QIODevice::WriteOnly))
+    if (m_lockedNote)
     {
-        sf.write(text.toUtf8());
-        sf.commit();
+        return;
+    }
+    const QString text = m_transcriptEdit->toPlainText();
+    if (OAuthCommon::writePrivateAtomicFile(m_absPath + QStringLiteral(".txt"), text.toUtf8()))
+    {
         emit transcriptChanged(m_relPath, text);
     }
 }
@@ -594,25 +608,63 @@ void AudioPlayerCard::updateTimeLabel()
 
 void AudioPlayerCard::runWhisperIfAvailable()
 {
+    if (m_lockedNote)
+    {
+        return;
+    }
     const QString bin = QStandardPaths::findExecutable(QStringLiteral("whisper-cli"));
     if (bin.isEmpty())
     {
         return;
     }
+    constexpr qint64 kMaxWhisperBytes = 256 * 1024;
     auto* proc = new QProcess(this);
+    auto* timer = new QTimer(proc);
+    timer->setSingleShot(true);
+    timer->setInterval(60000);
+    connect(timer, &QTimer::timeout, proc, &QProcess::kill);
+
+    auto outBuf = std::make_shared<QByteArray>();
+    auto done = std::make_shared<bool>(false);
+    connect(proc, &QProcess::readyReadStandardOutput, this, [proc, outBuf, kMaxWhisperBytes]() {
+        const QByteArray chunk = proc->readAllStandardOutput();
+        if (outBuf->size() + chunk.size() > kMaxWhisperBytes)
+        {
+            outBuf->append(chunk.left(qMax<qsizetype>(0, kMaxWhisperBytes - outBuf->size())));
+            proc->kill();
+            return;
+        }
+        outBuf->append(chunk);
+    });
+    auto finish = [this, proc, timer, outBuf, done](bool ok) {
+        if (*done)
+        {
+            return;
+        }
+        *done = true;
+        timer->stop();
+        if (ok)
+        {
+            const QByteArray tail = proc->readAllStandardOutput();
+            if (!tail.isEmpty() && outBuf->size() < kMaxWhisperBytes)
+            {
+                outBuf->append(tail.left(qMax<qsizetype>(0, kMaxWhisperBytes - outBuf->size())));
+            }
+            const QString text = QString::fromUtf8(*outBuf).trimmed();
+            if (!text.isEmpty())
+            {
+                m_transcriptEdit->setPlainText(text);
+                saveTranscript();
+            }
+        }
+        proc->deleteLater();
+    };
+    connect(proc, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) finish(false);
+    });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc](int code, QProcess::ExitStatus st) {
-                if (st == QProcess::NormalExit && code == 0)
-                {
-                    const QString text = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                    if (!text.isEmpty())
-                    {
-                        m_transcriptEdit->setPlainText(text);
-                        saveTranscript();
-                    }
-                }
-                proc->deleteLater();
-            });
+            [finish](int code, QProcess::ExitStatus st) { finish(st == QProcess::NormalExit && code == 0); });
+    timer->start();
     proc->start(bin, {QStringLiteral("-f"), m_absPath, QStringLiteral("-nt")});
 }
 

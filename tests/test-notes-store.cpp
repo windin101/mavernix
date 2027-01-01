@@ -1,10 +1,15 @@
 #include <QFile>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPrinter>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
 #include <QTimeZone>
+
+#include <archive.h>
+#include <archive_entry.h>
 
 #include "notes-attachments.hpp"
 #include "notes-crypto.hpp"
@@ -870,6 +875,143 @@ class TestNotesStore : public QObject
         QVERIFY(NotesStoreUtil::isMountPointActive(QStringLiteral("/home/leeo/OneDrive"), procMounts));
         QVERIFY(NotesStoreUtil::isMountPointActive(QStringLiteral("/home/leeo/Google Drive"), procMounts));
         QVERIFY(!NotesStoreUtil::isMountPointActive(QStringLiteral("/home/leeo/Dropbox"), procMounts));
+    }
+
+    void phase50dSecurityHardening()
+    {
+        // 1. NotesStore::saveNote refuses to overwrite .md.locked with cleartext
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        NotesStore store(dir.path());
+        const QString pw = QStringLiteral("strong-passphrase-123");
+        const QString rel = store.createNote(QString(), QStringLiteral("# Secret\nBody ![img](.attachments/s1/a.png)"));
+        QVERIFY(!rel.isEmpty());
+        store.setOcrText(QStringLiteral(".attachments/s1/a.png"), QStringLiteral("sensitive ocr text"));
+        const QString lockedRel = store.lockNote(rel, pw, true);
+        QVERIFY(!lockedRel.isEmpty());
+        QVERIFY(!store.saveNote(lockedRel, QStringLiteral("CLEARTEXT OVERWRITE")));
+        // OCR entry purged on lockNote
+        QVERIFY(store.ocrTextFor(QStringLiteral(".attachments/s1/a.png")).isEmpty());
+        // Still decrypts cleanly
+        QString decrypted;
+        QVERIFY(store.unlockNoteContent(lockedRel, pw, &decrypted));
+        QVERIFY(decrypted.contains(QStringLiteral("Body")));
+
+        // 2. NotesCrypto: min length, v2 header AAD tamper, negative/huge memlimit, legacy v1 compat
+        QVERIFY(NotesCrypto::hashPassword(QStringLiteral("short"), true).isEmpty());
+        QVERIFY(!NotesCrypto::encryptNote(QStringLiteral("pt"), QStringLiteral("t"), QStringLiteral("short"), true).ok);
+        const auto env = NotesCrypto::encryptNote(QStringLiteral("hello secret"), QStringLiteral("Title"), pw, true);
+        QVERIFY(env.ok);
+        QJsonObject envObj = QJsonDocument::fromJson(env.jsonBytes).object();
+        QCOMPARE(envObj.value(QStringLiteral("format")).toString(), QStringLiteral("mavernix-note-enc-v2"));
+        // Tamper memlimit / opslimit -> must reject
+        QJsonObject badMem = envObj;
+        badMem.insert(QStringLiteral("memlimit"), -1);
+        QVERIFY(!NotesCrypto::decryptNote(QJsonDocument(badMem).toJson(QJsonDocument::Compact), pw).ok);
+        badMem.insert(QStringLiteral("memlimit"), 512LL * 1024 * 1024);
+        QVERIFY(!NotesCrypto::decryptNote(QJsonDocument(badMem).toJson(QJsonDocument::Compact), pw).ok);
+        QJsonObject badOps = envObj;
+        badOps.insert(QStringLiteral("opslimit"), envObj.value(QStringLiteral("opslimit")).toInteger() + 1);
+        QVERIFY(!NotesCrypto::decryptNote(QJsonDocument(badOps).toJson(QJsonDocument::Compact), pw).ok);
+
+        // 3. sanitizeFolderName rejects control characters
+        QVERIFY(NotesStoreUtil::sanitizeFolderName(QStringLiteral("bad\nfolder")).isEmpty());
+        QVERIFY(NotesStoreUtil::sanitizeFolderName(QStringLiteral("bad\rfolder")).isEmpty());
+
+        // 4. Symlinked parent folder and leaf file rejected by NotesStore mutations
+        QTemporaryDir outsideDir;
+        QVERIFY(outsideDir.isValid());
+        const QString outsideFile = outsideDir.filePath(QStringLiteral("victim.md"));
+        {
+            QFile of(outsideFile);
+            QVERIFY(of.open(QIODevice::WriteOnly));
+            of.write("DO NOT TOUCH");
+        }
+        QVERIFY(QFile::link(outsideDir.path(), dir.filePath(QStringLiteral("symdir"))));
+        QVERIFY(!store.saveNote(QStringLiteral("symdir/victim.md"), QStringLiteral("pwned")));
+        QVERIFY(!store.moveToTrash(QStringLiteral("symdir/victim.md")));
+        QVERIFY(store.lockNote(QStringLiteral("symdir/victim.md"), pw, true).isEmpty());
+        QVERIFY(QFile::link(outsideFile, dir.filePath(QStringLiteral("symnote.md"))));
+        QVERIFY(!store.saveNote(QStringLiteral("symnote.md"), QStringLiteral("pwned")));
+        QVERIFY(store.lockNote(QStringLiteral("symnote.md"), pw, true).isEmpty());
+
+        // 5. validateTakeoutZipListing fail-closed on unknown/unrecognized lines, ? mode, and 9-col traversal
+        QString err;
+        const QString good9ColZip = QStringLiteral(
+            "-rw-r--r--  2.0 unx      120 b-       80 defN 24-Jan-01 12:00 Takeout/Keep/Note1.json\n");
+        QVERIFY2(NotesKeepImport::validateTakeoutZipListing(good9ColZip, &err), qPrintable(err));
+        const QString trav9ColZip = QStringLiteral(
+            "-rw-r--r--  2.0 unx      120 b-       80 defN 24-Jan-01 12:00 ../evil.json\n");
+        QVERIFY(!NotesKeepImport::validateTakeoutZipListing(trav9ColZip, &err));
+        const QString qModeZip = QStringLiteral(
+            "?rw-------  2.0 unx      120 b- defN 24-Jan-01 12:00 Takeout/Keep/Note1.json\n");
+        QVERIFY(!NotesKeepImport::validateTakeoutZipListing(qModeZip, &err));
+        const QString bogusZip = QStringLiteral("TOTALLY UNRECOGNIZED LINE\n");
+        QVERIFY(!NotesKeepImport::validateTakeoutZipListing(bogusZip, &err));
+
+        // 6. importFromZip via libarchive: valid zip succeeds, symlink / traversal zips rejected
+        auto writeZip = [](const QString& path, const QList<std::pair<QString, QByteArray>>& files,
+                           bool addSymlink) {
+            struct archive* a = archive_write_new();
+            archive_write_set_format_zip(a);
+            if (archive_write_open_filename(a, QFile::encodeName(path).constData()) != ARCHIVE_OK)
+            {
+                archive_write_free(a);
+                return false;
+            }
+            for (const auto& pair : files)
+            {
+                struct archive_entry* e = archive_entry_new();
+                archive_entry_set_pathname(e, pair.first.toUtf8().constData());
+                archive_entry_set_filetype(e, AE_IFREG);
+                archive_entry_set_perm(e, 0644);
+                archive_entry_set_size(e, pair.second.size());
+                archive_write_header(a, e);
+                archive_write_data(a, pair.second.constData(), static_cast<size_t>(pair.second.size()));
+                archive_entry_free(e);
+            }
+            if (addSymlink)
+            {
+                struct archive_entry* e = archive_entry_new();
+                archive_entry_set_pathname(e, "Takeout/Keep/evil-link.json");
+                archive_entry_set_filetype(e, AE_IFLNK);
+                archive_entry_set_perm(e, 0777);
+                archive_entry_set_symlink(e, "/etc/passwd");
+                archive_write_header(a, e);
+                archive_entry_free(e);
+            }
+            archive_write_close(a);
+            archive_write_free(a);
+            return true;
+        };
+
+        const QByteArray keepNoteJson =
+            "{\"title\":\"Zip Imported\",\"textContent\":\"From libarchive\",\"userEditedTimestampUsec\":1700000000000000}";
+        const QString goodZipPath = outsideDir.filePath(QStringLiteral("good.zip"));
+        QVERIFY(writeZip(goodZipPath, {{QStringLiteral("Takeout/Keep/n1.json"), keepNoteJson}}, false));
+        QTemporaryDir zipStoreDir;
+        QVERIFY(zipStoreDir.isValid());
+        NotesStore zipStore(zipStoreDir.path());
+        const auto goodRes = NotesKeepImport::importFromZip(goodZipPath, &zipStore);
+        QVERIFY2(goodRes.ok, qPrintable(goodRes.errorMessage));
+        QCOMPARE(goodRes.imported, 1);
+
+        const QString travZipPath = outsideDir.filePath(QStringLiteral("trav.zip"));
+        QVERIFY(writeZip(travZipPath, {{QStringLiteral("../escape.json"), keepNoteJson}}, false));
+        const auto travRes = NotesKeepImport::importFromZip(travZipPath, &zipStore);
+        QVERIFY(!travRes.ok);
+
+        const QString symZipPath = outsideDir.filePath(QStringLiteral("sym.zip"));
+        QVERIFY(writeZip(symZipPath, {{QStringLiteral("Takeout/Keep/n2.json"), keepNoteJson}}, true));
+        const auto symRes = NotesKeepImport::importFromZip(symZipPath, &zipStore);
+        QVERIFY(!symRes.ok);
+
+        // 7. NotesMath caps (length > 2048 & conversion depth > 4)
+        QHash<QString, double> vars;
+        QVERIFY(!NotesMath::evaluateExpression(QString(2100, QLatin1Char('1')), vars).ok);
+        QVERIFY(!NotesMath::evaluateExpression(
+                    QStringLiteral("1 km to m m to cm cm to mm mm to in in to ft ft to yd"), vars)
+                     .ok);
     }
 };
 

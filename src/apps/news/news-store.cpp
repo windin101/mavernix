@@ -1,11 +1,16 @@
 #include "news-store.hpp"
 
+#include "../common/url-safety.hpp"
+
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDBusInterface>
 #include <QDBusPendingCall>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,11 +19,13 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace NewsBackend
 {
@@ -31,8 +38,18 @@ constexpr int kMaxThumbConcurrent = 6;
 constexpr int kMaxOgDiscoveryPerRefresh = 12;
 constexpr int kMaxOgConcurrent = 3;
 constexpr int kNetworkTimeoutMs = 15000;
+constexpr int kHardWallTimeoutMs = 25000;
+constexpr int kMaxRedirects = 5;
 constexpr qint64 kMaxOgBytes = 128 * 1024;
+constexpr qint64 kMaxFeedBytes = 2 * 1024 * 1024;
 constexpr qint64 kMaxArticleBytes = 2 * 1024 * 1024;
+constexpr qint64 kMaxThumbBytes = 5 * 1024 * 1024;
+constexpr qint64 kMaxOpmlBytes = 2 * 1024 * 1024;
+constexpr int kMaxCustomChannels = 200;
+constexpr int kMaxThumbMemoryCount = 120;
+constexpr int kMaxThumbDiskFiles = 500;
+constexpr qint64 kMaxThumbDiskBytes = 100LL * 1024 * 1024;
+constexpr int kMaxThumbDim = 4096;
 
 QString decodeHtmlEntities(const QString& input)
 {
@@ -231,13 +248,154 @@ QString resolveAgainstBase(const QString& rawUrl, const QUrl& baseUrl)
 
 void removeHtmlBlocks(QString& html, const QStringList& tagNames)
 {
-    for (const QString& tag : tagNames)
+    QSet<QString> dropSet;
+    for (const QString& t : tagNames)
     {
-        const QRegularExpression re(
-            QStringLiteral("<%1\\b[^>]*>[\\s\\S]*?</%1>").arg(tag),
-            QRegularExpression::CaseInsensitiveOption);
-        html.remove(re);
+        dropSet.insert(t.toLower());
     }
+    QString out;
+    out.reserve(html.size());
+    const qsizetype len = html.size();
+    qsizetype pos = 0;
+    while (pos < len)
+    {
+        const qsizetype lt = html.indexOf(QLatin1Char('<'), pos);
+        if (lt < 0)
+        {
+            out.append(QStringView(html).mid(pos));
+            break;
+        }
+        out.append(QStringView(html).mid(pos, lt - pos));
+        // HTML comment
+        if (lt + 3 < len && html.mid(lt, 4) == QLatin1String("<!--"))
+        {
+            const qsizetype endC = html.indexOf(QLatin1String("-->"), lt + 4);
+            pos = (endC >= 0) ? (endC + 3) : len;
+            continue;
+        }
+        qsizetype gt = html.indexOf(QLatin1Char('>'), lt + 1);
+        if (gt < 0)
+        {
+            break;
+        }
+        qsizetype nameStart = lt + 1;
+        if (nameStart < gt && html[nameStart] == QLatin1Char('/'))
+        {
+            out.append(QStringView(html).mid(lt, gt - lt + 1));
+            pos = gt + 1;
+            continue;
+        }
+        qsizetype nameEnd = nameStart;
+        while (nameEnd < gt && (html[nameEnd].isLetterOrNumber() || html[nameEnd] == QLatin1Char('-')))
+        {
+            ++nameEnd;
+        }
+        const QString tag = html.mid(nameStart, nameEnd - nameStart).toLower();
+        const bool selfClosing = (gt > lt && html[gt - 1] == QLatin1Char('/'));
+        if (dropSet.contains(tag))
+        {
+            if (selfClosing)
+            {
+                pos = gt + 1;
+                continue;
+            }
+            const QString closePat = QStringLiteral("</") + tag;
+            qsizetype search = gt + 1;
+            qsizetype closePos = -1;
+            while (search < len)
+            {
+                const qsizetype candidate = html.indexOf(closePat, search, Qt::CaseInsensitive);
+                if (candidate < 0)
+                {
+                    break;
+                }
+                const qsizetype after = candidate + closePat.size();
+                if (after >= len || html[after] == QLatin1Char('>') || html[after].isSpace())
+                {
+                    const qsizetype closeGt = html.indexOf(QLatin1Char('>'), after);
+                    closePos = (closeGt >= 0) ? (closeGt + 1) : len;
+                    break;
+                }
+                search = after;
+            }
+            pos = (closePos >= 0) ? closePos : len;
+            continue;
+        }
+        out.append(QStringView(html).mid(lt, gt - lt + 1));
+        pos = gt + 1;
+    }
+    html = std::move(out);
+}
+
+QString sanitizeReaderBodyHtml(const QString& rawHtml, const QUrl& baseUrl)
+{
+    QString out;
+    out.reserve(rawHtml.size());
+    const qsizetype len = rawHtml.size();
+    qsizetype pos = 0;
+    while (pos < len)
+    {
+        const qsizetype lt = rawHtml.indexOf(QLatin1Char('<'), pos);
+        if (lt < 0)
+        {
+            out += escapeHtmlText(decodeHtmlEntities(rawHtml.mid(pos)));
+            break;
+        }
+        if (lt > pos)
+        {
+            out += escapeHtmlText(decodeHtmlEntities(rawHtml.mid(pos, lt - pos)));
+        }
+        if (lt + 3 < len && rawHtml.mid(lt, 4) == QLatin1String("<!--"))
+        {
+            const qsizetype endC = rawHtml.indexOf(QLatin1String("-->"), lt + 4);
+            pos = (endC >= 0) ? (endC + 3) : len;
+            continue;
+        }
+        const qsizetype gt = rawHtml.indexOf(QLatin1Char('>'), lt + 1);
+        if (gt < 0)
+        {
+            break;
+        }
+        const QString tok = rawHtml.mid(lt, gt - lt + 1);
+        pos = gt + 1;
+
+        const bool closing = tok.startsWith(QLatin1String("</"));
+        const QString inner = tok.mid(closing ? 2 : 1, tok.length() - (closing ? 3 : 2)).trimmed();
+        qsizetype sp = 0;
+        while (sp < inner.size() && !inner[sp].isSpace() && inner[sp] != QLatin1Char('/'))
+        {
+            ++sp;
+        }
+        const QString tag = inner.left(sp).toLower();
+        const QString attrs = inner.mid(sp);
+
+        if (tag == QLatin1String("p") || tag == QLatin1String("h2") || tag == QLatin1String("h3") ||
+            tag == QLatin1String("h4") || tag == QLatin1String("blockquote") || tag == QLatin1String("ul") ||
+            tag == QLatin1String("li") || tag == QLatin1String("strong") || tag == QLatin1String("em"))
+        {
+            out += closing ? QStringLiteral("</%1>").arg(tag) : QStringLiteral("<%1>").arg(tag);
+        }
+        else if (tag == QLatin1String("a"))
+        {
+            if (closing)
+            {
+                out += QLatin1String("</a>");
+            }
+            else
+            {
+                const QString href = resolveAgainstBase(extractAttrValue(attrs, QStringLiteral("href")), baseUrl);
+                if (!href.isEmpty())
+                {
+                    out += QStringLiteral("<a href=\"%1\">").arg(escapeHtmlText(href));
+                }
+            }
+        }
+        else if (tag == QLatin1String("br") && !closing)
+        {
+            out += QLatin1String("<br/>");
+        }
+    }
+    return out;
 }
 
 QString sanitizeInlineHtml(const QString& rawHtml, const QUrl& baseUrl)
@@ -335,7 +493,7 @@ QNetworkRequest makeNewsRequest(const QUrl& url)
     QNetworkRequest req(url);
     req.setRawHeader("User-Agent", "MavernixNews/1.0 (Linux; Qt6; Open RSS Reader)");
     req.setRawHeader("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8");
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(kNetworkTimeoutMs);
     return req;
 }
@@ -411,14 +569,16 @@ NewsReaderContent readerFromJson(const QJsonObject& o)
 {
     NewsReaderContent r;
     r.articleId = o.value(QStringLiteral("articleId")).toString();
-    r.title = o.value(QStringLiteral("title")).toString();
-    r.standfirst = o.value(QStringLiteral("standfirst")).toString();
-    r.author = o.value(QStringLiteral("author")).toString();
-    r.heroImageUrl = o.value(QStringLiteral("heroImageUrl")).toString();
-    r.bodyHtml = o.value(QStringLiteral("bodyHtml")).toString();
-    r.sourceUrl = o.value(QStringLiteral("sourceUrl")).toString();
+    r.title = stripHtml(o.value(QStringLiteral("title")).toString());
+    r.standfirst = stripHtml(o.value(QStringLiteral("standfirst")).toString());
+    r.author = stripHtml(o.value(QStringLiteral("author")).toString());
+    const QString srcUrl = o.value(QStringLiteral("sourceUrl")).toString();
+    r.sourceUrl = isSafeHttpUrl(srcUrl) ? srcUrl : QString();
+    const QString heroUrl = o.value(QStringLiteral("heroImageUrl")).toString();
+    r.heroImageUrl = isSafeHttpUrl(heroUrl) ? heroUrl : QString();
+    r.bodyHtml = sanitizeReaderBodyHtml(o.value(QStringLiteral("bodyHtml")).toString(), QUrl(r.sourceUrl));
     r.likelyTruncatedOrGated = o.value(QStringLiteral("likelyTruncatedOrGated")).toBool();
-    r.notice = o.value(QStringLiteral("notice")).toString();
+    r.notice = stripHtml(o.value(QStringLiteral("notice")).toString());
     r.cachedAt = static_cast<qint64>(o.value(QStringLiteral("cachedAt")).toDouble());
     return r;
 }
@@ -653,8 +813,10 @@ bool sendDesktopNotification(const QString& title, const QString& body)
     {
         return false;
     }
+    QString cleanTitle = title;
+    cleanTitle.remove(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f]")));
     iface.asyncCall(QStringLiteral("Notify"), QStringLiteral("News"), static_cast<uint>(0),
-        QStringLiteral("mavernix-news"), title, body, QStringList(), QVariantMap(), 8000);
+        QStringLiteral("mavernix-news"), cleanTitle, body.toHtmlEscaped(), QStringList(), QVariantMap(), 8000);
     return true;
 }
 
@@ -806,25 +968,7 @@ NewsState defaultState()
 
 bool isSafeHttpUrl(const QString& raw)
 {
-    const QString trimmed = raw.trimmed();
-    if (trimmed.isEmpty())
-    {
-        return false;
-    }
-    for (const QChar ch : trimmed)
-    {
-        if (ch.unicode() < 0x20 || ch.isSpace())
-        {
-            return false;
-        }
-    }
-    const QUrl url(trimmed, QUrl::StrictMode);
-    if (!url.isValid() || url.host().isEmpty())
-    {
-        return false;
-    }
-    const QString scheme = url.scheme().toLower();
-    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+    return UrlSafety::isSafePublicHttpUrl(raw);
 }
 
 QString stripHtml(const QString& raw)
@@ -832,8 +976,14 @@ QString stripHtml(const QString& raw)
     QString text = raw;
     removeHtmlBlocks(text, {QStringLiteral("script"), QStringLiteral("style")});
     static const QRegularExpression tagRe(QStringLiteral("<[^>]*>"));
-    text.remove(tagRe);
-    text = decodeHtmlEntities(text);
+    // Decode entities before stripping tags (twice) so encoded/double-encoded markup cannot survive.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        text = decodeHtmlEntities(text);
+        text.remove(tagRe);
+    }
+    text.remove(QLatin1Char('<'));
+    text.remove(QLatin1Char('>'));
     static const QRegularExpression wsRe(QStringLiteral("\\s+"));
     text.replace(wsRe, QStringLiteral(" "));
     return text.trimmed();
@@ -1253,12 +1403,12 @@ NewsReaderContent extractReaderArticle(const QByteArray& html, const QUrl& baseU
         }
         if (prop == QLatin1String("og:title") && res.title.isEmpty())
         {
-            res.title = content;
+            res.title = stripHtml(content);
         }
         else if ((prop == QLatin1String("og:description") || name == QLatin1String("description")) &&
                  res.standfirst.isEmpty())
         {
-            res.standfirst = content;
+            res.standfirst = stripHtml(content);
         }
         else if (res.heroImageUrl.isEmpty() &&
                  (prop == QLatin1String("og:image") || prop == QLatin1String("og:image:secure_url") ||
@@ -1271,7 +1421,7 @@ NewsReaderContent extractReaderArticle(const QByteArray& html, const QUrl& baseU
         {
             if (!content.startsWith(QLatin1String("http"), Qt::CaseInsensitive))
             {
-                res.author = content;
+                res.author = stripHtml(content);
             }
         }
     }
@@ -1354,11 +1504,7 @@ NewsReaderContent extractReaderArticle(const QByteArray& html, const QUrl& baseU
         }
     }
 
-    // Extract clean semantic blocks in document order.
-    static const QRegularExpression blockRe(
-        QStringLiteral("<(p|h2|h3|h4|blockquote|li|img)\\b([^>]*)>([\\s\\S]*?)</\\1>|<img\\b([^>]*)/?>"),
-        QRegularExpression::CaseInsensitiveOption);
-
+    // Extract clean semantic blocks in document order using a linear-time scanner (no ReDoS).
     QString bodyHtml;
     int plainCharCount = 0;
     QSet<QString> seenImages;
@@ -1367,14 +1513,42 @@ NewsReaderContent extractReaderArticle(const QByteArray& html, const QUrl& baseU
         seenImages.insert(res.heroImageUrl);
     }
 
-    QRegularExpressionMatchIterator bit = blockRe.globalMatch(scope);
-    while (bit.hasNext())
+    auto isBlockTag = [](const QString& t) {
+        return t == QLatin1String("p") || t == QLatin1String("h2") || t == QLatin1String("h3") ||
+               t == QLatin1String("h4") || t == QLatin1String("blockquote") || t == QLatin1String("li");
+    };
+
+    const qsizetype scopeLen = scope.size();
+    qsizetype scanPos = 0;
+    while (scanPos < scopeLen)
     {
-        const QRegularExpressionMatch m = bit.next();
-        const QString tag = m.captured(1).toLower();
-        if (tag.isEmpty() || tag == QLatin1String("img"))
+        const qsizetype lt = scope.indexOf(QLatin1Char('<'), scanPos);
+        if (lt < 0)
         {
-            const QString attrs = tag.isEmpty() ? m.captured(4) : m.captured(2);
+            break;
+        }
+        const qsizetype gt = scope.indexOf(QLatin1Char('>'), lt + 1);
+        if (gt < 0)
+        {
+            break;
+        }
+        scanPos = gt + 1;
+
+        qsizetype nameStart = lt + 1;
+        if (nameStart >= gt || scope[nameStart] == QLatin1Char('/') || scope[nameStart] == QLatin1Char('!'))
+        {
+            continue;
+        }
+        qsizetype nameEnd = nameStart;
+        while (nameEnd < gt && (scope[nameEnd].isLetterOrNumber() || scope[nameEnd] == QLatin1Char('-')))
+        {
+            ++nameEnd;
+        }
+        const QString tag = scope.mid(nameStart, nameEnd - nameStart).toLower();
+        const QString attrs = scope.mid(nameEnd, gt - nameEnd);
+
+        if (tag == QLatin1String("img"))
+        {
             const QString src = resolveAgainstBase(extractAttrValue(attrs, QStringLiteral("src")), baseUrl);
             if (!src.isEmpty() && !seenImages.contains(src))
             {
@@ -1392,7 +1566,38 @@ NewsReaderContent extractReaderArticle(const QByteArray& html, const QUrl& baseU
             continue;
         }
 
-        const QString innerRaw = m.captured(3);
+        if (!isBlockTag(tag))
+        {
+            continue;
+        }
+
+        const QString closePat = QStringLiteral("</") + tag;
+        qsizetype closeStart = -1;
+        qsizetype search = gt + 1;
+        while (search < scopeLen)
+        {
+            const qsizetype cand = scope.indexOf(closePat, search, Qt::CaseInsensitive);
+            if (cand < 0)
+            {
+                break;
+            }
+            const qsizetype after = cand + closePat.size();
+            if (after >= scopeLen || scope[after] == QLatin1Char('>') || scope[after].isSpace())
+            {
+                closeStart = cand;
+                break;
+            }
+            search = after;
+        }
+        if (closeStart < 0)
+        {
+            // Unclosed tag: skip without quadratic backtracking.
+            continue;
+        }
+        const qsizetype closeGt = scope.indexOf(QLatin1Char('>'), closeStart + closePat.size());
+        scanPos = (closeGt >= 0) ? (closeGt + 1) : scopeLen;
+
+        const QString innerRaw = scope.mid(gt + 1, closeStart - (gt + 1));
         const QString plain = stripHtml(innerRaw);
         if (plain.isEmpty() || isBoilerplateParagraph(plain))
         {
@@ -1529,7 +1734,12 @@ QVector<NewsArticle> rankArticlesForYou(const QVector<NewsArticle>& articles,
 QVector<NewsChannel> importOpml(const QByteArray& xml)
 {
     QVector<NewsChannel> out;
+    if (xml.isEmpty() || xml.size() > kMaxOpmlBytes)
+    {
+        return out;
+    }
     QXmlStreamReader r(xml);
+    r.setEntityExpansionLimit(1024);
     QString currentCategory;
     int depth = 0;
     int catDepth = -1;
@@ -2192,6 +2402,11 @@ bool NewsStore::removeCustomChannel(const QString& channelId)
 
 int NewsStore::importOpmlChannels(const QByteArray& xml, QString* errorOut)
 {
+    if (xml.size() > kMaxOpmlBytes)
+    {
+        if (errorOut) *errorOut = QStringLiteral("OPML file exceeds 2 MB limit.");
+        return 0;
+    }
     const QVector<NewsChannel> parsed = importOpml(xml);
     if (parsed.isEmpty())
     {
@@ -2206,6 +2421,14 @@ int NewsStore::importOpmlChannels(const QByteArray& xml, QString* errorOut)
     }
     for (const NewsChannel& c : parsed)
     {
+        if (m_state.customChannels.size() >= kMaxCustomChannels)
+        {
+            if (errorOut && added == 0)
+            {
+                *errorOut = QStringLiteral("Custom channel limit (%1) reached.").arg(kMaxCustomChannels);
+            }
+            break;
+        }
         if (!existingUrls.contains(c.feedUrl.toLower()))
         {
             m_state.customChannels.append(c);
@@ -2399,13 +2622,215 @@ void NewsStore::retryFailed()
     fetchChannels(retryList, false);
 }
 
+void NewsStore::startSafeGet(const QUrl& url, qint64 maxBytes, int timeoutMs, int maxRedirects,
+                             QList<QPointer<QNetworkReply>>* trackList,
+                             std::function<void(bool ok, int httpStatus, const QUrl& finalUrl,
+                                                const QByteArray& body, const QString& err)> done)
+{
+    if (!isSafeHttpUrl(url.toString(QUrl::FullyEncoded)))
+    {
+        done(false, 0, url, QByteArray(), QStringLiteral("Blocked unsafe or non-public URL."));
+        return;
+    }
+
+    UrlSafety::validateHostPublicAsync(
+        url.host(), this,
+        [this, url, maxBytes, timeoutMs, maxRedirects, trackList, done = std::move(done)](
+            bool hostOk, const QString& hostErr) mutable {
+            if (!hostOk)
+            {
+                done(false, 0, url, QByteArray(), hostErr);
+                return;
+            }
+            QNetworkReply* reply = m_net.get(makeNewsRequest(url));
+            if (trackList)
+            {
+                trackList->append(reply);
+            }
+            auto* wallTimer = new QTimer(reply);
+            wallTimer->setSingleShot(true);
+            auto bodyBuf = std::make_shared<QByteArray>();
+            auto tooLarge = std::make_shared<bool>(false);
+            auto timedOut = std::make_shared<bool>(false);
+
+            connect(wallTimer, &QTimer::timeout, reply, [reply, timedOut]() {
+                *timedOut = true;
+                reply->abort();
+            });
+            wallTimer->start(timeoutMs);
+
+            connect(reply, &QNetworkReply::readyRead, this, [reply, bodyBuf, tooLarge, maxBytes]() {
+                if (*tooLarge)
+                {
+                    return;
+                }
+                const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+                if (lenVar.isValid() && lenVar.toLongLong() > maxBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                    reply->abort();
+                    return;
+                }
+                const QByteArray chunk = reply->readAll();
+                if (bodyBuf->size() + chunk.size() > maxBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                    reply->abort();
+                    return;
+                }
+                bodyBuf->append(chunk);
+            });
+
+            connect(reply, &QNetworkReply::finished, this,
+                    [this, reply, wallTimer, url, maxBytes, timeoutMs, maxRedirects, trackList, bodyBuf, tooLarge,
+                     timedOut, done = std::move(done)]() mutable {
+                        wallTimer->stop();
+                        if (trackList)
+                        {
+                            trackList->removeAll(QPointer<QNetworkReply>(reply));
+                        }
+                        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                        const QVariant locVar = reply->header(QNetworkRequest::LocationHeader);
+                        const auto replyErr = reply->error();
+                        const QString replyErrStr = reply->errorString();
+                        if (!*tooLarge)
+                        {
+                            const QByteArray tail = reply->readAll();
+                            if (bodyBuf->size() + tail.size() > maxBytes)
+                            {
+                                *tooLarge = true;
+                                bodyBuf->clear();
+                            }
+                            else
+                            {
+                                bodyBuf->append(tail);
+                            }
+                        }
+                        reply->deleteLater();
+
+                        if (*timedOut)
+                        {
+                            done(false, httpStatus, url, QByteArray(), QStringLiteral("Request timed out."));
+                            return;
+                        }
+                        if (*tooLarge)
+                        {
+                            done(false, httpStatus, url, QByteArray(), QStringLiteral("Response exceeded size limit."));
+                            return;
+                        }
+                        if ((httpStatus == 301 || httpStatus == 302 || httpStatus == 303 ||
+                             httpStatus == 307 || httpStatus == 308) && locVar.isValid())
+                        {
+                            if (maxRedirects <= 0)
+                            {
+                                done(false, httpStatus, url, QByteArray(), QStringLiteral("Too many redirects."));
+                                return;
+                            }
+                            const QUrl next = url.resolved(locVar.toUrl());
+                            if (!isSafeHttpUrl(next.toString(QUrl::FullyEncoded)))
+                            {
+                                done(false, httpStatus, url, QByteArray(),
+                                     QStringLiteral("Blocked redirect to unsafe or non-public URL."));
+                                return;
+                            }
+                            startSafeGet(next, maxBytes, timeoutMs, maxRedirects - 1, trackList, std::move(done));
+                            return;
+                        }
+                        if (replyErr != QNetworkReply::NoError || httpStatus >= 400)
+                        {
+                            done(false, httpStatus, url, QByteArray(),
+                                 !replyErrStr.isEmpty() ? replyErrStr : QStringLiteral("HTTP %1").arg(httpStatus));
+                            return;
+                        }
+                        done(true, httpStatus, url, *bodyBuf, QString());
+                    });
+        });
+}
+
+void NewsStore::resolvePublicMediaUrl(const QUrl& url,
+                                      std::function<void(const QUrl& resolvedUrl, const QString& err)> done)
+{
+    auto step = std::make_shared<std::function<void(const QUrl&, int)>>();
+    QPointer<NewsStore> self(this);
+    *step = [self, step, done = std::move(done)](const QUrl& cur, int redirectsLeft) mutable {
+        if (!self)
+        {
+            *step = nullptr;
+            return;
+        }
+        if (!isSafeHttpUrl(cur.toString(QUrl::FullyEncoded)))
+        {
+            done(QUrl(), QStringLiteral("Blocked unsafe or non-public audio URL."));
+            *step = nullptr;
+            return;
+        }
+        UrlSafety::validateHostPublicAsync(
+            cur.host(), self.data(),
+            [self, cur, redirectsLeft, step, done](bool ok, const QString& err) {
+                if (!self)
+                {
+                    *step = nullptr;
+                    return;
+                }
+                if (!ok)
+                {
+                    done(QUrl(), err);
+                    *step = nullptr;
+                    return;
+                }
+                QNetworkReply* reply = self->m_net.head(makeNewsRequest(cur));
+                auto* timer = new QTimer(reply);
+                timer->setSingleShot(true);
+                connect(timer, &QTimer::timeout, reply, &QNetworkReply::abort);
+                timer->start(10000);
+                connect(reply, &QNetworkReply::finished, self.data(),
+                        [reply, timer, cur, redirectsLeft, step, done]() {
+                            timer->stop();
+                            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                            const QVariant loc = reply->header(QNetworkRequest::LocationHeader);
+                            const auto errCode = reply->error();
+                            reply->deleteLater();
+                            if ((status == 301 || status == 302 || status == 303 ||
+                                 status == 307 || status == 308) && loc.isValid())
+                            {
+                                if (redirectsLeft <= 0)
+                                {
+                                    done(QUrl(), QStringLiteral("Too many redirects for audio stream."));
+                                    *step = nullptr;
+                                    return;
+                                }
+                                const QUrl next = cur.resolved(loc.toUrl());
+                                (*step)(next, redirectsLeft - 1);
+                                return;
+                            }
+                            if (errCode != QNetworkReply::NoError && status != 405)
+                            {
+                                done(QUrl(), QStringLiteral("Audio host could not be verified."));
+                                *step = nullptr;
+                                return;
+                            }
+                            done(cur, QString());
+                            *step = nullptr;
+                        });
+            });
+    };
+    (*step)(url, kMaxRedirects);
+}
+
 void NewsStore::fetchChannels(const QVector<NewsChannel>& channels, bool replaceExisting)
 {
+    for (const QPointer<QNetworkReply>& r : m_activeFeedReplies)
+    {
+        if (r) r->abort();
+    }
+    m_activeFeedReplies.clear();
+
     ++m_refreshBatchId;
     const int thisBatch = m_refreshBatchId;
     m_refreshing = true;
     m_pendingFeeds = 0;
-
     if (replaceExisting)
     {
         m_lastErrors.clear();
@@ -2414,7 +2839,6 @@ void NewsStore::fetchChannels(const QVector<NewsChannel>& channels, bool replace
         {
             activeIds.insert(c.id);
         }
-        // Drop cached articles for channels that are no longer active.
         for (auto it = m_articlesByChannel.begin(); it != m_articlesByChannel.end();)
         {
             if (!activeIds.contains(it.key()))
@@ -2436,7 +2860,6 @@ void NewsStore::fetchChannels(const QVector<NewsChannel>& channels, bool replace
                 [&](const NewsFetchError& e) { return retrying.contains(e.channelId); }),
             m_lastErrors.end());
     }
-
     emit refreshStarted();
 
     if (channels.isEmpty())
@@ -2453,59 +2876,57 @@ void NewsStore::fetchChannels(const QVector<NewsChannel>& channels, bool replace
             err.channelId = ch.id;
             err.channelName = ch.name;
             err.url = ch.feedUrl;
-            err.errorDetail = QStringLiteral("Invalid or unsupported feed URL (must be http/https).");
+            err.errorDetail = QStringLiteral("Invalid or unsupported feed URL (must be public http/https).");
             err.timestamp = QDateTime::currentSecsSinceEpoch();
             m_lastErrors.append(err);
             continue;
         }
         ++m_pendingFeeds;
-        QNetworkReply* reply = m_net.get(makeNewsRequest(QUrl(ch.feedUrl)));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, ch, thisBatch]() {
-            reply->deleteLater();
-            if (thisBatch != m_refreshBatchId)
-            {
-                return;
-            }
-            const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            const QByteArray body = reply->readAll();
-            if (reply->error() != QNetworkReply::NoError || httpStatus >= 400)
-            {
-                NewsFetchError err;
-                err.channelId = ch.id;
-                err.channelName = ch.name;
-                err.url = ch.feedUrl;
-                err.httpStatus = httpStatus;
-                err.errorDetail = !reply->errorString().isEmpty()
-                                      ? reply->errorString()
-                                      : QStringLiteral("HTTP %1").arg(httpStatus);
-                err.timestamp = QDateTime::currentSecsSinceEpoch();
-                m_lastErrors.append(err);
-            }
-            else
-            {
-                const QVector<NewsArticle> parsed = parseFeedXml(body, ch, 30);
-                if (parsed.isEmpty())
-                {
-                    NewsFetchError err;
-                    err.channelId = ch.id;
-                    err.channelName = ch.name;
-                    err.url = ch.feedUrl;
-                    err.httpStatus = httpStatus;
-                    err.errorDetail = QStringLiteral("Feed returned no readable RSS/Atom items (%1 bytes).").arg(body.size());
-                    err.timestamp = QDateTime::currentSecsSinceEpoch();
-                    m_lastErrors.append(err);
-                }
-                else
-                {
-                    m_articlesByChannel.insert(ch.id, parsed);
-                }
-            }
-            --m_pendingFeeds;
-            if (m_pendingFeeds <= 0)
-            {
-                finishRefreshBatch();
-            }
-        });
+        startSafeGet(QUrl(ch.feedUrl), kMaxFeedBytes, kHardWallTimeoutMs, kMaxRedirects, &m_activeFeedReplies,
+                     [this, ch, thisBatch](bool ok, int httpStatus, const QUrl&, const QByteArray& body,
+                                           const QString& errDetail) {
+                         if (thisBatch != m_refreshBatchId)
+                         {
+                             return;
+                         }
+                         if (!ok)
+                         {
+                             NewsFetchError err;
+                             err.channelId = ch.id;
+                             err.channelName = ch.name;
+                             err.url = ch.feedUrl;
+                             err.httpStatus = httpStatus;
+                             err.errorDetail = errDetail;
+                             err.timestamp = QDateTime::currentSecsSinceEpoch();
+                             m_lastErrors.append(err);
+                         }
+                         else
+                         {
+                             const QVector<NewsArticle> parsed = parseFeedXml(body, ch, 30);
+                             if (parsed.isEmpty())
+                             {
+                                 NewsFetchError err;
+                                 err.channelId = ch.id;
+                                 err.channelName = ch.name;
+                                 err.url = ch.feedUrl;
+                                 err.httpStatus = httpStatus;
+                                 err.errorDetail =
+                                     QStringLiteral("Feed returned no readable RSS/Atom items (%1 bytes).")
+                                         .arg(body.size());
+                                 err.timestamp = QDateTime::currentSecsSinceEpoch();
+                                 m_lastErrors.append(err);
+                             }
+                             else
+                             {
+                                 m_articlesByChannel.insert(ch.id, parsed);
+                             }
+                         }
+                         --m_pendingFeeds;
+                         if (m_pendingFeeds <= 0)
+                         {
+                             finishRefreshBatch();
+                         }
+                     });
     }
 
     if (m_pendingFeeds == 0)
@@ -2576,51 +2997,39 @@ void NewsStore::pumpOgImageQueue()
     {
         const NewsArticle a = m_ogQueue.dequeue();
         ++m_ogInFlight;
-        QNetworkReply* reply = m_net.get(makeNewsRequest(QUrl(a.link)));
-        auto* buf = new QByteArray();
-        connect(reply, &QNetworkReply::readyRead, this, [reply, buf]() {
-            if (buf->size() < kMaxOgBytes)
-            {
-                buf->append(reply->read(kMaxOgBytes - buf->size()));
-            }
-            if (buf->size() >= kMaxOgBytes)
-            {
-                reply->abort();
-            }
-        });
-        connect(reply, &QNetworkReply::finished, this, [this, reply, buf, a]() {
-            const QByteArray html = *buf;
-            delete buf;
-            reply->deleteLater();
-            --m_ogInFlight;
-
-            const QString img = extractOgImageUrl(html, QUrl(a.link));
-            if (!img.isEmpty())
-            {
-                for (NewsArticle& item : m_articles)
-                {
-                    if (item.id == a.id && item.imageUrl.isEmpty())
-                    {
-                        item.imageUrl = img;
-                        break;
-                    }
-                }
-                if (m_articlesByChannel.contains(a.channelId))
-                {
-                    for (NewsArticle& item : m_articlesByChannel[a.channelId])
-                    {
-                        if (item.id == a.id && item.imageUrl.isEmpty())
-                        {
-                            item.imageUrl = img;
-                            break;
-                        }
-                    }
-                }
-                emit articleImageDiscovered(a.id, img);
-                requestThumbnail(img);
-            }
-            pumpOgImageQueue();
-        });
+        startSafeGet(QUrl(a.link), kMaxOgBytes, kHardWallTimeoutMs, kMaxRedirects, nullptr,
+                     [this, a](bool ok, int, const QUrl& finalUrl, const QByteArray& html, const QString&) {
+                         --m_ogInFlight;
+                         if (ok && !html.isEmpty())
+                         {
+                             const QString img = extractOgImageUrl(html, finalUrl.isValid() ? finalUrl : QUrl(a.link));
+                             if (!img.isEmpty())
+                             {
+                                 for (NewsArticle& item : m_articles)
+                                 {
+                                     if (item.id == a.id && item.imageUrl.isEmpty())
+                                     {
+                                         item.imageUrl = img;
+                                         break;
+                                     }
+                                 }
+                                 if (m_articlesByChannel.contains(a.channelId))
+                                 {
+                                     for (NewsArticle& item : m_articlesByChannel[a.channelId])
+                                     {
+                                         if (item.id == a.id && item.imageUrl.isEmpty())
+                                         {
+                                             item.imageUrl = img;
+                                             break;
+                                         }
+                                     }
+                                 }
+                                 emit articleImageDiscovered(a.id, img);
+                                 requestThumbnail(img);
+                             }
+                         }
+                         pumpOgImageQueue();
+                     });
     }
 }
 
@@ -2654,46 +3063,79 @@ void NewsStore::requestReaderArticle(const NewsArticle& article, bool forceNetwo
         err.channelId = article.channelId;
         err.channelName = article.channelName;
         err.url = article.link;
-        err.errorDetail = QStringLiteral("Article has no valid http/https URL.");
+        err.errorDetail = QStringLiteral("Article has no valid public http/https URL.");
         err.timestamp = QDateTime::currentSecsSinceEpoch();
         emit readerFailed(article.id, err);
         return;
     }
 
-    QNetworkReply* reply = m_net.get(makeNewsRequest(QUrl(article.link)));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, article]() {
-        reply->deleteLater();
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray body = reply->read(kMaxArticleBytes);
-        if (reply->error() != QNetworkReply::NoError || httpStatus >= 400)
-        {
-            NewsFetchError err;
-            err.channelId = article.channelId;
-            err.channelName = article.channelName;
-            err.url = article.link;
-            err.httpStatus = httpStatus;
-            err.errorDetail = !reply->errorString().isEmpty()
-                                  ? reply->errorString()
-                                  : QStringLiteral("HTTP %1").arg(httpStatus);
-            err.timestamp = QDateTime::currentSecsSinceEpoch();
-            emit readerFailed(article.id, err);
-            return;
-        }
-        const NewsReaderContent parsed = extractReaderArticle(
-            body, reply->url().isValid() ? reply->url() : QUrl(article.link),
-            article.id, article.title, article.summary, article.imageUrl);
-        if (isSaved(article.id) && !parsed.bodyHtml.isEmpty())
-        {
-            updateSavedOfflineReader(article.id, parsed);
-        }
-        emit readerReady(article.id, parsed);
-    });
+    for (const QPointer<QNetworkReply>& r : m_activeReaderReplies)
+    {
+        if (r) r->abort();
+    }
+    m_activeReaderReplies.clear();
+
+    startSafeGet(QUrl(article.link), kMaxArticleBytes, kHardWallTimeoutMs, kMaxRedirects, &m_activeReaderReplies,
+                 [this, article](bool ok, int httpStatus, const QUrl& finalUrl, const QByteArray& body,
+                                 const QString& errDetail) {
+                     if (!ok)
+                     {
+                         NewsFetchError err;
+                         err.channelId = article.channelId;
+                         err.channelName = article.channelName;
+                         err.url = article.link;
+                         err.httpStatus = httpStatus;
+                         err.errorDetail = errDetail;
+                         err.timestamp = QDateTime::currentSecsSinceEpoch();
+                         emit readerFailed(article.id, err);
+                         return;
+                     }
+                     const NewsReaderContent parsed = extractReaderArticle(
+                         body, finalUrl.isValid() ? finalUrl : QUrl(article.link),
+                         article.id, article.title, article.summary, article.imageUrl);
+                     if (isSaved(article.id) && !parsed.bodyHtml.isEmpty())
+                     {
+                         updateSavedOfflineReader(article.id, parsed);
+                     }
+                     emit readerReady(article.id, parsed);
+                 });
 }
 
 QString NewsStore::diskCachePathForUrl(const QString& url) const
 {
     const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex();
     return m_cacheDir + QStringLiteral("/") + QString::fromLatin1(hash) + QStringLiteral(".img");
+}
+
+void NewsStore::pruneThumbDiskCacheIfNeeded() const
+{
+    QDir dir(m_cacheDir);
+    QFileInfoList files = dir.entryInfoList({QStringLiteral("*.img")}, QDir::Files | QDir::NoSymLinks);
+    qint64 totalBytes = 0;
+    for (const QFileInfo& fi : files)
+    {
+        totalBytes += fi.size();
+    }
+    if (files.size() <= kMaxThumbDiskFiles && totalBytes <= kMaxThumbDiskBytes)
+    {
+        return;
+    }
+    std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() < b.lastModified();
+    });
+    int remainingFiles = files.size();
+    for (const QFileInfo& fi : files)
+    {
+        if (remainingFiles <= kMaxThumbDiskFiles && totalBytes <= kMaxThumbDiskBytes)
+        {
+            break;
+        }
+        if (QFile::remove(fi.absoluteFilePath()))
+        {
+            totalBytes -= fi.size();
+            --remainingFiles;
+        }
+    }
 }
 
 QPixmap NewsStore::cachedThumbnail(const QString& url) const
@@ -2709,13 +3151,27 @@ QPixmap NewsStore::cachedThumbnail(const QString& url) const
     }
     const QString path = diskCachePathForUrl(url);
     QFile f(path);
-    if (f.exists() && f.open(QIODevice::ReadOnly))
+    if (f.exists() && f.size() <= kMaxThumbBytes && f.open(QIODevice::ReadOnly))
     {
-        QPixmap pix;
-        if (pix.loadFromData(f.readAll()) && !pix.isNull())
+        QImageReader reader(&f);
+        const QByteArray fmt = reader.format().toLower();
+        const QSize sz = reader.size();
+        if ((fmt == "png" || fmt == "jpeg" || fmt == "jpg" || fmt == "webp" || fmt == "gif") &&
+            sz.isValid() && sz.width() > 0 && sz.height() > 0 &&
+            sz.width() <= kMaxThumbDim && sz.height() <= kMaxThumbDim)
         {
-            m_thumbMemory.insert(url, pix);
-            return pix;
+            const QImage img = reader.read();
+            if (!img.isNull())
+            {
+                const QPixmap pix = QPixmap::fromImage(img);
+                while (m_thumbMemory.size() >= kMaxThumbMemoryCount && !m_thumbMemoryOrder.isEmpty())
+                {
+                    m_thumbMemory.remove(m_thumbMemoryOrder.takeFirst());
+                }
+                m_thumbMemory.insert(url, pix);
+                m_thumbMemoryOrder.append(url);
+                return pix;
+            }
         }
     }
     return {};
@@ -2748,37 +3204,52 @@ void NewsStore::pumpThumbnailQueue()
             continue;
         }
         m_thumbInFlight.insert(url);
-        QNetworkReply* reply = m_net.get(makeNewsRequest(QUrl(url)));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, url]() {
-            reply->deleteLater();
-            m_thumbInFlight.remove(url);
-            const QByteArray bytes = reply->read(5 * 1024 * 1024);
-            if (reply->error() == QNetworkReply::NoError && !bytes.isEmpty())
-            {
-                QPixmap pix;
-                if (pix.loadFromData(bytes) && !pix.isNull())
-                {
-                    m_thumbMemory.insert(url, pix);
-                    QDir().mkpath(m_cacheDir);
-                    QSaveFile sf(diskCachePathForUrl(url));
-                    if (sf.open(QIODevice::WriteOnly))
-                    {
-                        sf.write(bytes);
-                        sf.commit();
-                    }
-                    emit thumbnailReady(url);
-                }
-                else
-                {
-                    m_thumbFailed.insert(url);
-                }
-            }
-            else
-            {
-                m_thumbFailed.insert(url);
-            }
-            pumpThumbnailQueue();
-        });
+        startSafeGet(QUrl(url), kMaxThumbBytes, kHardWallTimeoutMs, kMaxRedirects, nullptr,
+                     [this, url](bool ok, int, const QUrl&, const QByteArray& bytes, const QString&) {
+                         m_thumbInFlight.remove(url);
+                         if (ok && !bytes.isEmpty())
+                         {
+                             QByteArray copy = bytes;
+                             QBuffer buf(&copy);
+                             buf.open(QIODevice::ReadOnly);
+                             QImageReader reader(&buf);
+                             const QByteArray fmt = reader.format().toLower();
+                             const QSize sz = reader.size();
+                             if ((fmt == "png" || fmt == "jpeg" || fmt == "jpg" || fmt == "webp" || fmt == "gif") &&
+                                 sz.isValid() && sz.width() > 0 && sz.height() > 0 &&
+                                 sz.width() <= kMaxThumbDim && sz.height() <= kMaxThumbDim)
+                             {
+                                 const QImage img = reader.read();
+                                 if (!img.isNull())
+                                 {
+                                     while (m_thumbMemory.size() >= kMaxThumbMemoryCount &&
+                                            !m_thumbMemoryOrder.isEmpty())
+                                     {
+                                         m_thumbMemory.remove(m_thumbMemoryOrder.takeFirst());
+                                     }
+                                     m_thumbMemory.insert(url, QPixmap::fromImage(img));
+                                     m_thumbMemoryOrder.append(url);
+                                     QDir().mkpath(m_cacheDir);
+                                     QSaveFile sf(diskCachePathForUrl(url));
+                                     if (sf.open(QIODevice::WriteOnly))
+                                     {
+                                         sf.write(bytes);
+                                         sf.commit();
+                                     }
+                                     if (++m_thumbWritesSincePrune >= 20)
+                                     {
+                                         m_thumbWritesSincePrune = 0;
+                                         pruneThumbDiskCacheIfNeeded();
+                                     }
+                                     emit thumbnailReady(url);
+                                     pumpThumbnailQueue();
+                                     return;
+                                 }
+                             }
+                         }
+                         m_thumbFailed.insert(url);
+                         pumpThumbnailQueue();
+                     });
     }
 }
 

@@ -5,10 +5,13 @@
 #include <QByteArray>
 #include <QList>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 
 namespace FeedReaderUtil
@@ -44,6 +47,7 @@ class FeedReader : public QObject
 
   public:
     explicit FeedReader(QObject* parent = nullptr);
+    ~FeedReader() override;
 
     QStringList urls() const { return feedUrls; }
     void setUrls(const QStringList& newUrls);
@@ -66,6 +70,7 @@ class FeedReader : public QObject
 
   private:
     void finalizeBatch();
+    void startSafeFeedGet(const QUrl& url, const QString& originalUrlStr, int thisBatch, int redirectsLeft);
 
     QStringList feedUrls;
     bool isActive = false;
@@ -74,6 +79,7 @@ class FeedReader : public QObject
     QVariantList feedItems;
 
     QNetworkAccessManager manager;
+    QList<QPointer<QNetworkReply>> activeReplies;
     QTimer refreshTimer;
     int batchId = 0;
     int pendingRequests = 0;

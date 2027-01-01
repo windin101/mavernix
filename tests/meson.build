@@ -290,7 +290,7 @@ tests = {
             ),
         ],
         'include': test_sources / 'apps/notes',
-        'dependencies': [qt_widgets, qt_notes_media, libsodium],
+        'dependencies': [qt_widgets, qt_notes_media, libsodium, libarchive],
     },
     'setup-state': {
         'sources': [

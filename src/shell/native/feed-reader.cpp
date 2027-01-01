@@ -1,4 +1,5 @@
 #include "feed-reader.hpp"
+#include "../../apps/common/url-safety.hpp"
 
 #include <QDateTime>
 #include <QNetworkReply>
@@ -17,23 +18,14 @@ namespace
 
 constexpr int kRefreshIntervalMs = 20 * 60 * 1000;
 constexpr int kRequestTimeoutMs = 15000;
+constexpr int kHardWallTimeoutMs = 25000;
+constexpr int kMaxRedirects = 5;
 constexpr int kMaxCombinedItems = 24;
 constexpr qint64 kMaxFeedBytes = 2 * 1024 * 1024;
 
 bool isSafeHttpUrl(const QString& raw)
 {
-    const QString trimmed = raw.trimmed();
-    if (trimmed.isEmpty())
-    {
-        return false;
-    }
-    const QUrl url(trimmed);
-    if (!url.isValid() || url.host().isEmpty())
-    {
-        return false;
-    }
-    const QString scheme = url.scheme().toLower();
-    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+    return UrlSafety::isSafePublicHttpUrl(raw);
 }
 
 qint64 parseTimestamp(const QString& raw)
@@ -294,11 +286,20 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
 
 FeedReader::FeedReader(QObject* parent) : QObject(parent)
 {
-    manager.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+    manager.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
     manager.setTransferTimeout(kRequestTimeoutMs);
 
     refreshTimer.setInterval(kRefreshIntervalMs);
     connect(&refreshTimer, &QTimer::timeout, this, &FeedReader::refresh);
+}
+
+FeedReader::~FeedReader()
+{
+    for (const QPointer<QNetworkReply>& r : activeReplies)
+    {
+        if (r) r->abort();
+    }
+    activeReplies.clear();
 }
 
 void FeedReader::setUrls(const QStringList& newUrls)
@@ -343,8 +344,134 @@ void FeedReader::setActive(bool value)
     emit activeChanged();
 }
 
+void FeedReader::startSafeFeedGet(const QUrl& url, const QString& originalUrlStr, int thisBatch, int redirectsLeft)
+{
+    if (!isSafeHttpUrl(url.toString(QUrl::FullyEncoded)))
+    {
+        if (thisBatch == batchId)
+        {
+            --pendingRequests;
+            if (pendingRequests <= 0) finalizeBatch();
+        }
+        return;
+    }
+
+    UrlSafety::validateHostPublicAsync(
+        url.host(), this,
+        [this, url, originalUrlStr, thisBatch, redirectsLeft](bool hostOk, const QString&) {
+            if (thisBatch != batchId)
+            {
+                return;
+            }
+            if (!hostOk)
+            {
+                --pendingRequests;
+                if (pendingRequests <= 0) finalizeBatch();
+                return;
+            }
+
+            QNetworkRequest req{url};
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+            req.setTransferTimeout(kRequestTimeoutMs);
+            req.setRawHeader("User-Agent", "Mavernix-Shell/0.8");
+            QNetworkReply* reply = manager.get(req);
+            activeReplies.append(reply);
+
+            auto* wallTimer = new QTimer(reply);
+            wallTimer->setSingleShot(true);
+            auto bodyBuf = std::make_shared<QByteArray>();
+            auto tooLarge = std::make_shared<bool>(false);
+            connect(wallTimer, &QTimer::timeout, reply, &QNetworkReply::abort);
+            wallTimer->start(kHardWallTimeoutMs);
+
+            connect(reply, &QNetworkReply::readyRead, this, [reply, bodyBuf, tooLarge]() {
+                if (*tooLarge)
+                {
+                    return;
+                }
+                const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+                if (lenVar.isValid() && lenVar.toLongLong() > kMaxFeedBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                    reply->abort();
+                    return;
+                }
+                const QByteArray chunk = reply->readAll();
+                if (bodyBuf->size() + chunk.size() > kMaxFeedBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                    reply->abort();
+                    return;
+                }
+                bodyBuf->append(chunk);
+            });
+            connect(reply, &QNetworkReply::finished, this,
+                    [this, reply, wallTimer, url, originalUrlStr, thisBatch, redirectsLeft, bodyBuf, tooLarge]() {
+                        wallTimer->stop();
+                        activeReplies.removeAll(QPointer<QNetworkReply>(reply));
+                        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                        const QVariant locVar = reply->header(QNetworkRequest::LocationHeader);
+                        if (!*tooLarge)
+                        {
+                            const QByteArray tail = reply->readAll();
+                            if (bodyBuf->size() + tail.size() > kMaxFeedBytes)
+                            {
+                                *tooLarge = true;
+                                bodyBuf->clear();
+                            }
+                            else
+                            {
+                                bodyBuf->append(tail);
+                            }
+                        }
+                        const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError);
+                        reply->deleteLater();
+                        if (thisBatch != batchId)
+                        {
+                            return;
+                        }
+                        if ((httpStatus == 301 || httpStatus == 302 || httpStatus == 303 ||
+                             httpStatus == 307 || httpStatus == 308) && locVar.isValid())
+                        {
+                            if (redirectsLeft > 0)
+                            {
+                                const QUrl next = url.resolved(locVar.toUrl());
+                                if (isSafeHttpUrl(next.toString(QUrl::FullyEncoded)))
+                                {
+                                    startSafeFeedGet(next, originalUrlStr, thisBatch, redirectsLeft - 1);
+                                    return;
+                                }
+                            }
+                            --pendingRequests;
+                            if (pendingRequests <= 0) finalizeBatch();
+                            return;
+                        }
+                        if (ok)
+                        {
+                            ++succeededRequests;
+                            const auto parsed =
+                                FeedReaderUtil::parseFeedXml(*bodyBuf, sourceFromUrl(originalUrlStr), 12);
+                            batchEntries.append(parsed);
+                        }
+                        --pendingRequests;
+                        if (pendingRequests <= 0)
+                        {
+                            finalizeBatch();
+                        }
+                    });
+        });
+}
+
 void FeedReader::refresh()
 {
+    for (const QPointer<QNetworkReply>& r : activeReplies)
+    {
+        if (r) r->abort();
+    }
+    activeReplies.clear();
+
     if (feedUrls.isEmpty())
     {
         feedItems.clear();
@@ -368,69 +495,7 @@ void FeedReader::refresh()
 
     for (const QString& urlStr : feedUrls)
     {
-        if (!isSafeHttpUrl(urlStr))
-        {
-            --pendingRequests;
-            if (pendingRequests <= 0)
-            {
-                finalizeBatch();
-            }
-            continue;
-        }
-        QNetworkRequest req{QUrl(urlStr)};
-        req.setRawHeader("User-Agent", "Mavernix-Shell/0.8");
-        QNetworkReply* reply = manager.get(req);
-        auto bodyBuf = std::make_shared<QByteArray>();
-        auto tooLarge = std::make_shared<bool>(false);
-        connect(reply, &QNetworkReply::readyRead, this, [reply, bodyBuf, tooLarge]() {
-            if (*tooLarge)
-            {
-                return;
-            }
-            const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
-            if (lenVar.isValid() && lenVar.toLongLong() > kMaxFeedBytes)
-            {
-                *tooLarge = true;
-                bodyBuf->clear();
-                reply->abort();
-                return;
-            }
-            bodyBuf->append(reply->readAll());
-            if (bodyBuf->size() > kMaxFeedBytes)
-            {
-                *tooLarge = true;
-                bodyBuf->clear();
-                reply->abort();
-            }
-        });
-        connect(reply, &QNetworkReply::finished, this, [this, reply, thisBatch, urlStr, bodyBuf, tooLarge]() {
-            if (!*tooLarge)
-            {
-                bodyBuf->append(reply->readAll());
-                if (bodyBuf->size() > kMaxFeedBytes)
-                {
-                    *tooLarge = true;
-                    bodyBuf->clear();
-                }
-            }
-            const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError);
-            reply->deleteLater();
-            if (thisBatch != batchId)
-            {
-                return;
-            }
-            if (ok)
-            {
-                ++succeededRequests;
-                const auto parsed = FeedReaderUtil::parseFeedXml(*bodyBuf, sourceFromUrl(urlStr), 12);
-                batchEntries.append(parsed);
-            }
-            --pendingRequests;
-            if (pendingRequests <= 0)
-            {
-                finalizeBatch();
-            }
-        });
+        startSafeFeedGet(QUrl(urlStr), urlStr, thisBatch, kMaxRedirects);
     }
 }
 

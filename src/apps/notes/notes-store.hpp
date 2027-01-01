@@ -163,6 +163,8 @@ class NotesStore : public QObject
                      QList<NotesStoreUtil::NoteEntry>& out, QStringList& customFolders) const;
     int purgeExpiredTrashInternal(int retentionDays, qint64 nowEpoch, QList<NotesStoreUtil::NoteEntry>& scanned);
     QString absolutePathFor(const QString& relPath) const;
+    QString resolveSafePath(const QString& relPath, bool mustExist, bool allowDir = false) const;
+    QString ensurePrivateDirPath(const QString& relDir) const;
     QString uniqueFileName(const QString& targetDir, const QString& baseName) const;
     bool writeFileAtomically(const QString& path, const QByteArray& bytes) const;
     bool moveFileSafe(const QString& srcPath, const QString& dstPath) const;

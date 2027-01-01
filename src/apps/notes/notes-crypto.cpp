@@ -7,8 +7,32 @@
 
 namespace
 {
-const char* const kEnvelopeFormat = "mavernix-note-enc-v1";
+const char* const kEnvelopeFormatV1 = "mavernix-note-enc-v1";
+const char* const kEnvelopeFormatV2 = "mavernix-note-enc-v2";
 const char* const kKdfName = "argon2id13";
+constexpr qint64 kMaxDecryptMemLimit = 256LL * 1024 * 1024;
+
+struct ScopedZeroBytes
+{
+    QByteArray& buf;
+    explicit ScopedZeroBytes(QByteArray& b) : buf(b) {}
+    ~ScopedZeroBytes()
+    {
+        if (!buf.isEmpty())
+        {
+            sodium_memzero(buf.data(), static_cast<size_t>(buf.size()));
+        }
+    }
+};
+
+QByteArray buildHeaderAadV2(const QString& kdf, qint64 ops, qint64 mem, const QString& saltB64,
+                            const QString& nonceB64, const QString& titleHint)
+{
+    return (QString::fromLatin1(kEnvelopeFormatV2) + QLatin1Char('\n') + kdf + QLatin1Char('\n') +
+            QString::number(ops) + QLatin1Char('\n') + QString::number(mem) + QLatin1Char('\n') + saltB64 +
+            QLatin1Char('\n') + nonceB64 + QLatin1Char('\n') + titleHint)
+        .toUtf8();
+}
 } // namespace
 
 namespace NotesCrypto
@@ -22,19 +46,24 @@ bool ensureInit()
 
 QString hashPassword(const QString& password, bool lightKdfForTest)
 {
-    if (!ensureInit() || password.isEmpty())
+    if (!ensureInit() || password.size() < kMinLockPasswordLength)
     {
         return QString();
     }
-    const QByteArray pw = password.toUtf8();
+    QByteArray pw = password.toUtf8();
+    ScopedZeroBytes pwGuard(pw);
     char out[crypto_pwhash_STRBYTES];
+    sodium_memzero(out, sizeof(out));
     const unsigned long long ops = lightKdfForTest ? crypto_pwhash_OPSLIMIT_MIN : crypto_pwhash_OPSLIMIT_INTERACTIVE;
     const size_t mem = lightKdfForTest ? crypto_pwhash_MEMLIMIT_MIN : crypto_pwhash_MEMLIMIT_INTERACTIVE;
     if (crypto_pwhash_str(out, pw.constData(), static_cast<unsigned long long>(pw.size()), ops, mem) != 0)
     {
+        sodium_memzero(out, sizeof(out));
         return QString();
     }
-    return QString::fromLatin1(out);
+    const QString result = QString::fromLatin1(out);
+    sodium_memzero(out, sizeof(out));
+    return result;
 }
 
 bool verifyPassword(const QString& password, const QString& storedHash)
@@ -43,7 +72,8 @@ bool verifyPassword(const QString& password, const QString& storedHash)
     {
         return false;
     }
-    const QByteArray pw = password.toUtf8();
+    QByteArray pw = password.toUtf8();
+    ScopedZeroBytes pwGuard(pw);
     const QByteArray hashBytes = storedHash.toLatin1();
     if (hashBytes.size() >= crypto_pwhash_STRBYTES)
     {
@@ -52,7 +82,10 @@ bool verifyPassword(const QString& password, const QString& storedHash)
     char hashBuf[crypto_pwhash_STRBYTES];
     sodium_memzero(hashBuf, sizeof(hashBuf));
     memcpy(hashBuf, hashBytes.constData(), static_cast<size_t>(hashBytes.size()));
-    return crypto_pwhash_str_verify(hashBuf, pw.constData(), static_cast<unsigned long long>(pw.size())) == 0;
+    const bool ok =
+        crypto_pwhash_str_verify(hashBuf, pw.constData(), static_cast<unsigned long long>(pw.size())) == 0;
+    sodium_memzero(hashBuf, sizeof(hashBuf));
+    return ok;
 }
 
 EncryptedEnvelope encryptNote(const QString& plaintext, const QString& titleHint, const QString& password,
@@ -64,9 +97,9 @@ EncryptedEnvelope encryptNote(const QString& plaintext, const QString& titleHint
         env.error = QStringLiteral("libsodium initialization failed");
         return env;
     }
-    if (password.isEmpty())
+    if (password.size() < kMinLockPasswordLength)
     {
-        env.error = QStringLiteral("Password cannot be empty");
+        env.error = QStringLiteral("Password must be at least %1 characters").arg(kMinLockPasswordLength);
         return env;
     }
 
@@ -78,7 +111,8 @@ EncryptedEnvelope encryptNote(const QString& plaintext, const QString& titleHint
 
     const unsigned long long ops = lightKdfForTest ? crypto_pwhash_OPSLIMIT_MIN : crypto_pwhash_OPSLIMIT_INTERACTIVE;
     const size_t mem = lightKdfForTest ? crypto_pwhash_MEMLIMIT_MIN : crypto_pwhash_MEMLIMIT_INTERACTIVE;
-    const QByteArray pw = password.toUtf8();
+    QByteArray pw = password.toUtf8();
+    ScopedZeroBytes pwGuard(pw);
 
     if (crypto_pwhash(key, sizeof(key), pw.constData(), static_cast<unsigned long long>(pw.size()), salt, ops, mem,
                       crypto_pwhash_ALG_ARGON2ID13) != 0)
@@ -88,8 +122,15 @@ EncryptedEnvelope encryptNote(const QString& plaintext, const QString& titleHint
         return env;
     }
 
-    const QByteArray ptBytes = plaintext.toUtf8();
-    const QByteArray aadBytes = titleHint.toUtf8();
+    const QString saltB64 =
+        QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(salt), sizeof(salt)).toBase64());
+    const QString nonceB64 =
+        QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(nonce), sizeof(nonce)).toBase64());
+
+    QByteArray ptBytes = plaintext.toUtf8();
+    ScopedZeroBytes ptGuard(ptBytes);
+    const QByteArray aadBytes = buildHeaderAadV2(
+        QLatin1String(kKdfName), static_cast<qint64>(ops), static_cast<qint64>(mem), saltB64, nonceB64, titleHint);
     QByteArray ctBytes(ptBytes.size() + static_cast<int>(crypto_aead_xchacha20poly1305_ietf_ABYTES), '\0');
     unsigned long long ctLen = 0;
 
@@ -108,12 +149,12 @@ EncryptedEnvelope encryptNote(const QString& plaintext, const QString& titleHint
     ctBytes.truncate(static_cast<int>(ctLen));
 
     QJsonObject obj;
-    obj.insert(QStringLiteral("format"), QLatin1String(kEnvelopeFormat));
+    obj.insert(QStringLiteral("format"), QLatin1String(kEnvelopeFormatV2));
     obj.insert(QStringLiteral("kdf"), QLatin1String(kKdfName));
-    obj.insert(QStringLiteral("opslimit"), static_cast<double>(ops));
-    obj.insert(QStringLiteral("memlimit"), static_cast<double>(mem));
-    obj.insert(QStringLiteral("salt"), QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(salt), sizeof(salt)).toBase64()));
-    obj.insert(QStringLiteral("nonce"), QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(nonce), sizeof(nonce)).toBase64()));
+    obj.insert(QStringLiteral("opslimit"), static_cast<qint64>(ops));
+    obj.insert(QStringLiteral("memlimit"), static_cast<qint64>(mem));
+    obj.insert(QStringLiteral("salt"), saltB64);
+    obj.insert(QStringLiteral("nonce"), nonceB64);
     obj.insert(QStringLiteral("titleHint"), titleHint);
     obj.insert(QStringLiteral("ciphertext"), QString::fromLatin1(ctBytes.toBase64()));
 
@@ -143,24 +184,33 @@ DecryptedNote decryptNote(const QByteArray& envelopeJson, const QString& passwor
         return out;
     }
     const QJsonObject obj = doc.object();
-    if (obj.value(QStringLiteral("format")).toString() != QLatin1String(kEnvelopeFormat) ||
-        obj.value(QStringLiteral("kdf")).toString() != QLatin1String(kKdfName))
+    const QString format = obj.value(QStringLiteral("format")).toString();
+    const bool isV1 = (format == QLatin1String(kEnvelopeFormatV1));
+    const bool isV2 = (format == QLatin1String(kEnvelopeFormatV2));
+    const QString kdf = obj.value(QStringLiteral("kdf")).toString();
+    if ((!isV1 && !isV2) || kdf != QLatin1String(kKdfName))
     {
         out.error = QStringLiteral("Unsupported locked note format");
         return out;
     }
 
-    const unsigned long long ops = static_cast<unsigned long long>(obj.value(QStringLiteral("opslimit")).toDouble(0));
-    const size_t mem = static_cast<size_t>(obj.value(QStringLiteral("memlimit")).toDouble(0));
-    if (ops < crypto_pwhash_OPSLIMIT_MIN || ops > crypto_pwhash_OPSLIMIT_SENSITIVE ||
-        mem < crypto_pwhash_MEMLIMIT_MIN || mem > crypto_pwhash_MEMLIMIT_SENSITIVE)
+    const qint64 opsSigned = obj.value(QStringLiteral("opslimit")).toInteger(-1);
+    const qint64 memSigned = obj.value(QStringLiteral("memlimit")).toInteger(-1);
+    if (opsSigned < static_cast<qint64>(crypto_pwhash_OPSLIMIT_MIN) ||
+        opsSigned > static_cast<qint64>(crypto_pwhash_OPSLIMIT_MODERATE) ||
+        memSigned < static_cast<qint64>(crypto_pwhash_MEMLIMIT_MIN) ||
+        memSigned > kMaxDecryptMemLimit)
     {
         out.error = QStringLiteral("Invalid key derivation parameters");
         return out;
     }
+    const unsigned long long ops = static_cast<unsigned long long>(opsSigned);
+    const size_t mem = static_cast<size_t>(memSigned);
 
-    const QByteArray salt = QByteArray::fromBase64(obj.value(QStringLiteral("salt")).toString().toLatin1());
-    const QByteArray nonce = QByteArray::fromBase64(obj.value(QStringLiteral("nonce")).toString().toLatin1());
+    const QString saltB64 = obj.value(QStringLiteral("salt")).toString();
+    const QString nonceB64 = obj.value(QStringLiteral("nonce")).toString();
+    const QByteArray salt = QByteArray::fromBase64(saltB64.toLatin1());
+    const QByteArray nonce = QByteArray::fromBase64(nonceB64.toLatin1());
     const QByteArray ct = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext")).toString().toLatin1());
     const QString titleHint = obj.value(QStringLiteral("titleHint")).toString();
 
@@ -173,7 +223,8 @@ DecryptedNote decryptNote(const QByteArray& envelopeJson, const QString& passwor
     }
 
     unsigned char key[crypto_aead_xchacha20poly1305_ietf_KEYBYTES];
-    const QByteArray pw = password.toUtf8();
+    QByteArray pw = password.toUtf8();
+    ScopedZeroBytes pwGuard(pw);
     if (crypto_pwhash(key, sizeof(key), pw.constData(), static_cast<unsigned long long>(pw.size()),
                       reinterpret_cast<const unsigned char*>(salt.constData()), ops, mem,
                       crypto_pwhash_ALG_ARGON2ID13) != 0)
@@ -183,8 +234,10 @@ DecryptedNote decryptNote(const QByteArray& envelopeJson, const QString& passwor
         return out;
     }
 
-    const QByteArray aad = titleHint.toUtf8();
+    const QByteArray aad = isV2 ? buildHeaderAadV2(kdf, opsSigned, memSigned, saltB64, nonceB64, titleHint)
+                                : titleHint.toUtf8();
     QByteArray pt(ct.size() - static_cast<int>(crypto_aead_xchacha20poly1305_ietf_ABYTES), '\0');
+    ScopedZeroBytes ptGuard(pt);
     unsigned long long ptLen = 0;
 
     const int rc = crypto_aead_xchacha20poly1305_ietf_decrypt(

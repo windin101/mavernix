@@ -59,7 +59,7 @@ class AudioPlayerCard : public QFrame
 
   public:
     AudioPlayerCard(const QString& audioAbsPath, const QString& audioRelPath, const QString& displayName,
-                    const FinderThemeSpec& theme, QWidget* parent = nullptr);
+                    const FinderThemeSpec& theme, QWidget* parent = nullptr, bool lockedNote = false);
 
   signals:
     void transcriptChanged(const QString& audioRelPath, const QString& text);
@@ -72,6 +72,7 @@ class AudioPlayerCard : public QFrame
 
     QString m_absPath;
     QString m_relPath;
+    bool m_lockedNote = false;
     QMediaPlayer* m_player = nullptr;
     QAudioOutput* m_audioOutput = nullptr;
     QPushButton* m_playBtn = nullptr;

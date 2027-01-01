@@ -9,14 +9,18 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QUuid>
 
+#include <archive.h>
+#include <archive_entry.h>
+#include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace NotesKeepImport
 {
@@ -265,6 +269,98 @@ bool parseKeepNoteJson(const QByteArray& jsonBytes, KeepParsedNote* out)
     return true;
 }
 
+bool isSafeZipEntryPath(const QString& rawName, QString& cleanRelOut, QString* errorOut)
+{
+    static const QRegularExpression drivePrefixRe(QStringLiteral("^[A-Za-z]:"));
+    if (rawName.isEmpty())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Archive contains an empty file name.");
+        return false;
+    }
+    if (rawName.startsWith(QLatin1Char('/')) || rawName.contains(QLatin1Char('\\')) ||
+        drivePrefixRe.match(rawName).hasMatch())
+    {
+        if (errorOut) *errorOut = QStringLiteral("Archive contains an unsafe path: %1").arg(rawName);
+        return false;
+    }
+    for (const QChar ch : rawName)
+    {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+        {
+            if (errorOut) *errorOut = QStringLiteral("Archive contains control characters in a file name.");
+            return false;
+        }
+    }
+    QString trimmed = rawName;
+    while (trimmed.endsWith(QLatin1Char('/')))
+    {
+        trimmed.chop(1);
+    }
+    if (trimmed.isEmpty())
+    {
+        cleanRelOut.clear();
+        return true;
+    }
+    const QStringList parts = trimmed.split(QLatin1Char('/'));
+    for (const QString& p : parts)
+    {
+        if (p.isEmpty() || p == QLatin1String(".") || p == QLatin1String(".."))
+        {
+            if (errorOut) *errorOut = QStringLiteral("Archive contains path traversal ('..'): %1").arg(rawName);
+            return false;
+        }
+    }
+    cleanRelOut = parts.join(QLatin1Char('/'));
+    return true;
+}
+
+bool ensurePrivateSubdirNoSymlink(const QString& rootCanon, const QString& relDir, QString& absOut)
+{
+    absOut = rootCanon;
+    if (relDir.isEmpty())
+    {
+        return true;
+    }
+    const QStringList parts = relDir.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QString cur = rootCanon;
+    for (const QString& part : parts)
+    {
+        if (part == QLatin1String(".") || part == QLatin1String(".."))
+        {
+            return false;
+        }
+        cur += QLatin1Char('/') + part;
+        const QByteArray native = QFile::encodeName(cur);
+        struct stat st{};
+        if (::lstat(native.constData(), &st) == 0)
+        {
+            if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+            {
+                return false;
+            }
+            ::chmod(native.constData(), 0700);
+        }
+        else if (errno == ENOENT)
+        {
+            if (::mkdir(native.constData(), 0700) != 0)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+    }
+    const QString curCanon = QFileInfo(cur).canonicalFilePath();
+    if (curCanon.isEmpty() || (curCanon != rootCanon && !curCanon.startsWith(rootCanon + QLatin1Char('/'))))
+    {
+        return false;
+    }
+    absOut = curCanon;
+    return true;
+}
+
 bool validateTakeoutZipListing(const QString& zipInfoOutput, QString* errorOut)
 {
     auto fail = [&](const QString& msg) {
@@ -276,9 +372,11 @@ bool validateTakeoutZipListing(const QString& zipInfoOutput, QString* errorOut)
     };
 
     const QStringList lines = zipInfoOutput.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    // Match both unzip -Z -s (8 cols before filename) and unzip -Z -l (9 cols before filename)
+    // unambiguously by anchoring explicitly on the date and HH:MM timestamp columns.
     static const QRegularExpression entryRe(
-        QStringLiteral("^([\\-dlrwxstST]{10})\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+(.+)$"));
-    static const QRegularExpression drivePrefixRe(QStringLiteral("^[A-Za-z]:"));
+        QStringLiteral("^([\\-dlrwxstST?]{10}|[\\-aAhHsSrRdDlL]{7,10})\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+\\S+\\s+(?:\\d+\\s+)?\\S+\\s+(?:\\d{2}-[A-Za-z]{3}-\\d{2}|\\d{4}-\\d{2}-\\d{2})\\s+\\d{2}:\\d{2}\\s+(.+)$"));
+    static const QRegularExpression footerRe(QStringLiteral("^\\d+\\s+files?,\\s+"));
 
     int entryCount = 0;
     qint64 totalBytes = 0;
@@ -286,10 +384,20 @@ bool validateTakeoutZipListing(const QString& zipInfoOutput, QString* errorOut)
     for (const QString& rawLine : lines)
     {
         const QString line = rawLine.trimmed();
+        if (line.isEmpty())
+        {
+            continue;
+        }
+        if (line.startsWith(QLatin1String("Archive:")) ||
+            line.startsWith(QLatin1String("Zip file size:")) ||
+            footerRe.match(line).hasMatch())
+        {
+            continue;
+        }
         const QRegularExpressionMatch m = entryRe.match(line);
         if (!m.hasMatch())
         {
-            continue;
+            return fail(QStringLiteral("Archive listing contains an unrecognized entry format."));
         }
         entryCount++;
         if (entryCount > kMaxZipEntries)
@@ -297,40 +405,28 @@ bool validateTakeoutZipListing(const QString& zipInfoOutput, QString* errorOut)
             return fail(QStringLiteral("Archive contains too many entries (limit %1).").arg(kMaxZipEntries));
         }
         const QString mode = m.captured(1);
-        if (mode.startsWith(QLatin1Char('l')))
+        if (mode.startsWith(QLatin1Char('l')) || mode.startsWith(QLatin1Char('b')) ||
+            mode.startsWith(QLatin1Char('c')) || mode.startsWith(QLatin1Char('p')) ||
+            mode.startsWith(QLatin1Char('s')) || mode.startsWith(QLatin1Char('?')))
         {
-            return fail(QStringLiteral("Archive contains a symbolic link entry and was rejected."));
+            return fail(QStringLiteral("Archive contains a disallowed special/symlink entry and was rejected."));
         }
         bool sizeOk = false;
         const qint64 entrySize = m.captured(2).toLongLong(&sizeOk);
-        if (sizeOk && entrySize > 0)
+        if (!sizeOk || entrySize < 0)
         {
-            totalBytes += entrySize;
-            if (totalBytes > kMaxZipTotalBytes)
-            {
-                return fail(QStringLiteral("Archive uncompressed size exceeds 512 MB limit."));
-            }
+            return fail(QStringLiteral("Archive contains an invalid entry size."));
+        }
+        totalBytes += entrySize;
+        if (totalBytes > kMaxZipTotalBytes)
+        {
+            return fail(QStringLiteral("Archive uncompressed size exceeds 512 MB limit."));
         }
         const QString name = m.captured(3);
-        if (name.startsWith(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) ||
-            drivePrefixRe.match(name).hasMatch())
+        QString cleanRel;
+        if (!isSafeZipEntryPath(name, cleanRel, errorOut))
         {
-            return fail(QStringLiteral("Archive contains an unsafe path: %1").arg(name));
-        }
-        for (const QChar ch : name)
-        {
-            if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            {
-                return fail(QStringLiteral("Archive contains control characters in a file name."));
-            }
-        }
-        const QStringList parts = name.split(QLatin1Char('/'));
-        for (const QString& p : parts)
-        {
-            if (p == QLatin1String(".."))
-            {
-                return fail(QStringLiteral("Archive contains path traversal ('..'): %1").arg(name));
-            }
+            return false;
         }
     }
 
@@ -524,57 +620,200 @@ KeepImportResult importFromZip(const QString& zipPath, NotesStore* store,
         result.errorMessage = QStringLiteral("No notes storage backend available.");
         return result;
     }
-    const QFileInfo zipInfo(zipPath);
-    if (!zipInfo.exists() || !zipInfo.isFile())
+
+    const QByteArray zipNative = QFile::encodeName(zipPath);
+    const int zipFd = ::open(zipNative.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (zipFd < 0)
     {
-        result.errorMessage = QStringLiteral("ZIP file not found: %1").arg(zipPath);
+        result.errorMessage = QStringLiteral("ZIP file could not be opened: %1").arg(zipPath);
+        return result;
+    }
+    struct stat zipSt{};
+    if (::fstat(zipFd, &zipSt) != 0 || !S_ISREG(zipSt.st_mode))
+    {
+        ::close(zipFd);
+        result.errorMessage = QStringLiteral("ZIP path is not a regular file: %1").arg(zipPath);
         return result;
     }
 
-    // Step 1: inspect archive contents before extracting anything.
-    QProcess listProc;
-    listProc.start(QStringLiteral("unzip"), {QStringLiteral("-Z"), QStringLiteral("-l"), zipPath});
-    if (!listProc.waitForStarted(5000))
-    {
-        result.errorMessage = QStringLiteral(
-            "Could not run 'unzip'. Extract the Takeout ZIP manually and choose the Keep folder instead.");
-        return result;
-    }
-    if (!listProc.waitForFinished(30000) || listProc.exitCode() != 0)
-    {
-        result.errorMessage = QStringLiteral("Could not inspect ZIP archive: %1")
-                                  .arg(QString::fromUtf8(listProc.readAllStandardError()).trimmed());
-        return result;
-    }
-    QString validationErr;
-    if (!validateTakeoutZipListing(QString::fromUtf8(listProc.readAllStandardOutput()), &validationErr))
-    {
-        result.errorMessage = validationErr;
-        return result;
-    }
-
-    // Step 2: extract into a private mode-0700 temp directory.
     QTemporaryDir tmpDir;
     if (!tmpDir.isValid())
     {
+        ::close(zipFd);
         result.errorMessage = QStringLiteral("Could not create temporary extraction directory.");
         return result;
     }
     ::chmod(QFile::encodeName(tmpDir.path()).constData(), 0700);
-
-    QProcess extractProc;
-    extractProc.start(QStringLiteral("unzip"),
-                      {QStringLiteral("-q"), QStringLiteral("-o"), zipPath, QStringLiteral("-d"), tmpDir.path()});
-    if (!extractProc.waitForStarted(5000))
+    const QString tmpCanon = QFileInfo(tmpDir.path()).canonicalFilePath();
+    if (tmpCanon.isEmpty())
     {
-        result.errorMessage = QStringLiteral(
-            "Could not run 'unzip'. Extract the Takeout ZIP manually and choose the Keep folder instead.");
+        ::close(zipFd);
+        result.errorMessage = QStringLiteral("Could not resolve temporary extraction directory.");
         return result;
     }
-    if (!extractProc.waitForFinished(120000) || extractProc.exitCode() != 0)
+
+    struct archive* a = archive_read_new();
+    if (!a)
     {
-        result.errorMessage = QStringLiteral("Failed to extract ZIP archive: %1")
-                                  .arg(QString::fromUtf8(extractProc.readAllStandardError()).trimmed());
+        ::close(zipFd);
+        result.errorMessage = QStringLiteral("Failed to initialize ZIP reader.");
+        return result;
+    }
+    archive_read_support_format_zip(a);
+    if (archive_read_open_fd(a, zipFd, 16384) != ARCHIVE_OK)
+    {
+        result.errorMessage = QStringLiteral("Could not open ZIP archive: %1")
+                                  .arg(QString::fromUtf8(archive_error_string(a)));
+        archive_read_free(a);
+        ::close(zipFd);
+        return result;
+    }
+
+    int entryCount = 0;
+    qint64 totalBytes = 0;
+    char buf[16384];
+    struct archive_entry* entry = nullptr;
+    QString errMsg;
+
+    while (true)
+    {
+        const int r = archive_read_next_header(a, &entry);
+        if (r == ARCHIVE_EOF)
+        {
+            break;
+        }
+        if (r != ARCHIVE_OK)
+        {
+            errMsg = QStringLiteral("Corrupted ZIP archive: %1").arg(QString::fromUtf8(archive_error_string(a)));
+            break;
+        }
+
+        entryCount++;
+        if (entryCount > kMaxZipEntries)
+        {
+            errMsg = QStringLiteral("Archive contains too many entries (limit %1).").arg(kMaxZipEntries);
+            break;
+        }
+
+        const mode_t ftype = archive_entry_filetype(entry);
+        if (ftype != AE_IFREG && ftype != AE_IFDIR)
+        {
+            errMsg = QStringLiteral("Archive contains a disallowed special/symlink entry and was rejected.");
+            break;
+        }
+
+        const char* rawPath = archive_entry_pathname_utf8(entry);
+        if (!rawPath)
+        {
+            rawPath = archive_entry_pathname(entry);
+        }
+        const QString entryName = rawPath ? QString::fromUtf8(rawPath) : QString();
+        QString cleanRel;
+        if (!isSafeZipEntryPath(entryName, cleanRel, &errMsg))
+        {
+            break;
+        }
+        if (cleanRel.isEmpty())
+        {
+            continue;
+        }
+
+        if (ftype == AE_IFDIR)
+        {
+            QString dirAbs;
+            if (!ensurePrivateSubdirNoSymlink(tmpCanon, cleanRel, dirAbs))
+            {
+                errMsg = QStringLiteral("Failed to create directory safely: %1").arg(cleanRel);
+                break;
+            }
+            continue;
+        }
+
+        const int slash = cleanRel.lastIndexOf(QLatin1Char('/'));
+        const QString parentRel = (slash >= 0) ? cleanRel.left(slash) : QString();
+        const QString fileName = (slash >= 0) ? cleanRel.mid(slash + 1) : cleanRel;
+        QString parentAbs;
+        if (!ensurePrivateSubdirNoSymlink(tmpCanon, parentRel, parentAbs))
+        {
+            errMsg = QStringLiteral("Failed to create parent directory safely: %1").arg(cleanRel);
+            break;
+        }
+
+        const QString destAbs = parentAbs + QLatin1Char('/') + fileName;
+        const QByteArray destNative = QFile::encodeName(destAbs);
+        const int outFd = ::open(destNative.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (outFd < 0)
+        {
+            errMsg = QStringLiteral("Failed to extract entry safely: %1").arg(cleanRel);
+            break;
+        }
+        ::fchmod(outFd, 0600);
+
+        bool writeOk = true;
+        while (true)
+        {
+            const la_ssize_t n = archive_read_data(a, buf, sizeof(buf));
+            if (n == 0)
+            {
+                break;
+            }
+            if (n < 0)
+            {
+                errMsg = QStringLiteral("Failed to read ZIP entry: %1").arg(QString::fromUtf8(archive_error_string(a)));
+                writeOk = false;
+                break;
+            }
+            totalBytes += static_cast<qint64>(n);
+            if (totalBytes > kMaxZipTotalBytes)
+            {
+                errMsg = QStringLiteral("Archive uncompressed size exceeds 512 MB limit.");
+                writeOk = false;
+                break;
+            }
+            const char* p = buf;
+            la_ssize_t rem = n;
+            while (rem > 0)
+            {
+                const ssize_t w = ::write(outFd, p, static_cast<size_t>(rem));
+                if (w < 0)
+                {
+                    if (errno == EINTR) continue;
+                    errMsg = QStringLiteral("Failed to write extracted file: %1").arg(cleanRel);
+                    writeOk = false;
+                    break;
+                }
+                p += w;
+                rem -= w;
+            }
+            if (!writeOk)
+            {
+                break;
+            }
+        }
+
+        if (::close(outFd) != 0 && writeOk)
+        {
+            errMsg = QStringLiteral("Failed to finalize extracted file: %1").arg(cleanRel);
+            writeOk = false;
+        }
+        if (!writeOk)
+        {
+            ::unlink(destNative.constData());
+            break;
+        }
+    }
+
+    archive_read_free(a);
+    ::close(zipFd);
+
+    if (!errMsg.isEmpty())
+    {
+        result.errorMessage = errMsg;
+        return result;
+    }
+    if (entryCount == 0)
+    {
+        result.errorMessage = QStringLiteral("Archive appears empty or could not be inspected.");
         return result;
     }
 

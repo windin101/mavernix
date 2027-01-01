@@ -117,9 +117,29 @@ class TestFeedReader : public QObject
         reader.setUrls({
             QStringLiteral("file:///etc/passwd"),
             QStringLiteral("javascript:alert(1)"),
+            QStringLiteral("http://127.0.0.1/rss"),
+            QStringLiteral("http://localhost/rss"),
+            QStringLiteral("http://169.254.169.254/latest"),
+            QStringLiteral("http://192.168.1.5/feed"),
+            QStringLiteral("http://user:pass@example.com/rss"),
+            QStringLiteral("https://example.com/bad url"),
             QStringLiteral("https://example.com/feed.xml"),
         });
         QCOMPARE(reader.urls(), QStringList{QStringLiteral("https://example.com/feed.xml")});
+
+        const QByteArray ssrfXml = QByteArrayLiteral(
+            "<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n"
+            "  <channel><title>SSRF</title>\n"
+            "    <itunes:image href=\"http://127.0.0.1/secret.png\"/>\n"
+            "    <item><title>T</title>"
+            "      <link>http://192.168.1.1/admin</link>"
+            "      <enclosure url=\"http://169.254.169.254/meta\" type=\"audio/mpeg\"/>"
+            "    </item></channel></rss>");
+        const auto ssrfItems = FeedReaderUtil::parseFeedXml(ssrfXml, QStringLiteral("fallback"));
+        QCOMPARE(ssrfItems.size(), 1);
+        QVERIFY(ssrfItems[0].link.isEmpty());
+        QVERIFY(ssrfItems[0].audioUrl.isEmpty());
+        QVERIFY(ssrfItems[0].imageUrl.isEmpty());
     }
 
     void stripHtmlDecodesBeforeStrippingAndNeutralizesDoubleEncoding()

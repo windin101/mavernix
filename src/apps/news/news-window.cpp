@@ -30,8 +30,10 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
@@ -53,6 +55,15 @@ namespace
 {
 
 constexpr int kRoleKind = Qt::UserRole;
+
+class SafeReaderBrowser : public QTextBrowser
+{
+  public:
+    explicit SafeReaderBrowser(QWidget* parent = nullptr) : QTextBrowser(parent) {}
+
+  protected:
+    QVariant loadResource(int, const QUrl&) override { return QVariant(); }
+};
 constexpr int kRoleKey = Qt::UserRole + 1;
 constexpr int kRoleIconId = Qt::UserRole + 2;
 constexpr int kRoleColor = Qt::UserRole + 3;
@@ -698,6 +709,7 @@ void NewsWindow::buildUi()
     tbLay->addWidget(m_fwdBtn);
 
     m_toolbarTitle = new QLabel(QStringLiteral("Today"), m_toolbar);
+    m_toolbarTitle->setTextFormat(Qt::PlainText);
     QFont ttf = m_toolbarTitle->font();
     ttf.setBold(true);
     ttf.setPixelSize(15);
@@ -816,6 +828,7 @@ void NewsWindow::buildUi()
     rbLay->addWidget(backFeedBtn);
 
     m_readerBarPublisher = new QLabel(m_readerBar);
+    m_readerBarPublisher->setTextFormat(Qt::PlainText);
     QFont pf = m_readerBarPublisher->font();
     pf.setBold(true);
     m_readerBarPublisher->setFont(pf);
@@ -908,6 +921,7 @@ void NewsWindow::buildUi()
     colV->setSpacing(14);
 
     m_readerEyebrow = new QLabel(colWidget);
+    m_readerEyebrow->setTextFormat(Qt::PlainText);
     QFont eyf = m_readerEyebrow->font();
     eyf.setBold(true);
     eyf.setPixelSize(11);
@@ -915,16 +929,19 @@ void NewsWindow::buildUi()
     colV->addWidget(m_readerEyebrow);
 
     m_readerTitle = new QLabel(colWidget);
+    m_readerTitle->setTextFormat(Qt::PlainText);
     m_readerTitle->setWordWrap(true);
     m_readerTitle->setTextInteractionFlags(Qt::TextSelectableByMouse);
     colV->addWidget(m_readerTitle);
 
     m_readerStandfirst = new QLabel(colWidget);
+    m_readerStandfirst->setTextFormat(Qt::PlainText);
     m_readerStandfirst->setWordWrap(true);
     m_readerStandfirst->setTextInteractionFlags(Qt::TextSelectableByMouse);
     colV->addWidget(m_readerStandfirst);
 
     m_readerMeta = new QLabel(colWidget);
+    m_readerMeta->setTextFormat(Qt::PlainText);
     m_readerMeta->setWordWrap(true);
     colV->addWidget(m_readerMeta);
 
@@ -939,6 +956,7 @@ void NewsWindow::buildUi()
     nfLay->setContentsMargins(14, 10, 14, 10);
     nfLay->setSpacing(12);
     m_readerNoticeLabel = new QLabel(m_readerNoticeFrame);
+    m_readerNoticeLabel->setTextFormat(Qt::PlainText);
     m_readerNoticeLabel->setWordWrap(true);
     nfLay->addWidget(m_readerNoticeLabel, 1);
     auto* noticeOpenBtn = new QPushButton(QStringLiteral("Open Full Article in Browser"), m_readerNoticeFrame);
@@ -954,7 +972,7 @@ void NewsWindow::buildUi()
     m_readerLoadingLabel->setVisible(false);
     colV->addWidget(m_readerLoadingLabel);
 
-    m_readerBrowser = new QTextBrowser(colWidget);
+    m_readerBrowser = new SafeReaderBrowser(colWidget);
     m_readerBrowser->setFrameShape(QFrame::NoFrame);
     m_readerBrowser->setOpenLinks(false);
     m_readerBrowser->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -1699,6 +1717,7 @@ QWidget* NewsWindow::makePublisherRow(const NewsBackend::NewsArticle& article, Q
     row->addWidget(pub, 1);
 
     auto* country = new QLabel(article.countryCode, rowWidget);
+    country->setTextFormat(Qt::PlainText);
     QFont cf = country->font();
     cf.setBold(true);
     cf.setPixelSize(9);
@@ -1948,6 +1967,7 @@ void NewsWindow::rebuildFeedView()
     // Header masthead
     auto* hdrRow = new QHBoxLayout();
     auto* titleLbl = new QLabel(viewTitle, host);
+    titleLbl->setTextFormat(Qt::PlainText);
     QFont hf = titleLbl->font();
     hf.setBold(true);
     hf.setPixelSize(28);
@@ -2622,6 +2642,7 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab, const QString& presetT
         rfLay->addWidget(cb);
 
         auto* exLbl = new QLabel(examples.join(QStringLiteral(", ")), rowFrame);
+        exLbl->setTextFormat(Qt::PlainText);
         exLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; border: none; padding-left: 22px;")
                                  .arg(finderCssColor(m_theme.mutedText)));
         rfLay->addWidget(exLbl);
@@ -2761,7 +2782,9 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab, const QString& presetT
                 if (c.id == bid) bname = c.name;
             }
             auto* r = new QHBoxLayout();
-            r->addWidget(new QLabel(bname, blockedBox), 1);
+            auto* bLbl = new QLabel(bname, blockedBox);
+            bLbl->setTextFormat(Qt::PlainText);
+            r->addWidget(bLbl, 1);
             auto* ub = new QPushButton(QStringLiteral("Unblock"), blockedBox);
             connect(ub, &QPushButton::clicked, &dlg, [this, bid, ub, &dirty]() {
                 m_store->setChannelBlocked(bid, false);
@@ -2778,19 +2801,27 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab, const QString& presetT
     auto* opmlBox = new QGroupBox(QStringLiteral("OPML Subscriptions"), advTab);
     auto* oLay = new QHBoxLayout(opmlBox);
     auto* opmlStatus = new QLabel(advTab);
+    opmlStatus->setTextFormat(Qt::PlainText);
     auto* importBtn = new QPushButton(QStringLiteral("Import OPML\u2026"), opmlBox);
     connect(importBtn, &QPushButton::clicked, &dlg, [this, &dlg, opmlStatus, &dirty]() {
         const QString path = QFileDialog::getOpenFileName(&dlg, QStringLiteral("Import OPML"),
             QString(), QStringLiteral("OPML Files (*.opml *.xml);;All Files (*)"));
         if (path.isEmpty()) return;
+        constexpr qint64 kMaxOpmlBytes = 2 * 1024 * 1024;
         QFile f(path);
         if (!f.open(QIODevice::ReadOnly))
         {
             opmlStatus->setText(QStringLiteral("Could not open file: %1").arg(f.errorString()));
             return;
         }
+        const QByteArray raw = f.read(kMaxOpmlBytes + 1);
+        if (raw.size() > kMaxOpmlBytes)
+        {
+            opmlStatus->setText(QStringLiteral("OPML file exceeds 2 MB limit."));
+            return;
+        }
         QString err;
-        const int added = m_store->importOpmlChannels(f.readAll(), &err);
+        const int added = m_store->importOpmlChannels(raw, &err);
         if (!err.isEmpty())
         {
             opmlStatus->setText(err);
@@ -2806,13 +2837,18 @@ void NewsWindow::openRegionsSourcesDialog(int initialTab, const QString& presetT
         const QString path = QFileDialog::getSaveFileName(&dlg, QStringLiteral("Export OPML"),
             QStringLiteral("mavernix-news-subscriptions.opml"), QStringLiteral("OPML Files (*.opml *.xml)"));
         if (path.isEmpty()) return;
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
         {
             opmlStatus->setText(QStringLiteral("Could not write file: %1").arg(f.errorString()));
             return;
         }
-        f.write(NewsBackend::exportOpml(m_store->activeNewsChannels()));
+        const QByteArray out = NewsBackend::exportOpml(m_store->activeNewsChannels());
+        if (f.write(out) != out.size() || !f.commit())
+        {
+            opmlStatus->setText(QStringLiteral("Could not save file: %1").arg(f.errorString()));
+            return;
+        }
         opmlStatus->setText(QStringLiteral("Exported OPML to %1.").arg(path));
     });
     oLay->addWidget(importBtn);
@@ -3087,9 +3123,30 @@ void NewsWindow::playAudioEpisode(const NewsBackend::NewsArticle& episode)
     m_audioSlider->setRange(0, 0);
     m_audioSlider->setValue(0);
     updateAudioTimeLabel(0, 0);
-    m_audioPlayer->setSource(QUrl(episode.audioUrl));
-    m_audioPlayer->play();
-    updateAudioPlayButton();
+    if (!m_store)
+    {
+        return;
+    }
+    const QString requestedId = episode.id;
+    QPointer<NewsWindow> self(this);
+    m_store->resolvePublicMediaUrl(QUrl(episode.audioUrl), [self, requestedId](const QUrl& resolved, const QString& err) {
+        if (!self || !self->m_hasActiveEpisode || self->m_activeEpisode.id != requestedId)
+        {
+            return;
+        }
+        if (!resolved.isValid() || !NewsBackend::isSafeHttpUrl(resolved.toString(QUrl::FullyEncoded)))
+        {
+            if (self->m_audioError)
+            {
+                self->m_audioError->setText(err.isEmpty() ? QStringLiteral("Blocked unsafe audio URL.") : err);
+                self->m_audioError->setVisible(true);
+            }
+            return;
+        }
+        self->m_audioPlayer->setSource(resolved);
+        self->m_audioPlayer->play();
+        self->updateAudioPlayButton();
+    });
 }
 
 void NewsWindow::stopAndHideAudioBar()

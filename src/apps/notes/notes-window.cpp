@@ -34,6 +34,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -62,6 +63,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <sodium.h>
 
 #include "google-token.hpp"
 #include "notes-attachments.hpp"
@@ -989,13 +991,14 @@ void NotePopoutWindow::loadContent()
     {
         if (entry.relPath == m_ref.relPath)
         {
+            const bool isLocked = entry.locked || m_ref.relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive);
             m_loading = true;
-            m_editor->loadMarkdown(entry.content, m_store->rootDir());
-            m_editor->setReadOnlyMode(entry.trashed);
+            m_editor->loadMarkdown(isLocked ? QString() : entry.content, m_store->rootDir());
+            m_editor->setReadOnlyMode(entry.trashed || isLocked);
             m_loading = false;
             m_titleLabel->setText(m_quickNoteMode ? QStringLiteral("Quick Note") : entry.title);
             setWindowTitle(m_quickNoteMode ? QStringLiteral("Quick Note") : entry.title);
-            m_statusLabel->setText(entry.trashed ? QStringLiteral("Read-only") : QStringLiteral("Saved"));
+            m_statusLabel->setText(isLocked ? QStringLiteral("Locked") : (entry.trashed ? QStringLiteral("Read-only") : QStringLiteral("Saved")));
             return;
         }
     }
@@ -1030,6 +1033,12 @@ void NotePopoutWindow::flushSave()
     m_saveTimer.stop();
     if (!m_dirty || !m_store)
     {
+        return;
+    }
+    if (m_ref.relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive))
+    {
+        m_dirty = false;
+        m_statusLabel->setText(QStringLiteral("Locked"));
         return;
     }
     m_dirty = false;
@@ -2147,7 +2156,11 @@ void NotesWindow::setupUi()
         const NoteRef ref = NoteRef::fromKey(item->data(Qt::UserRole).toString());
         if (!ref.isEmpty())
         {
-            openPopoutFor(ref);
+            const auto* n = findNote(ref);
+            if (!n || (!n->locked && !ref.relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive)))
+            {
+                openPopoutFor(ref);
+            }
         }
     });
     connect(m_notesList, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
@@ -2394,12 +2407,15 @@ void NotesWindow::setupUi()
                 duplicateNote(m_currentRef);
             }
         })->setEnabled(has && !trashed);
+        const auto* curForPop = findNote(m_currentRef);
+        const bool canPopout = has && (!curForPop || (!curForPop->locked &&
+                                                      !m_currentRef.relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive)));
         moreMenu->addAction(QStringLiteral("Open in Separate Window"), this, [this]() {
             if (!m_currentRef.isEmpty())
             {
                 openPopoutFor(m_currentRef);
             }
-        })->setEnabled(has);
+        })->setEnabled(canPopout);
         moreMenu->addSeparator();
         QAction* rawAct = moreMenu->addAction(QStringLiteral("Raw Markdown View"), this,
                                               [this](bool checked) { toggleRawMarkdown(checked); });
@@ -3877,6 +3893,11 @@ void NotesWindow::openQuickNoteWindow()
 
 void NotesWindow::openPopoutFor(const NoteRef& ref)
 {
+    const auto* note = findNote(ref);
+    if ((note && note->locked) || ref.relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive))
+    {
+        return;
+    }
     for (NotePopoutWindow* pop : m_popouts)
     {
         if (pop && pop->noteRef() == ref)
@@ -4381,6 +4402,7 @@ void NotesWindow::showNoteContextMenu(const NoteRef& ref, const QPoint& globalPo
     }
 
     QAction* popAct = menu.addAction(QStringLiteral("Open in Separate Window"));
+    popAct->setEnabled(!note->locked && !ref.relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive));
     QAction* pinAct = menu.addAction(note->pinned ? QStringLiteral("Unpin Note") : QStringLiteral("Pin Note"));
     QAction* dupAct = menu.addAction(QStringLiteral("Duplicate Note"));
     QMenu* moveMenu = menu.addMenu(QStringLiteral("Move to Folder"));
@@ -4439,22 +4461,30 @@ void NotesWindow::showNoteContextMenu(const NoteRef& ref, const QPoint& globalPo
 
 void NotesWindow::toggleRawMarkdown(bool enabled)
 {
-    m_rawMdMode = enabled;
     const auto* note = findNote(m_currentRef);
     NotesStore* store = storeForAccount(m_currentRef.accountId);
     if (!note || !store)
     {
+        m_rawMdMode = enabled;
         updateToolbarState();
         return;
     }
+    if (note->locked && !m_unlockedContents.contains(m_currentRef.key()))
+    {
+        updateToolbarState();
+        return;
+    }
+    m_rawMdMode = enabled;
     if (enabled)
     {
         const QString md = m_richEditor->toMarkdown();
         if (m_dirty)
         {
-            m_saveTimer.stop();
-            m_dirty = false;
-            store->saveNote(m_currentRef.relPath, md);
+            flushPendingSave();
+        }
+        if (note->locked)
+        {
+            m_unlockedContents.insert(m_currentRef.key(), md);
         }
         m_loadingEditor = true;
         m_rawEditor->setPlainText(md);
@@ -4467,9 +4497,11 @@ void NotesWindow::toggleRawMarkdown(bool enabled)
         const QString md = m_rawEditor->toPlainText();
         if (m_dirty)
         {
-            m_saveTimer.stop();
-            m_dirty = false;
-            store->saveNote(m_currentRef.relPath, md);
+            flushPendingSave();
+        }
+        if (note->locked)
+        {
+            m_unlockedContents.insert(m_currentRef.key(), md);
         }
         m_loadingEditor = true;
         m_richEditor->loadMarkdown(md, store->rootDir());
@@ -4788,11 +4820,36 @@ void NotesWindow::openPreferencesDialog()
     auto* resetPwBtn = new QPushButton(QStringLiteral("Reset Password…"), lockRow);
     resetPwBtn->setEnabled(!m_prefs.lockPasswordHash.isEmpty());
     connect(setPwBtn, &QPushButton::clicked, &dlg, [this, &dlg, setPwBtn, resetPwBtn]() {
+        if (!m_prefs.lockPasswordHash.isEmpty())
+        {
+            bool okCur = false;
+            const QString curPw = QInputDialog::getText(&dlg, QStringLiteral("Verify Current Password"),
+                                                        QStringLiteral("Current password:"), QLineEdit::Password,
+                                                        QString(), &okCur);
+            if (!okCur || !NotesCrypto::verifyPassword(curPw, m_prefs.lockPasswordHash))
+            {
+                if (okCur)
+                {
+                    QMessageBox::warning(&dlg, QStringLiteral("Wrong Password"),
+                                         QStringLiteral("Current password is incorrect."));
+                }
+                return;
+            }
+        }
         bool ok1 = false;
-        const QString pw = QInputDialog::getText(&dlg, QStringLiteral("Locked Notes Password"),
-                                                 QStringLiteral("New password:"), QLineEdit::Password, QString(), &ok1);
+        const QString pw = QInputDialog::getText(
+            &dlg, QStringLiteral("Locked Notes Password"),
+            QStringLiteral("New password (at least %1 characters):").arg(NotesCrypto::kMinLockPasswordLength),
+            QLineEdit::Password, QString(), &ok1);
         if (!ok1 || pw.isEmpty())
         {
+            return;
+        }
+        if (pw.size() < NotesCrypto::kMinLockPasswordLength)
+        {
+            QMessageBox::warning(
+                &dlg, QStringLiteral("Password Too Short"),
+                QStringLiteral("Password must be at least %1 characters.").arg(NotesCrypto::kMinLockPasswordLength));
             return;
         }
         bool ok2 = false;
@@ -4819,6 +4876,22 @@ void NotesWindow::openPreferencesDialog()
         }
     });
     connect(resetPwBtn, &QPushButton::clicked, &dlg, [this, &dlg, setPwBtn, resetPwBtn]() {
+        if (!m_prefs.lockPasswordHash.isEmpty())
+        {
+            bool okCur = false;
+            const QString curPw = QInputDialog::getText(&dlg, QStringLiteral("Verify Current Password"),
+                                                        QStringLiteral("Current password:"), QLineEdit::Password,
+                                                        QString(), &okCur);
+            if (!okCur || !NotesCrypto::verifyPassword(curPw, m_prefs.lockPasswordHash))
+            {
+                if (okCur)
+                {
+                    QMessageBox::warning(&dlg, QStringLiteral("Wrong Password"),
+                                         QStringLiteral("Current password is incorrect."));
+                }
+                return;
+            }
+        }
         if (QMessageBox::question(
                 &dlg, QStringLiteral("Reset Lock Password"),
                 QStringLiteral("Clear the saved password? Previously locked notes will still require their original password to unlock.")) ==
@@ -4950,6 +5023,8 @@ void NotesWindow::handleAttachmentImported(const QString& relPath, const QString
     {
         return;
     }
+    const auto* note = findNote(m_currentRef);
+    const bool isLocked = note && note->locked;
     const auto kind = static_cast<NotesAttachments::AttachmentKind>(kindInt);
     const QString snippet = insertAsImage ? QStringLiteral("![%1](%2)").arg(displayName, relPath)
                                           : QStringLiteral("[%1](%2)").arg(displayName, relPath);
@@ -4958,7 +5033,7 @@ void NotesWindow::handleAttachmentImported(const QString& relPath, const QString
     rebuildAttachmentsStrip(m_currentRef.accountId,
                             m_rawMdMode ? m_rawEditor->toPlainText() : m_richEditor->toMarkdown());
 
-    if (kind == NotesAttachments::AttachmentKind::Image || kind == NotesAttachments::AttachmentKind::Pdf)
+    if (!isLocked && (kind == NotesAttachments::AttachmentKind::Image || kind == NotesAttachments::AttachmentKind::Pdf))
     {
         NotesAttachments::runOcrAsync(this, absPath, kind, [this, store, relPath](const QString& text) {
             if (!text.trimmed().isEmpty())
@@ -4969,10 +5044,30 @@ void NotesWindow::handleAttachmentImported(const QString& relPath, const QString
     }
 }
 
+namespace
+{
+bool confirmAttachUnencrypted(QWidget* parent, const NotesStoreUtil::NoteEntry* note)
+{
+    if (!note || !note->locked)
+    {
+        return true;
+    }
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Warning);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(QStringLiteral("Locked Note Attachment"));
+    box.setText(QStringLiteral(
+        "Attachments added to a locked note are stored unencrypted on disk and in cloud sync.\n\nAttach anyway?"));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
+    return box.exec() == QMessageBox::Yes;
+}
+} // namespace
+
 void NotesWindow::attachImageDialog()
 {
     NotesStore* store = storeForAccount(m_currentRef.accountId);
-    if (!store || m_currentRef.isEmpty())
+    if (!store || m_currentRef.isEmpty() || !confirmAttachUnencrypted(this, findNote(m_currentRef)))
     {
         return;
     }
@@ -4995,7 +5090,7 @@ void NotesWindow::attachImageDialog()
 void NotesWindow::attachFileDialog()
 {
     NotesStore* store = storeForAccount(m_currentRef.accountId);
-    if (!store || m_currentRef.isEmpty())
+    if (!store || m_currentRef.isEmpty() || !confirmAttachUnencrypted(this, findNote(m_currentRef)))
     {
         return;
     }
@@ -5017,7 +5112,7 @@ void NotesWindow::attachFileDialog()
 void NotesWindow::createNewSketch()
 {
     NotesStore* store = storeForAccount(m_currentRef.accountId);
-    if (!store || m_currentRef.isEmpty())
+    if (!store || m_currentRef.isEmpty() || !confirmAttachUnencrypted(this, findNote(m_currentRef)))
     {
         return;
     }
@@ -5066,7 +5161,7 @@ void NotesWindow::insertWebLinkDialog()
 void NotesWindow::handleDroppedFiles(const QList<QUrl>& urls)
 {
     NotesStore* store = storeForAccount(m_currentRef.accountId);
-    if (!store || m_currentRef.isEmpty())
+    if (!store || m_currentRef.isEmpty() || !confirmAttachUnencrypted(this, findNote(m_currentRef)))
     {
         return;
     }
@@ -5089,7 +5184,7 @@ void NotesWindow::handleDroppedFiles(const QList<QUrl>& urls)
 void NotesWindow::handlePastedImage(const QImage& image)
 {
     NotesStore* store = storeForAccount(m_currentRef.accountId);
-    if (!store || m_currentRef.isEmpty())
+    if (!store || m_currentRef.isEmpty() || !confirmAttachUnencrypted(this, findNote(m_currentRef)))
     {
         return;
     }
@@ -5124,7 +5219,55 @@ void NotesWindow::openAttachment(const QString& relPath)
     }
     else
     {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(abs));
+        const QFileInfo fi(abs);
+        const QString suffix = fi.suffix().toLower();
+        static const QSet<QString> kBlockedExts = {
+            QStringLiteral("desktop"), QStringLiteral("sh"),       QStringLiteral("bash"),
+            QStringLiteral("zsh"),     QStringLiteral("py"),       QStringLiteral("pl"),
+            QStringLiteral("rb"),      QStringLiteral("js"),       QStringLiteral("mjs"),
+            QStringLiteral("html"),    QStringLiteral("htm"),      QStringLiteral("xhtml"),
+            QStringLiteral("svg"),     QStringLiteral("svgz"),     QStringLiteral("appimage"),
+            QStringLiteral("run"),     QStringLiteral("bin"),      QStringLiteral("elf"),
+            QStringLiteral("jar"),     QStringLiteral("exe"),      QStringLiteral("bat"),
+            QStringLiteral("cmd"),     QStringLiteral("ps1"),      QStringLiteral("vbs"),
+        };
+        const QMimeType mime = QMimeDatabase().mimeTypeForFile(abs);
+        const QString mimeName = mime.name();
+        const bool blockedMime =
+            mimeName == QLatin1String("application/x-executable") ||
+            mimeName == QLatin1String("application/x-sharedlib") ||
+            mimeName == QLatin1String("application/x-shellscript") ||
+            mimeName == QLatin1String("application/x-desktop") ||
+            mimeName == QLatin1String("text/html") ||
+            mimeName == QLatin1String("image/svg+xml");
+
+        QMessageBox box(this);
+        box.setTextFormat(Qt::PlainText);
+        if (kBlockedExts.contains(suffix) || blockedMime)
+        {
+            box.setIcon(QMessageBox::Warning);
+            box.setWindowTitle(QStringLiteral("Blocked File Type"));
+            box.setText(QStringLiteral("Opening \"%1\" (%2) directly is blocked for safety.\n\nReveal its folder instead?")
+                            .arg(fi.fileName(), mimeName));
+            auto* revealBtn = box.addButton(QStringLiteral("Reveal in Folder"), QMessageBox::AcceptRole);
+            box.addButton(QMessageBox::Cancel);
+            box.exec();
+            if (box.clickedButton() == revealBtn)
+            {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
+            }
+            return;
+        }
+        box.setIcon(QMessageBox::Question);
+        box.setWindowTitle(QStringLiteral("Open Attachment"));
+        box.setText(QStringLiteral("Open \"%1\" (%2) with its default application?")
+                        .arg(fi.fileName(), mimeName));
+        box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+        box.setDefaultButton(QMessageBox::No);
+        if (box.exec() == QMessageBox::Yes)
+        {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(abs));
+        }
     }
 }
 
@@ -5147,10 +5290,14 @@ void NotesWindow::openImageMarkup(const QString& relPath)
         m_loadingEditor = true;
         m_richEditor->loadMarkdown(md, store->rootDir());
         m_loadingEditor = false;
-        NotesAttachments::runOcrAsync(this, abs, NotesAttachments::AttachmentKind::Image,
-                                      [this, store, relPath](const QString& text) {
-                                          store->setOcrText(relPath, text);
-                                      });
+        const auto* note = findNote(m_currentRef);
+        if (!note || !note->locked)
+        {
+            NotesAttachments::runOcrAsync(this, abs, NotesAttachments::AttachmentKind::Image,
+                                          [this, store, relPath](const QString& text) {
+                                              store->setOcrText(relPath, text);
+                                          });
+        }
     }
 }
 
@@ -5187,9 +5334,15 @@ void NotesWindow::rebuildAttachmentsStrip(const QString& accountId, const QStrin
         }
         if (kind == NotesAttachments::AttachmentKind::Audio)
         {
-            auto* card = new AudioPlayerCard(abs, rel, QFileInfo(abs).fileName(), m_theme, m_attachmentsStrip);
-            connect(card, &AudioPlayerCard::transcriptChanged, this,
-                    [store](const QString& audioRel, const QString& txt) { store->setOcrText(audioRel, txt); });
+            const auto* curNote = findNote(m_currentRef);
+            const bool isLockedNote = curNote && curNote->locked;
+            auto* card = new AudioPlayerCard(abs, rel, QFileInfo(abs).fileName(), m_theme, m_attachmentsStrip,
+                                             isLockedNote);
+            if (!isLockedNote)
+            {
+                connect(card, &AudioPlayerCard::transcriptChanged, this,
+                        [store](const QString& audioRel, const QString& txt) { store->setOcrText(audioRel, txt); });
+            }
             lay->addWidget(card);
             shown++;
         }
@@ -5283,11 +5436,19 @@ bool NotesWindow::ensureLockPasswordSet(QString* passwordOut)
     if (m_prefs.lockPasswordHash.isEmpty())
     {
         bool ok1 = false;
-        const QString pw = QInputDialog::getText(this, QStringLiteral("Set Locked Notes Password"),
-                                                 QStringLiteral("Create a password for locked notes:"),
-                                                 QLineEdit::Password, QString(), &ok1);
+        const QString pw = QInputDialog::getText(
+            this, QStringLiteral("Set Locked Notes Password"),
+            QStringLiteral("Create a password (at least %1 characters):").arg(NotesCrypto::kMinLockPasswordLength),
+            QLineEdit::Password, QString(), &ok1);
         if (!ok1 || pw.isEmpty())
         {
+            return false;
+        }
+        if (pw.size() < NotesCrypto::kMinLockPasswordLength)
+        {
+            QMessageBox::warning(
+                this, QStringLiteral("Password Too Short"),
+                QStringLiteral("Password must be at least %1 characters.").arg(NotesCrypto::kMinLockPasswordLength));
             return false;
         }
         bool ok2 = false;
@@ -5340,6 +5501,21 @@ void NotesWindow::lockCurrentNote()
     if (!note || !store || note->trashed || note->locked)
     {
         return;
+    }
+    if (store->usingCloudDrive())
+    {
+        QMessageBox warn(this);
+        warn.setIcon(QMessageBox::Warning);
+        warn.setTextFormat(Qt::PlainText);
+        warn.setWindowTitle(QStringLiteral("Lock Cloud Note"));
+        warn.setText(QStringLiteral(
+            "This note is stored in a cloud-synced folder. Earlier unencrypted copies may remain in your cloud provider's Trash or version history until removed there.\n\nLock this note?"));
+        warn.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+        warn.setDefaultButton(QMessageBox::No);
+        if (warn.exec() != QMessageBox::Yes)
+        {
+            return;
+        }
     }
     flushPendingSave();
     QString pw;
@@ -5429,9 +5605,10 @@ void NotesWindow::lockAllNotes()
 void NotesWindow::resetLockTimer()
 {
     m_lockTimer.stop();
-    if (m_prefs.lockTimeoutMinutes > 0 && !m_unlockedPasswords.isEmpty())
+    const int mins = qBound(0, m_prefs.lockTimeoutMinutes, 1440);
+    if (mins > 0 && !m_unlockedPasswords.isEmpty())
     {
-        m_lockTimer.start(m_prefs.lockTimeoutMinutes * 60 * 1000);
+        m_lockTimer.start(mins * 60 * 1000);
     }
 }
 
@@ -5439,11 +5616,17 @@ void NotesWindow::clearUnlockedMemory()
 {
     for (auto it = m_unlockedPasswords.begin(); it != m_unlockedPasswords.end(); ++it)
     {
-        it.value().fill(QLatin1Char('\0'));
+        if (!it.value().isEmpty())
+        {
+            sodium_memzero(it.value().data(), static_cast<size_t>(it.value().size()) * sizeof(QChar));
+        }
     }
     for (auto it = m_unlockedContents.begin(); it != m_unlockedContents.end(); ++it)
     {
-        it.value().fill(QLatin1Char('\0'));
+        if (!it.value().isEmpty())
+        {
+            sodium_memzero(it.value().data(), static_cast<size_t>(it.value().size()) * sizeof(QChar));
+        }
     }
     m_unlockedPasswords.clear();
     m_unlockedContents.clear();
