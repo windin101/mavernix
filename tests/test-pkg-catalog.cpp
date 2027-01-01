@@ -216,6 +216,54 @@ class TestPkgCatalog : public QObject
         QCOMPARE(apps[0].flatpakId, QStringLiteral("com.github.Matoking.protontricks"));
         QCOMPARE(apps[0].name, QStringLiteral("Protontricks"));
     }
+
+    void parseArtcraftOciIndexExtractsMetadataAndIcon()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        // Minimal 1x1 transparent PNG in base64
+        const QByteArray pngB64 = QByteArrayLiteral(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        const QByteArray json = QByteArrayLiteral(
+            "{\"Results\":[{"
+            "  \"Name\":\"storytold/lightcraft\","
+            "  \"Images\":["
+            "    {\"Architecture\":\"arm64\",\"Labels\":{"
+            "      \"org.flatpak.ref\":\"app/ai.storyteller.lightcraft/aarch64/stable\","
+            "      \"org.flatpak.download-size\":\"111\""
+            "    }},"
+            "    {\"Architecture\":\"amd64\",\"Labels\":{"
+            "      \"org.flatpak.ref\":\"app/ai.storyteller.lightcraft/x86_64/stable\","
+            "      \"org.flatpak.download-size\":\"204857600\","
+            "      \"org.freedesktop.appstream.icon-128\":\"data:image/png;base64,") + pngB64 + QByteArrayLiteral("\","
+            "      \"org.freedesktop.appstream.appdata\":\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>"
+            "<components><component type=\\\"desktop-application\\\">"
+            "<id>ai.storyteller.lightcraft</id>"
+            "<name>LightCraft</name>"
+            "<summary>Organize and develop photos</summary>"
+            "<project_license>Apache-2.0</project_license>"
+            "<categories><category>Graphics</category></categories>"
+            "<releases><release version=\\\"0.24.0\\\" date=\\\"2026-12-20\\\"/></releases>"
+            "</component></components>\""
+            "    }}"
+            "  ]"
+            "}]}");
+
+        const auto apps = PkgBackend::parseArtcraftOciIndexJson(json, tmp.path());
+        QCOMPARE(apps.size(), 1);
+        QCOMPARE(apps[0].id, QStringLiteral("ai.storyteller.lightcraft"));
+        QCOMPARE(apps[0].flatpakId, QStringLiteral("ai.storyteller.lightcraft"));
+        QCOMPARE(apps[0].name, QStringLiteral("LightCraft"));
+        QCOMPARE(apps[0].summary, QStringLiteral("Organize and develop photos"));
+        QCOMPARE(apps[0].license, QStringLiteral("Apache-2.0"));
+        QCOMPARE(apps[0].version, QStringLiteral("0.24.0"));
+        QCOMPARE(apps[0].downloadBytes, 204857600LL);
+        QCOMPARE(apps[0].flatpakOrigin, QStringLiteral("artcraft-oci"));
+        QVERIFY(apps[0].flatpakIsUser);
+        QVERIFY(apps[0].isArtcraft);
+        QVERIFY(QFileInfo::exists(apps[0].iconPath));
+        QVERIFY(apps[0].iconPath.endsWith(QStringLiteral("ai.storyteller.lightcraft.png")));
+    }
 };
 
 QTEST_MAIN(TestPkgCatalog)

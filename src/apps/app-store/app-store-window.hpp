@@ -54,6 +54,7 @@ class AppStoreWindow : public QMainWindow
         Search,
         Installed,
         Updates,
+        Artcraft,
         Extensions,
         Detail,
     };
@@ -87,6 +88,7 @@ class AppStoreWindow : public QMainWindow
         bool appendMore = false);
     void rebuildDetailPage(const PkgBackend::CatalogApp& app);
     void rebuildUpdatesPage();
+    void rebuildArtcraftPage();
     void rebuildExtensionsPage();
 
     QVector<PkgBackend::CatalogApp> filteredAppsForCurrentState() const;
@@ -124,6 +126,7 @@ class AppStoreWindow : public QMainWindow
     PkgBackend::UpdateCheckResult m_lastUpdateResult;
 
     QVector<PkgBackend::CatalogApp> m_catalogApps;
+    QVector<PkgBackend::CatalogApp> m_artcraftApps;
     QVector<PkgBackend::CatalogApp> m_aurResults;
     QVector<PkgBackend::CatalogApp> m_currentBrowseList;
     int m_browseShownCount = 0;
@@ -131,11 +134,14 @@ class AppStoreWindow : public QMainWindow
     QHash<QString, QPixmap> m_iconCache;
 
     bool m_catalogLoadedOnce = false;
+    bool m_artcraftLoading = false;
+    bool m_artcraftLoadedOnce = false;
     bool m_aurSearching = false;
     bool m_checkingUpdates = false;
     bool m_updatesDetailsExpanded = false;
     bool m_opLogExpanded = false;
     bool m_lastErrorWasCatalog = false;
+    bool m_lastErrorWasArtcraft = false;
     bool m_lastErrorWasUpdates = false;
     SourceFilter m_sourceFilter = SourceFilter::All;
     QString m_activeSearchQuery;
@@ -189,6 +195,8 @@ class AppStoreWindow : public QMainWindow
     QVBoxLayout* m_detailLayout = nullptr;
     QScrollArea* m_updatesScroll = nullptr;
     QVBoxLayout* m_updatesLayout = nullptr;
+    QScrollArea* m_artcraftScroll = nullptr;
+    QVBoxLayout* m_artcraftLayout = nullptr;
     QScrollArea* m_extScroll = nullptr;
     QVBoxLayout* m_extLayout = nullptr;
 

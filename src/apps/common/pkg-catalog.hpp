@@ -17,6 +17,7 @@
 #include <QVector>
 
 class QIODevice;
+class QNetworkAccessManager;
 
 namespace PkgBackend
 {
@@ -43,9 +44,12 @@ struct CatalogApp
     QString aurPkgName;
 
     QString version;
+    qint64 downloadBytes = 0;
     bool installedRepo = false;
     bool installedFlatpak = false;
     bool installedAur = false;
+    bool hasLocalBin = false;
+    bool isArtcraft = false;
 
     bool isInstalled() const { return installedRepo || installedFlatpak || installedAur; }
     bool hasRepo() const { return !repoPkgName.isEmpty(); }
@@ -78,8 +82,12 @@ QVector<CatalogApp> parseAppStreamXml(QIODevice* device, bool isFlatpak, const Q
 QVector<CatalogApp> mergeCatalogApps(const QVector<CatalogApp>& repoApps, const QVector<CatalogApp>& flatpakApps);
 QVector<CatalogApp> parsePamacSearchOutput(const QString& text, bool aurOnly);
 QVector<InstalledFlatpakInfo> parseFlatpakListOutput(const QString& text);
+QVector<CatalogApp> parseArtcraftOciIndexJson(const QByteArray& json, const QString& iconCacheDir,
+    const QString& archFilter = QStringLiteral("amd64"));
 
 QString defaultCatalogCachePath();
+QString defaultArtcraftCachePath();
+QString defaultArtcraftIconDir();
 bool saveCatalogCache(const QVector<CatalogApp>& apps, const QVariantMap& fingerprint,
     const QString& pathOverride = QString());
 bool loadCatalogCache(QVector<CatalogApp>& outApps, const QVariantMap& expectedFingerprint,
@@ -100,6 +108,7 @@ class PkgCatalogManager : public QObject
     bool isSearchingAur() const { return m_aurProc != nullptr; }
 
     void loadCatalogAsync(bool forceRebuild = false);
+    void loadArtcraftCatalogAsync(bool forceRefresh = false);
     void refreshInstalledStateAsync();
     void searchAur(const QString& query);
     void cancelAurSearch();
@@ -112,6 +121,8 @@ class PkgCatalogManager : public QObject
   signals:
     void catalogLoadStarted();
     void catalogLoaded(const PkgBackend::CatalogLoadResult& result);
+    void artcraftCatalogLoadStarted();
+    void artcraftCatalogLoaded(const QVector<PkgBackend::CatalogApp>& apps, const PkgBackend::PkgErrorInfo& error);
     void installedStateRefreshed(const QSet<QString>& repoPkgs,
         const QVector<PkgBackend::InstalledFlatpakInfo>& flatpaks,
         const QVector<PkgBackend::PkgErrorInfo>& errors);
@@ -123,20 +134,33 @@ class PkgCatalogManager : public QObject
     void operationFinished(bool ok, const PkgBackend::PkgErrorInfo& error);
 
   private:
+    struct PendingStep
+    {
+        QString title;
+        QString program;
+        QStringList args;
+        bool refreshOnSuccess = false;
+    };
+
     void startProcessOperation(const QString& title, const QString& program, const QStringList& args);
+    void runNextOpStep();
     void parseOperationProgress(const QString& line);
 
     bool m_loadingCatalog = false;
+    bool m_loadingArtcraft = false;
     bool m_refreshingInstalled = false;
     bool m_destroyed = false;
 
+    QPointer<QNetworkAccessManager> m_net;
     QPointer<QProcess> m_aurProc;
     QByteArray m_aurStdout;
     QByteArray m_aurStderr;
     QString m_aurCmd;
 
+    QVector<PendingStep> m_opQueue;
     QPointer<QProcess> m_opProc;
     bool m_opCancelled = false;
+    bool m_opCurrentRefreshOnSuccess = false;
     QString m_opTitle;
     QString m_opCmd;
     QByteArray m_opStdout;

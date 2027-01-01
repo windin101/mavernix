@@ -11,7 +11,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QUrl>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
@@ -996,6 +1000,178 @@ QString defaultCatalogCachePath()
     return cacheDir + QStringLiteral("/mavernix/appstore-catalog-v1.json");
 }
 
+QString defaultArtcraftCachePath()
+{
+    QString cacheDir = qEnvironmentVariable("XDG_CACHE_HOME");
+    if (cacheDir.isEmpty())
+    {
+        cacheDir = QDir::homePath() + QStringLiteral("/.cache");
+    }
+    return cacheDir + QStringLiteral("/mavernix/artcraft-oci-index.json");
+}
+
+QString defaultArtcraftIconDir()
+{
+    QString cacheDir = qEnvironmentVariable("XDG_CACHE_HOME");
+    if (cacheDir.isEmpty())
+    {
+        cacheDir = QDir::homePath() + QStringLiteral("/.cache");
+    }
+    return cacheDir + QStringLiteral("/mavernix/artcraft-icons");
+}
+
+QVector<CatalogApp> parseArtcraftOciIndexJson(const QByteArray& json, const QString& iconCacheDir,
+    const QString& archFilter)
+{
+    QVector<CatalogApp> apps;
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject())
+    {
+        return apps;
+    }
+
+    if (!iconCacheDir.isEmpty())
+    {
+        QDir().mkpath(iconCacheDir);
+    }
+
+    static const QRegularExpression releaseVerRe(
+        QStringLiteral("<release[^>]*\\bversion\\s*=\\s*\"([^\"]+)\""));
+
+    const QJsonArray results = doc.object().value(QStringLiteral("Results")).toArray();
+    for (const QJsonValue& rv : results)
+    {
+        const QJsonObject ro = rv.toObject();
+        const QString repoName = ro.value(QStringLiteral("Name")).toString().trimmed();
+        const QString shortName = repoName.section(QLatin1Char('/'), -1).trimmed();
+        const QJsonArray images = ro.value(QStringLiteral("Images")).toArray();
+        if (images.isEmpty())
+        {
+            continue;
+        }
+
+        QJsonObject chosenImg;
+        for (const QJsonValue& iv : images)
+        {
+            const QJsonObject io = iv.toObject();
+            const QString arch = io.value(QStringLiteral("Architecture")).toString().toLower();
+            if (arch == archFilter.toLower() ||
+                (archFilter.toLower() == QLatin1String("amd64") && arch == QLatin1String("x86_64")))
+            {
+                chosenImg = io;
+                break;
+            }
+        }
+        if (chosenImg.isEmpty())
+        {
+            chosenImg = images.first().toObject();
+        }
+
+        const QJsonObject labels = chosenImg.value(QStringLiteral("Labels")).toObject();
+        const QString flatpakRef = labels.value(QStringLiteral("org.flatpak.ref")).toString().trimmed();
+        QString appId;
+        const QStringList refParts = flatpakRef.split(QLatin1Char('/'));
+        if (refParts.size() >= 2 && refParts[0] == QLatin1String("app"))
+        {
+            appId = refParts[1].trimmed();
+        }
+
+        CatalogApp app;
+        const QString appdataXml = labels.value(QStringLiteral("org.freedesktop.appstream.appdata")).toString();
+        if (!appdataXml.isEmpty())
+        {
+            QByteArray xmlBytes = appdataXml.toUtf8();
+            QBuffer buf(&xmlBytes);
+            buf.open(QIODevice::ReadOnly);
+            const auto parsed = parseAppStreamXml(&buf, true, QStringLiteral("artcraft-oci"), QString());
+            if (!parsed.isEmpty())
+            {
+                app = parsed.first();
+            }
+            const auto vm = releaseVerRe.match(appdataXml);
+            if (vm.hasMatch())
+            {
+                app.version = vm.captured(1).trimmed();
+            }
+        }
+
+        if (appId.isEmpty())
+        {
+            appId = app.flatpakId;
+        }
+        if (appId.isEmpty())
+        {
+            continue;
+        }
+        app.flatpakId = appId;
+        app.id = appId;
+        if (app.name.isEmpty())
+        {
+            app.name = shortName.isEmpty() ? appId : shortName;
+        }
+        if (app.launchable.isEmpty())
+        {
+            app.launchable = appId;
+        }
+        app.flatpakOrigin = QStringLiteral("artcraft-oci");
+        app.flatpakIsUser = true;
+        app.isArtcraft = true;
+        app.downloadBytes = labels.value(QStringLiteral("org.flatpak.download-size")).toString().toLongLong();
+        if (app.downloadBytes <= 0)
+        {
+            app.downloadBytes = static_cast<qint64>(labels.value(QStringLiteral("org.flatpak.download-size")).toDouble());
+        }
+        if (app.categories.isEmpty())
+        {
+            app.categories = {QStringLiteral("Graphics")};
+        }
+
+        // Decode embedded 128px (or 64px) PNG icon into iconCacheDir.
+        if (!iconCacheDir.isEmpty())
+        {
+            QString dataUri = labels.value(QStringLiteral("org.freedesktop.appstream.icon-128")).toString().trimmed();
+            if (dataUri.isEmpty())
+            {
+                dataUri = labels.value(QStringLiteral("org.freedesktop.appstream.icon-64")).toString().trimmed();
+            }
+            const QString prefix = QStringLiteral("data:image/png;base64,");
+            if (dataUri.startsWith(prefix))
+            {
+                const QString outPath = iconCacheDir + QLatin1Char('/') + appId + QStringLiteral(".png");
+                if (!QFileInfo::exists(outPath))
+                {
+                    const QByteArray pngBytes = QByteArray::fromBase64(dataUri.mid(prefix.size()).toLatin1());
+                    if (!pngBytes.isEmpty())
+                    {
+                        QSaveFile sf(outPath);
+                        if (sf.open(QIODevice::WriteOnly))
+                        {
+                            sf.write(pngBytes);
+                            sf.commit();
+                        }
+                    }
+                }
+                if (QFileInfo::exists(outPath))
+                {
+                    app.iconPath = outPath;
+                }
+            }
+        }
+
+        if (!shortName.isEmpty())
+        {
+            app.hasLocalBin = QFileInfo::exists(QDir::homePath() + QStringLiteral("/.local/bin/") + shortName);
+        }
+        apps.append(app);
+    }
+
+    std::sort(apps.begin(), apps.end(), [](const CatalogApp& a, const CatalogApp& b) {
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    return apps;
+}
+
 bool saveCatalogCache(const QVector<CatalogApp>& apps, const QVariantMap& fingerprint, const QString& pathOverride)
 {
     const QString path = pathOverride.isEmpty() ? defaultCatalogCachePath() : pathOverride;
@@ -1280,6 +1456,138 @@ void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
     thread->start();
 }
 
+void PkgCatalogManager::loadArtcraftCatalogAsync(bool forceRefresh)
+{
+    if (m_loadingArtcraft)
+    {
+        return;
+    }
+    m_loadingArtcraft = true;
+    emit artcraftCatalogLoadStarted();
+
+    const QString cachePath = defaultArtcraftCachePath();
+    const QString iconDir = defaultArtcraftIconDir();
+    const QFileInfo cacheFi(cachePath);
+    const qint64 maxAgeSecs = 6 * 3600;
+    const bool cacheFresh = cacheFi.exists() &&
+                            (QDateTime::currentSecsSinceEpoch() - cacheFi.lastModified().toSecsSinceEpoch()) < maxAgeSecs;
+
+    auto finishWithBytes = [this, iconDir](const QByteArray& bytes, const PkgErrorInfo& err) {
+        QPointer<PkgCatalogManager> self(this);
+        QThread* thread = QThread::create([self, bytes, iconDir, err]() {
+            QVector<CatalogApp> apps;
+            if (!bytes.isEmpty())
+            {
+                apps = parseArtcraftOciIndexJson(bytes, iconDir);
+            }
+            if (!apps.isEmpty())
+            {
+                QSet<QString> repoPkgs;
+                QVector<InstalledFlatpakInfo> flatpaks;
+                QVector<PkgErrorInfo> stateErrs;
+                queryLiveInstalledState(repoPkgs, flatpaks, stateErrs);
+                QHash<QString, InstalledFlatpakInfo> fpMap;
+                for (const auto& fp : flatpaks)
+                {
+                    fpMap.insert(fp.appId.toLower(), fp);
+                }
+                for (auto& a : apps)
+                {
+                    const auto it = fpMap.constFind(a.flatpakId.toLower());
+                    if (it != fpMap.cend())
+                    {
+                        a.installedFlatpak = true;
+                        a.flatpakIsUser = it->isUser;
+                    }
+                }
+            }
+            if (self)
+            {
+                QMetaObject::invokeMethod(
+                    self,
+                    [self, apps, err]() {
+                        if (!self || self->m_destroyed)
+                        {
+                            return;
+                        }
+                        self->m_loadingArtcraft = false;
+                        emit self->artcraftCatalogLoaded(apps, err);
+                    },
+                    Qt::QueuedConnection);
+            }
+        });
+        connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        thread->start();
+    };
+
+    if (!forceRefresh && cacheFresh)
+    {
+        QFile f(cachePath);
+        if (f.open(QIODevice::ReadOnly))
+        {
+            const QByteArray cached = f.readAll();
+            if (!cached.isEmpty())
+            {
+                finishWithBytes(cached, {});
+                return;
+            }
+        }
+    }
+
+    if (!m_net)
+    {
+        m_net = new QNetworkAccessManager(this);
+    }
+    const QString urlStr = QStringLiteral("https://getartcraft.com/index/static");
+    QNetworkRequest req((QUrl(urlStr)));
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(15000);
+    QNetworkReply* reply = m_net->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cachePath, urlStr, finishWithBytes]() {
+        reply->deleteLater();
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError || (httpStatus > 0 && httpStatus >= 400))
+        {
+            PkgErrorInfo err;
+            err.failed = true;
+            err.title = QStringLiteral("Failed to fetch ArtCraft catalog");
+            err.command = QStringLiteral("GET ") + urlStr;
+            err.exitCode = httpStatus > 0 ? httpStatus : static_cast<int>(reply->error());
+            err.stderrText = reply->errorString();
+            if (!body.isEmpty())
+            {
+                err.stdoutText = QString::fromUtf8(body.left(4096)).trimmed();
+            }
+            err.timestamp = nowIsoStamp();
+
+            QByteArray fallback;
+            QFile f(cachePath);
+            if (f.open(QIODevice::ReadOnly))
+            {
+                fallback = f.readAll();
+            }
+            finishWithBytes(fallback, err);
+            return;
+        }
+
+        if (!body.isEmpty())
+        {
+            QDir().mkpath(QFileInfo(cachePath).path());
+            QSaveFile sf(cachePath);
+            if (sf.open(QIODevice::WriteOnly))
+            {
+                sf.write(body);
+                if (sf.commit())
+                {
+                    QFile::setPermissions(cachePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+                }
+            }
+        }
+        finishWithBytes(body, {});
+    });
+}
+
 void PkgCatalogManager::refreshInstalledStateAsync()
 {
     if (m_refreshingInstalled)
@@ -1428,12 +1736,30 @@ void PkgCatalogManager::installApp(const CatalogApp& app, PkgSource chosenSource
             emit operationFinished(false, err);
             return;
         }
-        const QString scope = detectPreferredFlathubScope();
-        const QString remote = app.flatpakOrigin.isEmpty() ? QStringLiteral("flathub") : app.flatpakOrigin;
-        startProcessOperation(QStringLiteral("Installing %1 (Flatpak)\u2026").arg(app.name),
+        const bool isArtcraftRemote = (app.flatpakOrigin == QLatin1String("artcraft-oci") || app.isArtcraft);
+        const QString scope = isArtcraftRemote ? QStringLiteral("--user") : detectPreferredFlathubScope();
+        const QString remote = isArtcraftRemote ? QStringLiteral("artcraft-oci")
+                             : app.flatpakOrigin.isEmpty() ? QStringLiteral("flathub")
+                                                           : app.flatpakOrigin;
+        m_opQueue.clear();
+        if (isArtcraftRemote)
+        {
+            m_opQueue.append(PendingStep{
+                QStringLiteral("Configuring ArtCraft OCI Flatpak remote\u2026"),
+                QStringLiteral("flatpak"),
+                {QStringLiteral("remote-add"), QStringLiteral("--user"), QStringLiteral("--if-not-exists"),
+                    QStringLiteral("artcraft-oci"), QStringLiteral("https://getartcraft.com/artcraft-oci.flatpakrepo")},
+                false,
+            });
+        }
+        m_opQueue.append(PendingStep{
+            QStringLiteral("Installing %1 (Flatpak)\u2026").arg(app.name),
             QStringLiteral("flatpak"),
             {QStringLiteral("install"), scope, QStringLiteral("--noninteractive"), QStringLiteral("-y"), remote,
-                app.flatpakId});
+                app.flatpakId},
+            true,
+        });
+        runNextOpStep();
         return;
     }
 
@@ -1493,11 +1819,17 @@ void PkgCatalogManager::removeApp(const CatalogApp& app, PkgSource chosenSource)
     const bool hasPamac = !QStandardPaths::findExecutable(QStringLiteral("pamac")).isEmpty();
     if (chosenSource == PkgSource::Flatpak)
     {
-        const QString scope = app.flatpakIsUser ? QStringLiteral("--user") : QStringLiteral("--system");
-        startProcessOperation(QStringLiteral("Removing %1 (Flatpak)\u2026").arg(app.name),
+        const bool isUser = app.flatpakIsUser || app.flatpakOrigin == QLatin1String("artcraft-oci") || app.isArtcraft;
+        const QString scope = isUser ? QStringLiteral("--user") : QStringLiteral("--system");
+        m_opQueue.clear();
+        m_opQueue.append(PendingStep{
+            QStringLiteral("Removing %1 (Flatpak)\u2026").arg(app.name),
             QStringLiteral("flatpak"),
             {QStringLiteral("uninstall"), scope, QStringLiteral("--noninteractive"), QStringLiteral("-y"),
-                app.flatpakId});
+                app.flatpakId},
+            true,
+        });
+        runNextOpStep();
         return;
     }
 
@@ -1580,6 +1912,20 @@ bool PkgCatalogManager::launchApp(const CatalogApp& app, PkgSource preferredSour
     return false;
 }
 
+void PkgCatalogManager::runNextOpStep()
+{
+    if (m_opQueue.isEmpty())
+    {
+        emit operationProgress(QStringLiteral("Refreshing installed apps\u2026"), 100);
+        refreshInstalledStateAsync();
+        emit operationFinished(true, {});
+        return;
+    }
+    const PendingStep step = m_opQueue.takeFirst();
+    m_opCurrentRefreshOnSuccess = step.refreshOnSuccess;
+    startProcessOperation(step.title, step.program, step.args);
+}
+
 void PkgCatalogManager::startProcessOperation(const QString& title, const QString& program, const QStringList& args)
 {
     auto* proc = new QProcess(this);
@@ -1645,6 +1991,7 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
 
         if (cancelled)
         {
+            m_opQueue.clear();
             PkgErrorInfo err;
             err.failed = true;
             err.title = QStringLiteral("Operation cancelled");
@@ -1658,6 +2005,7 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
         }
         if (status != QProcess::NormalExit || exitCode != 0)
         {
+            m_opQueue.clear();
             PkgErrorInfo err;
             err.failed = true;
             err.title = QStringLiteral("%1 failed").arg(title);
@@ -1667,6 +2015,12 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
             err.stderrText = errStr;
             err.timestamp = nowIsoStamp();
             emit operationFinished(false, err);
+            return;
+        }
+
+        if (!m_opQueue.isEmpty())
+        {
+            runNextOpStep();
             return;
         }
 

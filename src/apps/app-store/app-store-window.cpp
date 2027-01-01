@@ -50,7 +50,8 @@ constexpr int kItemDiscover = 1;
 constexpr int kItemCategory = 2;
 constexpr int kItemInstalled = 3;
 constexpr int kItemUpdates = 4;
-constexpr int kItemExtensions = 5;
+constexpr int kItemArtcraft = 5;
+constexpr int kItemExtensions = 6;
 
 constexpr int kBrowsePageSize = 60;
 
@@ -115,6 +116,30 @@ QPixmap paintStoreGlyph(const QString& id, const QColor& color, int sizePx = 18)
         p.drawLine(QPointF(14.0, 6.2), QPointF(11.3, 5.3));
         p.drawLine(QPointF(4.0, 11.8), QPointF(3.5, 14.7));
         p.drawLine(QPointF(4.0, 11.8), QPointF(6.7, 12.7));
+    }
+    else if (id == QLatin1String("artcraft"))
+    {
+        // Stylized 4-point sparkle / creative diamond glyph
+        QPainterPath sparkle;
+        const qreal cx = 9.0, cy = 9.0;
+        sparkle.moveTo(cx, 2.0);
+        sparkle.quadTo(cx + 1.4, cy - 1.4, 16.0, cy);
+        sparkle.quadTo(cx + 1.4, cy + 1.4, cx, 16.0);
+        sparkle.quadTo(cx - 1.4, cy + 1.4, 2.0, cy);
+        sparkle.quadTo(cx - 1.4, cy - 1.4, cx, 2.0);
+        sparkle.closeSubpath();
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawPath(sparkle);
+        // Small secondary star top-right
+        QPainterPath dot;
+        dot.moveTo(14.3, 2.0);
+        dot.quadTo(14.8, 3.2, 16.0, 3.7);
+        dot.quadTo(14.8, 4.2, 14.3, 5.4);
+        dot.quadTo(13.8, 4.2, 12.6, 3.7);
+        dot.quadTo(13.8, 3.2, 14.3, 2.0);
+        dot.closeSubpath();
+        p.drawPath(dot);
     }
     else if (id == QLatin1String("extensions"))
     {
@@ -618,6 +643,10 @@ AppStoreWindow::AppStoreWindow(Store* mavernixStore, const QString& initialPage,
     {
         navigateTo({PageKind::Updates, QString()}, true);
     }
+    else if (pageLower == QLatin1String("artcraft"))
+    {
+        navigateTo({PageKind::Artcraft, QString()}, true);
+    }
     else if (pageLower == QLatin1String("installed"))
     {
         navigateTo({PageKind::Installed, QString()}, true);
@@ -637,8 +666,9 @@ AppStoreWindow::AppStoreWindow(Store* mavernixStore, const QString& initialPage,
         navigateTo({PageKind::Discover, QString()}, true);
     }
 
-    // Kick off non-blocking catalog index + update check.
+    // Kick off non-blocking catalog index + ArtCraft OCI index + update check.
     m_catalogMgr.loadCatalogAsync(false);
+    m_catalogMgr.loadArtcraftCatalogAsync(false);
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (m_lastUpdateResult.checkedEpoch <= 0 ||
         (m_updatePrefs.autoCheck && (now - m_lastUpdateResult.checkedEpoch) > m_updatePrefs.checkIntervalHours * 3600LL))
@@ -738,6 +768,7 @@ void AppStoreWindow::buildUi()
     addNavItem(QStringLiteral("Discover"), kItemDiscover, QStringLiteral("discover"));
     addNavItem(QStringLiteral("Installed"), kItemInstalled, QStringLiteral("installed"));
     addNavItem(QStringLiteral("Updates"), kItemUpdates, QStringLiteral("updates"));
+    addNavItem(QStringLiteral("ArtCraft Suite"), kItemArtcraft, QStringLiteral("artcraft"));
     addNavItem(QStringLiteral("Mavernix Extensions"), kItemExtensions, QStringLiteral("extensions"));
     addNavItem(m_theme.uppercaseSidebarHeaders ? QStringLiteral("CATEGORIES") : QStringLiteral("Categories"),
         kItemHeader, QString());
@@ -754,6 +785,7 @@ void AppStoreWindow::buildUi()
         else if (kind == kItemCategory) navigateTo({PageKind::Category, key});
         else if (kind == kItemInstalled) navigateTo({PageKind::Installed, QString()});
         else if (kind == kItemUpdates) navigateTo({PageKind::Updates, QString()});
+        else if (kind == kItemArtcraft) navigateTo({PageKind::Artcraft, QString()});
         else if (kind == kItemExtensions) navigateTo({PageKind::Extensions, QString()});
     });
     sbLay->addWidget(m_sidebarList, 1);
@@ -829,6 +861,7 @@ void AppStoreWindow::buildUi()
     m_refreshBtn->setCursor(Qt::PointingHandCursor);
     connect(m_refreshBtn, &QPushButton::clicked, this, [this]() {
         m_catalogMgr.loadCatalogAsync(true);
+        m_catalogMgr.loadArtcraftCatalogAsync(true);
         if (!m_updateMgr.isBusy())
         {
             m_updateMgr.checkForUpdates(m_updatePrefs);
@@ -975,12 +1008,14 @@ void AppStoreWindow::buildUi()
     m_browseScroll = makeScrollPage(m_browseLayout);
     m_detailScroll = makeScrollPage(m_detailLayout);
     m_updatesScroll = makeScrollPage(m_updatesLayout);
+    m_artcraftScroll = makeScrollPage(m_artcraftLayout);
     m_extScroll = makeScrollPage(m_extLayout);
 
     m_stack->addWidget(m_discoverScroll);
     m_stack->addWidget(m_browseScroll);
     m_stack->addWidget(m_detailScroll);
     m_stack->addWidget(m_updatesScroll);
+    m_stack->addWidget(m_artcraftScroll);
     m_stack->addWidget(m_extScroll);
 
     rightV->addWidget(m_stack, 1);
@@ -1020,6 +1055,34 @@ void AppStoreWindow::wireBackendSignals()
             }
             updateSidebarBadges();
             refreshCurrentPage();
+        });
+
+    connect(&m_catalogMgr, &PkgBackend::PkgCatalogManager::artcraftCatalogLoadStarted, this, [this]() {
+        m_artcraftLoading = true;
+        if (m_historyIndex >= 0 && m_history[m_historyIndex].kind == PageKind::Artcraft)
+        {
+            rebuildArtcraftPage();
+        }
+    });
+    connect(&m_catalogMgr, &PkgBackend::PkgCatalogManager::artcraftCatalogLoaded, this,
+        [this](const QVector<PkgBackend::CatalogApp>& apps, const PkgBackend::PkgErrorInfo& err) {
+            m_artcraftLoading = false;
+            m_artcraftLoadedOnce = true;
+            if (!apps.isEmpty())
+            {
+                m_artcraftApps = apps;
+            }
+            if (err.failed)
+            {
+                m_lastErrorWasArtcraft = true;
+                m_lastErrorWasCatalog = false;
+                m_lastErrorWasUpdates = false;
+                showErrorBanner(err.title.isEmpty() ? QStringLiteral("ArtCraft catalog error") : err.title, {err});
+            }
+            if (m_historyIndex >= 0 && m_history[m_historyIndex].kind == PageKind::Artcraft)
+            {
+                rebuildArtcraftPage();
+            }
         });
 
     connect(&m_catalogMgr, &PkgBackend::PkgCatalogManager::installedStateRefreshed, this,
@@ -1367,6 +1430,7 @@ void AppStoreWindow::navigateTo(const NavState& state, bool recordHistory)
         if (state.kind == PageKind::Discover && kind == kItemDiscover) match = true;
         else if (state.kind == PageKind::Installed && kind == kItemInstalled) match = true;
         else if (state.kind == PageKind::Updates && kind == kItemUpdates) match = true;
+        else if (state.kind == PageKind::Artcraft && kind == kItemArtcraft) match = true;
         else if (state.kind == PageKind::Extensions && kind == kItemExtensions) match = true;
         else if (state.kind == PageKind::Category && kind == kItemCategory && key == state.key) match = true;
         if (match)
@@ -1496,6 +1560,11 @@ void AppStoreWindow::refreshCurrentPage()
         m_stack->setCurrentWidget(m_updatesScroll);
         rebuildUpdatesPage();
         break;
+    case PageKind::Artcraft:
+        m_toolbarTitle->setText(QStringLiteral("ArtCraft Suite"));
+        m_stack->setCurrentWidget(m_artcraftScroll);
+        rebuildArtcraftPage();
+        break;
     case PageKind::Extensions:
         m_toolbarTitle->setText(QStringLiteral("Mavernix Extensions"));
         m_stack->setCurrentWidget(m_extScroll);
@@ -1596,6 +1665,13 @@ const PkgBackend::CatalogApp* AppStoreWindow::findCatalogApp(const QString& key)
     if (it != m_catalogIndexById.cend() && *it >= 0 && *it < m_catalogApps.size())
     {
         return &m_catalogApps[*it];
+    }
+    for (const auto& ac : m_artcraftApps)
+    {
+        if (ac.id.compare(key, Qt::CaseInsensitive) == 0 || ac.flatpakId.compare(key, Qt::CaseInsensitive) == 0)
+        {
+            return &ac;
+        }
     }
     for (const auto& aur : m_aurResults)
     {
@@ -1874,7 +1950,17 @@ QWidget* AppStoreWindow::makeAppCard(const PkgBackend::CatalogApp& app, QWidget*
         pillsRow->addWidget(makeSourcePill(QStringLiteral("Manjaro"), QColor(52, 199, 89, 45),
             m_theme.dark ? QColor(0x6e, 0xe7, 0x87) : QColor(0x16, 0x7c, 0x35), card));
     }
-    if (app.hasFlatpak())
+    if (app.isArtcraft)
+    {
+        pillsRow->addWidget(makeSourcePill(QStringLiteral("ArtCraft"), QColor(147, 51, 234, 48),
+            m_theme.dark ? QColor(0xc0, 0x84, 0xfc) : QColor(0x6b, 0x21, 0xa8), card));
+        if (app.hasLocalBin && !app.installedFlatpak)
+        {
+            pillsRow->addWidget(makeSourcePill(QStringLiteral("Local"), QColor(255, 149, 0, 48),
+                m_theme.dark ? QColor(0xff, 0xc4, 0x6b) : QColor(0x9a, 0x52, 0x00), card));
+        }
+    }
+    else if (app.hasFlatpak())
     {
         pillsRow->addWidget(makeSourcePill(QStringLiteral("Flathub"), QColor(10, 132, 255, 45),
             m_theme.dark ? QColor(0x70, 0xb8, 0xff) : QColor(0x00, 0x56, 0xb3), card));
@@ -2018,6 +2104,23 @@ void AppStoreWindow::rebuildDetailPage(const PkgBackend::CatalogApp& app)
     hLay->addLayout(infoCol, 1);
     m_detailLayout->addWidget(heroCard);
 
+    if (app.isArtcraft && app.hasLocalBin && !app.installedFlatpak)
+    {
+        auto* note = new QFrame(host);
+        note->setStyleSheet(QStringLiteral("QFrame { background-color: rgba(255,149,0,0.12);"
+                                           " border: 1px solid rgba(255,149,0,0.45); border-radius: 10px; }"));
+        auto* nl = new QVBoxLayout(note);
+        nl->setContentsMargins(14, 10, 14, 10);
+        auto* nt = new QLabel(
+            QStringLiteral("<b>Local Install Detected:</b> A copy is already installed in <code>~/.local/bin</code>. "
+                           "Installing the ArtCraft Flatpak runs alongside it as a sandboxed user app."),
+            note);
+        nt->setWordWrap(true);
+        nt->setStyleSheet(QStringLiteral("border: none; background: transparent; font-size: 12px;"));
+        nl->addWidget(nt);
+        m_detailLayout->addWidget(note);
+    }
+
     if (app.hasAur() && !app.hasRepo() && !app.hasFlatpak())
     {
         auto* warn = new QFrame(host);
@@ -2096,6 +2199,8 @@ void AppStoreWindow::rebuildDetailPage(const PkgBackend::CatalogApp& app)
     addMetaRow(QStringLiteral("Flatpak Remote"), app.flatpakOrigin);
     addMetaRow(QStringLiteral("AUR Package"), app.aurPkgName);
     addMetaRow(QStringLiteral("Version"), app.version);
+    addMetaRow(QStringLiteral("Download Size"),
+        app.downloadBytes > 0 ? PkgBackend::formatByteSize(app.downloadBytes) : QString());
     addMetaRow(QStringLiteral("Homepage"), app.homepage, true);
     ml->setColumnStretch(1, 1);
     m_detailLayout->addWidget(metaCard);
@@ -2245,6 +2350,74 @@ void AppStoreWindow::rebuildUpdatesPage()
     }
 
     m_updatesLayout->addStretch(1);
+}
+
+void AppStoreWindow::rebuildArtcraftPage()
+{
+    clearLayout(m_artcraftLayout);
+    auto* host = m_artcraftScroll->widget();
+
+    auto* hero = new QFrame(host);
+    hero->setObjectName(QStringLiteral("artcraftHero"));
+    hero->setStyleSheet(
+        QStringLiteral("QFrame#artcraftHero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #5b21b6, stop:1 #9333ea);"
+                       " border-radius: 14px; border: none; }"));
+    auto* hLay = new QVBoxLayout(hero);
+    hLay->setContentsMargins(24, 20, 24, 20);
+    hLay->setSpacing(6);
+
+    auto* eyebrow = new QLabel(QStringLiteral("GETARTCRAFT.COM  \u00B7  OFFICIAL OCI FLATPAK REMOTE"), hero);
+    eyebrow->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.82); font-size: 11px; font-weight: 700; border: none; background: transparent;"));
+    hLay->addWidget(eyebrow);
+
+    auto* hTitle = new QLabel(QStringLiteral("ArtCraft Creative Suite"), hero);
+    hTitle->setStyleSheet(QStringLiteral("color: #ffffff; font-size: 20px; font-weight: 700; border: none; background: transparent;"));
+    hLay->addWidget(hTitle);
+
+    auto* hSub = new QLabel(
+        QStringLiteral("GPG-signed open-source creative apps installed as user Flatpaks. "
+                       "Updates automatically appear in Software Update and the Updates tab."),
+        hero);
+    hSub->setWordWrap(true);
+    hSub->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.90); font-size: 12px; border: none; background: transparent;"));
+    hLay->addWidget(hSub);
+    m_artcraftLayout->addWidget(hero);
+
+    if (m_artcraftLoading && m_artcraftApps.isEmpty())
+    {
+        auto* lbl = new QLabel(QStringLiteral("Fetching ArtCraft catalog from getartcraft.com\u2026"), host);
+        lbl->setStyleSheet(QStringLiteral("color: %1; padding: 16px 0;").arg(finderCssColor(m_theme.mutedText)));
+        m_artcraftLayout->addWidget(lbl);
+        m_artcraftLayout->addStretch(1);
+        return;
+    }
+
+    if (m_artcraftApps.isEmpty())
+    {
+        auto* lbl = new QLabel(m_artcraftLoadedOnce ? QStringLiteral("No ArtCraft apps available. Click Refresh to retry.")
+                                                    : QStringLiteral("Loading ArtCraft catalog\u2026"),
+            host);
+        lbl->setStyleSheet(QStringLiteral("color: %1; padding: 16px 0;").arg(finderCssColor(m_theme.mutedText)));
+        m_artcraftLayout->addWidget(lbl);
+        m_artcraftLayout->addStretch(1);
+        return;
+    }
+
+    auto* grid = new QGridLayout();
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(12);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    for (int i = 0; i < m_artcraftApps.size(); ++i)
+    {
+        grid->addWidget(makeAppCard(m_artcraftApps[i], host), i / 2, i % 2);
+    }
+    if (m_artcraftApps.size() == 1)
+    {
+        grid->addWidget(new QWidget(host), 0, 1);
+    }
+    m_artcraftLayout->addLayout(grid);
+    m_artcraftLayout->addStretch(1);
 }
 
 void AppStoreWindow::rebuildExtensionsPage()
@@ -2460,6 +2633,15 @@ void AppStoreWindow::applyInstalledState(const QSet<QString>& repoPkgs,
             }
         }
     }
+    for (auto& ac : m_artcraftApps)
+    {
+        const auto it = fpMap.constFind(ac.flatpakId.toLower());
+        ac.installedFlatpak = (it != fpMap.cend());
+        if (ac.installedFlatpak)
+        {
+            ac.flatpakIsUser = it->isUser;
+        }
+    }
     for (auto& aur : m_aurResults)
     {
         aur.installedAur = !aur.aurPkgName.isEmpty() && repoPkgs.contains(aur.aurPkgName);
@@ -2530,6 +2712,10 @@ void AppStoreWindow::retryLastFailedAction()
     if (m_lastErrorWasUpdates)
     {
         m_updateMgr.checkForUpdates(m_updatePrefs);
+    }
+    else if (m_lastErrorWasArtcraft)
+    {
+        m_catalogMgr.loadArtcraftCatalogAsync(true);
     }
     else if (m_lastErrorWasCatalog)
     {
