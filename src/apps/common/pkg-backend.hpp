@@ -99,6 +99,7 @@ QString formatByteSize(qint64 bytes);
 bool isKernelPackageName(const QString& pkgName);
 bool isValidPkgName(const QString& name);
 bool isValidFlatpakAppId(const QString& appId);
+QString findTrustedSystemBinary(const QString& name);
 
 QVector<PkgUpdateItem> parsePamacCheckUpdates(const QString& text);
 QVector<PkgUpdateItem> parseCheckUpdatesOutput(const QString& text);

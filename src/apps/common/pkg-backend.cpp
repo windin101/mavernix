@@ -13,6 +13,8 @@
 #include <QStandardPaths>
 #include <QXmlStreamReader>
 
+#include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -25,6 +27,25 @@ namespace
 
 constexpr qint64 kMaxJsonBytes = 8LL * 1024 * 1024;
 constexpr qint64 kMaxCapturedOutput = 512 * 1024;
+constexpr qint64 kMaxAppStreamXmlBytes = 96LL * 1024 * 1024;
+
+void appendCapped(QByteArray& dst, const QByteArray& chunk, qint64 maxBytes)
+{
+    if (chunk.isEmpty() || maxBytes <= 0)
+    {
+        return;
+    }
+    if (chunk.size() >= maxBytes)
+    {
+        dst = chunk.right(static_cast<int>(maxBytes));
+        return;
+    }
+    dst.append(chunk);
+    if (dst.size() > maxBytes)
+    {
+        dst.remove(0, static_cast<int>(dst.size() - maxBytes));
+    }
+}
 
 QString nowIsoStamp()
 {
@@ -51,35 +72,95 @@ QString formatCommandLine(const QString& program, const QStringList& args)
 
 bool writePrivateJsonAtomic(const QString& path, const QJsonObject& obj)
 {
+    const QByteArray encoded = QFile::encodeName(path);
+    struct stat existingSt{};
+    if (::lstat(encoded.constData(), &existingSt) == 0 && S_ISLNK(existingSt.st_mode))
+    {
+        return false;
+    }
     const QFileInfo fi(path);
     const QString parentDir = fi.absolutePath();
-    QDir().mkpath(parentDir);
+    if (!QDir().mkpath(parentDir))
+    {
+        return false;
+    }
     if (parentDir.endsWith(QStringLiteral("/mavernix")))
     {
-        ::chmod(QFile::encodeName(parentDir).constData(), 0700);
+        const QByteArray dirEnc = QFile::encodeName(parentDir);
+        const int dirFd = ::open(dirEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dirFd >= 0)
+        {
+            struct stat dirSt{};
+            if (::fstat(dirFd, &dirSt) == 0 && S_ISDIR(dirSt.st_mode) && dirSt.st_uid == ::getuid())
+            {
+                ::fchmod(dirFd, 0700);
+            }
+            ::close(dirFd);
+        }
     }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
         return false;
     }
-    file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size())
+    {
+        file.cancelWriting();
+        return false;
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     if (!file.commit())
     {
         return false;
     }
-    ::chmod(QFile::encodeName(path).constData(), 0600);
+    ::chmod(encoded.constData(), 0600);
     return true;
 }
 
 QJsonObject readJsonObject(const QString& path)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxJsonBytes)
+    const QByteArray encoded = QFile::encodeName(path);
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
     {
         return {};
     }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.read(kMaxJsonBytes));
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > kMaxJsonBytes)
+    {
+        ::close(fd);
+        return {};
+    }
+    QByteArray raw;
+    raw.reserve(static_cast<int>(st.st_size));
+    char buf[8192];
+    for (;;)
+    {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            if (raw.size() + static_cast<qint64>(n) > kMaxJsonBytes)
+            {
+                ::close(fd);
+                return {};
+            }
+            raw.append(buf, static_cast<int>(n));
+            continue;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        ::close(fd);
+        return {};
+    }
+    ::close(fd);
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
     return doc.isObject() ? doc.object() : QJsonObject{};
 }
 
@@ -222,23 +303,49 @@ bool isKernelPackageName(const QString& pkgName)
 bool isValidPkgName(const QString& name)
 {
     const QString s = name.trimmed();
-    if (s.isEmpty() || s.size() > 128 || s.startsWith(QLatin1Char('-')) || s != name)
+    if (s.isEmpty() || s.size() > 128 || s.startsWith(QLatin1Char('-')) || s.startsWith(QLatin1Char('.')) ||
+        s.contains(QLatin1String("..")) || s != name)
     {
         return false;
     }
-    static const QRegularExpression re(QStringLiteral("^[a-zA-Z0-9@._+-]+$"));
+    static const QRegularExpression re(QStringLiteral("^[a-zA-Z0-9@_][a-zA-Z0-9@._+-]*$"));
     return re.match(s).hasMatch();
 }
 
 bool isValidFlatpakAppId(const QString& appId)
 {
     const QString s = appId.trimmed();
-    if (s.isEmpty() || s.size() > 255 || s.startsWith(QLatin1Char('-')) || !s.contains(QLatin1Char('.')) || s != appId)
+    if (s.isEmpty() || s.size() > 255 || s != appId)
     {
         return false;
     }
-    static const QRegularExpression re(QStringLiteral("^[a-zA-Z0-9_.-]+$"));
+    static const QRegularExpression re(
+        QStringLiteral("^[A-Za-z_][A-Za-z0-9_-]*(\\.[A-Za-z_][A-Za-z0-9_-]*){2,}$"));
     return re.match(s).hasMatch();
+}
+
+QString findTrustedSystemBinary(const QString& name)
+{
+    if (name.isEmpty() || name.contains(QLatin1Char('/')) || name.contains(QLatin1String("..")))
+    {
+        return {};
+    }
+    static const QStringList kTrustedDirs = {
+        QStringLiteral("/usr/bin"),
+        QStringLiteral("/usr/sbin"),
+        QStringLiteral("/bin"),
+        QStringLiteral("/sbin"),
+    };
+    for (const QString& dir : kTrustedDirs)
+    {
+        const QString candidate = dir + QLatin1Char('/') + name;
+        const QFileInfo fi(candidate);
+        if (fi.exists() && fi.isExecutable() && !fi.isDir())
+        {
+            return candidate;
+        }
+    }
+    return {};
 }
 
 QVector<UpdateStepSpec> planAllUpdateSteps(const UpdateCheckResult& current, bool includeAur,
@@ -538,7 +645,7 @@ QHash<QString, AppStreamEntry> loadAppStreamByPkgName()
     {
         return cached;
     }
-    const QString gzip = QStandardPaths::findExecutable(QStringLiteral("gzip"));
+    const QString gzip = findTrustedSystemBinary(QStringLiteral("gzip"));
     if (gzip.isEmpty())
     {
         return cached;
@@ -550,11 +657,53 @@ QHash<QString, AppStreamEntry> loadAppStreamByPkgName()
     {
         QProcess proc;
         proc.start(gzip, {QStringLiteral("-dc"), fi.absoluteFilePath()});
-        if (!proc.waitForFinished(15000) || proc.exitCode() != 0)
+        if (!proc.waitForStarted(5000))
         {
             continue;
         }
-        QXmlStreamReader xml(proc.readAllStandardOutput());
+        QByteArray xmlBytes;
+        bool failed = false;
+        const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 15000;
+        while (proc.state() != QProcess::NotRunning)
+        {
+            if (QDateTime::currentMSecsSinceEpoch() >= deadline)
+            {
+                failed = true;
+                proc.kill();
+                proc.waitForFinished(1500);
+                break;
+            }
+            proc.waitForReadyRead(200);
+            const QByteArray chunk = proc.readAllStandardOutput();
+            if (!chunk.isEmpty())
+            {
+                if (xmlBytes.size() + chunk.size() > kMaxAppStreamXmlBytes)
+                {
+                    failed = true;
+                    proc.kill();
+                    proc.waitForFinished(1500);
+                    break;
+                }
+                xmlBytes.append(chunk);
+            }
+        }
+        if (!failed)
+        {
+            const QByteArray tail = proc.readAllStandardOutput();
+            if (xmlBytes.size() + tail.size() > kMaxAppStreamXmlBytes)
+            {
+                failed = true;
+            }
+            else
+            {
+                xmlBytes.append(tail);
+            }
+        }
+        if (failed || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
+        {
+            continue;
+        }
+        QXmlStreamReader xml(xmlBytes);
         bool inComponent = false;
         bool isDesktop = false;
         AppStreamEntry cur;
@@ -864,15 +1013,15 @@ bool detectRunningKernelMismatch()
 
 QString detectAvailableBackendName()
 {
-    if (!QStandardPaths::findExecutable(QStringLiteral("pamac")).isEmpty())
+    if (!findTrustedSystemBinary(QStringLiteral("pamac")).isEmpty())
     {
         return QStringLiteral("pamac");
     }
-    if (!QStandardPaths::findExecutable(QStringLiteral("checkupdates")).isEmpty())
+    if (!findTrustedSystemBinary(QStringLiteral("checkupdates")).isEmpty())
     {
         return QStringLiteral("pacman (checkupdates)");
     }
-    if (!QStandardPaths::findExecutable(QStringLiteral("pacman")).isEmpty())
+    if (!findTrustedSystemBinary(QStringLiteral("pacman")).isEmpty())
     {
         return QStringLiteral("pacman");
     }
@@ -910,9 +1059,9 @@ void PkgUpdateManager::checkForUpdates(const UpdatePrefs& prefs)
     m_checkAccum.checkedEpoch = QDateTime::currentSecsSinceEpoch();
     m_checkAccum.backendName = detectAvailableBackendName();
 
-    const QString pamacBin = QStandardPaths::findExecutable(QStringLiteral("pamac"));
-    const QString checkupdatesBin = QStandardPaths::findExecutable(QStringLiteral("checkupdates"));
-    const QString pacmanBin = QStandardPaths::findExecutable(QStringLiteral("pacman"));
+    const QString pamacBin = findTrustedSystemBinary(QStringLiteral("pamac"));
+    const QString checkupdatesBin = findTrustedSystemBinary(QStringLiteral("checkupdates"));
+    const QString pacmanBin = findTrustedSystemBinary(QStringLiteral("pacman"));
 
     if (!pamacBin.isEmpty())
     {
@@ -938,7 +1087,7 @@ void PkgUpdateManager::checkForUpdates(const UpdatePrefs& prefs)
         m_checkAccum.errors.push_back(err);
     }
 
-    const QString flatpakBin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
+    const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
     if (prefs.includeFlatpak && !flatpakBin.isEmpty())
     {
         const QStringList fpCols = {
@@ -955,7 +1104,7 @@ void PkgUpdateManager::checkForUpdates(const UpdatePrefs& prefs)
         m_checkQueue.push_back({QStringLiteral("Flatpak apps (user)"), flatpakBin, userArgs, false, false, false, true, false});
     }
 
-    const QString fwupdBin = QStandardPaths::findExecutable(QStringLiteral("fwupdmgr"));
+    const QString fwupdBin = findTrustedSystemBinary(QStringLiteral("fwupdmgr"));
     if (prefs.includeFirmware && !fwupdBin.isEmpty())
     {
         m_checkQueue.push_back({QStringLiteral("Device firmware (fwupdmgr)"), fwupdBin,
@@ -1041,7 +1190,7 @@ void PkgUpdateManager::runNextCheckStep()
             const bool isCheckUpdates = step.program.endsWith(QLatin1String("checkupdates"));
             if (isPamac)
             {
-                if (exitCode == 0 || exitCode == 100)
+                if (status == QProcess::NormalExit && (exitCode == 0 || exitCode == 100))
                 {
                     m_checkAccum.items += parsePamacCheckUpdates(outStr);
                 }
@@ -1060,11 +1209,11 @@ void PkgUpdateManager::runNextCheckStep()
             }
             else if (isCheckUpdates)
             {
-                if (exitCode == 0)
+                if (status == QProcess::NormalExit && exitCode == 0)
                 {
                     m_checkAccum.items += parseCheckUpdatesOutput(outStr);
                 }
-                else if (exitCode != 2) // 2 means no updates available in pacman-contrib checkupdates
+                else if (!(status == QProcess::NormalExit && exitCode == 2)) // 2 means no updates available in pacman-contrib checkupdates
                 {
                     PkgErrorInfo err;
                     err.failed = true;
@@ -1079,11 +1228,11 @@ void PkgUpdateManager::runNextCheckStep()
             }
             else // pacman -Qu
             {
-                if (exitCode == 0)
+                if (status == QProcess::NormalExit && exitCode == 0)
                 {
                     m_checkAccum.items += parseCheckUpdatesOutput(outStr);
                 }
-                else if (!(exitCode == 1 && errStr.isEmpty()))
+                else if (!(status == QProcess::NormalExit && exitCode == 1 && errStr.isEmpty()))
                 {
                     PkgErrorInfo err;
                     err.failed = true;
@@ -1127,7 +1276,7 @@ void PkgUpdateManager::runNextCheckStep()
             {
                 m_checkAccum.items += parseFwupdUpdatesJson(outBytes);
             }
-            else if (exitCode != 2) // 2 = nothing to update in fwupdmgr
+            else if (!(status == QProcess::NormalExit && exitCode == 2)) // 2 = nothing to update in fwupdmgr
             {
                 PkgErrorInfo err;
                 err.failed = true;
@@ -1175,11 +1324,11 @@ void PkgUpdateManager::runAllUpdates(const UpdateCheckResult& current, bool incl
     m_opQueue = planAllUpdateSteps(
         current,
         includeAur,
-        QStandardPaths::findExecutable(QStringLiteral("pamac")),
-        QStandardPaths::findExecutable(QStringLiteral("pkexec")),
-        QStandardPaths::findExecutable(QStringLiteral("pacman")),
-        QStandardPaths::findExecutable(QStringLiteral("flatpak")),
-        QStandardPaths::findExecutable(QStringLiteral("fwupdmgr")),
+        findTrustedSystemBinary(QStringLiteral("pamac")),
+        findTrustedSystemBinary(QStringLiteral("pkexec")),
+        findTrustedSystemBinary(QStringLiteral("pacman")),
+        findTrustedSystemBinary(QStringLiteral("flatpak")),
+        findTrustedSystemBinary(QStringLiteral("fwupdmgr")),
         &m_opErrors);
 
     if (m_opQueue.isEmpty())
@@ -1222,7 +1371,7 @@ void PkgUpdateManager::runSingleFlatpakUpdate(const QString& appId, bool isUser)
         return;
     }
 
-    const QString flatpakBin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
+    const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
     if (flatpakBin.isEmpty())
     {
         PkgErrorInfo err;
@@ -1280,7 +1429,7 @@ void PkgUpdateManager::runSingleAurUpdate(const QString& pkgName)
         return;
     }
 
-    const QString pamacBin = QStandardPaths::findExecutable(QStringLiteral("pamac"));
+    const QString pamacBin = findTrustedSystemBinary(QStringLiteral("pamac"));
     if (pamacBin.isEmpty())
     {
         PkgErrorInfo err;
@@ -1424,7 +1573,7 @@ void PkgUpdateManager::runNextOpStep()
 
     connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
         const QByteArray chunk = proc->readAllStandardOutput();
-        m_opStdoutAccum += chunk;
+        appendCapped(m_opStdoutAccum, chunk, kMaxCapturedOutput);
         for (const QString& line : QString::fromUtf8(chunk).split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts))
         {
             emit operationOutput(line, false);
@@ -1434,7 +1583,7 @@ void PkgUpdateManager::runNextOpStep()
 
     connect(proc, &QProcess::readyReadStandardError, this, [this, proc]() {
         const QByteArray chunk = proc->readAllStandardError();
-        m_opStderrAccum += chunk;
+        appendCapped(m_opStderrAccum, chunk, kMaxCapturedOutput);
         for (const QString& line : QString::fromUtf8(chunk).split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts))
         {
             emit operationOutput(line, true);
@@ -1466,7 +1615,7 @@ void PkgUpdateManager::runNextOpStep()
         const QByteArray remErr = proc->readAllStandardError();
         if (!remOut.isEmpty())
         {
-            m_opStdoutAccum += remOut;
+            appendCapped(m_opStdoutAccum, remOut, kMaxCapturedOutput);
             for (const QString& line : QString::fromUtf8(remOut).split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts))
             {
                 emit operationOutput(line, false);
@@ -1474,7 +1623,7 @@ void PkgUpdateManager::runNextOpStep()
         }
         if (!remErr.isEmpty())
         {
-            m_opStderrAccum += remErr;
+            appendCapped(m_opStderrAccum, remErr, kMaxCapturedOutput);
             for (const QString& line : QString::fromUtf8(remErr).split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts))
             {
                 emit operationOutput(line, true);

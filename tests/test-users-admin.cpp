@@ -38,7 +38,7 @@ class TestUsersAdmin : public QObject
         QString err;
         const QString h = UsersAdmin::hashPasswordSha512(QStringLiteral("hunter2-test"), &err);
         QVERIFY2(err.isEmpty(), qPrintable(err));
-        QVERIFY(h.startsWith(QStringLiteral("$6$")));
+        QVERIFY(h.startsWith(QStringLiteral("$6$rounds=100000$")));
 
         struct crypt_data cdata;
         memset(&cdata, 0, sizeof(cdata));
@@ -51,6 +51,13 @@ class TestUsersAdmin : public QObject
         const char* checkBad = crypt_r("wrong", hBytes.constData(), &cdata);
         QVERIFY(checkBad != nullptr);
         QVERIFY(QString::fromLatin1(checkBad) != h);
+
+        const QString preferred = UsersAdmin::hashPassword(QStringLiteral("hunter2-test"), &err);
+        QVERIFY2(err.isEmpty(), qPrintable(err));
+        QVERIFY(preferred.startsWith(QStringLiteral("$y$")) || preferred.startsWith(QStringLiteral("$6$rounds=100000$")));
+        memset(&cdata, 0, sizeof(cdata));
+        const QByteArray pBytes = preferred.toLatin1();
+        QCOMPARE(QString::fromLatin1(crypt_r("hunter2-test", pBytes.constData(), &cdata)), preferred);
     }
 
     void guardsLastAdminAndCurrentUser()
@@ -114,10 +121,19 @@ class TestUsersAdmin : public QObject
     void sanitizesHowdyLabelAndKeys()
     {
         QCOMPARE(HowdyAdmin::sanitizeHowdyLabel(QStringLiteral("My,Face\nLabel")), QStringLiteral("MyFaceLabel"));
+        QCOMPARE(HowdyAdmin::sanitizeHowdyLabel(QStringLiteral("-Uroot")), QStringLiteral("Uroot"));
+        QCOMPARE(HowdyAdmin::sanitizeHowdyLabel(QStringLiteral("--dark")), QStringLiteral("dark"));
+        QCOMPARE(HowdyAdmin::sanitizeHowdyLabel(QStringLiteral("---")), QString());
+        QCOMPARE(HowdyAdmin::sanitizeHowdyLabel(QStringLiteral("<script>")), QStringLiteral("script"));
         QCOMPARE(HowdyAdmin::sanitizeHowdyLabel(QString(40, QLatin1Char('z'))).size(), 24);
         QVERIFY(HowdyAdmin::isAllowedHowdySettingKey(QStringLiteral("device_path")));
         QVERIFY(HowdyAdmin::isAllowedHowdySettingKey(QStringLiteral("certainty")));
         QVERIFY(!HowdyAdmin::isAllowedHowdySettingKey(QStringLiteral("arbitrary_key")));
+        QVERIFY(HowdyAdmin::isValidVideoDevicePath(QStringLiteral("/dev/video0")));
+        QVERIFY(HowdyAdmin::isValidVideoDevicePath(QStringLiteral("/dev/video12")));
+        QVERIFY(!HowdyAdmin::isValidVideoDevicePath(QStringLiteral("-Uroot")));
+        QVERIFY(!HowdyAdmin::isValidVideoDevicePath(QStringLiteral("/dev/sda")));
+        QVERIFY(!HowdyAdmin::isValidVideoDevicePath(QStringLiteral("/dev/video0/../etc")));
     }
 
     void loadsAvailableShellsFromFile()

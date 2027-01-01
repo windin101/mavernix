@@ -135,6 +135,8 @@ class TestPkgCatalog : public QObject
     void parsePamacSearchReversesOrder()
     {
         const QString out = QStringLiteral(
+            "--config=/tmp/evil  1.0-1                                                     AUR\n"
+            "    Should be skipped\n"
             "zpotify  0.4.0-1                                                             AUR\n"
             "    A CLI for Spotify\n"
             "spotify  1:1.2.50-1                                        [Installed]       AUR\n"
@@ -146,6 +148,18 @@ class TestPkgCatalog : public QObject
         QCOMPARE(res[0].summary, QStringLiteral("A proprietary music streaming service"));
         QCOMPARE(res[1].aurPkgName, QStringLiteral("zpotify"));
         QVERIFY(!res[1].installedAur);
+
+        QVERIFY(PkgBackend::isValidFlatpakRemote(QStringLiteral("flathub")));
+        QVERIFY(PkgBackend::isValidFlatpakRemote(QStringLiteral("artcraft-oci")));
+        QVERIFY(!PkgBackend::isValidFlatpakRemote(QStringLiteral("--from=https://evil")));
+        QVERIFY(!PkgBackend::isValidFlatpakRemote(QStringLiteral("a/b")));
+        QVERIFY(!PkgBackend::isValidFlatpakRemote(QStringLiteral("a..b")));
+
+        QVERIFY(PkgBackend::isValidDesktopLaunchable(QStringLiteral("org.gimp.GIMP.desktop")));
+        QVERIFY(PkgBackend::isValidDesktopLaunchable(QStringLiteral("ai.storyteller.lightcraft")));
+        QVERIFY(!PkgBackend::isValidDesktopLaunchable(QStringLiteral("-x")));
+        QVERIFY(!PkgBackend::isValidDesktopLaunchable(QStringLiteral("foo/bar.desktop")));
+        QVERIFY(!PkgBackend::isValidDesktopLaunchable(QStringLiteral("..desktop")));
     }
 
     void parseFlatpakList()
@@ -263,6 +277,29 @@ class TestPkgCatalog : public QObject
         QVERIFY(apps[0].isArtcraft);
         QVERIFY(QFileInfo::exists(apps[0].iconPath));
         QVERIFY(apps[0].iconPath.endsWith(QStringLiteral("ai.storyteller.lightcraft.png")));
+
+        // Traversal appId is rejected and writes no file
+        const QByteArray evilTraversal = QByteArrayLiteral(
+            "{\"Results\":[{\"Name\":\"evil\",\"Images\":[{\"Architecture\":\"amd64\",\"Labels\":{"
+            "\"org.freedesktop.appstream.icon-128\":\"data:image/png;base64,") + pngB64 + QByteArrayLiteral("\","
+            "\"org.freedesktop.appstream.appdata\":\"<components><component type=\\\"desktop-application\\\">"
+            "<id>../../../evil_escape</id><name>Evil</name></component></components>\"}}]}]}");
+        const auto evilApps = PkgBackend::parseArtcraftOciIndexJson(evilTraversal, tmp.path());
+        QCOMPARE(evilApps.size(), 0);
+        QVERIFY(!QFileInfo::exists(tmp.path() + QStringLiteral("/../../../evil_escape.png")));
+
+        // Non-PNG bytes in icon-128 are rejected and no icon file is written
+        const QByteArray fakePngB64 = QByteArrayLiteral("bm90LWEtcG5n");
+        const QByteArray badIcon = QByteArrayLiteral(
+            "{\"Results\":[{\"Name\":\"badicon\",\"Images\":[{\"Architecture\":\"amd64\",\"Labels\":{"
+            "\"org.flatpak.ref\":\"app/org.example.BadIcon/x86_64/stable\","
+            "\"org.freedesktop.appstream.icon-128\":\"data:image/png;base64,") + fakePngB64 + QByteArrayLiteral("\","
+            "\"org.freedesktop.appstream.appdata\":\"<components><component type=\\\"desktop-application\\\">"
+            "<id>org.example.BadIcon</id><name>BadIcon</name></component></components>\"}}]}]}");
+        const auto badIconApps = PkgBackend::parseArtcraftOciIndexJson(badIcon, tmp.path());
+        QCOMPARE(badIconApps.size(), 1);
+        QVERIFY(badIconApps[0].iconPath.isEmpty());
+        QVERIFY(!QFileInfo::exists(tmp.path() + QStringLiteral("/org.example.BadIcon.png")));
     }
 };
 

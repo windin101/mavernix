@@ -825,6 +825,7 @@ void AppStoreWindow::buildUi()
     tbLay->addWidget(m_fwdBtn);
 
     m_toolbarTitle = new QLabel(QStringLiteral("Discover"), m_toolbar);
+    m_toolbarTitle->setTextFormat(Qt::PlainText);
     QFont ttf = m_toolbarTitle->font();
     ttf.setBold(true);
     ttf.setPixelSize(16);
@@ -907,6 +908,7 @@ void AppStoreWindow::buildUi()
     opLay->setSpacing(6);
     auto* opTop = new QHBoxLayout();
     m_opPhase = new QLabel(QStringLiteral("Working\u2026"), m_opBanner);
+    m_opPhase->setTextFormat(Qt::PlainText);
     QFont opf = m_opPhase->font();
     opf.setBold(true);
     m_opPhase->setFont(opf);
@@ -933,6 +935,7 @@ void AppStoreWindow::buildUi()
 
     m_opLogEdit = new QPlainTextEdit(m_opBanner);
     m_opLogEdit->setReadOnly(true);
+    m_opLogEdit->setMaximumBlockCount(5000);
     m_opLogEdit->setMinimumHeight(110);
     m_opLogEdit->setMaximumHeight(190);
     m_opLogEdit->setFont(QFont(QStringLiteral("monospace"), 9));
@@ -949,6 +952,7 @@ void AppStoreWindow::buildUi()
     errLay->setSpacing(6);
 
     m_errorTitle = new QLabel(m_errorCard);
+    m_errorTitle->setTextFormat(Qt::PlainText);
     m_errorTitle->setWordWrap(true);
     QFont ef = m_errorTitle->font();
     ef.setBold(true);
@@ -957,6 +961,7 @@ void AppStoreWindow::buildUi()
     errLay->addWidget(m_errorTitle);
 
     m_errorCmd = new QLabel(m_errorCard);
+    m_errorCmd->setTextFormat(Qt::PlainText);
     m_errorCmd->setWordWrap(true);
     m_errorCmd->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_errorCmd->setFont(QFont(QStringLiteral("monospace"), 9));
@@ -1847,6 +1852,7 @@ void AppStoreWindow::rebuildBrowsePage(const QString& title, const QString& subt
 
     auto* hdr = new QLabel(QStringLiteral("%1 (%2)").arg(title).arg(m_currentBrowseList.size()),
         m_browseScroll->widget());
+    hdr->setTextFormat(Qt::PlainText);
     QFont hf = hdr->font();
     hf.setBold(true);
     hf.setPixelSize(16);
@@ -2113,10 +2119,14 @@ void AppStoreWindow::rebuildDetailPage(const PkgBackend::CatalogApp& app)
     });
     connect(removeBtn, &QPushButton::clicked, this, [this, app, srcCombo]() {
         const auto src = static_cast<PkgBackend::PkgSource>(srcCombo->currentData().toInt());
-        const auto ans = QMessageBox::question(this, QStringLiteral("Remove %1").arg(app.name),
-            QStringLiteral("Remove %1 from this computer?").arg(app.name),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-        if (ans == QMessageBox::Yes)
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Question);
+        box.setTextFormat(Qt::PlainText);
+        box.setWindowTitle(QStringLiteral("Remove %1").arg(app.name));
+        box.setText(QStringLiteral("Remove %1 from this computer?").arg(app.name));
+        box.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec() == QMessageBox::Yes)
         {
             m_catalogMgr.removeApp(app, src);
         }
@@ -2645,6 +2655,47 @@ void AppStoreWindow::handlePrimaryInstallOrOpen(const PkgBackend::CatalogApp& ap
         return;
     }
     hideErrorBanner();
+    if (source == PkgBackend::PkgSource::Flatpak &&
+        (app.isArtcraft || app.flatpakOrigin == QLatin1String("artcraft-oci")))
+    {
+        bool hasRemote = false;
+        const QString flatpakBin = PkgBackend::findTrustedSystemBinary(QStringLiteral("flatpak"));
+        if (!flatpakBin.isEmpty())
+        {
+            QProcess rp;
+            rp.start(flatpakBin, {QStringLiteral("remotes"), QStringLiteral("--user"), QStringLiteral("--columns=name")});
+            if (rp.waitForFinished(5000) && rp.exitStatus() == QProcess::NormalExit && rp.exitCode() == 0)
+            {
+                const QStringList remotes = QString::fromUtf8(rp.readAllStandardOutput())
+                                                .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                for (const QString& r : remotes)
+                {
+                    if (r.trimmed() == QLatin1String("artcraft-oci"))
+                    {
+                        hasRemote = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!hasRemote)
+        {
+            QMessageBox confirm(this);
+            confirm.setIcon(QMessageBox::Question);
+            confirm.setTextFormat(Qt::PlainText);
+            confirm.setWindowTitle(QStringLiteral("Add ArtCraft Flatpak Remote"));
+            confirm.setText(QStringLiteral(
+                "Installing %1 requires adding the third-party user Flatpak remote:\n\n"
+                "https://getartcraft.com/artcraft-oci.flatpakrepo\n\n"
+                "Continue and add this remote?").arg(app.name));
+            confirm.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+            confirm.setDefaultButton(QMessageBox::Cancel);
+            if (confirm.exec() != QMessageBox::Yes)
+            {
+                return;
+            }
+        }
+    }
     m_catalogMgr.installApp(app, source);
 }
 

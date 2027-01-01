@@ -40,6 +40,7 @@ struct AdminOpResult
 bool isValidUsername(const QString& username);
 bool isValidFullName(const QString& name);
 QStringList loadAvailableShells(const QString& shellsPath = QStringLiteral("/etc/shells"));
+QString hashPassword(const QString& password, QString* outError = nullptr);
 QString hashPasswordSha512(const QString& password, QString* outError = nullptr);
 bool canDemoteOrDeleteAccount(const QVector<UserAccount>& all, const QString& targetUsername, bool isDelete,
     QString* reasonOut = nullptr);
@@ -95,6 +96,7 @@ HowdyConfig parseHowdyConfigIni(const QString& iniText);
 QVector<HowdyModel> parseHowdyModelsJson(const QByteArray& json);
 QString sanitizeHowdyLabel(const QString& raw);
 bool isAllowedHowdySettingKey(const QString& key);
+bool isValidVideoDevicePath(const QString& path);
 
 bool isHowdyInstalled();
 HowdyConfig loadHowdyConfig(const QString& configPath = QStringLiteral("/etc/howdy/config.ini"));

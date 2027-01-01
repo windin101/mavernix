@@ -160,6 +160,9 @@ class TestPkgBackend : public QObject
         QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("foo bar")));
         QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("foo;rm")));
         QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral(" pkg")));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("..")));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral(".hidden")));
+        QVERIFY(!PkgBackend::isValidPkgName(QStringLiteral("a..b")));
 
         QVERIFY(PkgBackend::isValidFlatpakAppId(QStringLiteral("org.prismlauncher.PrismLauncher")));
         QVERIFY(PkgBackend::isValidFlatpakAppId(QStringLiteral("ai.storyteller.lightcraft")));
@@ -167,6 +170,15 @@ class TestPkgBackend : public QObject
         QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("-y")));
         QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("nodots")));
         QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("org.foo/bar")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("..")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("a.b")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("-a.b.c")));
+        QVERIFY(!PkgBackend::isValidFlatpakAppId(QStringLiteral("a..b.c")));
+
+        const QString gzipBin = PkgBackend::findTrustedSystemBinary(QStringLiteral("gzip"));
+        QVERIFY(!gzipBin.isEmpty());
+        QVERIFY(gzipBin.startsWith(QStringLiteral("/usr/bin/")) || gzipBin.startsWith(QStringLiteral("/bin/")));
+        QVERIFY(PkgBackend::findTrustedSystemBinary(QStringLiteral("../bin/sh")).isEmpty());
     }
 
     void planAllUpdateStepsSplitsRepoAurAndFlatpak()

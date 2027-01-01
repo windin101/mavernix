@@ -13,8 +13,12 @@
 #include <QProcess>
 #include <QString>
 #include <QStringList>
+#include <QThread>
 #include <QVariantMap>
 #include <QVector>
+
+#include <atomic>
+#include <memory>
 
 class QIODevice;
 class QNetworkAccessManager;
@@ -76,6 +80,8 @@ struct InstalledFlatpakInfo
 QString normalizeStoreCategory(const QString& raw);
 QString categoryDisplayName(const QString& categoryKey);
 QStringList standardStoreCategories();
+bool isValidFlatpakRemote(const QString& remote);
+bool isValidDesktopLaunchable(const QString& launchable);
 
 QVector<CatalogApp> parseAppStreamXml(QIODevice* device, bool isFlatpak, const QString& originHint,
     const QString& iconBaseDir);
@@ -150,6 +156,8 @@ class PkgCatalogManager : public QObject
     bool m_loadingArtcraft = false;
     bool m_refreshingInstalled = false;
     bool m_destroyed = false;
+    std::shared_ptr<std::atomic<bool>> m_shutdownFlag = std::make_shared<std::atomic<bool>>(false);
+    QVector<QPointer<QThread>> m_workerThreads;
 
     QPointer<QNetworkAccessManager> m_net;
     QPointer<QProcess> m_aurProc;

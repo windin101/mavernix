@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImageReader>
 #include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -20,9 +21,13 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimer>
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace PkgBackend
@@ -30,6 +35,125 @@ namespace PkgBackend
 
 namespace
 {
+
+constexpr qint64 kMaxCatalogCacheBytes = 32LL * 1024 * 1024;
+constexpr qint64 kMaxArtcraftJsonBytes = 8LL * 1024 * 1024;
+constexpr qint64 kMaxArtcraftIconBase64Chars = 1400000;
+constexpr qint64 kMaxAppStreamDecompressedBytes = 96LL * 1024 * 1024;
+constexpr qint64 kMaxCapturedProcBytes = 512 * 1024;
+constexpr qint64 kMaxAurStdoutBytes = 2LL * 1024 * 1024;
+
+void appendCapped(QByteArray& dst, const QByteArray& chunk, qint64 maxBytes)
+{
+    if (chunk.isEmpty() || maxBytes <= 0)
+    {
+        return;
+    }
+    if (chunk.size() >= maxBytes)
+    {
+        dst = chunk.right(static_cast<int>(maxBytes));
+        return;
+    }
+    dst.append(chunk);
+    if (dst.size() > maxBytes)
+    {
+        dst.remove(0, static_cast<int>(dst.size() - maxBytes));
+    }
+}
+
+bool readRegularFileBounded(const QString& path, qint64 maxBytes, QByteArray& out)
+{
+    out.clear();
+    const QByteArray encoded = QFile::encodeName(path);
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > maxBytes)
+    {
+        ::close(fd);
+        return false;
+    }
+    out.reserve(static_cast<int>(st.st_size));
+    char buf[8192];
+    for (;;)
+    {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            if (out.size() + static_cast<qint64>(n) > maxBytes)
+            {
+                out.clear();
+                ::close(fd);
+                return false;
+            }
+            out.append(buf, static_cast<int>(n));
+            continue;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        out.clear();
+        ::close(fd);
+        return false;
+    }
+    ::close(fd);
+    return true;
+}
+
+bool writePrivateFileAtomic(const QString& path, const QByteArray& payload)
+{
+    const QByteArray encoded = QFile::encodeName(path);
+    struct stat existingSt{};
+    if (::lstat(encoded.constData(), &existingSt) == 0 && S_ISLNK(existingSt.st_mode))
+    {
+        return false;
+    }
+    const QString parentDir = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(parentDir))
+    {
+        return false;
+    }
+    if (parentDir.endsWith(QStringLiteral("/mavernix")) ||
+        parentDir.contains(QStringLiteral("/mavernix/")))
+    {
+        const QByteArray dirEnc = QFile::encodeName(parentDir);
+        const int dirFd = ::open(dirEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dirFd >= 0)
+        {
+            struct stat dirSt{};
+            if (::fstat(dirFd, &dirSt) == 0 && S_ISDIR(dirSt.st_mode) && dirSt.st_uid == ::getuid())
+            {
+                ::fchmod(dirFd, 0700);
+            }
+            ::close(dirFd);
+        }
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        return false;
+    }
+    if (file.write(payload) != payload.size())
+    {
+        file.cancelWriting();
+        return false;
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!file.commit())
+    {
+        return false;
+    }
+    ::chmod(encoded.constData(), 0600);
+    return true;
+}
 
 QString nowIsoStamp()
 {
@@ -191,8 +315,18 @@ QString canonicalMergeKey(const CatalogApp& app)
 }
 
 bool runSimpleCommand(const QString& program, const QStringList& args, int timeoutMs, QByteArray& outStdout,
-    QByteArray& outStderr, int& outExitCode, QString& outStartError)
+    QByteArray& outStderr, int& outExitCode, QString& outStartError,
+    qint64 maxStdoutBytes = kMaxAppStreamDecompressedBytes,
+    const std::shared_ptr<std::atomic<bool>>& cancelFlag = {})
 {
+    outStdout.clear();
+    outStderr.clear();
+    if (cancelFlag && cancelFlag->load())
+    {
+        outExitCode = -3;
+        outStartError = QStringLiteral("Cancelled");
+        return false;
+    }
     QProcess proc;
     proc.start(program, args);
     if (!proc.waitForStarted(5000))
@@ -201,18 +335,53 @@ bool runSimpleCommand(const QString& program, const QStringList& args, int timeo
         outStartError = proc.errorString();
         return false;
     }
-    if (!proc.waitForFinished(timeoutMs))
+    const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + timeoutMs;
+    while (proc.state() != QProcess::NotRunning)
     {
-        proc.kill();
-        proc.waitForFinished(2000);
-        outStdout = proc.readAllStandardOutput();
-        outStderr = proc.readAllStandardError();
-        outExitCode = -2;
-        outStartError = QStringLiteral("Process timed out after %1 ms").arg(timeoutMs);
+        if (cancelFlag && cancelFlag->load())
+        {
+            proc.kill();
+            proc.waitForFinished(1500);
+            outExitCode = -3;
+            outStartError = QStringLiteral("Cancelled");
+            return false;
+        }
+        if (QDateTime::currentMSecsSinceEpoch() >= deadline)
+        {
+            proc.kill();
+            proc.waitForFinished(1500);
+            appendCapped(outStderr, proc.readAllStandardError(), kMaxCapturedProcBytes);
+            outExitCode = -2;
+            outStartError = QStringLiteral("Process timed out after %1 ms").arg(timeoutMs);
+            return false;
+        }
+        proc.waitForReadyRead(200);
+        const QByteArray outChunk = proc.readAllStandardOutput();
+        if (!outChunk.isEmpty())
+        {
+            if (outStdout.size() + outChunk.size() > maxStdoutBytes)
+            {
+                proc.kill();
+                proc.waitForFinished(1500);
+                outStdout.clear();
+                outExitCode = -4;
+                outStartError = QStringLiteral("Process output exceeded size limit");
+                return false;
+            }
+            outStdout.append(outChunk);
+        }
+        appendCapped(outStderr, proc.readAllStandardError(), kMaxCapturedProcBytes);
+    }
+    const QByteArray tailOut = proc.readAllStandardOutput();
+    if (outStdout.size() + tailOut.size() > maxStdoutBytes)
+    {
+        outStdout.clear();
+        outExitCode = -4;
+        outStartError = QStringLiteral("Process output exceeded size limit");
         return false;
     }
-    outStdout = proc.readAllStandardOutput();
-    outStderr = proc.readAllStandardError();
+    outStdout.append(tailOut);
+    appendCapped(outStderr, proc.readAllStandardError(), kMaxCapturedProcBytes);
     outExitCode = proc.exitCode();
     return proc.exitStatus() == QProcess::NormalExit && outExitCode == 0;
 }
@@ -267,17 +436,19 @@ QVariantMap computeCatalogFingerprint(const QStringList& swcatalogFiles, const Q
 }
 
 void queryLiveInstalledState(QSet<QString>& outRepoPkgs, QVector<InstalledFlatpakInfo>& outFlatpaks,
-    QVector<PkgErrorInfo>& outErrors)
+    QVector<PkgErrorInfo>& outErrors, const std::shared_ptr<std::atomic<bool>>& cancelFlag = {})
 {
     outRepoPkgs.clear();
     outFlatpaks.clear();
 
-    if (!QStandardPaths::findExecutable(QStringLiteral("pacman")).isEmpty())
+    const QString pacmanBin = findTrustedSystemBinary(QStringLiteral("pacman"));
+    if (!pacmanBin.isEmpty())
     {
         QByteArray out, err;
         int code = 0;
         QString startErr;
-        if (runSimpleCommand(QStringLiteral("pacman"), {QStringLiteral("-Qq")}, 15000, out, err, code, startErr))
+        if (runSimpleCommand(pacmanBin, {QStringLiteral("-Qq")}, 15000, out, err, code, startErr,
+                16LL * 1024 * 1024, cancelFlag))
         {
             const QString text = QString::fromUtf8(out);
             for (const QString& line : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
@@ -289,7 +460,7 @@ void queryLiveInstalledState(QSet<QString>& outRepoPkgs, QVector<InstalledFlatpa
                 }
             }
         }
-        else
+        else if (!(cancelFlag && cancelFlag->load()))
         {
             PkgErrorInfo info;
             info.failed = true;
@@ -307,23 +478,25 @@ void queryLiveInstalledState(QSet<QString>& outRepoPkgs, QVector<InstalledFlatpa
         }
     }
 
-    if (!QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty())
+    const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
+    if (!flatpakBin.isEmpty())
     {
         QByteArray out, err;
         int code = 0;
         QString startErr;
         const QStringList args = {QStringLiteral("list"), QStringLiteral("--app"),
             QStringLiteral("--columns=application,name,version,origin,installation")};
-        if (runSimpleCommand(QStringLiteral("flatpak"), args, 15000, out, err, code, startErr))
+        if (runSimpleCommand(flatpakBin, args, 15000, out, err, code, startErr,
+                16LL * 1024 * 1024, cancelFlag))
         {
             outFlatpaks = parseFlatpakListOutput(QString::fromUtf8(out));
         }
-        else
+        else if (!(cancelFlag && cancelFlag->load()))
         {
             PkgErrorInfo info;
             info.failed = true;
             info.title = QStringLiteral("Failed to query installed Flatpak apps");
-            info.command = formatCommandLine(QStringLiteral("flatpak"), args);
+            info.command = formatCommandLine(flatpakBin, args);
             info.exitCode = code;
             info.stdoutText = QString::fromUtf8(out).trimmed();
             info.stderrText = QString::fromUtf8(err).trimmed();
@@ -891,7 +1064,7 @@ QVector<CatalogApp> parsePamacSearchOutput(const QString& text, bool aurOnly)
 {
     QVector<CatalogApp> results;
     const QRegularExpression headerRe(
-        QStringLiteral("^([A-Za-z0-9@._+-]+)\\s+(\\S+)(?:\\s+\\[Installed\\])?\\s+(\\S+)\\s*$"));
+        QStringLiteral("^([A-Za-z0-9@_][A-Za-z0-9@._+-]*)\\s+(\\S+)(?:\\s+\\[Installed\\])?\\s+(\\S+)\\s*$"));
 
     const QStringList lines = text.split(QLatin1Char('\n'));
     CatalogApp current;
@@ -934,6 +1107,10 @@ QVector<CatalogApp> parsePamacSearchOutput(const QString& text, bool aurOnly)
         flush();
 
         const QString pkg = match.captured(1);
+        if (!isValidPkgName(pkg))
+        {
+            continue;
+        }
         const QString ver = match.captured(2);
         const QString repo = match.captured(3);
         const bool isAur = (repo.compare(QStringLiteral("AUR"), Qt::CaseInsensitive) == 0);
@@ -1101,7 +1278,7 @@ QVector<CatalogApp> parseArtcraftOciIndexJson(const QByteArray& json, const QStr
         {
             appId = app.flatpakId;
         }
-        if (appId.isEmpty())
+        if (!isValidFlatpakAppId(appId))
         {
             continue;
         }
@@ -1111,7 +1288,7 @@ QVector<CatalogApp> parseArtcraftOciIndexJson(const QByteArray& json, const QStr
         {
             app.name = shortName.isEmpty() ? appId : shortName;
         }
-        if (app.launchable.isEmpty())
+        if (app.launchable.isEmpty() || !isValidDesktopLaunchable(app.launchable))
         {
             app.launchable = appId;
         }
@@ -1137,30 +1314,42 @@ QVector<CatalogApp> parseArtcraftOciIndexJson(const QByteArray& json, const QStr
                 dataUri = labels.value(QStringLiteral("org.freedesktop.appstream.icon-64")).toString().trimmed();
             }
             const QString prefix = QStringLiteral("data:image/png;base64,");
-            if (dataUri.startsWith(prefix))
+            if (dataUri.startsWith(prefix) && dataUri.size() - prefix.size() <= kMaxArtcraftIconBase64Chars)
             {
+                QDir().mkpath(iconCacheDir);
+                const QString canonBase = QDir(iconCacheDir).canonicalPath();
                 const QString outPath = iconCacheDir + QLatin1Char('/') + appId + QStringLiteral(".png");
-                if (!QFileInfo::exists(outPath))
+                const QString canonParent = QFileInfo(outPath).dir().canonicalPath();
+                if (!canonBase.isEmpty() && canonParent == canonBase)
                 {
-                    const QByteArray pngBytes = QByteArray::fromBase64(dataUri.mid(prefix.size()).toLatin1());
-                    if (!pngBytes.isEmpty())
+                    if (!QFileInfo::exists(outPath))
                     {
-                        QSaveFile sf(outPath);
-                        if (sf.open(QIODevice::WriteOnly))
+                        const QByteArray pngBytes = QByteArray::fromBase64(dataUri.mid(prefix.size()).toLatin1());
+                        if (!pngBytes.isEmpty())
                         {
-                            sf.write(pngBytes);
-                            sf.commit();
+                            QByteArray imgCopy = pngBytes;
+                            QBuffer imgBuf(&imgCopy);
+                            imgBuf.open(QIODevice::ReadOnly);
+                            QImageReader reader(&imgBuf);
+                            const QByteArray fmt = reader.format().toLower();
+                            const QSize sz = reader.size();
+                            if (fmt == "png" && sz.isValid() && sz.width() <= 1024 && sz.height() <= 1024 &&
+                                !reader.read().isNull())
+                            {
+                                writePrivateFileAtomic(outPath, pngBytes);
+                            }
                         }
                     }
-                }
-                if (QFileInfo::exists(outPath))
-                {
-                    app.iconPath = outPath;
+                    struct stat iconSt{};
+                    if (::lstat(QFile::encodeName(outPath).constData(), &iconSt) == 0 && S_ISREG(iconSt.st_mode))
+                    {
+                        app.iconPath = outPath;
+                    }
                 }
             }
         }
 
-        if (!shortName.isEmpty())
+        if (!shortName.isEmpty() && !shortName.contains(QLatin1Char('/')) && !shortName.contains(QLatin1String("..")))
         {
             app.hasLocalBin = QFileInfo::exists(QDir::homePath() + QStringLiteral("/.local/bin/") + shortName);
         }
@@ -1205,35 +1394,21 @@ bool saveCatalogCache(const QVector<CatalogApp>& apps, const QVariantMap& finger
     root.insert(QStringLiteral("fingerprint"), QJsonObject::fromVariantMap(fingerprint));
     root.insert(QStringLiteral("apps"), arr);
 
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-    {
-        return false;
-    }
     const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
-    if (file.write(payload) != payload.size())
-    {
-        return false;
-    }
-    if (!file.commit())
-    {
-        return false;
-    }
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    return true;
+    return writePrivateFileAtomic(path, payload);
 }
 
 bool loadCatalogCache(QVector<CatalogApp>& outApps, const QVariantMap& expectedFingerprint, const QString& pathOverride)
 {
     outApps.clear();
     const QString path = pathOverride.isEmpty() ? defaultCatalogCachePath() : pathOverride;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
+    QByteArray raw;
+    if (!readRegularFileBounded(path, kMaxCatalogCacheBytes, raw))
     {
         return false;
     }
     QJsonParseError parseErr;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseErr);
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseErr);
     if (parseErr.error != QJsonParseError::NoError || !doc.isObject())
     {
         return false;
@@ -1278,16 +1453,37 @@ bool loadCatalogCache(QVector<CatalogApp>& outApps, const QVariantMap& expectedF
     return !outApps.isEmpty();
 }
 
+bool isValidFlatpakRemote(const QString& remote)
+{
+    if (remote.isEmpty() || remote.size() > 64 || remote.contains(QLatin1String("..")))
+    {
+        return false;
+    }
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"));
+    return re.match(remote).hasMatch();
+}
+
+bool isValidDesktopLaunchable(const QString& launchable)
+{
+    if (launchable.isEmpty() || launchable.size() > 263 || launchable.contains(QLatin1String("..")))
+    {
+        return false;
+    }
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}(\\.desktop)?$"));
+    return re.match(launchable).hasMatch();
+}
+
 QString detectPreferredFlathubScope()
 {
-    if (QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty())
+    const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
+    if (flatpakBin.isEmpty())
     {
         return QStringLiteral("--system");
     }
     QByteArray out, err;
     int code = 0;
     QString startErr;
-    if (runSimpleCommand(QStringLiteral("flatpak"),
+    if (runSimpleCommand(flatpakBin,
             {QStringLiteral("remotes"), QStringLiteral("--columns=name,options")}, 8000, out, err, code, startErr))
     {
         bool hasUser = false;
@@ -1329,8 +1525,16 @@ PkgCatalogManager::PkgCatalogManager(QObject* parent) : QObject(parent) {}
 PkgCatalogManager::~PkgCatalogManager()
 {
     m_destroyed = true;
+    m_shutdownFlag->store(true);
     cancelAurSearch();
     cancelOperation();
+    for (const auto& wt : m_workerThreads)
+    {
+        if (wt && wt->isRunning())
+        {
+            wt->wait(2000);
+        }
+    }
 }
 
 void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
@@ -1342,8 +1546,9 @@ void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
     m_loadingCatalog = true;
     emit catalogLoadStarted();
 
+    const auto cancelFlag = m_shutdownFlag;
     QPointer<PkgCatalogManager> self(this);
-    QThread* thread = QThread::create([self, forceRebuild]() {
+    QThread* thread = QThread::create([self, forceRebuild, cancelFlag]() {
         CatalogLoadResult result;
 
         QDir swDir(QStringLiteral("/usr/share/swcatalog/xml"));
@@ -1367,9 +1572,14 @@ void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
         }
         else
         {
+            const QString gzipBin = findTrustedSystemBinary(QStringLiteral("gzip"));
             QVector<CatalogApp> repoApps;
             for (const QString& gzPath : swFiles)
             {
+                if (cancelFlag->load())
+                {
+                    return;
+                }
                 const QString base = QFileInfo(gzPath).fileName();
                 QString repoShort = base;
                 if (repoShort.endsWith(QStringLiteral(".xml.gz")))
@@ -1382,18 +1592,28 @@ void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
                 QByteArray xmlBytes, errBytes;
                 int code = 0;
                 QString startErr;
-                if (!runSimpleCommand(
-                        QStringLiteral("gzip"), {QStringLiteral("-dc"), gzPath}, 30000, xmlBytes, errBytes, code, startErr))
+                if (gzipBin.isEmpty() || !runSimpleCommand(
+                        gzipBin, {QStringLiteral("-dc"), gzPath}, 30000, xmlBytes, errBytes, code, startErr,
+                        kMaxAppStreamDecompressedBytes, cancelFlag))
                 {
+                    if (cancelFlag->load())
+                    {
+                        return;
+                    }
                     PkgErrorInfo err;
                     err.failed = true;
                     err.title = QStringLiteral("Failed to decompress AppStream catalog %1").arg(base);
-                    err.command = formatCommandLine(QStringLiteral("gzip"), {QStringLiteral("-dc"), gzPath});
-                    err.exitCode = code;
+                    err.command = formatCommandLine(gzipBin.isEmpty() ? QStringLiteral("gzip") : gzipBin,
+                        {QStringLiteral("-dc"), gzPath});
+                    err.exitCode = gzipBin.isEmpty() ? -1 : code;
                     err.stderrText = QString::fromUtf8(errBytes).trimmed();
                     if (err.stderrText.isEmpty() && !startErr.isEmpty())
                     {
                         err.stderrText = startErr;
+                    }
+                    else if (err.stderrText.isEmpty() && gzipBin.isEmpty())
+                    {
+                        err.stderrText = QStringLiteral("Trusted gzip binary not found.");
                     }
                     err.timestamp = nowIsoStamp();
                     result.errors.append(err);
@@ -1433,12 +1653,16 @@ void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
             }
         }
 
+        if (cancelFlag->load())
+        {
+            return;
+        }
         QSet<QString> repoPkgs;
         QVector<InstalledFlatpakInfo> flatpaks;
-        queryLiveInstalledState(repoPkgs, flatpaks, result.errors);
+        queryLiveInstalledState(repoPkgs, flatpaks, result.errors, cancelFlag);
         applyInstalledStateToApps(result.apps, repoPkgs, flatpaks);
 
-        if (self)
+        if (self && !cancelFlag->load())
         {
             QMetaObject::invokeMethod(
                 self,
@@ -1453,6 +1677,9 @@ void PkgCatalogManager::loadCatalogAsync(bool forceRebuild)
                 Qt::QueuedConnection);
         }
     });
+    m_workerThreads.erase(std::remove_if(m_workerThreads.begin(), m_workerThreads.end(),
+        [](const QPointer<QThread>& t) { return !t || !t->isRunning(); }), m_workerThreads.end());
+    m_workerThreads.append(thread);
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     thread->start();
 }
@@ -1474,19 +1701,25 @@ void PkgCatalogManager::loadArtcraftCatalogAsync(bool forceRefresh)
                             (QDateTime::currentSecsSinceEpoch() - cacheFi.lastModified().toSecsSinceEpoch()) < maxAgeSecs;
 
     auto finishWithBytes = [this, iconDir](const QByteArray& bytes, const PkgErrorInfo& err) {
+        const auto cancelFlag = m_shutdownFlag;
         QPointer<PkgCatalogManager> self(this);
-        QThread* thread = QThread::create([self, bytes, iconDir, err]() {
+        QThread* thread = QThread::create([self, bytes, iconDir, err, cancelFlag]() {
             QVector<CatalogApp> apps;
+            PkgErrorInfo finalErr = err;
             if (!bytes.isEmpty())
             {
                 apps = parseArtcraftOciIndexJson(bytes, iconDir);
             }
-            if (!apps.isEmpty())
+            if (!apps.isEmpty() && !cancelFlag->load())
             {
                 QSet<QString> repoPkgs;
                 QVector<InstalledFlatpakInfo> flatpaks;
                 QVector<PkgErrorInfo> stateErrs;
-                queryLiveInstalledState(repoPkgs, flatpaks, stateErrs);
+                queryLiveInstalledState(repoPkgs, flatpaks, stateErrs, cancelFlag);
+                if (!finalErr.failed && !stateErrs.isEmpty())
+                {
+                    finalErr = stateErrs.first();
+                }
                 QHash<QString, InstalledFlatpakInfo> fpMap;
                 for (const auto& fp : flatpaks)
                 {
@@ -1502,36 +1735,35 @@ void PkgCatalogManager::loadArtcraftCatalogAsync(bool forceRefresh)
                     }
                 }
             }
-            if (self)
+            if (self && !cancelFlag->load())
             {
                 QMetaObject::invokeMethod(
                     self,
-                    [self, apps, err]() {
+                    [self, apps, finalErr]() {
                         if (!self || self->m_destroyed)
                         {
                             return;
                         }
                         self->m_loadingArtcraft = false;
-                        emit self->artcraftCatalogLoaded(apps, err);
+                        emit self->artcraftCatalogLoaded(apps, finalErr);
                     },
                     Qt::QueuedConnection);
             }
         });
+        m_workerThreads.erase(std::remove_if(m_workerThreads.begin(), m_workerThreads.end(),
+            [](const QPointer<QThread>& t) { return !t || !t->isRunning(); }), m_workerThreads.end());
+        m_workerThreads.append(thread);
         connect(thread, &QThread::finished, thread, &QObject::deleteLater);
         thread->start();
     };
 
     if (!forceRefresh && cacheFresh)
     {
-        QFile f(cachePath);
-        if (f.open(QIODevice::ReadOnly))
+        QByteArray cached;
+        if (readRegularFileBounded(cachePath, kMaxArtcraftJsonBytes, cached) && !cached.isEmpty())
         {
-            const QByteArray cached = f.readAll();
-            if (!cached.isEmpty())
-            {
-                finishWithBytes(cached, {});
-                return;
-            }
+            finishWithBytes(cached, {});
+            return;
         }
     }
 
@@ -1544,48 +1776,91 @@ void PkgCatalogManager::loadArtcraftCatalogAsync(bool forceRefresh)
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setTransferTimeout(15000);
     QNetworkReply* reply = m_net->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, cachePath, urlStr, finishWithBytes]() {
+    auto bodyBuf = std::make_shared<QByteArray>();
+    auto overflow = std::make_shared<bool>(false);
+    auto timedOut = std::make_shared<bool>(false);
+
+    auto* deadline = new QTimer(reply);
+    deadline->setSingleShot(true);
+    connect(deadline, &QTimer::timeout, reply, [reply, timedOut]() {
+        *timedOut = true;
+        reply->abort();
+    });
+    deadline->start(30000);
+
+    connect(reply, &QNetworkReply::readyRead, this, [reply, bodyBuf, overflow]() {
+        const QByteArray chunk = reply->readAll();
+        if (bodyBuf->size() + chunk.size() > kMaxArtcraftJsonBytes)
+        {
+            *overflow = true;
+            bodyBuf->clear();
+            reply->abort();
+            return;
+        }
+        bodyBuf->append(chunk);
+    });
+    connect(reply, &QNetworkReply::finished, this,
+        [reply, deadline, bodyBuf, overflow, timedOut, cachePath, urlStr, finishWithBytes]() {
+        deadline->stop();
         reply->deleteLater();
+        const QByteArray tail = reply->readAll();
+        if (!*overflow && !tail.isEmpty())
+        {
+            if (bodyBuf->size() + tail.size() > kMaxArtcraftJsonBytes)
+            {
+                *overflow = true;
+                bodyBuf->clear();
+            }
+            else
+            {
+                bodyBuf->append(tail);
+            }
+        }
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray body = reply->readAll();
-        if (reply->error() != QNetworkReply::NoError || (httpStatus > 0 && httpStatus >= 400))
+        const QUrl finalUrl = reply->url();
+        const bool badHost = (finalUrl.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0) ||
+                             (finalUrl.host().compare(QLatin1String("getartcraft.com"), Qt::CaseInsensitive) != 0);
+        if (*overflow || *timedOut || badHost || reply->error() != QNetworkReply::NoError ||
+            (httpStatus > 0 && httpStatus >= 400))
         {
             PkgErrorInfo err;
             err.failed = true;
             err.title = QStringLiteral("Failed to fetch ArtCraft catalog");
             err.command = QStringLiteral("GET ") + urlStr;
             err.exitCode = httpStatus > 0 ? httpStatus : static_cast<int>(reply->error());
-            err.stderrText = reply->errorString();
-            if (!body.isEmpty())
+            if (*overflow)
             {
-                err.stdoutText = QString::fromUtf8(body.left(4096)).trimmed();
+                err.stderrText = QStringLiteral("ArtCraft catalog response exceeded 8 MiB limit.");
+            }
+            else if (*timedOut)
+            {
+                err.stderrText = QStringLiteral("ArtCraft catalog request timed out.");
+            }
+            else if (badHost)
+            {
+                err.stderrText = QStringLiteral("Unexpected redirect host: %1").arg(finalUrl.toString());
+            }
+            else
+            {
+                err.stderrText = reply->errorString();
+            }
+            if (!bodyBuf->isEmpty())
+            {
+                err.stdoutText = QString::fromUtf8(bodyBuf->left(4096)).trimmed();
             }
             err.timestamp = nowIsoStamp();
 
             QByteArray fallback;
-            QFile f(cachePath);
-            if (f.open(QIODevice::ReadOnly))
-            {
-                fallback = f.readAll();
-            }
+            readRegularFileBounded(cachePath, kMaxArtcraftJsonBytes, fallback);
             finishWithBytes(fallback, err);
             return;
         }
 
-        if (!body.isEmpty())
+        if (!bodyBuf->isEmpty())
         {
-            QDir().mkpath(QFileInfo(cachePath).path());
-            QSaveFile sf(cachePath);
-            if (sf.open(QIODevice::WriteOnly))
-            {
-                sf.write(body);
-                if (sf.commit())
-                {
-                    QFile::setPermissions(cachePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-                }
-            }
+            writePrivateFileAtomic(cachePath, *bodyBuf);
         }
-        finishWithBytes(body, {});
+        finishWithBytes(*bodyBuf, {});
     });
 }
 
@@ -1596,13 +1871,14 @@ void PkgCatalogManager::refreshInstalledStateAsync()
         return;
     }
     m_refreshingInstalled = true;
+    const auto cancelFlag = m_shutdownFlag;
     QPointer<PkgCatalogManager> self(this);
-    QThread* thread = QThread::create([self]() {
+    QThread* thread = QThread::create([self, cancelFlag]() {
         QSet<QString> repoPkgs;
         QVector<InstalledFlatpakInfo> flatpaks;
         QVector<PkgErrorInfo> errors;
-        queryLiveInstalledState(repoPkgs, flatpaks, errors);
-        if (self)
+        queryLiveInstalledState(repoPkgs, flatpaks, errors, cancelFlag);
+        if (self && !cancelFlag->load())
         {
             QMetaObject::invokeMethod(
                 self,
@@ -1617,6 +1893,9 @@ void PkgCatalogManager::refreshInstalledStateAsync()
                 Qt::QueuedConnection);
         }
     });
+    m_workerThreads.erase(std::remove_if(m_workerThreads.begin(), m_workerThreads.end(),
+        [](const QPointer<QThread>& t) { return !t || !t->isRunning(); }), m_workerThreads.end());
+    m_workerThreads.append(thread);
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     thread->start();
 }
@@ -1630,12 +1909,13 @@ void PkgCatalogManager::searchAur(const QString& query)
         emit aurSearchFinished({}, {});
         return;
     }
-    if (QStandardPaths::findExecutable(QStringLiteral("pamac")).isEmpty())
+    const QString pamacBin = findTrustedSystemBinary(QStringLiteral("pamac"));
+    if (pamacBin.isEmpty())
     {
         PkgErrorInfo err;
         err.failed = true;
         err.title = QStringLiteral("AUR search unavailable");
-        err.command = QStringLiteral("pamac search --aur ") + trimmed;
+        err.command = QStringLiteral("pamac search --aur -- ") + trimmed;
         err.exitCode = -1;
         err.stderrText = QStringLiteral("pamac is not installed on this system.");
         err.timestamp = nowIsoStamp();
@@ -1647,15 +1927,15 @@ void PkgCatalogManager::searchAur(const QString& query)
     m_aurProc = proc;
     m_aurStdout.clear();
     m_aurStderr.clear();
-    const QStringList args = {QStringLiteral("search"), QStringLiteral("--aur"), trimmed};
-    m_aurCmd = formatCommandLine(QStringLiteral("pamac"), args);
+    const QStringList args = {QStringLiteral("search"), QStringLiteral("--aur"), QStringLiteral("--"), trimmed};
+    m_aurCmd = formatCommandLine(pamacBin, args);
     emit aurSearchStarted();
 
     connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
-        if (m_aurProc == proc) m_aurStdout.append(proc->readAllStandardOutput());
+        if (m_aurProc == proc) appendCapped(m_aurStdout, proc->readAllStandardOutput(), kMaxAurStdoutBytes);
     });
     connect(proc, &QProcess::readyReadStandardError, this, [this, proc]() {
-        if (m_aurProc == proc) m_aurStderr.append(proc->readAllStandardError());
+        if (m_aurProc == proc) appendCapped(m_aurStderr, proc->readAllStandardError(), kMaxCapturedProcBytes);
     });
     connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError pe) {
         if (pe == QProcess::FailedToStart && m_aurProc == proc)
@@ -1678,8 +1958,8 @@ void PkgCatalogManager::searchAur(const QString& query)
             proc->deleteLater();
             return;
         }
-        m_aurStdout.append(proc->readAllStandardOutput());
-        m_aurStderr.append(proc->readAllStandardError());
+        appendCapped(m_aurStdout, proc->readAllStandardOutput(), kMaxAurStdoutBytes);
+        appendCapped(m_aurStderr, proc->readAllStandardError(), kMaxCapturedProcBytes);
         const QString outText = QString::fromUtf8(m_aurStdout);
         const QString errText = QString::fromUtf8(m_aurStderr);
         const QString cmd = m_aurCmd;
@@ -1703,7 +1983,8 @@ void PkgCatalogManager::searchAur(const QString& query)
         emit aurSearchFinished(parsePamacSearchOutput(outText, true), {});
     });
 
-    proc->start(QStringLiteral("pamac"), args);
+    proc->setChildProcessModifier([]() { ::setsid(); });
+    proc->start(pamacBin, args);
 }
 
 void PkgCatalogManager::cancelAurSearch()
@@ -1713,6 +1994,7 @@ void PkgCatalogManager::cancelAurSearch()
         QProcess* p = m_aurProc;
         m_aurProc = nullptr;
         p->kill();
+        p->waitForFinished(1000);
         p->deleteLater();
     }
 }
@@ -1723,15 +2005,23 @@ void PkgCatalogManager::installApp(const CatalogApp& app, PkgSource chosenSource
     {
         return;
     }
+    m_opQueue.clear();
 
-    const bool hasPamac = !QStandardPaths::findExecutable(QStringLiteral("pamac")).isEmpty();
+    const QString pamacBin = findTrustedSystemBinary(QStringLiteral("pamac"));
+    const QString pkexecBin = findTrustedSystemBinary(QStringLiteral("pkexec"));
+    const QString pacmanBin = findTrustedSystemBinary(QStringLiteral("pacman"));
+    const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
+    const bool hasPamac = !pamacBin.isEmpty();
+
     if (chosenSource == PkgSource::Flatpak)
     {
-        if (app.flatpakId.isEmpty())
+        if (flatpakBin.isEmpty() || !isValidFlatpakAppId(app.flatpakId))
         {
             PkgErrorInfo err;
             err.failed = true;
-            err.title = QStringLiteral("Missing Flatpak ID for %1").arg(app.name);
+            err.title = flatpakBin.isEmpty()
+                            ? QStringLiteral("Flatpak is not installed.")
+                            : QStringLiteral("Invalid Flatpak ID for %1").arg(app.name);
             err.exitCode = -1;
             err.timestamp = nowIsoStamp();
             emit operationFinished(false, err);
@@ -1742,12 +2032,21 @@ void PkgCatalogManager::installApp(const CatalogApp& app, PkgSource chosenSource
         const QString remote = isArtcraftRemote ? QStringLiteral("artcraft-oci")
                              : app.flatpakOrigin.isEmpty() ? QStringLiteral("flathub")
                                                            : app.flatpakOrigin;
-        m_opQueue.clear();
+        if (!isValidFlatpakRemote(remote))
+        {
+            PkgErrorInfo err;
+            err.failed = true;
+            err.title = QStringLiteral("Invalid Flatpak remote for %1").arg(app.name);
+            err.exitCode = -1;
+            err.timestamp = nowIsoStamp();
+            emit operationFinished(false, err);
+            return;
+        }
         if (isArtcraftRemote)
         {
             m_opQueue.append(PendingStep{
                 QStringLiteral("Configuring ArtCraft OCI Flatpak remote\u2026"),
-                QStringLiteral("flatpak"),
+                flatpakBin,
                 {QStringLiteral("remote-add"), QStringLiteral("--user"), QStringLiteral("--if-not-exists"),
                     QStringLiteral("artcraft-oci"), QStringLiteral("https://getartcraft.com/artcraft-oci.flatpakrepo")},
                 false,
@@ -1755,9 +2054,9 @@ void PkgCatalogManager::installApp(const CatalogApp& app, PkgSource chosenSource
         }
         m_opQueue.append(PendingStep{
             QStringLiteral("Installing %1 (Flatpak)\u2026").arg(app.name),
-            QStringLiteral("flatpak"),
-            {QStringLiteral("install"), scope, QStringLiteral("--noninteractive"), QStringLiteral("-y"), remote,
-                app.flatpakId},
+            flatpakBin,
+            {QStringLiteral("install"), scope, QStringLiteral("--noninteractive"), QStringLiteral("-y"),
+                QStringLiteral("--"), remote, app.flatpakId},
             true,
         });
         runNextOpStep();
@@ -1766,30 +2065,30 @@ void PkgCatalogManager::installApp(const CatalogApp& app, PkgSource chosenSource
 
     if (chosenSource == PkgSource::Aur)
     {
-        if (app.aurPkgName.isEmpty() || !hasPamac)
+        if (!isValidPkgName(app.aurPkgName) || !hasPamac)
         {
             PkgErrorInfo err;
             err.failed = true;
             err.title = QStringLiteral("Cannot build AUR package %1").arg(app.name);
             err.exitCode = -1;
-            err.stderrText = hasPamac ? QStringLiteral("AUR package name is empty.")
+            err.stderrText = hasPamac ? QStringLiteral("Invalid or empty AUR package name.")
                                       : QStringLiteral("pamac is required to build AUR packages.");
             err.timestamp = nowIsoStamp();
             emit operationFinished(false, err);
             return;
         }
         startProcessOperation(QStringLiteral("Building %1 (AUR)\u2026").arg(app.name),
-            QStringLiteral("pamac"),
+            pamacBin,
             {QStringLiteral("build"), QStringLiteral("--no-confirm"), app.aurPkgName});
         return;
     }
 
     // Repo install
-    if (app.repoPkgName.isEmpty())
+    if (!isValidPkgName(app.repoPkgName))
     {
         PkgErrorInfo err;
         err.failed = true;
-        err.title = QStringLiteral("Missing package name for %1").arg(app.name);
+        err.title = QStringLiteral("Invalid or missing package name for %1").arg(app.name);
         err.exitCode = -1;
         err.timestamp = nowIsoStamp();
         emit operationFinished(false, err);
@@ -1798,15 +2097,24 @@ void PkgCatalogManager::installApp(const CatalogApp& app, PkgSource chosenSource
     if (hasPamac)
     {
         startProcessOperation(QStringLiteral("Installing %1\u2026").arg(app.name),
-            QStringLiteral("pamac"),
+            pamacBin,
             {QStringLiteral("install"), QStringLiteral("--no-confirm"), QStringLiteral("--no-upgrade"),
                 app.repoPkgName});
     }
-    else
+    else if (!pkexecBin.isEmpty() && !pacmanBin.isEmpty())
     {
         startProcessOperation(QStringLiteral("Installing %1\u2026").arg(app.name),
-            QStringLiteral("pkexec"),
-            {QStringLiteral("pacman"), QStringLiteral("-S"), QStringLiteral("--noconfirm"), app.repoPkgName});
+            pkexecBin,
+            {pacmanBin, QStringLiteral("-S"), QStringLiteral("--noconfirm"), QStringLiteral("--"), app.repoPkgName});
+    }
+    else
+    {
+        PkgErrorInfo err;
+        err.failed = true;
+        err.title = QStringLiteral("No supported package manager found.");
+        err.exitCode = -1;
+        err.timestamp = nowIsoStamp();
+        emit operationFinished(false, err);
     }
 }
 
@@ -1816,18 +2124,35 @@ void PkgCatalogManager::removeApp(const CatalogApp& app, PkgSource chosenSource)
     {
         return;
     }
+    m_opQueue.clear();
 
-    const bool hasPamac = !QStandardPaths::findExecutable(QStringLiteral("pamac")).isEmpty();
+    const QString pamacBin = findTrustedSystemBinary(QStringLiteral("pamac"));
+    const QString pkexecBin = findTrustedSystemBinary(QStringLiteral("pkexec"));
+    const QString pacmanBin = findTrustedSystemBinary(QStringLiteral("pacman"));
+    const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
+    const bool hasPamac = !pamacBin.isEmpty();
+
     if (chosenSource == PkgSource::Flatpak)
     {
+        if (flatpakBin.isEmpty() || !isValidFlatpakAppId(app.flatpakId))
+        {
+            PkgErrorInfo err;
+            err.failed = true;
+            err.title = flatpakBin.isEmpty()
+                            ? QStringLiteral("Flatpak is not installed.")
+                            : QStringLiteral("Invalid Flatpak ID for %1").arg(app.name);
+            err.exitCode = -1;
+            err.timestamp = nowIsoStamp();
+            emit operationFinished(false, err);
+            return;
+        }
         const bool isUser = app.flatpakIsUser || app.flatpakOrigin == QLatin1String("artcraft-oci") || app.isArtcraft;
         const QString scope = isUser ? QStringLiteral("--user") : QStringLiteral("--system");
-        m_opQueue.clear();
         m_opQueue.append(PendingStep{
             QStringLiteral("Removing %1 (Flatpak)\u2026").arg(app.name),
-            QStringLiteral("flatpak"),
+            flatpakBin,
             {QStringLiteral("uninstall"), scope, QStringLiteral("--noninteractive"), QStringLiteral("-y"),
-                app.flatpakId},
+                QStringLiteral("--"), app.flatpakId},
             true,
         });
         runNextOpStep();
@@ -1835,11 +2160,11 @@ void PkgCatalogManager::removeApp(const CatalogApp& app, PkgSource chosenSource)
     }
 
     const QString pkg = (chosenSource == PkgSource::Aur && !app.aurPkgName.isEmpty()) ? app.aurPkgName : app.repoPkgName;
-    if (pkg.isEmpty())
+    if (!isValidPkgName(pkg))
     {
         PkgErrorInfo err;
         err.failed = true;
-        err.title = QStringLiteral("Missing package name to remove %1").arg(app.name);
+        err.title = QStringLiteral("Invalid or missing package name to remove %1").arg(app.name);
         err.exitCode = -1;
         err.timestamp = nowIsoStamp();
         emit operationFinished(false, err);
@@ -1848,14 +2173,23 @@ void PkgCatalogManager::removeApp(const CatalogApp& app, PkgSource chosenSource)
     if (hasPamac)
     {
         startProcessOperation(QStringLiteral("Removing %1\u2026").arg(app.name),
-            QStringLiteral("pamac"),
+            pamacBin,
             {QStringLiteral("remove"), QStringLiteral("--no-confirm"), pkg});
+    }
+    else if (!pkexecBin.isEmpty() && !pacmanBin.isEmpty())
+    {
+        startProcessOperation(QStringLiteral("Removing %1\u2026").arg(app.name),
+            pkexecBin,
+            {pacmanBin, QStringLiteral("-Rs"), QStringLiteral("--noconfirm"), QStringLiteral("--"), pkg});
     }
     else
     {
-        startProcessOperation(QStringLiteral("Removing %1\u2026").arg(app.name),
-            QStringLiteral("pkexec"),
-            {QStringLiteral("pacman"), QStringLiteral("-Rs"), QStringLiteral("--noconfirm"), pkg});
+        PkgErrorInfo err;
+        err.failed = true;
+        err.title = QStringLiteral("No supported package manager found.");
+        err.exitCode = -1;
+        err.timestamp = nowIsoStamp();
+        emit operationFinished(false, err);
     }
 }
 
@@ -1863,7 +2197,9 @@ bool PkgCatalogManager::launchApp(const CatalogApp& app, PkgSource preferredSour
 {
     if (preferredSource == PkgSource::Flatpak && app.installedFlatpak && !app.flatpakId.isEmpty())
     {
-        if (QProcess::startDetached(QStringLiteral("flatpak"), {QStringLiteral("run"), app.flatpakId}))
+        const QString flatpakBin = findTrustedSystemBinary(QStringLiteral("flatpak"));
+        if (!flatpakBin.isEmpty() && isValidFlatpakAppId(app.flatpakId) &&
+            QProcess::startDetached(flatpakBin, {QStringLiteral("run"), QStringLiteral("--"), app.flatpakId}))
         {
             return true;
         }
@@ -1871,9 +2207,11 @@ bool PkgCatalogManager::launchApp(const CatalogApp& app, PkgSource preferredSour
         {
             outError->failed = true;
             outError->title = QStringLiteral("Failed to launch %1").arg(app.name);
-            outError->command = QStringLiteral("flatpak run ") + app.flatpakId;
+            outError->command = QStringLiteral("flatpak run -- ") + app.flatpakId;
             outError->exitCode = -1;
-            outError->stderrText = QStringLiteral("Could not start flatpak process.");
+            outError->stderrText = isValidFlatpakAppId(app.flatpakId)
+                                       ? QStringLiteral("Could not start flatpak process.")
+                                       : QStringLiteral("Invalid Flatpak application ID.");
             outError->timestamp = nowIsoStamp();
         }
         return false;
@@ -1881,7 +2219,9 @@ bool PkgCatalogManager::launchApp(const CatalogApp& app, PkgSource preferredSour
 
     if (!app.launchable.isEmpty())
     {
-        if (QProcess::startDetached(QStringLiteral("gtk-launch"), {app.launchable}))
+        const QString gtkLaunchBin = findTrustedSystemBinary(QStringLiteral("gtk-launch"));
+        if (!gtkLaunchBin.isEmpty() && isValidDesktopLaunchable(app.launchable) &&
+            QProcess::startDetached(gtkLaunchBin, {QStringLiteral("--"), app.launchable}))
         {
             return true;
         }
@@ -1889,9 +2229,11 @@ bool PkgCatalogManager::launchApp(const CatalogApp& app, PkgSource preferredSour
         {
             outError->failed = true;
             outError->title = QStringLiteral("Failed to launch %1").arg(app.name);
-            outError->command = QStringLiteral("gtk-launch ") + app.launchable;
+            outError->command = QStringLiteral("gtk-launch -- ") + app.launchable;
             outError->exitCode = -1;
-            outError->stderrText = QStringLiteral("Could not launch desktop entry '%1'.").arg(app.launchable);
+            outError->stderrText = isValidDesktopLaunchable(app.launchable)
+                                       ? QStringLiteral("Could not launch desktop entry '%1'.").arg(app.launchable)
+                                       : QStringLiteral("Invalid desktop entry identifier.");
             outError->timestamp = nowIsoStamp();
         }
         return false;
@@ -1943,7 +2285,7 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
 
     connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
         const QByteArray chunk = proc->readAllStandardOutput();
-        m_opStdout.append(chunk);
+        appendCapped(m_opStdout, chunk, kMaxCapturedProcBytes);
         const QString text = QString::fromUtf8(chunk);
         for (const QString& line : text.split(QRegularExpression(QStringLiteral("[\r\n]+")), Qt::SkipEmptyParts))
         {
@@ -1953,7 +2295,7 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
     });
     connect(proc, &QProcess::readyReadStandardError, this, [this, proc]() {
         const QByteArray chunk = proc->readAllStandardError();
-        m_opStderr.append(chunk);
+        appendCapped(m_opStderr, chunk, kMaxCapturedProcBytes);
         const QString text = QString::fromUtf8(chunk);
         for (const QString& line : text.split(QRegularExpression(QStringLiteral("[\r\n]+")), Qt::SkipEmptyParts))
         {
@@ -1964,6 +2306,7 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
     connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError pe) {
         if (pe == QProcess::FailedToStart && m_opProc == proc)
         {
+            m_opQueue.clear();
             PkgErrorInfo err;
             err.failed = true;
             err.title = m_opTitle + QStringLiteral(" failed to start");
@@ -1977,10 +2320,8 @@ void PkgCatalogManager::startProcessOperation(const QString& title, const QStrin
         }
     });
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus status) {
-        const QByteArray tailOut = proc->readAllStandardOutput();
-        const QByteArray tailErr = proc->readAllStandardError();
-        m_opStdout.append(tailOut);
-        m_opStderr.append(tailErr);
+        appendCapped(m_opStdout, proc->readAllStandardOutput(), kMaxCapturedProcBytes);
+        appendCapped(m_opStderr, proc->readAllStandardError(), kMaxCapturedProcBytes);
 
         const bool cancelled = m_opCancelled;
         const QString title = m_opTitle;

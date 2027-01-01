@@ -128,9 +128,25 @@ AdminOpResult dbusResultFromReply(const QDBusMessage& reply, const QString& titl
 AdminOpResult runPkexec(const QString& title, const QString& program, const QStringList& args)
 {
     AdminOpResult res;
-    res.command = QStringLiteral("pkexec ") + program + QLatin1Char(' ') + args.join(QLatin1Char(' '));
+    if (!program.startsWith(QLatin1Char('/')))
+    {
+        res.title = title;
+        res.exitCode = -1;
+        res.stderrText = QStringLiteral("Refusing to run non-absolute helper path: %1").arg(program);
+        return res;
+    }
+    const QString pkexecBin = QStringLiteral("/usr/bin/pkexec");
+    if (!QFileInfo(pkexecBin).isExecutable())
+    {
+        res.title = title;
+        res.exitCode = -1;
+        res.stderrText = QStringLiteral("/usr/bin/pkexec is not installed or not executable.");
+        return res;
+    }
+    res.command = pkexecBin + QLatin1Char(' ') + program + QLatin1Char(' ') + args.join(QLatin1Char(' '));
     QProcess proc;
-    proc.start(QStringLiteral("pkexec"), QStringList{program} + args);
+    proc.setChildProcessModifier([]() { ::setsid(); });
+    proc.start(pkexecBin, QStringList{program} + args);
     if (!proc.waitForStarted(10000))
     {
         res.title = title;
@@ -157,6 +173,89 @@ AdminOpResult runPkexec(const QString& title, const QString& program, const QStr
     }
     res.title = title;
     return res;
+}
+
+QString findTrustedAdminBinary(const QString& name)
+{
+    if (name.isEmpty() || name.contains(QLatin1Char('/')) || name.contains(QLatin1String("..")))
+    {
+        return {};
+    }
+    for (const QString& dir : {QStringLiteral("/usr/bin"), QStringLiteral("/usr/sbin")})
+    {
+        const QString candidate = dir + QLatin1Char('/') + name;
+        const QFileInfo fi(candidate);
+        if (fi.exists() && fi.isExecutable() && !fi.isDir())
+        {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+void wipeQString(QString& s)
+{
+    if (!s.isEmpty())
+    {
+        explicit_bzero(s.data(), static_cast<size_t>(s.size()) * sizeof(QChar));
+        s.clear();
+    }
+}
+
+QString hashPasswordWithPrefix(const QString& password, const char* prefix, unsigned long count, QString* outError)
+{
+    if (password.isEmpty())
+    {
+        if (outError) *outError = QStringLiteral("Password must not be empty.");
+        return {};
+    }
+
+    char randBytes[16];
+    quint32* words = reinterpret_cast<quint32*>(randBytes);
+    QRandomGenerator::system()->fillRange(words, 4);
+
+    char saltBuf[CRYPT_GENSALT_OUTPUT_SIZE];
+    memset(saltBuf, 0, sizeof(saltBuf));
+    if (crypt_gensalt_rn(prefix, count, randBytes, static_cast<int>(sizeof(randBytes)), saltBuf,
+            static_cast<int>(sizeof(saltBuf))) == nullptr)
+    {
+        explicit_bzero(randBytes, sizeof(randBytes));
+        if (outError) *outError = QStringLiteral("Failed to generate password salt.");
+        return {};
+    }
+    explicit_bzero(randBytes, sizeof(randBytes));
+
+    QByteArray pwBytes = password.toUtf8();
+    struct crypt_data cdata;
+    memset(&cdata, 0, sizeof(cdata));
+    const char* hashed = crypt_r(pwBytes.constData(), saltBuf, &cdata);
+    const QString result = hashed ? QString::fromLatin1(hashed) : QString();
+
+    explicit_bzero(pwBytes.data(), static_cast<size_t>(pwBytes.size()));
+    explicit_bzero(&cdata, sizeof(cdata));
+    explicit_bzero(saltBuf, sizeof(saltBuf));
+
+    if (result.isEmpty() || !result.startsWith(QLatin1String(prefix)))
+    {
+        if (outError) *outError = QStringLiteral("crypt_r failed to hash password.");
+        return {};
+    }
+    return result;
+}
+
+AdminOpResult setPasswordHash(const QString& dbusPath, QString& pwHash, const QString& hint)
+{
+    if (dbusPath.isEmpty())
+    {
+        wipeQString(pwHash);
+        return {false, QStringLiteral("AccountsService unavailable"), QString(), -1, {},
+            QStringLiteral("Could not locate user object in org.freedesktop.Accounts.")};
+    }
+    const QDBusMessage reply = callAccountsDbus(dbusPath, QLatin1String(kAccountsUserIface),
+        QStringLiteral("SetPassword"), {pwHash, hint});
+    wipeQString(pwHash);
+    return dbusResultFromReply(reply, QStringLiteral("Failed to change password"),
+        QStringLiteral("org.freedesktop.Accounts.User.SetPassword(<redacted>, hint)"));
 }
 
 } // namespace
@@ -208,45 +307,20 @@ QStringList loadAvailableShells(const QString& shellsPath)
     return shells;
 }
 
+QString hashPassword(const QString& password, QString* outError)
+{
+    QString err;
+    const QString yescrypt = hashPasswordWithPrefix(password, "$y$", 0, &err);
+    if (!yescrypt.isEmpty())
+    {
+        return yescrypt;
+    }
+    return hashPasswordSha512(password, outError);
+}
+
 QString hashPasswordSha512(const QString& password, QString* outError)
 {
-    if (password.isEmpty())
-    {
-        if (outError) *outError = QStringLiteral("Password must not be empty.");
-        return {};
-    }
-
-    char randBytes[16];
-    quint32* words = reinterpret_cast<quint32*>(randBytes);
-    QRandomGenerator::system()->fillRange(words, 4);
-
-    char saltBuf[CRYPT_GENSALT_OUTPUT_SIZE];
-    memset(saltBuf, 0, sizeof(saltBuf));
-    if (crypt_gensalt_rn("$6$", 0, randBytes, static_cast<int>(sizeof(randBytes)), saltBuf,
-            static_cast<int>(sizeof(saltBuf))) == nullptr)
-    {
-        explicit_bzero(randBytes, sizeof(randBytes));
-        if (outError) *outError = QStringLiteral("Failed to generate SHA-512 password salt.");
-        return {};
-    }
-    explicit_bzero(randBytes, sizeof(randBytes));
-
-    QByteArray pwBytes = password.toUtf8();
-    struct crypt_data cdata;
-    memset(&cdata, 0, sizeof(cdata));
-    const char* hashed = crypt_r(pwBytes.constData(), saltBuf, &cdata);
-    const QString result = hashed ? QString::fromLatin1(hashed) : QString();
-
-    explicit_bzero(pwBytes.data(), static_cast<size_t>(pwBytes.size()));
-    explicit_bzero(&cdata, sizeof(cdata));
-    explicit_bzero(saltBuf, sizeof(saltBuf));
-
-    if (result.isEmpty() || !result.startsWith(QStringLiteral("$6$")))
-    {
-        if (outError) *outError = QStringLiteral("crypt_r failed to hash password.");
-        return {};
-    }
-    return result;
+    return hashPasswordWithPrefix(password, "$6$", 100000, outError);
 }
 
 bool canDemoteOrDeleteAccount(const QVector<UserAccount>& all, const QString& targetUsername, bool isDelete,
@@ -432,7 +506,7 @@ AdminOpResult createUser(const QString& username, const QString& fullName, bool 
             QStringLiteral("Full name cannot contain ':', ',', or newlines (max 128 chars).")};
     }
     QString hashErr;
-    const QString pwHash = password.isEmpty() ? QString() : hashPasswordSha512(password, &hashErr);
+    QString pwHash = password.isEmpty() ? QString() : hashPassword(password, &hashErr);
     if (!password.isEmpty() && pwHash.isEmpty())
     {
         return {false, QStringLiteral("Failed to hash password"), QString(), -1, {}, hashErr};
@@ -445,6 +519,7 @@ AdminOpResult createUser(const QString& username, const QString& fullName, bool 
         QStringLiteral("org.freedesktop.Accounts.CreateUser(%1, %2, %3)").arg(username, fullName).arg(accType));
     if (!res.ok)
     {
+        wipeQString(pwHash);
         return res;
     }
 
@@ -455,7 +530,7 @@ AdminOpResult createUser(const QString& username, const QString& fullName, bool 
     {
         if (!pwHash.isEmpty())
         {
-            const AdminOpResult pwRes = setPassword(objPath, password, passwordHint);
+            const AdminOpResult pwRes = setPasswordHash(objPath, pwHash, passwordHint);
             if (!pwRes.ok)
             {
                 return pwRes;
@@ -469,6 +544,10 @@ AdminOpResult createUser(const QString& username, const QString& fullName, bool 
                 return shRes;
             }
         }
+    }
+    else
+    {
+        wipeQString(pwHash);
     }
     return res;
 }
@@ -505,9 +584,12 @@ AdminOpResult setRealName(const QString& dbusPath, const QString& username, cons
     {
         return {false, QStringLiteral("Invalid username"), QString(), -1, {}, username};
     }
-    const QString usermodBin =
-        QFile::exists(QStringLiteral("/usr/sbin/usermod")) ? QStringLiteral("/usr/sbin/usermod")
-                                                           : QStringLiteral("usermod");
+    const QString usermodBin = findTrustedAdminBinary(QStringLiteral("usermod"));
+    if (usermodBin.isEmpty())
+    {
+        return {false, QStringLiteral("Failed to update full name"), QString(), -1, {},
+            QStringLiteral("Trusted usermod binary not found.")};
+    }
     return runPkexec(QStringLiteral("Failed to update full name"), usermodBin,
         {QStringLiteral("-c"), fullName, QStringLiteral("--"), username});
 }
@@ -534,15 +616,12 @@ AdminOpResult setPassword(const QString& dbusPath, const QString& password, cons
             QStringLiteral("Could not locate user object in org.freedesktop.Accounts.")};
     }
     QString hashErr;
-    const QString pwHash = hashPasswordSha512(password, &hashErr);
+    QString pwHash = hashPassword(password, &hashErr);
     if (pwHash.isEmpty())
     {
         return {false, QStringLiteral("Failed to hash password"), QString(), -1, {}, hashErr};
     }
-    const QDBusMessage reply = callAccountsDbus(dbusPath, QLatin1String(kAccountsUserIface),
-        QStringLiteral("SetPassword"), {pwHash, hint});
-    return dbusResultFromReply(reply, QStringLiteral("Failed to change password"),
-        QStringLiteral("org.freedesktop.Accounts.User.SetPassword(<redacted>, hint)"));
+    return setPasswordHash(dbusPath, pwHash, hint);
 }
 
 AdminOpResult setLocked(const QString& dbusPath, bool locked)
@@ -614,9 +693,12 @@ AdminOpResult setSupplementaryGroups(const QString& username, const QStringList&
             clean.append(t);
         }
     }
-    const QString usermodBin =
-        QFile::exists(QStringLiteral("/usr/sbin/usermod")) ? QStringLiteral("/usr/sbin/usermod")
-                                                           : QStringLiteral("usermod");
+    const QString usermodBin = findTrustedAdminBinary(QStringLiteral("usermod"));
+    if (usermodBin.isEmpty())
+    {
+        return {false, QStringLiteral("Failed to update group memberships for %1").arg(username), QString(), -1, {},
+            QStringLiteral("Trusted usermod binary not found.")};
+    }
     return runPkexec(QStringLiteral("Failed to update group memberships for %1").arg(username), usermodBin,
         {QStringLiteral("-G"), clean.join(QLatin1Char(',')), QStringLiteral("--"), username});
 }
@@ -715,19 +797,38 @@ QVector<HowdyModel> parseHowdyModelsJson(const QByteArray& json)
 QString sanitizeHowdyLabel(const QString& raw)
 {
     QString out;
-    for (const QChar ch : raw.trimmed())
+    out.reserve(24);
+    for (const QChar ch : raw)
     {
-        if (ch == QLatin1Char(',') || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+        const bool allowed = (ch >= QLatin1Char('A') && ch <= QLatin1Char('Z')) ||
+                             (ch >= QLatin1Char('a') && ch <= QLatin1Char('z')) ||
+                             (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
+                             ch == QLatin1Char(' ') || ch == QLatin1Char('_') ||
+                             ch == QLatin1Char('.') || ch == QLatin1Char('-');
+        if (!allowed)
         {
             continue;
         }
         out.append(ch);
-        if (out.size() >= 24)
-        {
-            break;
-        }
     }
-    return out.trimmed();
+    out = out.trimmed();
+    while (out.startsWith(QLatin1Char('-')) || out.startsWith(QLatin1Char('.')))
+    {
+        out.remove(0, 1);
+        out = out.trimmed();
+    }
+    if (out.size() > 24)
+    {
+        out.truncate(24);
+        out = out.trimmed();
+    }
+    return out;
+}
+
+bool isValidVideoDevicePath(const QString& path)
+{
+    static const QRegularExpression re(QStringLiteral("^/dev/video[0-9]{1,3}$"));
+    return re.match(path).hasMatch();
 }
 
 bool isAllowedHowdySettingKey(const QString& key)
@@ -747,7 +848,7 @@ bool isAllowedHowdySettingKey(const QString& key)
 bool isHowdyInstalled()
 {
     return QFileInfo::exists(QStringLiteral("/usr/bin/howdy")) ||
-           !QStandardPaths::findExecutable(QStringLiteral("howdy")).isEmpty();
+           QFileInfo::exists(QStringLiteral("/usr/lib/howdy/cli.py"));
 }
 
 HowdyConfig loadHowdyConfig(const QString& configPath)

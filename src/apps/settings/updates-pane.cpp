@@ -369,6 +369,7 @@ void UpdatesPane::populate()
 
     auto* pHdr = new QHBoxLayout();
     m_progressPhase = new QLabel(QStringLiteral("Installing Updates\u2026"), progBody);
+    m_progressPhase->setTextFormat(Qt::PlainText);
     QFont pf = m_progressPhase->font();
     pf.setBold(true);
     m_progressPhase->setFont(pf);
@@ -394,6 +395,7 @@ void UpdatesPane::populate()
 
     m_liveLogEdit = new QPlainTextEdit(progBody);
     m_liveLogEdit->setReadOnly(true);
+    m_liveLogEdit->setMaximumBlockCount(5000);
     m_liveLogEdit->setMinimumHeight(140);
     m_liveLogEdit->setMaximumHeight(220);
     m_liveLogEdit->setFont(QFont(QStringLiteral("monospace"), 9));
@@ -419,6 +421,7 @@ void UpdatesPane::populate()
     errLay->setSpacing(8);
 
     m_errorTitle = new QLabel(m_errorCard);
+    m_errorTitle->setTextFormat(Qt::PlainText);
     m_errorTitle->setWordWrap(true);
     QFont ef = m_errorTitle->font();
     ef.setBold(true);
@@ -427,6 +430,7 @@ void UpdatesPane::populate()
     errLay->addWidget(m_errorTitle);
 
     m_errorCmd = new QLabel(m_errorCard);
+    m_errorCmd->setTextFormat(Qt::PlainText);
     m_errorCmd->setWordWrap(true);
     m_errorCmd->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_errorCmd->setFont(QFont(QStringLiteral("monospace"), 9));

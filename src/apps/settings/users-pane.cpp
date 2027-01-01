@@ -1,6 +1,7 @@
 #include "users-pane.hpp"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -37,8 +38,96 @@
 #include "pane-parts.hpp"
 #include "settings-controls.hpp"
 
+#include <cerrno>
+#include <fcntl.h>
+#include <random>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 namespace
 {
+
+void wipeQString(QString& s)
+{
+    if (!s.isEmpty())
+    {
+        explicit_bzero(s.data(), static_cast<size_t>(s.size()) * sizeof(QChar));
+        s.clear();
+    }
+}
+
+bool writeAvatarAtomicNoFollow(const QString& targetPath, const QImage& img, QString* outError)
+{
+    const QByteArray encoded = QFile::encodeName(targetPath);
+    struct stat st{};
+    if (::lstat(encoded.constData(), &st) == 0 && S_ISLNK(st.st_mode))
+    {
+        if (outError) *outError = QStringLiteral("Refusing to overwrite symlinked ~/.face file.");
+        return false;
+    }
+
+    QByteArray pngBytes;
+    QBuffer buf(&pngBytes);
+    if (!buf.open(QIODevice::WriteOnly) || !img.save(&buf, "PNG") || pngBytes.isEmpty())
+    {
+        if (outError) *outError = QStringLiteral("Failed to encode PNG image.");
+        return false;
+    }
+
+    std::random_device rd;
+    QByteArray tmpEnc;
+    int fd = -1;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const quint64 r = (static_cast<quint64>(rd()) << 32) ^ static_cast<quint64>(rd());
+        tmpEnc = encoded + QByteArray(".tmp.") + QByteArray::number(static_cast<qlonglong>(::getpid())) +
+                 '.' + QByteArray::number(r, 16);
+        fd = ::open(tmpEnc.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0) break;
+        if (errno != EEXIST)
+        {
+            if (outError) *outError = QStringLiteral("Failed to create temporary avatar file.");
+            return false;
+        }
+    }
+    if (fd < 0)
+    {
+        if (outError) *outError = QStringLiteral("Failed to allocate unique temporary avatar file.");
+        return false;
+    }
+
+    qsizetype written = 0;
+    bool ok = true;
+    while (written < pngBytes.size())
+    {
+        const ssize_t n = ::write(fd, pngBytes.constData() + written,
+            static_cast<size_t>(pngBytes.size() - written));
+        if (n > 0)
+        {
+            written += n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        ok = false;
+        break;
+    }
+    if (ok && ::fsync(fd) != 0) ok = false;
+    if (::close(fd) != 0) ok = false;
+    if (!ok)
+    {
+        ::unlink(tmpEnc.constData());
+        if (outError) *outError = QStringLiteral("Failed to write temporary avatar file.");
+        return false;
+    }
+    if (::rename(tmpEnc.constData(), encoded.constData()) != 0)
+    {
+        ::unlink(tmpEnc.constData());
+        if (outError) *outError = QStringLiteral("Failed to replace ~/.face atomically.");
+        return false;
+    }
+    return true;
+}
 
 void clearLayout(QLayout* layout)
 {
@@ -124,20 +213,24 @@ QString formatHowdyTimestamp(qint64 epoch)
 // Run Howdy unbuffered across pkexec (pkexec scrubs PYTHONUNBUFFERED from env).
 QStringList buildHowdyPkexecArgs(const QStringList& howdyArgs)
 {
-    if (QFile::exists(QStringLiteral("/usr/lib/howdy/cli.py")))
+    if (QFile::exists(QStringLiteral("/usr/lib/howdy/cli.py")) &&
+        QFile::exists(QStringLiteral("/usr/bin/python3")))
     {
-        const QString pyBin = QFile::exists(QStringLiteral("/usr/bin/python3")) ? QStringLiteral("/usr/bin/python3")
-                                                                                : QStringLiteral("python3");
-        return QStringList{pyBin, QStringLiteral("-u"), QStringLiteral("/usr/lib/howdy/cli.py")} + howdyArgs;
-    }
-    const QString howdyBin = QFile::exists(QStringLiteral("/usr/bin/howdy")) ? QStringLiteral("/usr/bin/howdy")
-                                                                             : QStringLiteral("howdy");
-    if (QFile::exists(QStringLiteral("/usr/bin/stdbuf")))
-    {
-        return QStringList{QStringLiteral("/usr/bin/stdbuf"), QStringLiteral("-oL"), QStringLiteral("-eL"), howdyBin} +
+        return QStringList{QStringLiteral("/usr/bin/python3"), QStringLiteral("-u"),
+                   QStringLiteral("/usr/lib/howdy/cli.py")} +
                howdyArgs;
     }
-    return QStringList{howdyBin} + howdyArgs;
+    if (QFile::exists(QStringLiteral("/usr/bin/howdy")))
+    {
+        if (QFile::exists(QStringLiteral("/usr/bin/stdbuf")))
+        {
+            return QStringList{QStringLiteral("/usr/bin/stdbuf"), QStringLiteral("-oL"), QStringLiteral("-eL"),
+                       QStringLiteral("/usr/bin/howdy")} +
+                   howdyArgs;
+        }
+        return QStringList{QStringLiteral("/usr/bin/howdy")} + howdyArgs;
+    }
+    return {};
 }
 
 } // namespace
@@ -257,16 +350,19 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     header_text->setSpacing(3);
     header_text->addStretch();
     display_name_label = new QLabel(hero_host);
+    display_name_label->setTextFormat(Qt::PlainText);
     QFont name_font = SettingsUI::adjustedFont(display_name_label->font(), 4);
     name_font.setBold(true);
     display_name_label->setFont(name_font);
     header_text->addWidget(display_name_label);
 
     account_subtitle = new QLabel(hero_host);
+    account_subtitle->setTextFormat(Qt::PlainText);
     account_subtitle->setStyleSheet(QStringLiteral("color: %1;").arg(mutedCss));
     header_text->addWidget(account_subtitle);
 
     avatar_note = new QLabel(hero_host);
+    avatar_note->setTextFormat(Qt::PlainText);
     avatar_note->setFont(scaled_font(avatar_note->font(), small_words_scale));
     avatar_note->setStyleSheet(QStringLiteral("color: %1;").arg(mutedCss));
     avatar_note->setWordWrap(true);
@@ -298,6 +394,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     errLay->setSpacing(6);
 
     error_title = new QLabel(error_card);
+    error_title->setTextFormat(Qt::PlainText);
     error_title->setWordWrap(true);
     QFont ef = error_title->font();
     ef.setBold(true);
@@ -306,6 +403,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     errLay->addWidget(error_title);
 
     error_cmd = new QLabel(error_card);
+    error_cmd->setTextFormat(Qt::PlainText);
     error_cmd->setWordWrap(true);
     error_cmd->setTextInteractionFlags(Qt::TextSelectableByMouse);
     error_cmd->setFont(QFont(QStringLiteral("monospace"), 9));
@@ -355,6 +453,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     details_card->addRow(word("users_full_name", "Full name"), name_wrap);
 
     username_value = new QLabel(details_card);
+    username_value->setTextFormat(Qt::PlainText);
     details_card->addRow(word("users_username", "User name"), username_value);
 
     account_type_combo = new QComboBox(details_card);
@@ -376,6 +475,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     details_card->addRow(word("users_shell", "Login shell"), shell_combo);
 
     home_value = new QLabel(details_card);
+    home_value->setTextFormat(Qt::PlainText);
     home_value->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_card->addRow(word("users_home", "Home folder"), home_value);
 
@@ -384,6 +484,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     groups_row->setContentsMargins(0, 0, 0, 0);
     groups_row->setSpacing(8);
     groups_summary = new QLabel(groups_wrap);
+    groups_summary->setTextFormat(Qt::PlainText);
     groups_summary->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(mutedCss));
     groups_summary->setMaximumWidth(230);
     groups_row->addWidget(groups_summary);
@@ -506,6 +607,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
         mh_lay->addLayout(howdy_models_layout);
 
         howdy_status_label = new QLabel(models_host);
+        howdy_status_label->setTextFormat(Qt::PlainText);
         howdy_status_label->setWordWrap(true);
         howdy_status_label->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(mutedCss));
         howdy_status_label->setVisible(false);
@@ -513,6 +615,7 @@ UsersPane::UsersPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
 
         howdy_live_log = new QPlainTextEdit(models_host);
         howdy_live_log->setReadOnly(true);
+        howdy_live_log->setMaximumBlockCount(5000);
         howdy_live_log->setMinimumHeight(70);
         howdy_live_log->setMaximumHeight(140);
         howdy_live_log->setFont(QFont(QStringLiteral("monospace"), 9));
@@ -687,14 +790,20 @@ void UsersPane::openAvatarPicker()
     }
 
     const QImage img = dialog.selectedImage();
-    if (img.isNull() || !img.save(face, "PNG"))
+    QString avatarErr;
+    if (img.isNull() || !writeAvatarAtomicNoFollow(face, img, &avatarErr))
     {
-        showError({false, QStringLiteral("Could not save avatar"), face, -1, {}, QStringLiteral("Failed to write PNG image.")});
+        showError({false, QStringLiteral("Could not save avatar"), face, -1, {},
+            avatarErr.isEmpty() ? QStringLiteral("Failed to write PNG image.") : avatarErr});
         return;
     }
     if (!current.dbusPath.isEmpty())
     {
-        UsersAdmin::setIconFile(current.dbusPath, face);
+        const auto iconRes = UsersAdmin::setIconFile(current.dbusPath, face);
+        if (!iconRes.ok)
+        {
+            showError(iconRes);
+        }
     }
     avatar_note->setText(QStringLiteral("Saved to ~/.face. Lock Screen updates on next reload or login."));
     QProcess::startDetached(QStringLiteral("mavernix-sync-greeter"), {});
@@ -797,6 +906,17 @@ void UsersPane::onLockedToggled(bool checked)
 {
     if (updating_ui || selected_index < 0 || selected_index >= accounts.size()) return;
     const auto& acc = accounts[selected_index];
+    if (checked)
+    {
+        QString reason;
+        if (!UsersAdmin::canDemoteOrDeleteAccount(accounts, acc.username, false, &reason))
+        {
+            QMessageBox::warning(this, QStringLiteral("Cannot Disable Account"), reason);
+            QSignalBlocker b(locked_toggle);
+            locked_toggle->setChecked(acc.isLocked);
+            return;
+        }
+    }
     clearError();
     const auto res = UsersAdmin::setLocked(acc.dbusPath, checked);
     if (!res.ok)
@@ -855,9 +975,18 @@ void UsersPane::openPasswordDialog()
     connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     lay->addWidget(box);
 
-    if (dlg.exec() != QDialog::Accepted) return;
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        pw1->clear();
+        pw2->clear();
+        return;
+    }
+    QString pw = pw1->text();
+    pw1->clear();
+    pw2->clear();
     clearError();
-    const auto res = UsersAdmin::setPassword(acc.dbusPath, pw1->text(), hint->text().trimmed());
+    const auto res = UsersAdmin::setPassword(acc.dbusPath, pw, hint->text().trimmed());
+    wipeQString(pw);
     if (!res.ok)
     {
         showError(res);
@@ -876,7 +1005,8 @@ void UsersPane::openGroupsDialog()
     dlg.setWindowTitle(QStringLiteral("Groups for %1").arg(acc.username));
     dlg.setMinimumWidth(360);
     auto* lay = new QVBoxLayout(&dlg);
-    lay->addWidget(new QLabel(QStringLiteral("Select supplementary groups for <b>%1</b>:").arg(acc.username), &dlg));
+    lay->addWidget(new QLabel(
+        QStringLiteral("Select supplementary groups for <b>%1</b>:").arg(acc.username.toHtmlEscaped()), &dlg));
 
     auto* list = new QListWidget(&dlg);
     list->setMinimumHeight(240);
@@ -904,14 +1034,16 @@ void UsersPane::openGroupsDialog()
         }
     }
 
-    const bool hadWheel = acc.supplementaryGroups.contains(QStringLiteral("wheel"));
-    const bool hasWheel = chosen.contains(QStringLiteral("wheel"));
-    if (hadWheel && !hasWheel)
+    const bool hadAdminGroup = acc.supplementaryGroups.contains(QStringLiteral("wheel")) ||
+                               acc.supplementaryGroups.contains(QStringLiteral("sudo"));
+    const bool hasAdminGroup = chosen.contains(QStringLiteral("wheel")) ||
+                               chosen.contains(QStringLiteral("sudo"));
+    if (hadAdminGroup && !hasAdminGroup)
     {
         QString reason;
         if (!UsersAdmin::canDemoteOrDeleteAccount(accounts, acc.username, false, &reason))
         {
-            QMessageBox::warning(this, QStringLiteral("Cannot Remove wheel"), reason);
+            QMessageBox::warning(this, QStringLiteral("Cannot Remove Admin Group"), reason);
             return;
         }
     }
@@ -980,6 +1112,11 @@ void UsersPane::openAddUserDialog()
                 QStringLiteral("Full name cannot contain ':', ',', or newlines."));
             return;
         }
+        if (pw1->text().isEmpty())
+        {
+            QMessageBox::warning(&dlg, QStringLiteral("Password"), QStringLiteral("Password cannot be empty."));
+            return;
+        }
         if (pw1->text() != pw2->text())
         {
             QMessageBox::warning(&dlg, QStringLiteral("Password Mismatch"), QStringLiteral("Passwords do not match."));
@@ -990,12 +1127,21 @@ void UsersPane::openAddUserDialog()
     connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     lay->addWidget(box);
 
-    if (dlg.exec() != QDialog::Accepted) return;
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        pw1->clear();
+        pw2->clear();
+        return;
+    }
+    QString pw = pw1->text();
+    pw1->clear();
+    pw2->clear();
     clearError();
     const QString uname = username->text().trimmed();
     const auto res = UsersAdmin::createUser(uname, fullName->text().trimmed(),
-        typeCombo->currentData().toBool(), pw1->text(), hint->text().trimmed(),
+        typeCombo->currentData().toBool(), pw, hint->text().trimmed(),
         shellPick->currentData().toString());
+    wipeQString(pw);
     if (!res.ok)
     {
         showError(res);
@@ -1020,7 +1166,8 @@ void UsersPane::openDeleteUserDialog()
     dlg.setMinimumWidth(380);
     auto* lay = new QVBoxLayout(&dlg);
     lay->addWidget(new QLabel(
-        QStringLiteral("Are you sure you want to delete account <b>%1</b> (%2)?").arg(acc.username, acc.fullName),
+        QStringLiteral("Are you sure you want to delete account <b>%1</b> (%2)?")
+            .arg(acc.username.toHtmlEscaped(), acc.fullName.toHtmlEscaped()),
         &dlg));
     auto* rmHome = new QCheckBox(QStringLiteral("Delete home folder and files (%1)").arg(acc.homeDir), &dlg);
     rmHome->setChecked(false);
@@ -1062,7 +1209,8 @@ void UsersPane::refreshHowdyUi()
         const QString lbl = d.name.isEmpty() ? d.path : QStringLiteral("%1 (%2)").arg(d.path, d.name);
         howdy_device_combo->addItem(lbl, d.path);
     }
-    if (!howdy_cfg.devicePath.isEmpty() && howdy_device_combo->findData(howdy_cfg.devicePath) < 0)
+    if (!howdy_cfg.devicePath.isEmpty() && HowdyAdmin::isValidVideoDevicePath(howdy_cfg.devicePath) &&
+        howdy_device_combo->findData(howdy_cfg.devicePath) < 0)
     {
         howdy_device_combo->addItem(howdy_cfg.devicePath, howdy_cfg.devicePath);
     }
@@ -1121,7 +1269,12 @@ void UsersPane::rebuildHowdyModelsList()
 void UsersPane::applyHowdyDevice()
 {
     const QString dev = howdy_device_combo->currentData().toString();
-    if (dev.isEmpty()) return;
+    if (!HowdyAdmin::isValidVideoDevicePath(dev))
+    {
+        showError({false, QStringLiteral("Invalid camera device path"), dev, -1, {},
+            QStringLiteral("Expected a path like /dev/video0.")});
+        return;
+    }
     runHowdyCommand(QStringLiteral("Updating Howdy camera device\u2026"),
         {QStringLiteral("set"), QStringLiteral("device_path"), dev});
 }
@@ -1208,6 +1361,12 @@ void UsersPane::enrollHowdyFace()
 {
     if (selected_index < 0 || selected_index >= accounts.size() || howdy_proc != nullptr) return;
     const auto& acc = accounts[selected_index];
+    if (!UsersAdmin::isValidUsername(acc.username))
+    {
+        showError({false, QStringLiteral("Invalid username"), acc.username, -1, {},
+            QStringLiteral("Cannot enroll face for an invalid username.")});
+        return;
+    }
     bool ok = false;
     const QString raw = QInputDialog::getText(this, QStringLiteral("Enroll Face"),
         QStringLiteral("Enter a label for %1's face model (e.g. Glasses, Desk):").arg(acc.username),
@@ -1219,7 +1378,13 @@ void UsersPane::enrollHowdyFace()
     clearError();
     const QStringList howdyArgs = {QStringLiteral("-U"), acc.username, QStringLiteral("-y"), QStringLiteral("add"), label};
     const QStringList pkexecArgs = buildHowdyPkexecArgs(howdyArgs);
-    const QString cmdLine = QStringLiteral("pkexec ") + pkexecArgs.join(QLatin1Char(' '));
+    if (pkexecArgs.isEmpty())
+    {
+        showError({false, QStringLiteral("Howdy not available"), QString(), -1, {},
+            QStringLiteral("Trusted /usr/bin/howdy or /usr/bin/python3 helper not found.")});
+        return;
+    }
+    const QString cmdLine = QStringLiteral("/usr/bin/pkexec ") + pkexecArgs.join(QLatin1Char(' '));
 
     QDialog dlg(this);
     dlg.setWindowTitle(QStringLiteral("Enroll Face"));
@@ -1243,6 +1408,7 @@ void UsersPane::enrollHowdyFace()
 
     auto* logEdit = new QPlainTextEdit(&dlg);
     logEdit->setReadOnly(true);
+    logEdit->setMaximumBlockCount(5000);
     logEdit->setMinimumHeight(140);
     logEdit->setFont(QFont(QStringLiteral("monospace"), 9));
     lay->addWidget(logEdit);
@@ -1262,6 +1428,7 @@ void UsersPane::enrollHowdyFace()
     QString errReport;
 
     auto* proc = new QProcess(&dlg);
+    proc->setChildProcessModifier([]() { ::setsid(); });
     howdy_proc = proc;
 
     auto handleText = [statusLbl, logEdit](const QString& text, bool isErr) {
@@ -1293,6 +1460,28 @@ void UsersPane::enrollHowdyFace()
         errAccum.append(chunk);
         handleText(QString::fromUtf8(chunk), true);
     });
+    connect(proc, &QProcess::errorOccurred, &dlg,
+        [this, proc, bar, statusLbl, actionBtn, copyBtn, &finished, &errReport, cmdLine](QProcess::ProcessError pe) {
+            if (pe == QProcess::FailedToStart && !finished)
+            {
+                finished = true;
+                if (howdy_proc == proc) howdy_proc = nullptr;
+                bar->setRange(0, 100);
+                bar->setValue(100);
+                statusLbl->setText(QStringLiteral("Failed to launch pkexec."));
+                statusLbl->setStyleSheet(QStringLiteral("color: #ff3b30;"));
+                actionBtn->setText(QStringLiteral("Close"));
+                copyBtn->setVisible(true);
+                UsersAdmin::AdminOpResult res{false, QStringLiteral("Howdy face enrollment failed to start"), cmdLine,
+                    -1, {}, proc->errorString()};
+                errReport = QStringLiteral("Title: %1\nCommand: %2\nExit code: %3\n\nstderr:\n%4")
+                                .arg(res.title, res.command)
+                                .arg(res.exitCode)
+                                .arg(res.stderrText);
+                showError(res);
+                refreshHowdyUi();
+            }
+        });
     connect(proc, &QProcess::finished, &dlg,
         [this, proc, bar, statusLbl, actionBtn, copyBtn, &outAccum, &errAccum, &finished, &errReport, handleText, cmdLine](
             int exitCode, QProcess::ExitStatus status) {
@@ -1348,7 +1537,7 @@ void UsersPane::enrollHowdyFace()
 
     logEdit->appendPlainText(QStringLiteral("$ ") + cmdLine);
     QTimer::singleShot(0, &dlg, [proc, pkexecArgs]() {
-        proc->start(QStringLiteral("pkexec"), pkexecArgs);
+        proc->start(QStringLiteral("/usr/bin/pkexec"), pkexecArgs);
     });
     dlg.exec();
     if (howdy_proc == proc)
@@ -1361,9 +1550,15 @@ void UsersPane::removeHowdyFace(int modelId, const QString& label)
 {
     if (selected_index < 0 || selected_index >= accounts.size()) return;
     const auto& acc = accounts[selected_index];
-    if (QMessageBox::question(this, QStringLiteral("Remove Face Model"),
-            QStringLiteral("Remove face model #%1 (%2) for %3?").arg(modelId).arg(label, acc.username),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    if (!UsersAdmin::isValidUsername(acc.username)) return;
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(QStringLiteral("Remove Face Model"));
+    box.setText(QStringLiteral("Remove face model #%1 (%2) for %3?").arg(modelId).arg(label, acc.username));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    if (box.exec() != QMessageBox::Yes)
     {
         return;
     }
@@ -1375,9 +1570,15 @@ void UsersPane::clearHowdyFaces()
 {
     if (selected_index < 0 || selected_index >= accounts.size()) return;
     const auto& acc = accounts[selected_index];
-    if (QMessageBox::question(this, QStringLiteral("Clear All Face Models"),
-            QStringLiteral("Remove all enrolled face models for %1?").arg(acc.username),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    if (!UsersAdmin::isValidUsername(acc.username)) return;
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setTextFormat(Qt::PlainText);
+    box.setWindowTitle(QStringLiteral("Clear All Face Models"));
+    box.setText(QStringLiteral("Remove all enrolled face models for %1?").arg(acc.username));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    if (box.exec() != QMessageBox::Yes)
     {
         return;
     }
@@ -1393,6 +1594,26 @@ void UsersPane::runHowdyCommand(const QString& statusText, const QStringList& ar
 void UsersPane::runHowdyBatch(const QString& statusText, const QVector<QStringList>& argSets)
 {
     if (howdy_proc || argSets.isEmpty()) return;
+    for (const QStringList& candidate : argSets)
+    {
+        if (!candidate.isEmpty() && candidate[0] == QLatin1String("set"))
+        {
+            if (candidate.size() < 3 || !HowdyAdmin::isAllowedHowdySettingKey(candidate[1]))
+            {
+                showError({false, QStringLiteral("Blocked disallowed Howdy setting"),
+                    candidate.join(QLatin1Char(' ')), -1, {},
+                    QStringLiteral("The requested Howdy configuration key is not permitted.")});
+                return;
+            }
+            if (candidate[1] == QLatin1String("device_path") &&
+                !HowdyAdmin::isValidVideoDevicePath(candidate[2]))
+            {
+                showError({false, QStringLiteral("Invalid camera device path"),
+                    candidate[2], -1, {}, QStringLiteral("Expected a path like /dev/video0.")});
+                return;
+            }
+        }
+    }
     clearError();
     howdy_queue = argSets;
     howdy_current_title = statusText;
@@ -1405,11 +1626,22 @@ void UsersPane::runHowdyBatch(const QString& statusText, const QVector<QStringLi
 
     const QStringList args = howdy_queue.takeFirst();
     const QStringList pkexecArgs = buildHowdyPkexecArgs(args);
-    howdy_current_cmd = QStringLiteral("pkexec ") + pkexecArgs.join(QLatin1Char(' '));
+    if (pkexecArgs.isEmpty())
+    {
+        howdy_queue.clear();
+        howdy_status_label->setVisible(false);
+        howdy_enroll_btn->setEnabled(true);
+        showError({false, QStringLiteral("Howdy not available"), QString(), -1, {},
+            QStringLiteral("Trusted /usr/bin/howdy or /usr/bin/python3 helper not found.")});
+        refreshHowdyUi();
+        return;
+    }
+    howdy_current_cmd = QStringLiteral("/usr/bin/pkexec ") + pkexecArgs.join(QLatin1Char(' '));
     howdy_stdout.clear();
     howdy_stderr.clear();
 
     auto* proc = new QProcess(this);
+    proc->setChildProcessModifier([]() { ::setsid(); });
     howdy_proc = proc;
     connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
         const QByteArray chunk = proc->readAllStandardOutput();
@@ -1420,6 +1652,19 @@ void UsersPane::runHowdyBatch(const QString& statusText, const QVector<QStringLi
         const QByteArray chunk = proc->readAllStandardError();
         howdy_stderr.append(chunk);
         howdy_live_log->appendPlainText(QStringLiteral("[stderr] ") + QString::fromUtf8(chunk).trimmed());
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError pe) {
+        if (pe == QProcess::FailedToStart && howdy_proc == proc)
+        {
+            const QString cmd = howdy_current_cmd;
+            howdy_queue.clear();
+            howdy_proc = nullptr;
+            howdy_status_label->setVisible(false);
+            howdy_enroll_btn->setEnabled(true);
+            showError({false, QStringLiteral("Howdy command failed to start"), cmd, -1, {}, proc->errorString()});
+            proc->deleteLater();
+            refreshHowdyUi();
+        }
     });
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus status) {
         howdy_stdout.append(proc->readAllStandardOutput());
@@ -1452,7 +1697,7 @@ void UsersPane::runHowdyBatch(const QString& statusText, const QVector<QStringLi
         howdy_enroll_btn->setEnabled(true);
         refreshHowdyUi();
     });
-    proc->start(QStringLiteral("pkexec"), pkexecArgs);
+    proc->start(QStringLiteral("/usr/bin/pkexec"), pkexecArgs);
 }
 
 void UsersPane::showError(const UsersAdmin::AdminOpResult& res)
