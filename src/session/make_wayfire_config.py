@@ -45,6 +45,7 @@ BASE_PLUGINS = [
     "window-pictures",
     "snap-keys",
     "shared-edges",
+    "window-memory",
     "reachable-title-bars",
     "shortcut-capture",
     "held-modifiers",

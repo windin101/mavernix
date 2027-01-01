@@ -1,5 +1,6 @@
 #include "reminders-window.hpp"
 #include "google-token.hpp"
+#include "window-state.hpp"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -968,8 +969,11 @@ RemindersWindow::RemindersWindow(QWidget* parent)
       m_accentHex(m_theme.accent.isValid() ? m_theme.accent.name(QColor::HexRgb) : resolveMavernixAccentHex())
 {
     setWindowTitle(QStringLiteral("Reminders"));
-    resize(m_store.windowWidth, m_store.windowHeight);
     setMinimumSize(780, 520);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-reminders"),
+                                                     QSize(m_store.windowWidth, m_store.windowHeight));
+    m_store.windowWidth = width();
+    m_store.windowHeight = height();
 
     setupMenuBar();
     setupUi();

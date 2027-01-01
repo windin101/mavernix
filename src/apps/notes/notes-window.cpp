@@ -1,4 +1,5 @@
 #include "notes-window.hpp"
+#include "window-state.hpp"
 
 #include <QAction>
 #include <QActionGroup>
@@ -859,8 +860,11 @@ NotePopoutWindow::NotePopoutWindow(NotesStore* store, const NoteRef& ref, int fo
       m_themeEngine(themeEngine)
 {
     setAttribute(Qt::WA_DeleteOnClose, true);
-    resize(quickNoteMode ? 460 : 620, quickNoteMode ? 380 : 520);
     setMinimumSize(360, 260);
+    MavernixWindowState::restoreAndAttachWindowState(
+        this,
+        quickNoteMode ? QStringLiteral("mavernix-notes-quick") : QStringLiteral("mavernix-notes-popout"),
+        quickNoteMode ? QSize(460, 380) : QSize(620, 520));
     if (quickNoteMode)
     {
         setWindowFlags(windowFlags() | Qt::WindowStaysOnTopHint);
@@ -1104,8 +1108,8 @@ NotesWindow::NotesWindow(QWidget* parent)
       m_prefs(NotesStoreUtil::loadNotesPrefs())
 {
     setWindowTitle(QStringLiteral("Notes"));
-    resize(1160, 720);
     setMinimumSize(820, 500);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-notes"), QSize(1160, 720));
 
     m_theme = m_themeEngine.spec();
     m_primaryStore.setAccountId(m_primaryStore.usingGoogleDrive() ? QLatin1String(kCloudAccountId)

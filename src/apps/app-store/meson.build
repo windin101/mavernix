@@ -24,6 +24,7 @@ executable(
         'app-store-window.cpp',
         '../common/pkg-backend.cpp',
         '../common/pkg-catalog.cpp',
+        '../common/window-state.cpp',
         '../finder/finder-theme.cpp',
         moc_sources,
         mavernix_controls_res,

@@ -58,6 +58,16 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [],
     },
+    'window-memory': {
+        'sources': [test_sources / 'compositor/window-memory/window-memory-logic.cpp'],
+        'include': test_sources / 'compositor/window-memory',
+        'dependencies': [],
+    },
+    'window-state': {
+        'sources': [test_sources / 'apps/common/window-state.cpp'],
+        'include': test_sources / 'apps/common',
+        'dependencies': [qt_widgets],
+    },
     'network-ip-utils': {
         'sources': [test_sources / 'apps/settings/network-ip-utils.cpp'],
         'include': test_sources / 'apps/settings',

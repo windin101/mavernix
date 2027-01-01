@@ -11,6 +11,7 @@ executable(
         'main.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
+        '../common/window-state.cpp',
         '../finder/finder-theme.cpp',
         'calendar-alerts.cpp',
         'calendar-api.cpp',

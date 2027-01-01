@@ -1,6 +1,7 @@
 #include "app-store-window.hpp"
 
 #include "store.hpp"
+#include "window-state.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -595,8 +596,8 @@ AppStoreWindow::AppStoreWindow(Store* mavernixStore, const QString& initialPage,
     : QMainWindow(parent), m_mavernixStore(mavernixStore), m_themeEngine(this), m_catalogMgr(this), m_updateMgr(this)
 {
     setWindowTitle(QStringLiteral("App Store"));
-    resize(1120, 740);
     setMinimumSize(820, 560);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-app-store"), QSize(1120, 740));
 
     m_theme = m_themeEngine.spec();
     m_updatePrefs = PkgBackend::loadUpdatePrefs();

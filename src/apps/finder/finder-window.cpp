@@ -8,6 +8,7 @@
 #include "finder-tags.hpp"
 #include "finder-thumbs.hpp"
 #include "finder-views.hpp"
+#include "window-state.hpp"
 
 #include <QAction>
 #include <QActionGroup>
@@ -699,8 +700,9 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine,
     m_confirmEmptyTrash = prefs.confirmEmptyTrash;
     m_confirmDeleteImmediately = prefs.confirmDeleteImmediately;
 
-    resize(prefs.width, prefs.height);
     setMinimumSize(700, 440);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-finder"),
+                                                     QSize(prefs.width, prefs.height));
     setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
 
     m_model = new FinderDirModel(this);

@@ -1,6 +1,7 @@
 #include "contacts-window.hpp"
 #include "contacts-vcard.hpp"
 #include "google-token.hpp"
+#include "window-state.hpp"
 
 #include <QAction>
 #include <QActionGroup>
@@ -334,8 +335,11 @@ ContactsWindow::ContactsWindow(QWidget* parent)
       m_accentHex(m_theme.accent.isValid() ? m_theme.accent.name(QColor::HexRgb) : resolveMavernixAccentHex())
 {
     setWindowTitle(QStringLiteral("Contacts"));
-    resize(m_store.windowWidth, m_store.windowHeight);
     setMinimumSize(760, 500);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-contacts"),
+                                                     QSize(m_store.windowWidth, m_store.windowHeight));
+    m_store.windowWidth = width();
+    m_store.windowHeight = height();
 
     setupMenuBar();
     setupUi();

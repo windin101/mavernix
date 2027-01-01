@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="window-memory">
+		<_short>Window Memory</_short>
+		<_long>Remembers and restores each application's last window position on the desktop.</_long>
+		<category>Window Management</category>
+	</plugin>
+</wayfire>

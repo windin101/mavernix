@@ -1,4 +1,5 @@
 #include "news-window.hpp"
+#include "window-state.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -462,8 +463,8 @@ NewsWindow::NewsWindow(NewsBackend::NewsStore* store, const QString& initialView
     : QMainWindow(parent), m_store(store), m_themeEngine(this)
 {
     setWindowTitle(QStringLiteral("News"));
-    resize(1180, 780);
     setMinimumSize(820, 560);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-news"), QSize(1180, 780));
 
     m_theme = m_themeEngine.spec();
     m_lastGridCols = activeGridColumns();

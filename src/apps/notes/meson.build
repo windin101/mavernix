@@ -18,6 +18,7 @@ executable(
         'main.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
+        '../common/window-state.cpp',
         '../finder/finder-theme.cpp',
         'notes-store.cpp',
         'notes-keep-import.cpp',

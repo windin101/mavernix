@@ -24,6 +24,7 @@ executable(
     'mavernix-finder',
     [
         'main.cpp',
+        '../common/window-state.cpp',
         'finder-theme.cpp',
         'finder-model.cpp',
         'finder-ops.cpp',
@@ -39,6 +40,7 @@ executable(
         moc_sources,
         mavernix_controls_res,
     ],
+    include_directories: include_directories('../common'),
     dependencies: [qt_widgets],
     install: true,
     install_dir: mavernix_bindir,
@@ -76,6 +78,7 @@ finder_test_exe = executable(
     'test-finder-logic',
     [
         'test-finder-logic.cpp',
+        '../common/window-state.cpp',
         'finder-theme.cpp',
         'finder-model.cpp',
         'finder-ops.cpp',
@@ -91,6 +94,7 @@ finder_test_exe = executable(
         finder_test_moc,
         mavernix_controls_res,
     ],
+    include_directories: include_directories('../common'),
     dependencies: [qt_widgets, qt_test],
 )
 test('finder-logic', finder_test_exe)

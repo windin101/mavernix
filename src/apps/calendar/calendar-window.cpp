@@ -1,5 +1,6 @@
 #include "calendar-window.hpp"
 #include "google-token.hpp"
+#include "window-state.hpp"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -1537,8 +1538,11 @@ CalendarWindow::CalendarWindow(QWidget* parent)
       m_hiddenCalendars(m_prefs.hiddenCalendars.cbegin(), m_prefs.hiddenCalendars.cend())
 {
     setWindowTitle(QStringLiteral("Calendar"));
-    resize(m_prefs.windowWidth, m_prefs.windowHeight);
     setMinimumSize(860, 560);
+    MavernixWindowState::restoreAndAttachWindowState(this, QStringLiteral("mavernix-calendar"),
+                                                     QSize(m_prefs.windowWidth, m_prefs.windowHeight));
+    m_prefs.windowWidth = width();
+    m_prefs.windowHeight = height();
 
     setupMenuBar();
     setupUi();
