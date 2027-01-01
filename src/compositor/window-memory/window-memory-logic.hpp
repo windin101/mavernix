@@ -10,6 +10,9 @@ namespace window_memory
 {
 
 constexpr std::size_t kMaxSavedEntries = 256;
+constexpr std::size_t kMaxAppIdLength = 256;
+constexpr std::size_t kMaxOutputNameLength = 128;
+constexpr std::size_t kMaxPositionsFileBytes = 256 * 1024;
 constexpr int kMinRememberWidth = 120;
 constexpr int kMinRememberHeight = 100;
 constexpr int kCascadeThresholdPx = 16;

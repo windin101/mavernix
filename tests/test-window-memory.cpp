@@ -1,5 +1,6 @@
 #include "window-memory-logic.hpp"
 
+#include <climits>
 #include <sstream>
 #include <QtTest/QtTest>
 
@@ -29,6 +30,8 @@ void TestWindowMemory::appIdFiltering()
     QVERIFY(!window_memory::should_remember_app_id("quickshell"));
     QVERIFY(!window_memory::should_remember_app_id("org.quickshell.desktop"));
     QVERIFY(!window_memory::should_remember_app_id("bad\nid"));
+    QVERIFY(!window_memory::should_remember_app_id(std::string(window_memory::kMaxAppIdLength + 1, 'a')));
+    QVERIFY(window_memory::should_remember_app_id(std::string(window_memory::kMaxAppIdLength, 'a')));
 
     QVERIFY(!window_memory::is_rememberable_size(100, 100));
     QVERIFY(!window_memory::is_rememberable_size(120, 80));
@@ -55,6 +58,8 @@ void TestWindowMemory::tsvRoundTripAndSanitization()
 
     std::istringstream noisy("# comment\n\nmalformed\napp\tDP-1\tnotnum\t10\n"
                              "app\tDP-1\t10\t20\textra\n"
+                             "app\t" + std::string(window_memory::kMaxOutputNameLength + 1, 'D') + "\t10\t20\n"
+                             "app\tDP\x07-1\t10\t20\n"
                              "mavernix-news\tDP-2\t88\t99\n");
     const auto noisyParsed = window_memory::parse_positions_tsv(noisy);
     QCOMPARE(noisyParsed.size(), static_cast<std::size_t>(1));
@@ -119,6 +124,17 @@ void TestWindowMemory::computeRestoredPositionAndClamping()
     const auto leftClamp = window_memory::compute_restored_pos({-200, 100}, win, workarea, {});
     QCOMPARE(leftClamp.x, 0);
     QCOMPARE(leftClamp.y, 100);
+
+    // Empty workarea keeps window_geo.{x,y} instead of returning unclamped saved position
+    const auto emptyWa = window_memory::compute_restored_pos({5000, 5000}, {40, 60, 800, 600}, {0, 0, 0, 0}, {});
+    QCOMPARE(emptyWa.x, 40);
+    QCOMPARE(emptyWa.y, 60);
+
+    // Extreme coordinates do not trigger signed integer overflow
+    const auto extreme = window_memory::compute_restored_pos({INT_MAX, INT_MIN}, {0, 0, 800, 600},
+                                                             {0, 28, 1920, 1052}, {});
+    QCOMPARE(extreme.x, 1120);
+    QCOMPARE(extreme.y, 28);
 }
 
 void TestWindowMemory::computeCascadeOnCollision()

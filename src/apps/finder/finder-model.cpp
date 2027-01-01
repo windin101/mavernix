@@ -275,6 +275,7 @@ QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QStr
 {
     const QString cleanedHome = QDir::cleanPath(homeDir);
     const QString gdrivePath = QDir::cleanPath(cleanedHome + QStringLiteral("/Google Drive"));
+    const QString onedrivePath = QDir::cleanPath(cleanedHome + QStringLiteral("/OneDrive"));
 
     QMap<QString, MountLocation> byPath;
     const QStringList lines = procMountsText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
@@ -298,7 +299,7 @@ QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QStr
         {
             continue;
         }
-        if (isRclone && mountPoint == gdrivePath)
+        if (isRclone && (mountPoint == gdrivePath || mountPoint == onedrivePath))
         {
             continue;
         }
@@ -682,18 +683,22 @@ bool FinderDirModel::setData(const QModelIndex& index, const QVariant& value, in
         return false;
     }
     const QString newName = value.toString().trimmed();
-    FinderEntry& e = m_entries[index.row()];
-    if (newName.isEmpty() || newName == e.name)
+    const QString oldName = m_entries[index.row()].name;
+    const QString oldPath = m_entries[index.row()].fullPath;
+    const bool isDir = m_entries[index.row()].isDir;
+    const bool isSymlink = m_entries[index.row()].isSymlink;
+    if (newName.isEmpty() || newName == oldName)
     {
         return false;
     }
-    if (!e.isDir && !e.isSymlink && m_warnExtensionChange)
+    if (!isDir && !isSymlink && m_warnExtensionChange)
     {
         QString oldExt;
         QString newExt;
-        if (isExtensionChange(e.name, newName, &oldExt, &newExt))
+        if (isExtensionChange(oldName, newName, &oldExt, &newExt))
         {
             QMessageBox box;
+            box.setTextFormat(Qt::PlainText);
             box.setIcon(QMessageBox::Warning);
             box.setWindowTitle(QStringLiteral("Change Extension"));
             const QString msg = newExt.isEmpty()
@@ -716,17 +721,21 @@ bool FinderDirModel::setData(const QModelIndex& index, const QVariant& value, in
     }
     QString newPath;
     QString err;
-    if (!renameEntrySafe(e.fullPath, newName, &newPath, &err))
+    if (!renameEntrySafe(oldPath, newName, &newPath, &err))
     {
         emit renameFailed(err);
         return false;
     }
-    const QString oldPath = e.fullPath;
-    e.name = newName;
-    e.displayName = sanitizeDisplayName(newName);
-    e.fullPath = newPath;
+    const int row = rowForPath(oldPath);
+    if (row >= 0 && row < m_entries.size())
+    {
+        m_entries[row].name = newName;
+        m_entries[row].displayName = sanitizeDisplayName(newName);
+        m_entries[row].fullPath = newPath;
+        const QModelIndex liveIdx = this->index(row, ColName);
+        emit dataChanged(liveIdx, liveIdx, {Qt::DisplayRole, Qt::EditRole, RolePath, RoleRawName});
+    }
     updateTagPathOnRename(finderTagsJsonPath(), oldPath, newPath);
-    emit dataChanged(index, index, {Qt::DisplayRole, Qt::EditRole, RolePath, RoleRawName});
     refresh();
     return true;
 }

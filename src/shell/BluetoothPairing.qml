@@ -15,6 +15,7 @@ Item {
 
     readonly property var words: (settings.config.status ?? ({})).bluetooth ?? ({})
     property bool asking: false
+    property int dialogToken: 0
 
     BluetoothAgent {
         id: agent
@@ -22,7 +23,9 @@ Item {
         onCancelled: {
             if (pairing.asking) {
                 pairing.asking = false
-                pairing.dialog.dismiss()
+                const tok = pairing.dialogToken
+                pairing.dialogToken = 0
+                pairing.dialog.dismiss(tok)
             }
         }
     }
@@ -36,10 +39,12 @@ Item {
             cancel: words.cancel_label ?? "Cancel",
             agreed: typed => {
                 pairing.asking = false
+                pairing.dialogToken = 0
                 agent.answer(true, typed)
             },
             cancelled: () => {
                 pairing.asking = false
+                pairing.dialogToken = 0
                 agent.answer(false, "")
             }
         }
@@ -55,13 +60,19 @@ Item {
             question.title = fill(words.show_label ?? "Type %2 on “%1”, then press Return on it.")
             question.button = words.ok_label ?? "OK"
             question.cancel = ""
-            question.agreed = () => { pairing.asking = false }
-            question.cancelled = () => { pairing.asking = false }
+            question.agreed = () => {
+                pairing.asking = false
+                pairing.dialogToken = 0
+            }
+            question.cancelled = () => {
+                pairing.asking = false
+                pairing.dialogToken = 0
+            }
         } else {
             question.title = fill(words.authorize_label ?? "Allow “%1” to connect to this computer?")
             question.button = words.allow_label ?? "Allow"
         }
         asking = true
-        dialog.ask(question)
+        dialogToken = dialog.ask(question)
     }
 }

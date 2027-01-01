@@ -69,6 +69,7 @@ class TestFinderLogic : public QObject
             "/dev/nvme1n1p1 /mnt/data4tb ext4 rw 0 0\n"
             "/dev/sdb1 /run/media/leeo/USB\\040Stick vfat rw 0 0\n"
             "mavernix-gdrive: /home/leeo/Google\\040Drive fuse.rclone rw 0 0\n"
+            "mavernix-onedrive: /home/leeo/OneDrive fuse.rclone rw 0 0\n"
             "other-rclone: /home/leeo/CloudDocs fuse.rclone rw 0 0\n");
 
         const auto mounts = parseProcMounts(sample, QStringLiteral("/home/leeo"));
@@ -99,6 +100,7 @@ class TestFinderLogic : public QObject
         QVERIFY(usb->isRemovable);
 
         QVERIFY(findByPath(QStringLiteral("/home/leeo/Google Drive")) == nullptr);
+        QVERIFY(findByPath(QStringLiteral("/home/leeo/OneDrive")) == nullptr);
         QVERIFY(findByPath(QStringLiteral("/home/leeo/CloudDocs")) != nullptr);
     }
 
@@ -1333,6 +1335,19 @@ class TestFinderLogic : public QObject
         QVERIFY(!renameEntrySafe(f1, QStringLiteral("two.txt"), &outPath, &err));
         QVERIFY(QFileInfo::exists(f1));
         QVERIFY(QFileInfo::exists(f2));
+
+        // renameEntrySafe renames directories and refuses overwrite
+        const QString d1 = srcDir + QStringLiteral("/dirA");
+        const QString d2 = srcDir + QStringLiteral("/dirB");
+        QVERIFY(QDir().mkdir(d1));
+        QVERIFY(QDir().mkdir(d2));
+        QVERIFY(!renameEntrySafe(d1, QStringLiteral("dirB"), &outPath, &err));
+        QVERIFY(QFileInfo::exists(d1));
+        QVERIFY(QFileInfo::exists(d2));
+        QVERIFY(renameEntrySafe(d1, QStringLiteral("dirRenamed"), &outPath, &err));
+        QCOMPARE(outPath, srcDir + QStringLiteral("/dirRenamed"));
+        QVERIFY(!QFileInfo::exists(d1));
+        QVERIFY(QFileInfo::exists(outPath));
     }
 
     void tagsSanitizeCommasAndControlChars()

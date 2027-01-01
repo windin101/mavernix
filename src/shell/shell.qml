@@ -196,6 +196,17 @@ ShellRoot {
         }
     }
 
+    ConfirmDialog {
+        screen: shell.mainScreen
+        id: authDialog
+        settings: shell.settings
+        onRequestChanged: {
+            if (request !== null) {
+                sounds.play("dialog-question")
+            }
+        }
+    }
+
     ForceQuitDialog {
         screen: shell.mainScreen
         id: forceQuitDialog
@@ -344,7 +355,7 @@ ShellRoot {
 
     Authentication {
         settings: shell.settings
-        dialog: confirmDialog
+        dialog: authDialog
     }
 
     BluetoothPairing {

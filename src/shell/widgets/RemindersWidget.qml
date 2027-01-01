@@ -262,6 +262,7 @@ Item {
 
                         Text {
                             id: lChipTxt
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: parent.modelData.title ?? "Tasks"
                             color: parent.selected ? "#ffffff" : remRoot.fgPrimary
@@ -282,6 +283,7 @@ Item {
         // Empty / error state.
         Text {
             visible: remRoot.visibleTasks.length === 0
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             topPadding: 14
@@ -345,6 +347,7 @@ Item {
                 }
 
                 Text {
+                    textFormat: Text.PlainText
                     anchors.left: checkCircle.right
                     anchors.leftMargin: 8
                     anchors.right: dueBadge.visible ? dueBadge.left : parent.right
@@ -374,6 +377,7 @@ Item {
 
                     Text {
                         id: dueTxt
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: taskRow.modelData.dueLabel ?? ""
                         color: taskRow.modelData.overdue

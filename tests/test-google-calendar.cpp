@@ -108,6 +108,7 @@ class TestGoogleCalendar : public QObject
         const QByteArray raw =
             "{\"value\":["
             "{\"id\":\"m1\",\"subject\":\"Summit\",\"isAllDay\":true,\"isCancelled\":false,"
+            "\"webLink\":\"https://outlook.live.com/e1\","
             "\"start\":{\"dateTime\":\"2026-12-28T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
             "\"end\":{\"dateTime\":\"2026-12-30T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
             "\"location\":{\"displayName\":\"Wellington\"}},"
@@ -115,6 +116,7 @@ class TestGoogleCalendar : public QObject
             "\"start\":{\"dateTime\":\"2026-12-29T09:00:00.0000000\",\"timeZone\":\"UTC\"},"
             "\"end\":{\"dateTime\":\"2026-12-29T10:00:00.0000000\",\"timeZone\":\"UTC\"}},"
             "{\"id\":\"m3\",\"subject\":\"Review\",\"isAllDay\":false,"
+            "\"webLink\":\"javascript:alert(1)\","
             "\"start\":{\"dateTime\":\"2026-12-30T10:00:00.0000000\",\"timeZone\":\"UTC\"},"
             "\"end\":{\"dateTime\":\"2026-12-30T11:00:00.0000000\",\"timeZone\":\"UTC\"}}"
             "]}";
@@ -124,8 +126,10 @@ class TestGoogleCalendar : public QObject
         QCOMPARE(events[0].startDateKey, QStringLiteral("2026-12-28"));
         QCOMPARE(events[0].endDateKey, QStringLiteral("2026-12-29"));
         QVERIFY(events[0].allDay);
+        QCOMPARE(events[0].htmlLink, QStringLiteral("https://outlook.live.com/e1"));
         QCOMPARE(events[1].id, QStringLiteral("m3"));
         QVERIFY(!events[1].allDay);
+        QVERIFY(events[1].htmlLink.isEmpty());
 
         const QJsonObject qa = QJsonDocument::fromJson(
             GoogleCalendarUtil::buildMicrosoftQuickAddPayload(

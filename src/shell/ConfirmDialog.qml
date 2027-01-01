@@ -34,10 +34,20 @@ PanelWindow {
     //   cancelled()     on no
     property var request: null
     property int secondsLeft: 0
+    property int requestToken: 0
 
     function ask(newRequest) {
+        const previous = request
+        field.text = ""
+        request = null
+        secondsLeft = 0
+        if (previous !== null && previous.cancelled !== undefined) {
+            previous.cancelled()
+        }
+        requestToken += 1
         request = newRequest
-        secondsLeft = newRequest.seconds ?? 0
+        secondsLeft = newRequest?.seconds ?? 0
+        return requestToken
     }
 
     // Runs a config entry's command ({ command, confirm }), asking first if it
@@ -61,6 +71,7 @@ PanelWindow {
         const typed = field.text
         field.text = ""
         request = null
+        secondsLeft = 0
         if (answered.agreed !== undefined) {
             answered.agreed(typed)
         } else {
@@ -72,6 +83,7 @@ PanelWindow {
         const answered = request
         field.text = ""
         request = null
+        secondsLeft = 0
         if (answered !== null && answered.cancelled !== undefined) {
             answered.cancelled()
         }
@@ -79,9 +91,13 @@ PanelWindow {
 
     // Takes the dialog away without calling anyone, for a requester that has
     // had its answer from elsewhere.
-    function dismiss() {
+    function dismiss(expectedToken) {
+        if (expectedToken !== undefined && expectedToken !== requestToken) {
+            return
+        }
         field.text = ""
         request = null
+        secondsLeft = 0
     }
 
     visible: request !== null && keepShown.canShow
@@ -266,7 +282,9 @@ PanelWindow {
                     y: title.y + title.height + (overlay.looks.text_gap ?? 8)
                     width: title.width
                     wrapMode: Text.WordWrap
-                    text: (overlay.request?.text ?? "").replace("%1", overlay.secondsLeft)
+                    text: (overlay.request?.seconds ?? 0) > 0
+                        ? (overlay.request?.text ?? "").replace("%1", overlay.secondsLeft)
+                        : (overlay.request?.text ?? "")
                     color: title.color
                     font.family: overlay.theme.fonts.dialog_text.family
                     font.pixelSize: overlay.theme.fonts.dialog_text.size
@@ -304,6 +322,7 @@ PanelWindow {
                         themeDirectory: overlay.themeDirectory
                     }
                     Text {
+                        textFormat: Text.PlainText
                         visible: field.text === ""
                         x: field.x
                         anchors.verticalCenter: parent.verticalCenter
@@ -333,7 +352,20 @@ PanelWindow {
                     target: overlay
                     function onRequestChanged() {
                         if (fieldBox.wanted) {
-                            field.forceActiveFocus()
+                            Qt.callLater(() => {
+                                if (overlay.visible && fieldBox.wanted) {
+                                    field.forceActiveFocus()
+                                }
+                            })
+                        }
+                    }
+                    function onVisibleChanged() {
+                        if (overlay.visible && fieldBox.wanted) {
+                            Qt.callLater(() => {
+                                if (overlay.visible && fieldBox.wanted) {
+                                    field.forceActiveFocus()
+                                }
+                            })
                         }
                     }
                 }

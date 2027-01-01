@@ -56,6 +56,7 @@ Item {
             width: parent.width
             Text {
                 id: newsTitle
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: (!newsRoot.previewMode && reader.error !== "") ? ("News · " + reader.error) : "News"
                 color: (!newsRoot.previewMode && reader.error !== "") ? "#ff453a" : (newsRoot.dimmed ? newsRoot.fgPrimary : "#ff453a")

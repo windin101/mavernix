@@ -75,15 +75,34 @@ bool renameNoReplaceOps(const QString& src, const QString& dst, int* errnoOut = 
         return false;
     }
 #endif
-    if (::link(srcEnc.constData(), dstEnc.constData()) != 0)
+    if (::link(srcEnc.constData(), dstEnc.constData()) == 0)
     {
-        const int err2 = errno;
-        if (errnoOut) *errnoOut = err2;
-        if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), err2);
+        ::unlink(srcEnc.constData());
+        return true;
+    }
+    const int err2 = errno;
+    if (err2 == EPERM || err2 == EOPNOTSUPP || err2 == ENOSYS || err2 == EMLINK || err2 == EISDIR)
+    {
+        // Filesystems without hardlinks (fuse.rclone, vfat, exfat, SMB) or directory sources.
+        struct stat dstSt{};
+        if (::lstat(dstEnc.constData(), &dstSt) == 0)
+        {
+            if (errnoOut) *errnoOut = EEXIST;
+            if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), EEXIST);
+            return false;
+        }
+        if (::rename(srcEnc.constData(), dstEnc.constData()) == 0)
+        {
+            return true;
+        }
+        const int err3 = errno;
+        if (errnoOut) *errnoOut = err3;
+        if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), err3);
         return false;
     }
-    ::unlink(srcEnc.constData());
-    return true;
+    if (errnoOut) *errnoOut = err2;
+    if (errorOut) *errorOut = errnoString(QStringLiteral("Rename failed"), err2);
+    return false;
 }
 
 bool placeUniqueNoReplaceOps(const QString& tmpPath,

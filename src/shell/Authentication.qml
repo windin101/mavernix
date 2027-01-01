@@ -21,6 +21,7 @@ Item {
     }
     readonly property var flow: agent.isActive ? agent.flow : null
     property bool asking: false
+    property int dialogToken: 0
 
     // After a wrong password polkit asks again.
     readonly property bool wantsAnswer: flow !== null && flow.isResponseRequired
@@ -31,16 +32,25 @@ Item {
     }
 
     onFlowChanged: {
-        if (flow === null && asking) {
-            asking = false
-            dialog.dismiss()
+        if (flow === null) {
+            if (asking) {
+                asking = false
+                const tok = dialogToken
+                dialogToken = 0
+                dialog.dismiss(tok)
+            }
+        } else if (flow.isResponseRequired) {
+            ask()
         }
     }
 
     function ask() {
         const request = flow
+        if (!request) {
+            return
+        }
         asking = true
-        dialog.ask({
+        dialogToken = dialog.ask({
             title: request.message,
             text: request.supplementaryMessage,
             icon: words.icon ?? "dialog-password",
@@ -52,10 +62,12 @@ Item {
             },
             agreed: typed => {
                 authentication.asking = false
+                authentication.dialogToken = 0
                 request.submit(typed)
             },
             cancelled: () => {
                 authentication.asking = false
+                authentication.dialogToken = 0
                 request.cancelAuthenticationRequest()
             }
         })

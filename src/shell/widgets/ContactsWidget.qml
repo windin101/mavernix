@@ -159,6 +159,7 @@ Item {
                         color: ctRoot.dimmed ? "#8e8e93" : (smCell.modelData.color ?? ctRoot.accentColor)
 
                         Text {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: ctRoot.copiedId === smCell.modelData.resourceId ? "✓" : (smCell.modelData.initials ?? "?")
                             color: "#ffffff"
@@ -169,6 +170,7 @@ Item {
                     }
 
                     Text {
+                        textFormat: Text.PlainText
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 60
                         horizontalAlignment: Text.AlignHCenter
@@ -242,6 +244,7 @@ Item {
 
         Text {
             visible: ctRoot.visibleContacts.length === 0
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             topPadding: 14
@@ -288,6 +291,7 @@ Item {
                     color: ctRoot.dimmed ? "#8e8e93" : (cRow.modelData.color ?? ctRoot.accentColor)
 
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: cRow.modelData.initials ?? "?"
                         color: "#ffffff"

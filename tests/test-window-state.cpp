@@ -15,6 +15,8 @@ class TestWindowState : public QObject
     void roundTripAndMultiAppPreservation();
     void permissionsAreOwnerOnly();
     void invalidInputsRejected();
+    void symlinkAndOversizedRejected();
+    void loadedDimensionsClamped();
     void clampWindowSizeBehavior();
     void restoreAndFlushOnClose();
 };
@@ -72,6 +74,48 @@ void TestWindowState::invalidInputsRejected()
     QVERIFY(!QFile::exists(path));
 }
 
+void TestWindowState::symlinkAndOversizedRejected()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString realPath = dir.filePath(QStringLiteral("real.json"));
+    const QString linkPath = dir.filePath(QStringLiteral("link.json"));
+    const QString bigPath = dir.filePath(QStringLiteral("big.json"));
+
+    QVERIFY(MavernixWindowState::saveWindowState(QStringLiteral("app"), 900, 600, false, realPath));
+    QVERIFY(QFile::link(realPath, linkPath));
+    QVERIFY(!MavernixWindowState::loadWindowState(QStringLiteral("app"), linkPath).found);
+
+    QFile big(bigPath);
+    QVERIFY(big.open(QIODevice::WriteOnly));
+    big.write("{\"app\":{\"width\":800,\"height\":600,\"pad\":\"");
+    big.write(QByteArray(1024 * 1024 + 16, 'x'));
+    big.write("\"}}");
+    big.close();
+    QVERIFY(!MavernixWindowState::loadWindowState(QStringLiteral("app"), bigPath).found);
+}
+
+void TestWindowState::loadedDimensionsClamped()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("clamp.json"));
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("{\"tiny\":{\"width\":50,\"height\":20},\"huge\":{\"width\":99999,\"height\":50000}}");
+    f.close();
+
+    const auto tiny = MavernixWindowState::loadWindowState(QStringLiteral("tiny"), path);
+    QVERIFY(tiny.found);
+    QCOMPARE(tiny.width, 100);
+    QCOMPARE(tiny.height, 100);
+
+    const auto huge = MavernixWindowState::loadWindowState(QStringLiteral("huge"), path);
+    QVERIFY(huge.found);
+    QCOMPARE(huge.width, 16384);
+    QCOMPARE(huge.height, 16384);
+}
+
 void TestWindowState::clampWindowSizeBehavior()
 {
     // Fits cleanly
@@ -86,6 +130,11 @@ void TestWindowState::clampWindowSizeBehavior()
     // Screen smaller than minimum does not overflow screen
     QCOMPARE(MavernixWindowState::clampWindowSize(QSize(1000, 800), QSize(820, 560), QSize(640, 480)),
              QSize(640, 480));
+    // Non-positive desired dimensions fall back cleanly
+    QCOMPARE(MavernixWindowState::clampWindowSize(QSize(0, -10), QSize(300, 200), QSize(1920, 1080)),
+             QSize(300, 200));
+    QCOMPARE(MavernixWindowState::clampWindowSize(QSize(0, 0), QSize(0, 0), QSize(1920, 1080)),
+             QSize(200, 160));
 }
 
 void TestWindowState::restoreAndFlushOnClose()

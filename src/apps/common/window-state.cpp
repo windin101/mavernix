@@ -1,6 +1,10 @@
 #include "window-state.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <QDir>
 #include <QEvent>
@@ -9,6 +13,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QScreen>
 #include <QStandardPaths>
@@ -24,6 +29,9 @@ namespace
 constexpr int kDebounceMs = 350;
 constexpr int kMinFallbackWidth = 200;
 constexpr int kMinFallbackHeight = 160;
+constexpr qint64 kMaxWindowStateBytes = 1024 * 1024;
+constexpr int kMinLoadedDim = 100;
+constexpr int kMaxLoadedDim = 16384;
 
 QString resolvePath(const QString& pathOverride)
 {
@@ -32,12 +40,51 @@ QString resolvePath(const QString& pathOverride)
 
 QJsonObject readRootObject(const QString& path)
 {
-    QFile file(path);
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    const QByteArray encoded = QFile::encodeName(path);
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
     {
         return {};
     }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        st.st_size > kMaxWindowStateBytes)
+    {
+        ::close(fd);
+        return {};
+    }
+
+    QByteArray raw;
+    raw.reserve(static_cast<int>(st.st_size));
+    char buf[8192];
+    for (;;)
+    {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            if (raw.size() + static_cast<qint64>(n) > kMaxWindowStateBytes)
+            {
+                ::close(fd);
+                return {};
+            }
+            raw.append(buf, static_cast<int>(n));
+            continue;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        ::close(fd);
+        return {};
+    }
+    ::close(fd);
+
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
     if (!doc.isObject())
     {
         return {};
@@ -127,7 +174,11 @@ class WindowStateFilter : public QObject
 
 QString defaultWindowStatePath()
 {
-    const QString cfg = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    QString cfg = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    if (cfg.isEmpty())
+    {
+        cfg = QDir::homePath() + QStringLiteral("/.config");
+    }
     return cfg + QStringLiteral("/mavernix/window-state.json");
 }
 
@@ -154,8 +205,8 @@ WindowGeometryState loadWindowState(const QString& appKey, const QString& pathOv
         return state;
     }
 
-    state.width = w;
-    state.height = h;
+    state.width = std::clamp(w, kMinLoadedDim, kMaxLoadedDim);
+    state.height = std::clamp(h, kMinLoadedDim, kMaxLoadedDim);
     state.maximized = obj.value(QStringLiteral("maximized")).toBool(false);
     state.found = true;
     return state;
@@ -171,6 +222,28 @@ bool saveWindowState(const QString& appKey, int width, int height, bool maximize
     const QString path = resolvePath(pathOverride);
     const QString parentDir = QFileInfo(path).absolutePath();
     if (!QDir().mkpath(parentDir))
+    {
+        return false;
+    }
+
+    if (parentDir.endsWith(QStringLiteral("/mavernix")))
+    {
+        const QByteArray dirEnc = QFile::encodeName(parentDir);
+        const int dirFd = ::open(dirEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dirFd >= 0)
+        {
+            struct stat dirSt{};
+            if (::fstat(dirFd, &dirSt) == 0 && S_ISDIR(dirSt.st_mode) && dirSt.st_uid == ::getuid())
+            {
+                ::fchmod(dirFd, 0700);
+            }
+            ::close(dirFd);
+        }
+    }
+
+    QLockFile lock(path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(5000);
+    if (!lock.tryLock(500))
     {
         return false;
     }
@@ -195,6 +268,7 @@ bool saveWindowState(const QString& appKey, int width, int height, bool maximize
         return false;
     }
 
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     if (!file.commit())
     {
         return false;
@@ -208,8 +282,10 @@ QSize clampWindowSize(QSize desired, QSize minimum, QSize available)
 {
     const int minW = std::max(0, minimum.width());
     const int minH = std::max(0, minimum.height());
-    int w = std::max(desired.width(), minW);
-    int h = std::max(desired.height(), minH);
+    const int desiredW = (desired.width() <= 0) ? std::max(minW, kMinFallbackWidth) : desired.width();
+    const int desiredH = (desired.height() <= 0) ? std::max(minH, kMinFallbackHeight) : desired.height();
+    int w = std::max(desiredW, minW);
+    int h = std::max(desiredH, minH);
 
     if (available.isValid() && available.width() > 0 && available.height() > 0)
     {
@@ -219,7 +295,7 @@ QSize clampWindowSize(QSize desired, QSize minimum, QSize available)
         }
         else
         {
-            w = std::max(std::min(desired.width(), available.width()),
+            w = std::max(std::min(desiredW, available.width()),
                          std::min(kMinFallbackWidth, available.width()));
         }
 
@@ -229,7 +305,7 @@ QSize clampWindowSize(QSize desired, QSize minimum, QSize available)
         }
         else
         {
-            h = std::max(std::min(desired.height(), available.height()),
+            h = std::max(std::min(desiredH, available.height()),
                          std::min(kMinFallbackHeight, available.height()));
         }
     }

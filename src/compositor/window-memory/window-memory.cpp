@@ -7,10 +7,16 @@
 
 #include "window-memory-logic.hpp"
 
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
-#include <fstream>
 #include <memory>
+#include <pwd.h>
+#include <random>
+#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -37,6 +43,83 @@ struct store_state_t
     position_map_t positions;
 };
 
+bool is_safe_absolute_dir(const std::filesystem::path& p)
+{
+    if (p.empty() || !p.is_absolute())
+    {
+        return false;
+    }
+    for (const auto& part : p)
+    {
+        if (part == "..")
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool read_regular_file_bounded(const std::string& path, std::size_t max_bytes, std::string& out)
+{
+    out.clear();
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return false;
+    }
+
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        static_cast<std::size_t>(st.st_size) > max_bytes)
+    {
+        ::close(fd);
+        return false;
+    }
+
+    out.reserve(static_cast<std::size_t>(st.st_size));
+    char buf[8192];
+    for (;;)
+    {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            const std::size_t got = static_cast<std::size_t>(n);
+            if (out.size() + got > max_bytes)
+            {
+                out.clear();
+                ::close(fd);
+                return false;
+            }
+            out.append(buf, got);
+            continue;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        out.clear();
+        ::close(fd);
+        return false;
+    }
+
+    ::close(fd);
+    return true;
+}
+
+std::string random_temp_suffix()
+{
+    std::random_device rd;
+    const uint64_t r1 = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), ".tmp.%ld.%016llx", static_cast<long>(::getpid()),
+                  static_cast<unsigned long long>(r1));
+    return std::string(buf);
+}
+
 store_state_t& shared_store()
 {
     static store_state_t state;
@@ -48,13 +131,19 @@ store_state_t& shared_store()
             const char* xdg = std::getenv("XDG_STATE_HOME");
             const char* home = std::getenv("HOME");
             std::filesystem::path base;
-            if (xdg && *xdg)
+            if (xdg && *xdg && is_safe_absolute_dir(std::filesystem::path(xdg)))
             {
                 base = std::filesystem::path(xdg);
             }
-            else if (home && *home)
+            else if (home && *home && is_safe_absolute_dir(std::filesystem::path(home)))
             {
                 base = std::filesystem::path(home) / ".local" / "state";
+            }
+            else if (const struct passwd* pw = ::getpwuid(::getuid());
+                     pw && pw->pw_dir && *pw->pw_dir &&
+                     is_safe_absolute_dir(std::filesystem::path(pw->pw_dir)))
+            {
+                base = std::filesystem::path(pw->pw_dir) / ".local" / "state";
             }
             else
             {
@@ -62,9 +151,10 @@ store_state_t& shared_store()
             }
 
             state.path = (base / "mavernix" / "window-positions.tsv").string();
-            std::ifstream in(state.path);
-            if (in)
+            std::string raw;
+            if (read_regular_file_bounded(state.path, kMaxPositionsFileBytes, raw))
             {
+                std::istringstream in(raw);
                 state.positions = parse_positions_tsv(in);
             }
         }
@@ -94,35 +184,82 @@ void save_store_atomic(store_state_t& state)
             {
                 return;
             }
-            ::chmod(dir.c_str(), 0700);
-        }
-
-        const std::string tmp_path = state.path + ".tmp." + std::to_string(::getpid());
-        {
-            std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
-            if (!out)
+            const int dir_fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (dir_fd < 0)
             {
                 return;
             }
-            const std::string payload = serialize_positions_tsv(state.positions);
-            out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-            out.flush();
-            if (!out)
+            struct stat dir_st{};
+            const bool ok_dir =
+                (::fstat(dir_fd, &dir_st) == 0 && S_ISDIR(dir_st.st_mode) && dir_st.st_uid == ::getuid());
+            if (ok_dir)
             {
-                out.close();
-                std::error_code rm_ec;
-                std::filesystem::remove(tmp_path, rm_ec);
+                ::fchmod(dir_fd, 0700);
+            }
+            ::close(dir_fd);
+            if (!ok_dir)
+            {
                 return;
             }
         }
 
-        ::chmod(tmp_path.c_str(), 0600);
-        std::error_code ren_ec;
-        std::filesystem::rename(tmp_path, target, ren_ec);
-        if (ren_ec)
+        const std::string payload = serialize_positions_tsv(state.positions);
+        std::string tmp_path;
+        int fd = -1;
+        for (int attempt = 0; attempt < 8; ++attempt)
         {
-            std::error_code rm_ec;
-            std::filesystem::remove(tmp_path, rm_ec);
+            tmp_path = state.path + random_temp_suffix();
+            fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            if (fd >= 0)
+            {
+                break;
+            }
+            if (errno != EEXIST)
+            {
+                return;
+            }
+        }
+        if (fd < 0)
+        {
+            return;
+        }
+
+        std::size_t written = 0;
+        bool write_ok = true;
+        while (written < payload.size())
+        {
+            const ssize_t n = ::write(fd, payload.data() + written, payload.size() - written);
+            if (n > 0)
+            {
+                written += static_cast<std::size_t>(n);
+                continue;
+            }
+            if (n < 0 && errno == EINTR)
+            {
+                continue;
+            }
+            write_ok = false;
+            break;
+        }
+
+        if (write_ok && (::fchmod(fd, 0600) != 0 || ::fsync(fd) != 0))
+        {
+            write_ok = false;
+        }
+        if (::close(fd) != 0)
+        {
+            write_ok = false;
+        }
+
+        if (!write_ok)
+        {
+            ::unlink(tmp_path.c_str());
+            return;
+        }
+
+        if (::rename(tmp_path.c_str(), state.path.c_str()) != 0)
+        {
+            ::unlink(tmp_path.c_str());
         }
     }
     catch (...)
@@ -159,9 +296,10 @@ bool is_on_current_viewport(const wayfire_toplevel_view& view, wf::output_t* out
 {
     const auto geo = view->get_pending_geometry();
     const auto out_geo = output->get_relative_geometry();
-    const int cx = geo.x + geo.width / 2;
-    const int cy = geo.y + geo.height / 2;
-    return cx >= 0 && cx < out_geo.width && cy >= 0 && cy < out_geo.height;
+    const int64_t cx = static_cast<int64_t>(geo.x) + static_cast<int64_t>(geo.width) / 2;
+    const int64_t cy = static_cast<int64_t>(geo.y) + static_cast<int64_t>(geo.height) / 2;
+    return cx >= 0 && cx < static_cast<int64_t>(out_geo.width) &&
+           cy >= 0 && cy < static_cast<int64_t>(out_geo.height);
 }
 
 void record_view_position(const wayfire_toplevel_view& view)
@@ -180,7 +318,7 @@ void record_view_position(const wayfire_toplevel_view& view)
     const auto geo = view->get_pending_geometry();
     const std::string app_id = sanitize_field(view->get_app_id());
     const std::string out_name = sanitize_field(output->to_string());
-    if (!should_remember_app_id(app_id) || out_name.empty())
+    if (!should_remember_app_id(app_id) || out_name.empty() || out_name.size() > kMaxOutputNameLength)
     {
         return;
     }
@@ -257,9 +395,18 @@ class screen_t : public wf::per_output_plugin_instance_t
 
         const std::string app_id = sanitize_field(toplevel->get_app_id());
         const std::string out_name = sanitize_field(output->to_string());
+        if (out_name.empty() || out_name.size() > kMaxOutputNameLength)
+        {
+            return;
+        }
         auto& state = shared_store();
         const auto saved = lookup_position(state.positions, app_id, out_name);
         if (!saved.has_value())
+        {
+            return;
+        }
+
+        if (!output || !output->workarea || !output->wset())
         {
             return;
         }

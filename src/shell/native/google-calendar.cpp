@@ -55,7 +55,8 @@ QList<CalendarEvent> parseMicrosoftEventsJson(const QByteArray& raw, const QStri
         ev.title = obj.value(QStringLiteral("subject")).toString().trimmed();
         if (ev.title.isEmpty()) ev.title = QStringLiteral("(No title)");
         ev.location = obj.value(QStringLiteral("location")).toObject().value(QStringLiteral("displayName")).toString().trimmed();
-        ev.htmlLink = obj.value(QStringLiteral("webLink")).toString().trimmed();
+        const QString rawLink = obj.value(QStringLiteral("webLink")).toString().trimmed();
+        ev.htmlLink = isSafeHttpUrl(QUrl(rawLink)) ? rawLink : QString();
         ev.color = fallbackColor;
 
         const QJsonObject startObj = obj.value(QStringLiteral("start")).toObject();

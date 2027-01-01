@@ -31,9 +31,12 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
 #include <functional>
 #include <memory>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -42,29 +45,84 @@ constexpr qint64 kMaxFinderConfigBytes = 4LL * 1024 * 1024;
 
 QJsonObject readConfigJsonObject(const QString& jsonPath)
 {
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxFinderConfigBytes)
+    const QByteArray encoded = QFile::encodeName(jsonPath);
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
     {
         return {};
     }
-    const QJsonDocument doc = QJsonDocument::fromJson(file.read(kMaxFinderConfigBytes));
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        st.st_size > kMaxFinderConfigBytes)
+    {
+        ::close(fd);
+        return {};
+    }
+    QByteArray raw;
+    raw.reserve(static_cast<int>(st.st_size));
+    char buf[8192];
+    for (;;)
+    {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            if (raw.size() + static_cast<qint64>(n) > kMaxFinderConfigBytes)
+            {
+                ::close(fd);
+                return {};
+            }
+            raw.append(buf, static_cast<int>(n));
+            continue;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        ::close(fd);
+        return {};
+    }
+    ::close(fd);
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
     return doc.isObject() ? doc.object() : QJsonObject{};
 }
 
 bool writeConfigJsonObjectAtomic(const QString& jsonPath, const QJsonObject& root)
 {
     const QString parentDir = QFileInfo(jsonPath).absolutePath();
-    QDir().mkpath(parentDir);
+    if (!QDir().mkpath(parentDir))
+    {
+        return false;
+    }
     if (parentDir.endsWith(QStringLiteral("/mavernix")))
     {
-        ::chmod(QFile::encodeName(parentDir).constData(), 0700);
+        const QByteArray dirEnc = QFile::encodeName(parentDir);
+        const int dirFd = ::open(dirEnc.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dirFd >= 0)
+        {
+            struct stat dirSt{};
+            if (::fstat(dirFd, &dirSt) == 0 && S_ISDIR(dirSt.st_mode) && dirSt.st_uid == ::getuid())
+            {
+                ::fchmod(dirFd, 0700);
+            }
+            ::close(dirFd);
+        }
     }
     QSaveFile file(jsonPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
         return false;
     }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size())
+    {
+        file.cancelWriting();
+        return false;
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     if (!file.commit())
     {
         return false;
@@ -833,7 +891,9 @@ class SidebarListWidget : public QListWidget
             return;
         }
         const QModelIndex idx = indexAt(pos);
-        if (idx.isValid() && idx.data(RoleKind).toInt() == kKindLocation)
+        if (idx.isValid() && idx.data(RoleKind).toInt() == kKindLocation &&
+            idx.data(RoleTagName).toString().isEmpty() &&
+            !idx.data(RolePath).toString().isEmpty())
         {
             setDropHighlight(idx.row());
             event->acceptProposedAction();
@@ -903,7 +963,9 @@ class SidebarListWidget : public QListWidget
             return;
         }
         const QModelIndex idx = indexAt(pos);
-        if (!idx.isValid() || idx.data(RoleKind).toInt() != kKindLocation)
+        if (!idx.isValid() || idx.data(RoleKind).toInt() != kKindLocation ||
+            !idx.data(RoleTagName).toString().isEmpty() ||
+            idx.data(RolePath).toString().isEmpty())
         {
             event->ignore();
             return;
@@ -1963,6 +2025,12 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
         return;
     }
     const QString path = QDir::cleanPath(item->data(RolePath).toString());
+    const bool isPinned = item->data(RoleIsPinned).toBool();
+    const int section = item->data(RoleSection).toInt();
+    const bool isRemovable = item->data(RoleRemovable).toBool();
+    const QString device = item->data(RoleDevice).toString();
+    const QString displayText = item->text();
+
     QMenu menu(this);
     QAction* openAct = menu.addAction(QStringLiteral("Open"));
     QAction* tabAct = menu.addAction(QStringLiteral("Open in New Tab"));
@@ -1975,22 +2043,22 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
         resetAct = menu.addAction(QStringLiteral("Reset Name"));
     }
     QAction* removePinAct = nullptr;
-    if (item->data(RoleIsPinned).toBool())
+    if (isPinned)
     {
         menu.addSeparator();
         removePinAct = menu.addAction(QStringLiteral("Remove from Sidebar"));
     }
     QAction* resetOrderAct = nullptr;
-    if (item->data(RoleSection).toInt() == kSectionDevices && !m_devicesOrder.isEmpty())
+    if (section == kSectionDevices && !m_devicesOrder.isEmpty())
     {
         menu.addSeparator();
         resetOrderAct = menu.addAction(QStringLiteral("Reset Locations Order"));
     }
     QAction* ejectAct = nullptr;
-    if (item->data(RoleRemovable).toBool())
+    if (isRemovable)
     {
         menu.addSeparator();
-        ejectAct = menu.addAction(QStringLiteral("Eject “%1”").arg(item->text()));
+        ejectAct = menu.addAction(QStringLiteral("Eject “%1”").arg(displayText));
     }
     QAction* picked = menu.exec(m_list->viewport()->mapToGlobal(pos));
     if (picked == openAct)
@@ -2007,7 +2075,17 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
     }
     else if (picked == renameAct)
     {
-        startInlineRename(item);
+        for (int i = 0; i < m_list->count(); ++i)
+        {
+            QListWidgetItem* candidate = m_list->item(i);
+            if (candidate && candidate->data(RoleKind).toInt() == kKindLocation &&
+                candidate->data(RoleTagName).toString().isEmpty() &&
+                QDir::cleanPath(candidate->data(RolePath).toString()) == path)
+            {
+                startInlineRename(candidate);
+                break;
+            }
+        }
     }
     else if (resetAct && picked == resetAct)
     {
@@ -2025,33 +2103,38 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
     }
     else if (ejectAct && picked == ejectAct)
     {
-        ejectDevice(item->data(RoleDevice).toString(), item->text());
+        ejectDevice(device, displayText);
     }
 }
 
 QStringList FinderSidebar::currentFavoritesOrder() const
 {
     const QString home = QDir::cleanPath(QDir::homePath());
-    QStringList defaultPaths = {
-        home,
-        home + QStringLiteral("/Desktop"),
-        home + QStringLiteral("/Documents"),
-        home + QStringLiteral("/Downloads"),
-        home + QStringLiteral("/Pictures"),
-        home + QStringLiteral("/Music"),
-        home + QStringLiteral("/Videos"),
+    QStringList defaultPaths;
+    auto regDefault = [&](const QString& rawPath, const QString& glyph) {
+        if (!m_prefs.hiddenSidebarKeys.contains(glyph))
+        {
+            defaultPaths.append(QDir::cleanPath(rawPath));
+        }
     };
+    regDefault(home, QStringLiteral("home"));
+    regDefault(home + QStringLiteral("/Desktop"), QStringLiteral("desktop"));
+    regDefault(home + QStringLiteral("/Documents"), QStringLiteral("documents"));
+    regDefault(home + QStringLiteral("/Downloads"), QStringLiteral("downloads"));
+    regDefault(home + QStringLiteral("/Pictures"), QStringLiteral("pictures"));
+    regDefault(home + QStringLiteral("/Music"), QStringLiteral("music"));
+    regDefault(home + QStringLiteral("/Videos"), QStringLiteral("videos"));
     const QString gdrive = home + QStringLiteral("/Google Drive");
     if (QDir(gdrive).exists())
     {
-        defaultPaths.append(gdrive);
+        regDefault(gdrive, QStringLiteral("cloud"));
     }
     const QString onedrive = home + QStringLiteral("/OneDrive");
     if (QDir(onedrive).exists())
     {
-        defaultPaths.append(onedrive);
+        regDefault(onedrive, QStringLiteral("onedrive"));
     }
-    defaultPaths.append(trashFilesDir());
+    regDefault(trashFilesDir(), QStringLiteral("trash"));
 
     QStringList validPinned;
     for (const QString& p : m_pinnedFavorites)

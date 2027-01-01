@@ -296,7 +296,7 @@ function isSafeHttpUrl(raw) {
     if (trimmed === "" || /[\x00-\x1f\x7f]/.test(trimmed)) {
         return false
     }
-    return /^https?:\/\/[^\/\s]+/i.test(trimmed)
+    return /^https?:\/\/[^\/\s]+\S*$/i.test(trimmed)
 }
 
 function isSafeHttpsUrl(raw) {
@@ -307,7 +307,7 @@ function isSafeHttpsUrl(raw) {
     if (trimmed === "" || /[\x00-\x1f\x7f]/.test(trimmed)) {
         return false
     }
-    return /^https:\/\/[^\/\s]+/i.test(trimmed)
+    return /^https:\/\/[^\/\s]+\S*$/i.test(trimmed)
 }
 
 function safeMailtoUrl(email) {
@@ -315,11 +315,25 @@ function safeMailtoUrl(email) {
         return ""
     }
     var trimmed = email.trim()
-    if (trimmed === "" || /[\s\x00-\x1f\x7f?&/#\\]/.test(trimmed)) {
+    if (trimmed === "" || /[\s\x00-\x1f\x7f]/.test(trimmed)) {
         return ""
     }
     var parts = trimmed.split("@")
-    if (parts.length !== 2 || parts[0] === "" || parts[1] === "") {
+    if (parts.length !== 2) {
+        return ""
+    }
+    var local = parts[0]
+    var domain = parts[1]
+    if (local.length < 1 || local.length > 64 || domain.length < 3 || domain.length > 253) {
+        return ""
+    }
+    if (local[0] === "." || local[local.length - 1] === "." || local.indexOf("..") !== -1) {
+        return ""
+    }
+    if (!/^[A-Za-z0-9.!#$'*+\-=_^`{}|~]+$/.test(local)) {
+        return ""
+    }
+    if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(domain)) {
         return ""
     }
     return "mailto:" + trimmed

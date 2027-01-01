@@ -271,6 +271,7 @@ Item {
                                 spacing: 0
 
                                 Text {
+                                    textFormat: Text.PlainText
                                     width: parent.width
                                     elide: Text.ElideRight
                                     text: upRow.modelData.title ?? ""
@@ -280,6 +281,7 @@ Item {
                                     font.bold: true
                                 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     width: parent.width
                                     elide: Text.ElideRight
                                     text: upRow.modelData.timeLabel ?? ""
@@ -579,6 +581,7 @@ Item {
                         }
 
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             width: 50
                             elide: Text.ElideRight
