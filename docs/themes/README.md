@@ -2,7 +2,7 @@
 
 A theme decides how the desktop *looks and moves*: pictures, sizes, colours, fonts, animations, and the sound pack that goes with it. It doesn't decide what the desktop *does*. Which parts you see, where they sit and how they behave all belong in the desktop config (`data/config/`, see [configuration](../configuration.md)).
 
-The code doesn't know which theme is loaded. The desktop comes with one theme, `plain` (`data/themes/`), which uses no pictures at all. The Theme Installer makes two more, `sea-lion` and `sea-lion-dark`, which are almost all pictures. The same code reads all of them.
+The code doesn't know which theme is loaded. The desktop ships **20 built-in theme definitions** in `data/themes/` (from `plain` and classic OS X eras through modern Liquid Glass), and the Theme Installer builds 7 additional Apple-artwork looks (`sea-lion` 10.9 through `catalina` 10.15) from your own installers. The same code reads all of them.
 
 **The values in the examples below are made up to show the syntax.** They aren't measurements of anything, so don't copy them into a theme.
 

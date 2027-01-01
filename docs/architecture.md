@@ -15,14 +15,23 @@ One rule keeps these apart: you should be able to make a different desktop with 
 | Folder | What it is | Language |
 |---|---|---|
 | `src/session/` | starts the desktop: turns a config and its theme into settings for the compositor and the shell, sets up the environment, then runs Wayfire | shell scripts, Python |
-| `src/compositor/` | Wayfire plugins: window frames drawn from the theme, the minimise effects and the pop of opening windows, pictures of single windows for the dock, touchpad gestures, keys that tile windows, shared edges between tiled windows, title bars kept out from under the menu bar, parts of the shell that stay put while desktops slide, sliding the desktop aside for the list of notifications, windows asking for attention, recording a shortcut, function keys left to games | C++ |
-| `src/shell/` | the panel, dock, desktop icons, menus, notifications, app grid, window overview, search, lock screen | QML, run by Quickshell |
-| `src/shell/native/` | a QML module for things QML can't do: application menus over D-Bus, file kinds, icons, folder watching, the compositor's socket | C++ |
-| `src/apps/settings/` | the settings window | C++, Qt Widgets |
-| `src/apps/app-store/` | the App Store: a window over a back end (`backend/`) that finds the apps an organisation publishes on GitHub and installs them for the user ([publishing an app](app-store.md)) | C++ with QML; Python |
-| `src/apps/theme-installer/` | the Theme Installer: a window on top of a back end (`backend/`) that makes a look's themes from an installer you own. Each look is a folder in `backend/looks/` ([looks](looks.md)) | C++ with QML; Python |
-| `data/` | what gets installed and read: configs, themes, looks for other programs, the sound pack | TOML, pictures |
-| `tests/` | the tests | C++, Python |
+| `src/compositor/` | Wayfire plugins: window frames drawn from the theme, minimize effects and opening/closing animations, `window-memory` (persisting per-app window positions), dock window reflections, pictures of single windows for the dock, touchpad gestures, snap keys, shared edges between tiled windows, reachable title bars, still surfaces, desktop aside for notifications, window attention, shortcut capture, game keys, and VRR control | C++ |
+| `src/shell/` | the panel, global menu, bento Control Center, dock, desktop icons, menus, notifications, app grid, window overview, search, lock screen, and `widgets/` (17 native desktop widgets) | QML, run by Quickshell |
+| `src/shell/native/` | a QML module for things QML can't do: application menus over D-Bus, file kinds, icons, folder watching, the compositor's socket, `feed-reader` (RSS/Atom + local podcast artwork cache), `google-calendar`, `google-workspace`, `launcher-badges`, `map-tile-cache`, `screen-time`, `system-stats`, and `dynamic-wallpaper` | C++ |
+| `src/apps/common/` | shared libraries for OAuth 2.0 (`oauth-common`, `google-token`, `microsoft-token`), Secret Service storage (`secret-store`), anti-SSRF URL validation (`url-safety.hpp`), window geometry persistence (`window-state`), and package backend/catalog helpers (`pkg-backend`, `pkg-catalog`) | C++ |
+| `src/apps/finder/` | era-themed native file manager (Icon, List, and Miller Column views, tags, Quick Look, Get Info, thumbnails, Trash, archives) | C++, Qt Widgets |
+| `src/apps/notes/` | three-column Markdown notes app (rich formatting, checklists, Math Notes, media/PDF/audio, OCR, `libarchive` Keep Takeout import, Google Drive / OneDrive sync, `libsodium` locked notes) | C++, Qt Widgets |
+| `src/apps/calendar/` | Day/Week/Month/Year calendar app with `.ics` import/export, alerts, and Google / Microsoft Graph sync | C++, Qt Widgets |
+| `src/apps/reminders/` | lists, smart lists, subtasks, alerts, and Google Tasks / Microsoft To Do sync | C++, Qt Widgets |
+| `src/apps/contacts/` | card editor, groups, smart lists, duplicate merge, vCard import/export, and Google People / Microsoft Graph sync | C++, Qt Widgets |
+| `src/apps/news/` | multi-country open RSS/Atom news aggregator with Reader Mode, offline stories, OPML, Sports hub, and loopback `SafeAudioProxy` | C++, Qt Widgets |
+| `src/apps/settings/` | System Settings / Preferences window with 29 panes (including Internet Accounts, Software Update, Dynamic Wallpapers, Users & Groups + Howdy, and Extensions) | C++, Qt Widgets |
+| `src/apps/app-store/` | era-themed Qt 6 frontend for Arch/AUR packages, Flatpak, ArtCraft Suite OCI Flatpak remote, and Mavernix GitHub app bundles & extensions ([app-store](app-store.md)) | C++, Qt Widgets |
+| `src/apps/setup/` | first-login Setup Assistant and bootstrapper | C++, Qt Widgets |
+| `src/apps/about/` | About This Computer hardware summary, displays, storage, and memory view | C++, Qt Widgets |
+| `src/apps/theme-installer/` | the Theme Installer: a window on top of a sandboxed back end (`backend/`) that builds looks from installers you own. Each look is a folder in `backend/looks/` ([looks](looks.md)) | C++ with QML; Python |
+| `data/` | what gets installed and read: configs, 20 theme definitions (`data/themes/`), looks for other programs, SDDM theme assets, and sound packs | TOML, pictures |
+| `tests/` | 40 automated Meson unit tests covering compositor logic, shell native modules, OAuth/keyring, apps, packages, and security regressions | C++, Python |
 | `dev/` | trying the desktop in a container, plus small tools that made some of the data | shell, Python |
 
 ## How they talk
@@ -56,5 +65,20 @@ One rule keeps these apart: you should be able to make a different desktop with 
 | `~/.config/mavernix/desktop` | which desktop starts |
 | `~/.config/mavernix/NAME.json` | what the user changed in desktop NAME |
 | `~/.config/mavernix/extensions/` | the user's extensions |
+| `~/.config/mavernix/google-oauth.json` | Google OAuth account metadata (secrets stored in Secret Service when available) |
+| `~/.config/mavernix/microsoft-oauth.json` | Microsoft OAuth account metadata (secrets stored in Secret Service when available) |
+| `~/.config/mavernix/rclone-*.conf` | Google Drive and OneDrive `rclone` configs (`RCLONE_ENCRYPT_V0` when keyring-backed) |
+| `~/.config/mavernix/window-state.json` | saved dimensions and positions for native Qt 6 apps |
+| `~/.local/state/mavernix/window-positions.tsv` | saved top-level window positions managed by the `window-memory` Wayfire plugin |
 | `~/.local/share/mavernix/apps/` | the apps installed from the App Store, each with a desktop entry in `~/.local/share/applications/` |
-| `~/.local/share/mavernix/themes/` | the user's themes, including the imported Sea Lion theme. These are checked before the installed ones |
+| `~/.local/share/mavernix/notes/` | local Markdown notes, attachments (`.attachments/`), and encrypted locked notes (`*.md.locked`) |
+| `~/.local/share/mavernix/news/` | News state, custom/OPML channels, saved offline stories, and reading history |
+| `~/.local/share/mavernix/themes/` | the user's themes, including Theme Installer imports. These are checked before the installed ones |
+| `~/.cache/mavernix/shell/podcasts/` | cached podcast artwork validated and fetched by `FeedReader` |
+
+## Security & secret storage
+
+- **OAuth & rclone:** OAuth tokens and `rclone` config passwords live in Secret Service (`libsecret`). Existing keyring-backed files refuse silent downgrade to plaintext, and cross-process access uses `flock` locking.
+- **Locked notes:** Encrypted with `libsodium` Argon2id + XChaCha20-Poly1305-IETF (`mavernix-note-enc-v2`) with full header AAD binding, off-UI-thread decryption, `sodium_memzero` buffer scrubbing, and OCR index purging on lock.
+- **Archives & filesystem:** Google Keep Takeout ZIPs are extracted in-process via `libarchive` over a single `O_NOFOLLOW` descriptor; `NotesStore` and `Finder` enforce symlink/root-containment checks and `0600`/`0700` private permissions.
+- **Network & SSRF:** `UrlSafety` blocks internal/loopback/metadata/RFC1918/ULA destinations across redirects with async DNS checks, wall-clock timers, and streaming byte caps; News audio plays through a local token-gated loopback `SafeAudioProxy`, and `PodcastsWidget` only loads locally cached artwork.

@@ -1,6 +1,6 @@
 # Building and installing
 
-**Mavernix 0.1 is made for Arch Linux**, and that's the only place it's built and tested so far (October 2026). Other distributions can work if they have versions like the ones below, but none has been tested yet. Many of them also don't package Quickshell or a recent Wayfire.
+**Mavernix** is made for Arch-based Linux distributions and is built and tested on Arch Linux and Manjaro. Other distributions can work if they have versions like the ones below, but none has been tested yet. Many of them also don't package Quickshell or a recent Wayfire.
 
 One thing to remember: the compositor plugins only load into the exact Wayfire version they were built against. So whenever Wayfire is updated, rebuild Mavernix too.
 
@@ -29,9 +29,13 @@ Fedora 44 and 45 have an older Wayfire and Quickshell than Mavernix needs, so `p
 |---|---|---|---|
 | [Wayfire](https://github.com/WayfireWM/wayfire) | 0.11.0 (0.11 is required) | `wayfire` | the compositor |
 | [Quickshell](https://quickshell.org) | 0.3.2 | `quickshell` | runs the shell's QML |
-| Qt: Base, Declarative, Multimedia, Wayland, SVG | 6.12.0 | `qt6-base` `qt6-declarative` `qt6-multimedia` `qt6-wayland` `qt6-svg` | the shell, the Settings window, sounds, and icons that are drawings |
+| Qt: Base, Declarative, Multimedia, Wayland, SVG, Pdf/PdfWidgets | 6.12.x | `qt6-base` `qt6-declarative` `qt6-multimedia` `qt6-wayland` `qt6-svg` `qt6-webengine` | the shell, native apps, Settings, PDF viewer in Notes, sounds, and SVG icons |
 | [toml++](https://github.com/marzer/tomlplusplus) | 3.4.0 | `tomlplusplus` | reading themes in the compositor |
 | GLib with GIO, and GVfs | 2.90.1, 1.62.0 | `glib2` `gvfs` | knowing which program opens which file, and the trash |
+| libsecret | 0.21.8 | `libsecret` | storing Internet Accounts OAuth tokens and rclone passwords in Secret Service |
+| libsodium | 1.0.22 | `libsodium` | authenticated encryption (Argon2id + XChaCha20-Poly1305) for locked notes |
+| libarchive | 3.8.11 | `libarchive` | in-process Google Keep Takeout ZIP extraction in Notes |
+| libxcrypt | 4.5.2 | `libxcrypt` | yescrypt password hashing for Users & Groups admin |
 | librsvg | 2.63.4 | `librsvg` | icons that are drawings |
 | Python, with Pillow | 3.14.8 (3.11 is the oldest that can work), 13.0.0 | `python` `python-pillow` | the session's scripts. Pillow cuts up the pictures for the toolkit themes. Without it, programs keep their own look. |
 | Kvantum | 1.1.8 | `kvantum` | draws Qt programs in the theme's look |
@@ -47,7 +51,8 @@ On Arch, you can grab all of it at once:
 ```sh
 # to build
 sudo pacman -S --needed base-devel meson ninja wayfire glm vulkan-headers tomlplusplus \
-    qt6-base qt6-declarative qt6-multimedia qt6-wayland librsvg glib2
+    qt6-base qt6-declarative qt6-multimedia qt6-wayland qt6-webengine librsvg glib2 \
+    libsecret libsodium libarchive libxcrypt
 
 # to run
 sudo pacman -S --needed quickshell python python-pillow qt6-svg kvantum \
@@ -66,6 +71,11 @@ These are optional. If one isn't installed, the desktop just does without it:
 | `dex` | starting the programs in `~/.config/autostart` |
 | `hwdata` | the graphics card's name in About This Computer |
 | `xdg-desktop-portal`, `xdg-desktop-portal-gtk`, `xdg-desktop-portal-wlr` | file pickers and screen sharing for browsers and sandboxed programs |
+| `gnome-keyring` | Secret Service provider for OAuth tokens and encrypted rclone configs |
+| `rclone` | Google Drive and OneDrive VFS mounts in Internet Accounts, Finder, and Notes |
+| `flatpak`, `pamac`, `fwupd` | Flatpak apps / ArtCraft Suite, Arch/AUR updates, and firmware updates in Software Update & App Store |
+| `howdy` | face recognition management in Users & Groups |
+| `tesseract` | OCR indexing for image and PDF attachments in Notes |
 
 ## Build, test, install
 

@@ -12,9 +12,9 @@ The keys aren't the same on every desktop, so the table below has one column for
 | All programs | The app grid. Open it from its tile in the dock, with its key, or with a four-finger pinch. |
 | All open windows side by side | The window overview. Use its key, or swipe up with three fingers. |
 | Find a program or file by name | Search. Click the magnifying glass in the panel, or press Super+Space. |
-| Notifications you missed | The icon at the right end of the panel. |
+| Notifications you missed | The icon at the right end of the panel, alongside the bento Control Center and Notification Center Today view. |
 | Settings | "Settings…" in the menu at the end of the panel, or in the dock's right-click menu. |
-| Your files | The Home tile in the dock opens your home folder. Folders open in your system's usual file manager. |
+| Your files | The Finder tile in the dock opens `mavernix-finder` (with Icon, List, and Miller Column views, tags, Quick Look, and reorderable Favorites / tier-sorted Locations). |
 | What's in a folder | Click its tile in the dock (Downloads is there to start with). Right-click it to change how it opens. |
 | Log out, restart, shut down | The menu at the end of the panel. It always asks first. |
 
@@ -83,11 +83,38 @@ To remove a desktop, click its round button. Its windows move to the desktop bef
 - The dock can hide until you move the pointer to the bottom edge of the screen. Turn that on in Settings, Dock.
 - A minimised window waits at the end of the dock as a small picture of itself. Click it to bring the window back.
 
-## The Sea Lion look
+## Control Center, Notification Center & Desktop Widgets
 
-Sea Lion brings back the desktop of OS X 10.9 Mavericks: the window frames, panel and dock, menus, icons, sounds and desktop pictures, in light and dark. It doesn't come with Mavernix. Instead, the **Theme Installer** builds it on your computer from an OS X installer you already have. The result contains Apple's artwork, so please keep it to yourself and don't share it.
+- **Control Center:** Click the Control Center icon at the right end of the panel for a bento layout with quick toggles and subviews (Wi-Fi, Bluetooth, Sound, Display, Do Not Disturb, and more).
+- **Notification Center:** Shows missed notifications alongside the Today view widgets.
+- **Desktop Widgets:** 17 native widgets can be added from the Widget Gallery: Calendar, Clock, Contacts, Find My (cached OpenStreetMap tiles), Home Assistant, News, Now Playing, Photos, Podcasts, Reminders, Screen Time, Sticky Note, Stocks, Storage, System Monitor, Tips, and Weather.
 
-These installers work:
+## Spotlight, Quick Look & Window Persistence
+
+- **Spotlight:** Click the magnifying glass in the panel or press Super+Space to search apps, files, System Settings panes, and inline calculator expressions.
+- **Quick Look:** Preview desktop files and Finder items instantly without opening the full app.
+- **Window Persistence:** Native Qt 6 apps remember their dimensions and positions, and the `window-memory` Wayfire plugin remembers per-app top-level positions across launches.
+
+## Native Apps
+
+Mavernix ships 11 era-themed Qt 6 apps that adapt to every desktop look:
+
+- **Finder (`mavernix-finder`):** Icon, List, and Miller Column views, drag-and-drop, Favorites & tier-sorted Locations, tags, Quick Look, Get Info, thumbnails, recursive search, Trash, and archives.
+- **Notes (`mavernix-notes`):** Three-column Markdown editor, rich formatting, checklists, tables, inline Math Notes, attachments, image markup, PDF viewer, audio recording/transcription, OCR search, Google Keep Takeout ZIP import, Google Drive / OneDrive sync, and encrypted locked notes.
+- **Calendar (`mavernix-calendar`):** Day, Week, Month, and Year views, recurrence, `.ics` import/export, alerts, and Google / Microsoft Graph sync.
+- **Reminders (`mavernix-reminders`):** Lists, smart lists, subtasks, due dates, priorities, alerts, and Google Tasks / Microsoft To Do sync.
+- **Contacts (`mavernix-contacts`):** Card editor, groups/folders, smart lists, duplicate merge, vCard import/export, photos, and Google People / Microsoft Graph sync.
+- **News (`mavernix-news`):** Open multi-country RSS/Atom news aggregator (NZ, AU, CA, UK, IE, International), Reader Mode, offline saved stories, OPML import/export, Sports hub, and Audio briefings.
+- **App Store (`mavernix-app-store`):** Frontend for Arch repo/AUR packages, Flatpak apps, the ArtCraft Suite OCI Flatpak remote, and Mavernix GitHub app bundles & extensions.
+- **Setup Assistant (`mavernix-setup`):** First-login setup flow and account bootstrapper.
+
+## Themes, Eras & the Theme Installer
+
+Mavernix includes **20 built-in theme definitions** spanning classic OS X through modern Liquid Glass (`cheetah`, `tiger`, `tiger-metal`, `snow-leopard`, `mountain-lion`, light/dark `yosemite`, `big-sur`, `monterey`, `sonoma`, `sequoia`, `tahoe`, `golden-gate`, plus `plain`).
+
+For full Apple artwork, the **Theme Installer** (`mavernix-theme-installer`) builds classic and modern looks locally inside a `bubblewrap` sandbox from an OS X / macOS installer you already own: OS X 10.9 Mavericks (`sea-lion`), 10.10 Yosemite, 10.11 El Capitan, macOS 10.12 Sierra, 10.13 High Sierra, 10.14 Mojave, and 10.15 Catalina. The result contains Apple's artwork, so please keep it to yourself and don't share it.
+
+These Mavericks installers work for Sea Lion:
 
 | OS X | Build | What to give the Theme Installer |
 |---|---|---|
@@ -107,9 +134,9 @@ The themes are saved in `~/.local/share/mavernix/themes/`. Importing again repla
 
 ## Settings
 
-The Settings window opens on a page with an icon for every pane. To jump straight to one, type its name into the search field.
+The Settings window has 29 panes and adapts its layout to the active era (classic icon grid, Big Sur/Monterey hybrid, Ventura–Sequoia sidebar, and Golden Gate Liquid Glass cards). To jump straight to a pane, type its name into the search field.
 
-You can set up the dock, the desktop picture and which desktop you use, your displays, sound, Bluetooth, the mouse and trackpad, keyboard layouts and shortcuts, default programs, energy saving, windows, several desktops, and each program's icon. Changes apply right away.
+Beyond dock, displays, sound, Bluetooth, mouse/trackpad, keyboard layouts/shortcuts, default apps, energy saving, windows, workspaces, and icon packs, Settings also includes **Internet Accounts** (Google & Microsoft OAuth 2.0), **Software Update** (Arch repo/AUR split, Flatpak, and firmware updates), **Desktop & Dynamic Wallpapers** (solar/clock schedule, `.heic` import, 6K gallery), and **Users & Groups** (user management and Howdy face recognition GUI). Changes apply right away.
 
 Anything that isn't in Settings is in the desktop's config. See [configuration](configuration.md).
 

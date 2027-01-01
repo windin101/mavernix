@@ -71,4 +71,4 @@ Anything can play an event, even one you made up: `mavernix-sound EVENT` plays t
 
 ## Packs that come with the desktop
 
-None. The plain desktop is silent. The Sea Lion theme brings its own pack, `SeaLion`, which the Theme Installer makes for you. You can also pick any pack installed on your system (`freedesktop`, for example) in Settings, Sound.
+None. The plain desktop is silent. Imported looks such as Sea Lion and Mojave bring their own sound packs, which the Theme Installer creates for you. You can also pick any pack installed on your system (`freedesktop`, for example) in Settings, Sound.

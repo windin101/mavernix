@@ -14,10 +14,11 @@ right = ["tray", "bluetooth", "volume", "network", "battery", "clock"]
 | `volume` | how loud the sound output is. The scroll wheel changes it. The menu has a slider for it, the output and input devices to choose from, Mute, and the sound settings | PipeWire |
 | `network` | a cable, or the strength of the wireless signal. The menu turns Wi-Fi on and off and lists the networks in reach, with a lock on those that need a password and their signal strength; choosing one joins it, asking for the password if needed. A network program's tray icon (`tray_program` under `[status.network]`, NetworkManager's applet by default) is left out; with `menu = "program"` the menu is that program's whole menu instead | NetworkManager |
 | `battery` | the charge, optionally with the percentage as text. The menu says how long it will last and what's powering the machine | UPower |
-| `notifications` | opens and closes the list of past notifications | nothing |
-| `search` | opens and closes the search for applications and files | nothing |
+| `control_center` | opens the bento Control Center popover with quick toggles and subviews (Wi-Fi, Bluetooth, Sound, Display, DND, and more) | nothing |
+| `notifications` | opens and closes the list of past notifications and the Today widgets view | nothing |
+| `search` | opens and closes the search for applications, files, calculator expressions, and Settings panes | nothing |
 
-The clock isn't a status item, but it has a menu too. It shows the date, in the format set by `clock_menu_date_format` under `[panel]`.
+The clock isn't a status item, but it has a calendar popover too. It shows the date in the format set by `clock_menu_date_format` under `[panel]` alongside upcoming synced Google / Microsoft Calendar events when an account is connected.
 
 If an item's service isn't running, or it has nothing to show (say, there's no battery), it takes up no room.
 

@@ -52,6 +52,23 @@ The window reads the dropped file alongside its other work and shows that it's d
 
 Everything the Theme Installer does goes into `~/.cache/mavernix/theme-installer.log` (it honours `$XDG_CACHE_HOME`). That includes the check of the computer, each file it reads and what it makes from it, every stage of an import (including the part in the sandbox), the error output of the back end and its tools, and switching to the new desktop. When something fails, the window tells you where the log is.
 
-## Not yet
+## Supported looks
 
-The generators that turn the files into themes belong to Sea Lion alone (`make_theme.py` and the rest, run by `import_theme.py`). A second look will bring its own, and whatever the looks end up sharing will move into a common part.
+Seven looks live in `src/apps/theme-installer/backend/looks/` (alongside the 20 built-in theme definitions in `data/themes/`):
+
+| Folder | Name | Source installer |
+|---|---|---|
+| `sea-lion` | Sea Lion | OS X 10.9 Mavericks |
+| `yosemite` | Yosemite | OS X 10.10 Yosemite |
+| `el-capitan` | El Capitan | OS X 10.11 El Capitan |
+| `sierra` | Sierra | macOS 10.12 Sierra |
+| `high-sierra` | High Sierra | macOS 10.13 High Sierra |
+| `mojave` | Mojave | macOS 10.14 Mojave |
+| `catalina` | Catalina | macOS 10.15 Catalina |
+
+## Generators
+
+`import_theme.py` dispatches each look to the backend generators under `src/apps/theme-installer/backend/`:
+
+- Classic/10.9–10.13 assets use `make_theme.py` (with shared helpers `artfile.py`, `carfile.py`, `rsrcfile.py`, `sartfile.py`, `macho.py`, `apple_lzfse.py`, `make_icons.py`, `make_cursors.py`, and `make_sounds.py`).
+- Mojave and Catalina (10.14–10.15) use `make_mojave_theme.py`, `coreui_colors.py`, and `make_dark_theme.py` for light/dark appearance mix-and-match.

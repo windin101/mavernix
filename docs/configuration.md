@@ -6,7 +6,7 @@ Most things can be changed in the Settings window. This page is for everything e
 
 A *desktop* is a config file. It names a theme and says how the desktop behaves.
 
-Mavernix comes with one, `plain`: light and flat, with the keys you'd expect on Linux. It lives in `data/config/` and is installed into `/usr/share/mavernix/config/`. The Theme Installer adds the desktops for each look it builds to `~/.local/share/mavernix/config/`. For Sea Lion, those are `sea-lion` and `sea-lion-dark` (see [using the desktop](usage.md#the-sea-lion-look)).
+Mavernix comes with **20 built-in theme definitions** in `data/themes/` (including `plain`, classic OS X eras `cheetah`, `tiger`, `tiger-metal`, `snow-leopard`, `mountain-lion`, and light/dark `yosemite`, `big-sur`, `monterey`, `sonoma`, `sequoia`, `tahoe`, and `golden-gate`). The Theme Installer adds imported Apple-artwork desktops for 7 OS X / macOS looks (`sea-lion` 10.9 through `catalina` 10.15) to `~/.local/share/mavernix/config/` (see [looks](looks.md)).
 
 If you haven't picked one, the desktop the Theme Installer added last starts. Before it has added any, that's `plain`.
 
@@ -292,7 +292,7 @@ These are the facts you can put in braces: `{os_name}`, `{os_version}`, `{kernel
 
 ## App Store
 
-`mavernix-app-store` installs apps made for Mavernix, such as Bandstand. It finds them on GitHub: every repository of an organisation that carries a certain topic is an app, and its latest release brings what the store shows and installs. Apps are installed for you alone, in `~/.local/share/mavernix/apps/`, so no password is needed. How to publish an app is in [app-store.md](app-store.md). To make its window's title bar run on into its toolbar, list `mavernix-app-store` in `joined_tool_bar_apps`, as Sea Lion does.
+`mavernix-app-store` is an era-themed Qt 6 frontend for Arch/AUR packages, Flatpak apps, the ArtCraft Suite OCI Flatpak remote, and apps/extensions made for Mavernix on GitHub. For GitHub apps, every repository of an organisation that carries a certain topic is an app, and its latest release brings what the store shows and installs. Apps are installed for you alone, in `~/.local/share/mavernix/apps/`, so no password is needed. How to publish an app is in [app-store.md](app-store.md). To make its window's title bar run on into its toolbar, list `mavernix-app-store` in `joined_tool_bar_apps`, as Sea Lion does.
 
 Where it looks, and every word it shows, is set under `[app_store]`. How it looks is up to the theme's `[app_store]` (see `docs/themes/programs.md`).
 
@@ -387,3 +387,21 @@ blurred background, including the shaped shelf's edges. Blur requires Wayfire's
 GLES renderer and its matching `blur` plugin. It adds GPU work; switching it off
 for both surfaces unloads the plugin. Changing a blur preference briefly restarts
 the desktop shell to remap the surfaces with the new matcher.
+
+## Window position & size persistence
+
+- Native Qt 6 apps persist their window dimensions and positions in `~/.config/mavernix/window-state.json` via `src/apps/common/window-state.cpp`.
+- The `window-memory` Wayfire plugin persists top-level window positions across launches in `~/.local/state/mavernix/window-positions.tsv`.
+
+## Dynamic wallpapers
+
+Settings, **Desktop & Dynamic Wallpapers** supports static wallpapers, a 6K wallpaper gallery, folder linking/import, and dynamic solar/clock wallpapers (including Apple `.heic` import with `libheif` or `imagemagick`) with cross-fade transitions.
+
+## Internet Accounts & Cloud Sync
+
+Settings, **Internet Accounts** configures Google and Microsoft OAuth 2.0 (PKCE) accounts. Tokens and `rclone` mount passwords are stored in Secret Service (`libsecret`), and `rclone` configs (`~/.config/mavernix/rclone-*.conf`) use `RCLONE_ENCRYPT_V0` encryption when keyring-backed. Connected accounts power Google Drive / OneDrive mounts in Finder and Notes, plus Calendar, Reminders/Tasks/To Do, Contacts, and desktop widgets.
+
+## Software Update & Users / Howdy
+
+- **Software Update** splits Arch repository and AUR updates, includes Flatpak updates and `fwupd` firmware checks, and surfaces full command error output inside the UI.
+- **Users & Groups** supports adding/removing users, changing account types, resetting passwords (`yescrypt`), and administering Howdy face recognition (enrollment, testing, removal).

@@ -1,6 +1,12 @@
-# Publishing an app in the App Store
+# App Store & Publishing an app
 
-The App Store (`mavernix-app-store`) offers apps made for Mavernix. It finds them on GitHub: every repository of the Mavernix organisation with the topic `mavernix-app` is an app. What the store shows and installs comes from the repository's latest release. So publishing an app, or an update to it, is making a release. [Bandstand](https://github.com/Mavernix/bandstand) is a working example.
+The App Store (`mavernix-app-store`) is an era-themed Qt 6 frontend that combines:
+
+- **Arch / AUR packages** and **Flatpak (Flathub)** apps (via the shared `pkg-backend` and `pkg-catalog` layer),
+- an **ArtCraft Suite** section backed by the official OCI Flatpak remote, and
+- **Mavernix apps & extensions** published on GitHub (documented below).
+
+Every repository of the Mavernix organisation with the topic `mavernix-app` is an app. What the store shows and installs comes from the repository's latest release. So publishing an app, or an update to it, is making a release. [Bandstand](https://github.com/Mavernix/bandstand) is a working example.
 
 ## What a release needs
 
