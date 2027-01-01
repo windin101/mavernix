@@ -1,7 +1,7 @@
 # Native Calendar app backed by Google Calendar API v3.
 
 moc_sources = qt.compile_moc(
-    headers: ['../common/google-token.hpp', '../finder/finder-theme.hpp', 'calendar-api.hpp', 'calendar-prefs-dialog.hpp', 'calendar-window.hpp'],
+    headers: ['../common/google-token.hpp', '../common/microsoft-token.hpp', '../finder/finder-theme.hpp', 'calendar-api.hpp', 'calendar-prefs-dialog.hpp', 'calendar-window.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -10,6 +10,7 @@ executable(
     [
         'main.cpp',
         '../common/google-token.cpp',
+        '../common/microsoft-token.cpp',
         '../common/secret-store.cpp',
         '../common/window-state.cpp',
         '../finder/finder-theme.cpp',

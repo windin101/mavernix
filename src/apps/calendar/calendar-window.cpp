@@ -1880,6 +1880,63 @@ void CalendarWindow::setupUi()
     });
     sideLayout->addWidget(m_calendarsList);
 
+    m_msGroupBtn = new QToolButton(sideCard);
+    m_msGroupBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_msGroupBtn->setAutoRaise(true);
+    m_msGroupBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(m_msGroupBtn, &QToolButton::clicked, this, [this]() {
+        m_msGroupExpanded = !m_msGroupExpanded;
+        m_msCalendarsList->setVisible(m_msGroupExpanded);
+        m_msGroupBtn->setText(QStringLiteral("%1  MICROSOFT")
+                                  .arg(m_msGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8")));
+    });
+    m_msGroupBtn->setVisible(false);
+    sideLayout->addWidget(m_msGroupBtn);
+
+    m_msCalendarsList = new QListWidget(m_sidebar);
+    m_msCalendarsList->setFrameShape(QFrame::NoFrame);
+    m_msCalendarsList->setMaximumHeight(200);
+    m_msCalendarsList->setSpacing(1);
+    m_msCalendarsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_msCalendarsList->setTextElideMode(Qt::ElideRight);
+    m_msCalendarsList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_msCalendarsList, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+        if (!item) return;
+        const QString calId = item->data(Qt::UserRole).toString();
+        if (item->checkState() == Qt::Checked)
+        {
+            m_hiddenCalendars.remove(calId);
+        }
+        else
+        {
+            m_hiddenCalendars.insert(calId);
+        }
+        m_prefs.hiddenCalendars = m_hiddenCalendars.values();
+        CalendarPrefsUtil::saveCalendarPrefs(m_prefs);
+        rebuildMiniCalendar();
+        rebuildAllViews();
+    });
+    connect(m_msCalendarsList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (!item) return;
+        m_prefs.selectedCalendarId = item->data(Qt::UserRole).toString();
+        CalendarPrefsUtil::saveCalendarPrefs(m_prefs);
+    });
+    connect(m_msCalendarsList, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        auto* item = m_msCalendarsList->itemAt(pos);
+        if (!item) return;
+        const QString calId = item->data(Qt::UserRole).toString();
+        for (const auto& cal : m_client.calendars())
+        {
+            if (cal.id == calId)
+            {
+                showCalendarContextMenu(cal, m_msCalendarsList->viewport()->mapToGlobal(pos));
+                break;
+            }
+        }
+    });
+    m_msCalendarsList->setVisible(false);
+    sideLayout->addWidget(m_msCalendarsList);
+
     m_miniCalendar = new MiniMonthWidget(m_sidebar);
     m_miniCalendar->onMonthDelta = [this](int delta) {
         m_miniMonth = m_miniMonth.addMonths(delta);
@@ -2184,10 +2241,14 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
     m_googleGroupBtn->setText(QStringLiteral("%1  %2")
                                   .arg(m_googleGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8"),
                                        m_prefs.googleDescription.toUpper()));
-    m_googleGroupBtn->setStyleSheet(
+    const QString groupBtnQss =
         QStringLiteral("QToolButton { font-size: 11px; font-weight: 700; color: %1; text-align: left; "
                        "border: none; padding: 3px 4px; background: transparent; }")
-            .arg(finderCssColor(spec.sidebarMuted)));
+            .arg(finderCssColor(spec.sidebarMuted));
+    m_googleGroupBtn->setStyleSheet(groupBtnQss);
+    m_msGroupBtn->setText(QStringLiteral("%1  MICROSOFT")
+                              .arg(m_msGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8")));
+    m_msGroupBtn->setStyleSheet(groupBtnQss);
 
     const QString listQss =
         QStringLiteral("QListWidget { outline: 0; background-color: %1; border-radius: 6px; padding: 2px; }"
@@ -2197,6 +2258,7 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
             .arg(QStringLiteral("transparent"), finderCssColor(spec.sidebarText),
                  m_accentHex, finderCssColor(spec.highlightText));
     m_calendarsList->setStyleSheet(listQss);
+    m_msCalendarsList->setStyleSheet(listQss);
     m_sidebarAgendaList->setStyleSheet(
         QStringLiteral("QListWidget { outline: 0; background-color: %1; border: 1px solid %2; border-radius: %3px; padding: 3px; }"
                        "QListWidget::item { padding: 5px 7px; border-radius: 5px; color: %4; }"
@@ -2589,12 +2651,22 @@ void CalendarWindow::updateViewButtons()
 void CalendarWindow::rebuildCalendarsList()
 {
     const QSignalBlocker blocker(m_calendarsList);
+    const QSignalBlocker msBlocker(m_msCalendarsList);
     m_calendarsList->clear();
-    const QString email = m_client.accountEmail();
-    m_googleGroupBtn->setToolTip(email.isEmpty() ? m_prefs.googleDescription : email);
+    m_msCalendarsList->clear();
+
+    const QString gEmail = m_client.googleEmail();
+    m_googleGroupBtn->setToolTip(gEmail.isEmpty() ? m_prefs.googleDescription : gEmail);
+    const QString mEmail = m_client.microsoftEmail();
+    m_msGroupBtn->setToolTip(mEmail.isEmpty() ? QStringLiteral("Microsoft") : mEmail);
+
+    int gCount = 0;
+    int mCount = 0;
     for (const auto& cal : visibleAccountCalendars())
     {
-        auto* item = new QListWidgetItem(makeDotIcon(cal.color, 11), cal.title, m_calendarsList);
+        const bool isMs = (cal.provider == CalendarApiUtil::CalendarProvider::Microsoft);
+        QListWidget* targetList = isMs ? m_msCalendarsList : m_calendarsList;
+        auto* item = new QListWidgetItem(makeDotIcon(cal.color, 11), cal.title, targetList);
         item->setData(Qt::UserRole, cal.id);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(m_hiddenCalendars.contains(cal.id) ? Qt::Unchecked : Qt::Checked);
@@ -2605,7 +2677,16 @@ void CalendarWindow::rebuildCalendarsList()
             item->setFont(f);
             item->setToolTip(QStringLiteral("%1 (Default)").arg(cal.title));
         }
+        if (isMs) ++mCount;
+        else ++gCount;
     }
+
+    const bool showGoogle = gCount > 0 || m_client.isGoogleEnabled();
+    const bool showMs = mCount > 0 || m_client.isMicrosoftEnabled();
+    m_googleGroupBtn->setVisible(showGoogle);
+    m_calendarsList->setVisible(showGoogle && m_googleGroupExpanded);
+    m_msGroupBtn->setVisible(showMs);
+    m_msCalendarsList->setVisible(showMs && m_msGroupExpanded);
 }
 
 void CalendarWindow::rebuildMiniCalendar()
@@ -3034,13 +3115,17 @@ void CalendarWindow::duplicateEvent(const CalendarApiUtil::CalendarEvent& ev)
 {
     if (!ev.writable) return;
     const QTimeZone tz = CalendarPrefsUtil::effectiveTimeZone(m_prefs);
-    const QByteArray payload = CalendarApiUtil::buildEventPayload(
-        ev.title + QStringLiteral(" (Copy)"), ev.location, ev.description, ev.allDay,
-        ev.startDate, ev.endDate,
-        ev.allDay ? QTime() : ev.startDateTime.toTimeZone(tz).time(),
-        ev.allDay ? QTime() : ev.endDateTime.toTimeZone(tz).time(),
-        tz);
-    m_client.createEvent(ev.calendarId, payload);
+    CalendarApiUtil::EventDraft draft;
+    draft.title = ev.title + QStringLiteral(" (Copy)");
+    draft.location = ev.location;
+    draft.description = ev.description;
+    draft.allDay = ev.allDay;
+    draft.startDate = ev.startDate;
+    draft.endDate = ev.endDate;
+    draft.startTime = ev.allDay ? QTime() : ev.startDateTime.toTimeZone(tz).time();
+    draft.endTime = ev.allDay ? QTime() : ev.endDateTime.toTimeZone(tz).time();
+    draft.timeZone = tz;
+    m_client.createEvent(ev.calendarId, draft);
 }
 
 void CalendarWindow::deleteEventWithConfirm(const CalendarApiUtil::CalendarEvent& ev)
@@ -3075,13 +3160,17 @@ void CalendarWindow::rescheduleEventToDate(const QString& calendarId, const QStr
     }
     const int deltaDays = ev->startDate.daysTo(targetDate);
     const QTimeZone tz = CalendarPrefsUtil::effectiveTimeZone(m_prefs);
-    const QByteArray payload = CalendarApiUtil::buildEventPayload(
-        ev->title, ev->location, ev->description, ev->allDay,
-        ev->startDate.addDays(deltaDays), ev->endDate.addDays(deltaDays),
-        ev->allDay ? QTime() : ev->startDateTime.toTimeZone(tz).time(),
-        ev->allDay ? QTime() : ev->endDateTime.toTimeZone(tz).time(),
-        tz);
-    m_client.updateEvent(ev->calendarId, ev->id, payload);
+    CalendarApiUtil::EventDraft draft;
+    draft.title = ev->title;
+    draft.location = ev->location;
+    draft.description = ev->description;
+    draft.allDay = ev->allDay;
+    draft.startDate = ev->startDate.addDays(deltaDays);
+    draft.endDate = ev->endDate.addDays(deltaDays);
+    draft.startTime = ev->allDay ? QTime() : ev->startDateTime.toTimeZone(tz).time();
+    draft.endTime = ev->allDay ? QTime() : ev->endDateTime.toTimeZone(tz).time();
+    draft.timeZone = tz;
+    m_client.updateEvent(ev->calendarId, ev->id, draft);
 }
 
 void CalendarWindow::openCreateDialog(const QDate& date, const QTime& defaultStart, const QString& preferredCalId)
@@ -3142,13 +3231,19 @@ void CalendarWindow::importIcsFile()
         {
             defaultIdx = calIds.size();
         }
-        calTitles.append(cal.title);
+        calTitles.append(m_client.isGoogleEnabled() && m_client.isMicrosoftEnabled()
+                             ? QStringLiteral("%1 (%2)").arg(
+                                   cal.title,
+                                   cal.provider == CalendarApiUtil::CalendarProvider::Microsoft
+                                       ? QStringLiteral("Microsoft")
+                                       : QStringLiteral("Google"))
+                             : cal.title);
         calIds.append(cal.id);
     }
     if (calIds.isEmpty())
     {
         QMessageBox::warning(this, QStringLiteral("No Writable Calendar"),
-                             QStringLiteral("No writable Google Calendar is available to import into."));
+                             QStringLiteral("No writable calendar is available to import into."));
         return;
     }
 
@@ -3180,7 +3275,7 @@ void CalendarWindow::importIcsFile()
 
     for (int i = 0; i < limit; ++i)
     {
-        m_client.createEvent(targetCalId, CalendarApiUtil::buildEventPayload(drafts.at(i)));
+        m_client.createEvent(targetCalId, drafts.at(i));
     }
     m_statusLabel->setText(QStringLiteral("Importing %1 event(s)\u2026").arg(limit));
 }
@@ -3296,7 +3391,14 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
         {
             if (cal.writable)
             {
-                calCombo->addItem(makeDotIcon(cal.color, 10), cal.title, cal.id);
+                const QString label = (m_client.isGoogleEnabled() && m_client.isMicrosoftEnabled())
+                                          ? QStringLiteral("%1 (%2)").arg(
+                                                cal.title,
+                                                cal.provider == CalendarApiUtil::CalendarProvider::Microsoft
+                                                    ? QStringLiteral("Microsoft")
+                                                    : QStringLiteral("Google"))
+                                          : cal.title;
+                calCombo->addItem(makeDotIcon(cal.color, 10), label, cal.id);
             }
         }
         const QString targetCal = !preferredCalId.isEmpty() ? preferredCalId
@@ -3622,14 +3724,13 @@ void CalendarWindow::openDialogInternal(const CalendarApiUtil::CalendarEvent* ex
                     draft.reminderMinutes = {alertChoice};
                 }
 
-                const QByteArray payload = CalendarApiUtil::buildEventPayload(draft);
                 if (isEdit)
                 {
-                    m_client.updateEvent(calId, existingCopy.id, payload);
+                    m_client.updateEvent(calId, existingCopy.id, draft);
                 }
                 else
                 {
-                    m_client.createEvent(calId, payload);
+                    m_client.createEvent(calId, draft);
                 }
                 dialog->close();
             });

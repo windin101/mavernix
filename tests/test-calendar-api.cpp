@@ -423,6 +423,119 @@ class TestCalendarApi : public QObject
         if (oldDisable.isEmpty()) qunsetenv("MAVERNIX_DISABLE_SECRET_SERVICE");
         else qputenv("MAVERNIX_DISABLE_SECRET_SERVICE", oldDisable);
     }
+
+    void parseMicrosoftCalendarList()
+    {
+        const QByteArray raw =
+            "{\"value\":["
+            "{\"id\":\"ms-work\",\"name\":\"Work\",\"color\":\"lightGreen\",\"hexColor\":\"\",\"isDefaultCalendar\":false,\"canEdit\":true},"
+            "{\"id\":\"ms-def\",\"name\":\"Calendar\",\"color\":\"auto\",\"hexColor\":\"#123456\",\"isDefaultCalendar\":true,\"canEdit\":true},"
+            "{\"id\":\"ms-ro\",\"name\":\"Holidays\",\"color\":\"lightRed\",\"isDefaultCalendar\":false,\"canEdit\":false}"
+            "]}";
+        const auto list = CalendarApiUtil::parseMicrosoftCalendarListJson(raw);
+        QCOMPARE(list.size(), 3);
+        QCOMPARE(list[0].id, QStringLiteral("ms:ms-def"));
+        QCOMPARE(list[0].provider, CalendarApiUtil::CalendarProvider::Microsoft);
+        QCOMPARE(list[0].primary, true);
+        QCOMPARE(list[0].writable, true);
+        QCOMPARE(list[0].color, QStringLiteral("#123456"));
+        QCOMPARE(list[1].id, QStringLiteral("ms:ms-ro"));
+        QCOMPARE(list[1].writable, false);
+        QCOMPARE(list[1].color, QStringLiteral("#ff453a"));
+        QCOMPARE(list[2].id, QStringLiteral("ms:ms-work"));
+        QCOMPARE(list[2].color, QStringLiteral("#30d158"));
+    }
+
+    void parseMicrosoftEvents()
+    {
+        CalendarApiUtil::CalendarInfo cal;
+        cal.id = QStringLiteral("ms:cal1");
+        cal.title = QStringLiteral("Calendar");
+        cal.provider = CalendarApiUtil::CalendarProvider::Microsoft;
+        cal.color = QStringLiteral("#0078d4");
+        cal.writable = true;
+
+        const QByteArray raw =
+            "{\"value\":["
+            "{\"id\":\"e1\",\"subject\":\"Offsite\",\"isAllDay\":true,\"isCancelled\":false,"
+            "\"start\":{\"dateTime\":\"2026-12-28T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"end\":{\"dateTime\":\"2026-12-30T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"location\":{\"displayName\":\"Wellington\"},\"bodyPreview\":\"Team retreat\","
+            "\"body\":{\"contentType\":\"text\",\"content\":\"Full text notes\"},"
+            "\"isReminderOn\":true,\"reminderMinutesBeforeStart\":30,"
+            "\"responseStatus\":{\"response\":\"notResponded\"},"
+            "\"attendees\":[{\"emailAddress\":{\"name\":\"Alex\",\"address\":\"alex@contoso.com\"},"
+            "\"status\":{\"response\":\"tentativelyAccepted\"}}]},"
+            "{\"id\":\"e2\",\"subject\":\"Cancelled\",\"isCancelled\":true,"
+            "\"start\":{\"dateTime\":\"2026-12-29T09:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"end\":{\"dateTime\":\"2026-12-29T10:00:00.0000000\",\"timeZone\":\"UTC\"}},"
+            "{\"id\":\"e3\",\"subject\":\"Sync\",\"isAllDay\":false,"
+            "\"start\":{\"dateTime\":\"2026-12-30T09:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"end\":{\"dateTime\":\"2026-12-30T10:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"body\":{\"contentType\":\"html\",\"content\":\"<p>Hi</p>\"},\"bodyPreview\":\"Hi preview\"}"
+            "]}";
+
+        const auto events = CalendarApiUtil::parseMicrosoftEventsJson(raw, cal);
+        QCOMPARE(events.size(), 2);
+
+        QCOMPARE(events[0].startDate, QDate(2026, 12, 28));
+        QCOMPARE(events[0].endDate, QDate(2026, 12, 29));
+        QCOMPARE(events[0].allDay, true);
+        QCOMPARE(events[0].description, QStringLiteral("Full text notes"));
+        QCOMPARE(events[0].location, QStringLiteral("Wellington"));
+        QCOMPARE(events[0].useDefaultReminders, false);
+        QCOMPARE(events[0].reminderMinutes, QList<int>{30});
+        QCOMPARE(events[0].hasPendingInvitation, true);
+        QCOMPARE(events[0].attendees.size(), 1);
+        QCOMPARE(events[0].attendees[0].responseStatus, QStringLiteral("tentative"));
+
+        QCOMPARE(events[1].id, QStringLiteral("e3"));
+        QCOMPARE(events[1].allDay, false);
+        QCOMPARE(events[1].description, QStringLiteral("Hi preview"));
+    }
+
+    void buildMicrosoftEventPayload()
+    {
+        CalendarApiUtil::EventDraft allDay;
+        allDay.title = QStringLiteral("Leave");
+        allDay.location = QStringLiteral("Home");
+        allDay.description = QStringLiteral("Annual leave");
+        allDay.allDay = true;
+        allDay.startDate = QDate(2026, 12, 25);
+        allDay.endDate = QDate(2026, 12, 26);
+        const QJsonObject ad = QJsonDocument::fromJson(CalendarApiUtil::buildMicrosoftEventPayload(allDay)).object();
+        QCOMPARE(ad.value(QStringLiteral("subject")).toString(), QStringLiteral("Leave"));
+        QCOMPARE(ad.value(QStringLiteral("isAllDay")).toBool(false), true);
+        QCOMPARE(ad.value(QStringLiteral("start")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2026-12-25T00:00:00"));
+        QCOMPARE(ad.value(QStringLiteral("end")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2026-12-27T00:00:00"));
+
+        CalendarApiUtil::EventDraft timed;
+        timed.title = QStringLiteral("Standup");
+        timed.allDay = false;
+        timed.startDate = QDate(2026, 12, 28); // Monday
+        timed.endDate = QDate(2026, 12, 28);
+        timed.startTime = QTime(9, 0);
+        timed.endTime = QTime(9, 30);
+        timed.timeZone = QTimeZone::UTC;
+        timed.includeRemindersField = true;
+        timed.useDefaultReminders = false;
+        timed.reminderMinutes = {15};
+        timed.recurrenceRule = QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=4");
+
+        const QJsonObject td = QJsonDocument::fromJson(CalendarApiUtil::buildMicrosoftEventPayload(timed)).object();
+        QCOMPARE(td.value(QStringLiteral("start")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2026-12-28T09:00:00"));
+        QCOMPARE(td.value(QStringLiteral("end")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2026-12-28T09:30:00"));
+        QCOMPARE(td.value(QStringLiteral("isReminderOn")).toBool(false), true);
+        QCOMPARE(td.value(QStringLiteral("reminderMinutesBeforeStart")).toInt(-1), 15);
+        QCOMPARE(td.value(QStringLiteral("recurrence")).toObject().value(QStringLiteral("pattern")).toObject().value(QStringLiteral("type")).toString(),
+                 QStringLiteral("weekly"));
+        QCOMPARE(td.value(QStringLiteral("recurrence")).toObject().value(QStringLiteral("range")).toObject().value(QStringLiteral("numberOfOccurrences")).toInt(0),
+                 4);
+    }
 };
 
 QTEST_MAIN(TestCalendarApi)

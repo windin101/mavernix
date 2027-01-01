@@ -115,6 +115,7 @@ class CalendarWindow : public QMainWindow
     QString m_selectedEventCalId;
     QString m_selectedEventId;
     bool m_googleGroupExpanded = true;
+    bool m_msGroupExpanded = true;
     bool m_pendingScrollToWorkday = true;
     bool m_isApplyingUi = false;
 
@@ -128,6 +129,8 @@ class CalendarWindow : public QMainWindow
     QToolButton* m_sidebarToggleBtn = nullptr;
     QToolButton* m_googleGroupBtn = nullptr;
     QListWidget* m_calendarsList = nullptr;
+    QToolButton* m_msGroupBtn = nullptr;
+    QListWidget* m_msCalendarsList = nullptr;
     MiniMonthWidget* m_miniCalendar = nullptr;
     QLabel* m_sidebarDayHeading = nullptr;
     QListWidget* m_sidebarAgendaList = nullptr;

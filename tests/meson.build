@@ -195,6 +195,7 @@ tests = {
     'calendar-api': {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/calendar/calendar-alerts.cpp',
             test_sources / 'apps/calendar/calendar-api.cpp',
@@ -202,6 +203,7 @@ tests = {
             qt.compile_moc(
                 headers: [
                     test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/common/microsoft-token.hpp',
                     test_sources / 'apps/calendar/calendar-api.hpp',
                 ],
                 dependencies: qt_widgets,
