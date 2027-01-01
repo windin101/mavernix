@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=News
+GenericName=News Reader
+Comment=Read open RSS and Atom news across NZ, Australia, Canada, UK, Ireland, and International sources
+Exec=@BINDIR@/mavernix-news
+TryExec=@BINDIR@/mavernix-news
+Icon=internet-news-reader
+Terminal=false
+StartupWMClass=mavernix-news
+Categories=Network;News;Feed;
+Keywords=news;rss;atom;reader;headlines;nz;australia;canada;uk;ireland;

@@ -191,6 +191,17 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_quick],
     },
+    'news-store': {
+        'sources': [
+            test_sources / 'apps/news/news-store.cpp',
+            qt.compile_moc(
+                headers: [test_sources / 'apps/news/news-store.hpp'],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': test_sources / 'apps/news',
+        'dependencies': [qt_widgets],
+    },
     'notes-store': {
         'sources': [
             test_sources / 'apps/notes/notes-store.cpp',
