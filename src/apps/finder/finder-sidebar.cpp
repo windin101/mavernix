@@ -30,6 +30,7 @@
 #include <QStyledItemDelegate>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <sys/stat.h>
@@ -95,6 +96,7 @@ enum SidebarItemRole
 };
 
 constexpr const char* kSidebarReorderMime = "application/x-mavernix-finder-sidebar-item";
+constexpr const char* kSidebarDevicesReorderMime = "application/x-mavernix-finder-device-item";
 
 constexpr int kSectionFavorites = 1;
 constexpr int kSectionDevices = 2;
@@ -572,6 +574,7 @@ class SidebarListWidget : public QListWidget
     std::function<void(const QStringList& sources, const QString& targetPath, bool forceCopy)> onDropToLocation;
     std::function<void(const QStringList& folderPaths, int insertIndex)> onPinFavorites;
     std::function<void(const QString& movingPath, int targetIndex)> onReorderFavorite;
+    std::function<void(const QString& movingPath, int targetIndex)> onReorderDevice;
 
     explicit SidebarListWidget(QWidget* parent = nullptr)
         : QListWidget(parent)
@@ -657,24 +660,25 @@ class SidebarListWidget : public QListWidget
         return true;
     }
 
-    // Returns true if position maps to an internal Favorites reorder target (0..favCount).
-    bool computeInternalReorderTarget(const QPoint& pos, int* visualRow, bool* below, int* favInsertIndex) const
+    // Returns true if position maps to an internal reorder target within targetSection (0..sectionCount).
+    bool computeInternalReorderTarget(const QPoint& pos, int targetSection,
+                                      int* visualRow, bool* below, int* sectionInsertIndex) const
     {
-        int firstFav = -1;
-        int lastFav = -1;
-        int favCount = 0;
+        int firstRow = -1;
+        int lastRow = -1;
+        int sectionCount = 0;
         for (int i = 0; i < count(); ++i)
         {
             const QListWidgetItem* it = item(i);
             if (it->data(RoleKind).toInt() == kKindLocation &&
-                it->data(RoleSection).toInt() == kSectionFavorites)
+                it->data(RoleSection).toInt() == targetSection)
             {
-                if (firstFav < 0) firstFav = i;
-                lastFav = i;
-                favCount++;
+                if (firstRow < 0) firstRow = i;
+                lastRow = i;
+                sectionCount++;
             }
         }
-        if (firstFav < 0)
+        if (firstRow < 0)
         {
             return false;
         }
@@ -682,23 +686,23 @@ class SidebarListWidget : public QListWidget
         const QModelIndex idx = indexAt(pos);
         if (!idx.isValid())
         {
-            if (visualRow) *visualRow = lastFav;
+            if (visualRow) *visualRow = lastRow;
             if (below) *below = true;
-            if (favInsertIndex) *favInsertIndex = favCount;
+            if (sectionInsertIndex) *sectionInsertIndex = sectionCount;
             return true;
         }
         if (idx.data(RoleKind).toInt() != kKindLocation ||
-            idx.data(RoleSection).toInt() != kSectionFavorites)
+            idx.data(RoleSection).toInt() != targetSection)
         {
             return false;
         }
 
         int ordinal = 0;
-        for (int i = firstFav; i < idx.row(); ++i)
+        for (int i = firstRow; i < idx.row(); ++i)
         {
             const QListWidgetItem* it = item(i);
             if (it->data(RoleKind).toInt() == kKindLocation &&
-                it->data(RoleSection).toInt() == kSectionFavorites)
+                it->data(RoleSection).toInt() == targetSection)
             {
                 ordinal++;
             }
@@ -707,7 +711,7 @@ class SidebarListWidget : public QListWidget
         const bool isBelow = pos.y() >= r.center().y();
         if (visualRow) *visualRow = idx.row();
         if (below) *below = isBelow;
-        if (favInsertIndex) *favInsertIndex = isBelow ? ordinal + 1 : ordinal;
+        if (sectionInsertIndex) *sectionInsertIndex = isBelow ? ordinal + 1 : ordinal;
         return true;
     }
 
@@ -772,7 +776,9 @@ class SidebarListWidget : public QListWidget
 
     void dragEnterEvent(QDragEnterEvent* event) override
     {
-        if (event->mimeData() && event->mimeData()->hasFormat(kSidebarReorderMime))
+        if (event->mimeData() &&
+            (event->mimeData()->hasFormat(kSidebarReorderMime) ||
+             event->mimeData()->hasFormat(kSidebarDevicesReorderMime)))
         {
             event->setDropAction(Qt::MoveAction);
             event->accept();
@@ -789,12 +795,16 @@ class SidebarListWidget : public QListWidget
     void dragMoveEvent(QDragMoveEvent* event) override
     {
         const QPoint pos = event->position().toPoint();
-        if (event->mimeData() && event->mimeData()->hasFormat(kSidebarReorderMime))
+        if (event->mimeData() &&
+            (event->mimeData()->hasFormat(kSidebarReorderMime) ||
+             event->mimeData()->hasFormat(kSidebarDevicesReorderMime)))
         {
+            const bool isDevice = event->mimeData()->hasFormat(kSidebarDevicesReorderMime);
+            const int section = isDevice ? kSectionDevices : kSectionFavorites;
             int vRow = -1;
             bool below = false;
-            int favIdx = 0;
-            if (computeInternalReorderTarget(pos, &vRow, &below, &favIdx))
+            int secIdx = 0;
+            if (computeInternalReorderTarget(pos, section, &vRow, &below, &secIdx))
             {
                 setInsertGap(vRow, below);
                 event->setDropAction(Qt::MoveAction);
@@ -842,17 +852,29 @@ class SidebarListWidget : public QListWidget
     {
         clearDropIndicators();
         const QPoint pos = event->position().toPoint();
-        if (event->mimeData() && event->mimeData()->hasFormat(kSidebarReorderMime))
+        if (event->mimeData() &&
+            (event->mimeData()->hasFormat(kSidebarReorderMime) ||
+             event->mimeData()->hasFormat(kSidebarDevicesReorderMime)))
         {
+            const bool isDevice = event->mimeData()->hasFormat(kSidebarDevicesReorderMime);
+            const int section = isDevice ? kSectionDevices : kSectionFavorites;
+            const char* mimeType = isDevice ? kSidebarDevicesReorderMime : kSidebarReorderMime;
             int vRow = -1;
             bool below = false;
-            int favIdx = 0;
-            if (computeInternalReorderTarget(pos, &vRow, &below, &favIdx))
+            int secIdx = 0;
+            if (computeInternalReorderTarget(pos, section, &vRow, &below, &secIdx))
             {
-                const QString movingPath = QString::fromUtf8(event->mimeData()->data(kSidebarReorderMime));
-                if (!movingPath.isEmpty() && onReorderFavorite)
+                const QString movingPath = QString::fromUtf8(event->mimeData()->data(mimeType));
+                if (!movingPath.isEmpty())
                 {
-                    onReorderFavorite(movingPath, favIdx);
+                    if (isDevice && onReorderDevice)
+                    {
+                        onReorderDevice(movingPath, secIdx);
+                    }
+                    else if (!isDevice && onReorderFavorite)
+                    {
+                        onReorderFavorite(movingPath, secIdx);
+                    }
                 }
                 event->setDropAction(Qt::MoveAction);
                 event->accept();
@@ -913,7 +935,9 @@ class SidebarListWidget : public QListWidget
                         return;
                     }
                 }
-                if (idx.data(RoleSection).toInt() == kSectionFavorites)
+                const int sec = idx.data(RoleSection).toInt();
+                if ((sec == kSectionFavorites || sec == kSectionDevices) &&
+                    idx.data(RoleTagName).toString().isEmpty())
                 {
                     m_dragStartPos = event->pos();
                     m_dragRow = idx.row();
@@ -932,33 +956,40 @@ class SidebarListWidget : public QListWidget
             m_dragRow = -1;
             QListWidgetItem* it = item(row);
             if (it && it->data(RoleKind).toInt() == kKindLocation &&
-                it->data(RoleSection).toInt() == kSectionFavorites)
+                it->data(RoleTagName).toString().isEmpty())
             {
-                const QString path = it->data(RolePath).toString();
-                if (!path.isEmpty())
+                const int sec = it->data(RoleSection).toInt();
+                if (sec == kSectionFavorites || sec == kSectionDevices)
                 {
-                    auto* mime = new QMimeData();
-                    mime->setData(kSidebarReorderMime, path.toUtf8());
-                    auto* drag = new QDrag(this);
-                    drag->setMimeData(mime);
-                    const QRect r = visualRect(indexFromItem(it));
-                    if (r.isValid() && r.width() > 0 && r.height() > 0)
+                    const QString path = it->data(RolePath).toString();
+                    if (!path.isEmpty())
                     {
-                        QPixmap pm = viewport()->grab(r);
-                        if (!pm.isNull())
+                        auto* mime = new QMimeData();
+                        const char* mimeType = (sec == kSectionDevices)
+                                                   ? kSidebarDevicesReorderMime
+                                                   : kSidebarReorderMime;
+                        mime->setData(mimeType, path.toUtf8());
+                        auto* drag = new QDrag(this);
+                        drag->setMimeData(mime);
+                        const QRect r = visualRect(indexFromItem(it));
+                        if (r.isValid() && r.width() > 0 && r.height() > 0)
                         {
-                            QPixmap faded(pm.size());
-                            faded.setDevicePixelRatio(pm.devicePixelRatio());
-                            faded.fill(Qt::transparent);
-                            QPainter p(&faded);
-                            p.setOpacity(0.82);
-                            p.drawPixmap(0, 0, pm);
-                            drag->setPixmap(faded);
-                            drag->setHotSpot(QPoint(event->pos().x() - r.left(), event->pos().y() - r.top()));
+                            QPixmap pm = viewport()->grab(r);
+                            if (!pm.isNull())
+                            {
+                                QPixmap faded(pm.size());
+                                faded.setDevicePixelRatio(pm.devicePixelRatio());
+                                faded.fill(Qt::transparent);
+                                QPainter p(&faded);
+                                p.setOpacity(0.82);
+                                p.drawPixmap(0, 0, pm);
+                                drag->setPixmap(faded);
+                                drag->setHotSpot(QPoint(event->pos().x() - r.left(), event->pos().y() - r.top()));
+                            }
                         }
+                        drag->exec(Qt::MoveAction);
+                        return;
                     }
-                    drag->exec(Qt::MoveAction);
-                    return;
                 }
             }
         }
@@ -1119,6 +1150,162 @@ QStringList reorderFavoritePath(const QStringList& currentOrder,
     list.insert(dest, cleanedMoving);
     return list;
 }
+
+int locationSortTier(bool isRoot, bool isRemovable, bool isNetwork)
+{
+    if (isNetwork)
+    {
+        return 2;
+    }
+    if (isRemovable && !isRoot)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+QStringList loadDevicesOrder(const QString& jsonPath)
+{
+    const QJsonObject root = readConfigJsonObject(jsonPath);
+    const QJsonArray arr = root.value(QStringLiteral("devices_order")).toArray();
+    QStringList out;
+    for (const QJsonValue& v : arr)
+    {
+        const QString cleaned = QDir::cleanPath(v.toString());
+        if (!cleaned.isEmpty() && !out.contains(cleaned))
+        {
+            out.append(cleaned);
+        }
+    }
+    return out;
+}
+
+bool saveDevicesOrder(const QString& jsonPath, const QStringList& orderedPaths)
+{
+    QJsonObject root = readConfigJsonObject(jsonPath);
+    QJsonArray arr;
+    QStringList seen;
+    for (const QString& p : orderedPaths)
+    {
+        const QString cleaned = QDir::cleanPath(p);
+        if (!cleaned.isEmpty() && !seen.contains(cleaned))
+        {
+            seen.append(cleaned);
+            arr.append(cleaned);
+        }
+    }
+    root.insert(QStringLiteral("devices_order"), arr);
+    return writeConfigJsonObjectAtomic(jsonPath, root);
+}
+
+QStringList buildOrderedLocations(const QVector<SidebarLocationItem>& items,
+                                  const QStringList& savedOrder)
+{
+    QMap<QString, SidebarLocationItem> byPath;
+    for (const SidebarLocationItem& raw : items)
+    {
+        const QString cleaned = QDir::cleanPath(raw.path);
+        if (cleaned.isEmpty() || byPath.contains(cleaned))
+        {
+            continue;
+        }
+        SidebarLocationItem copy = raw;
+        copy.path = cleaned;
+        byPath.insert(cleaned, copy);
+    }
+
+    QVector<SidebarLocationItem> defaultList;
+    defaultList.reserve(byPath.size());
+    for (auto it = byPath.cbegin(); it != byPath.cend(); ++it)
+    {
+        defaultList.push_back(it.value());
+    }
+    std::sort(defaultList.begin(), defaultList.end(),
+              [](const SidebarLocationItem& a, const SidebarLocationItem& b) {
+                  const int tierA = locationSortTier(a.isRoot, a.isRemovable, a.isNetwork);
+                  const int tierB = locationSortTier(b.isRoot, b.isRemovable, b.isNetwork);
+                  if (tierA != tierB) return tierA < tierB;
+                  if (a.isRoot != b.isRoot) return a.isRoot;
+                  const QString la = a.displayLabel.toLower();
+                  const QString lb = b.displayLabel.toLower();
+                  if (la != lb) return la < lb;
+                  return a.path < b.path;
+              });
+
+    QStringList out;
+    for (const QString& raw : savedOrder)
+    {
+        const QString cleaned = QDir::cleanPath(raw);
+        if (!cleaned.isEmpty() && byPath.contains(cleaned) && !out.contains(cleaned))
+        {
+            out.append(cleaned);
+        }
+    }
+
+    const bool hasCustomOrder = !savedOrder.isEmpty();
+    for (const SidebarLocationItem& item : defaultList)
+    {
+        if (out.contains(item.path))
+        {
+            continue;
+        }
+        if (!hasCustomOrder || out.isEmpty())
+        {
+            out.append(item.path);
+            continue;
+        }
+        if (item.isRoot)
+        {
+            out.prepend(item.path);
+            continue;
+        }
+        const int itemTier = locationSortTier(item.isRoot, item.isRemovable, item.isNetwork);
+        int insertAt = 0;
+        for (int i = 0; i < out.size(); ++i)
+        {
+            const SidebarLocationItem& existing = byPath[out[i]];
+            const int exTier = locationSortTier(existing.isRoot, existing.isRemovable, existing.isNetwork);
+            if (exTier <= itemTier)
+            {
+                insertAt = i + 1;
+            }
+        }
+        out.insert(insertAt, item.path);
+    }
+    return out;
+}
+
+namespace
+{
+QVector<SidebarLocationItem> collectVisibleLocations(const FinderWindowPrefs& prefs,
+                                                     const QVector<MountLocation>& mounts,
+                                                     const QMap<QString, QString>& customLabels)
+{
+    QVector<SidebarLocationItem> out;
+    if (prefs.showMacintoshHd)
+    {
+        const QString rootPath = QStringLiteral("/");
+        out.push_back({rootPath,
+                       displayLabelForPath(rootPath, QStringLiteral("Macintosh HD"), customLabels),
+                       true, false, false});
+    }
+    for (const MountLocation& m : mounts)
+    {
+        const bool show = m.isRemovable
+                              ? prefs.showExternalDisks
+                              : (m.isNetwork ? prefs.showNetworkServers : prefs.showMacintoshHd);
+        if (!show)
+        {
+            continue;
+        }
+        const QString cleaned = QDir::cleanPath(m.path);
+        out.push_back({cleaned,
+                       displayLabelForPath(cleaned, m.name, customLabels),
+                       false, m.isRemovable, m.isNetwork});
+    }
+    return out;
+}
+} // namespace
 
 FinderWindowPrefs loadFinderWindowPrefs(const QString& jsonPath)
 {
@@ -1290,6 +1477,9 @@ FinderSidebar::FinderSidebar(QWidget* parent)
     list->onReorderFavorite = [this](const QString& movingPath, int targetIndex) {
         reorderFavorite(movingPath, targetIndex);
     };
+    list->onReorderDevice = [this](const QString& movingPath, int targetIndex) {
+        reorderDevice(movingPath, targetIndex);
+    };
     m_list = list;
     layout->addWidget(m_list);
 
@@ -1336,6 +1526,7 @@ FinderSidebar::FinderSidebar(QWidget* parent)
     m_tagsCollapsed = m_prefs.tagsCollapsed;
     m_pinnedFavorites = loadPinnedFavorites(cfgPath);
     m_favoritesOrder = loadFavoritesOrder(cfgPath);
+    m_devicesOrder = loadDevicesOrder(cfgPath);
     m_customLabels = loadCustomLabels(cfgPath);
     m_mounts = readSystemMounts();
     rebuildItems();
@@ -1523,25 +1714,33 @@ void FinderSidebar::rebuildItems()
     };
 
     auto addDevices = [&]() {
-        if (m_prefs.showMacintoshHd)
-        {
-            addLoc(QStringLiteral("Macintosh HD"), QStringLiteral("/"), QStringLiteral("drive-harddisk"), QStringLiteral("disk"), kSectionDevices);
-        }
+        QMap<QString, MountLocation> mountByPath;
         for (const MountLocation& m : m_mounts)
         {
-            const bool show = m.isRemovable
-                ? m_prefs.showExternalDisks
-                : (m.isNetwork ? m_prefs.showNetworkServers : m_prefs.showMacintoshHd);
-            if (!show)
+            mountByPath.insert(QDir::cleanPath(m.path), m);
+        }
+        const QVector<SidebarLocationItem> visible = collectVisibleLocations(m_prefs, m_mounts, m_customLabels);
+        const QStringList ordered = buildOrderedLocations(visible, m_devicesOrder);
+        for (const QString& path : ordered)
+        {
+            if (path == QStringLiteral("/"))
+            {
+                addLoc(QStringLiteral("Macintosh HD"), path, QStringLiteral("drive-harddisk"),
+                       QStringLiteral("disk"), kSectionDevices);
+                continue;
+            }
+            auto it = mountByPath.find(path);
+            if (it == mountByPath.end())
             {
                 continue;
             }
+            const MountLocation& m = it.value();
             const QString icon = m.isRemovable
-                ? QStringLiteral("drive-removable-media")
-                : (m.isNetwork ? QStringLiteral("folder-remote") : QStringLiteral("drive-harddisk"));
+                                     ? QStringLiteral("drive-removable-media")
+                                     : (m.isNetwork ? QStringLiteral("folder-remote") : QStringLiteral("drive-harddisk"));
             const QString glyph = m.isRemovable
-                ? QStringLiteral("removable")
-                : (m.isNetwork ? QStringLiteral("network") : QStringLiteral("disk"));
+                                      ? QStringLiteral("removable")
+                                      : (m.isNetwork ? QStringLiteral("network") : QStringLiteral("disk"));
             addLoc(m.name, m.path, icon, glyph, kSectionDevices, m.isRemovable, m.device, m.isNetwork);
         }
     };
@@ -1672,6 +1871,7 @@ void FinderSidebar::reloadFromPrefs()
     m_favoritesCollapsed = m_prefs.favoritesCollapsed;
     m_devicesCollapsed = m_prefs.devicesCollapsed;
     m_tagsCollapsed = m_prefs.tagsCollapsed;
+    m_devicesOrder = loadDevicesOrder(cfgPath);
     m_customLabels = loadCustomLabels(cfgPath);
     rebuildItems();
     updateSelectionForPath();
@@ -1775,6 +1975,12 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
         menu.addSeparator();
         removePinAct = menu.addAction(QStringLiteral("Remove from Sidebar"));
     }
+    QAction* resetOrderAct = nullptr;
+    if (item->data(RoleSection).toInt() == kSectionDevices && !m_devicesOrder.isEmpty())
+    {
+        menu.addSeparator();
+        resetOrderAct = menu.addAction(QStringLiteral("Reset Locations Order"));
+    }
     QAction* ejectAct = nullptr;
     if (item->data(RoleRemovable).toBool())
     {
@@ -1807,6 +2013,10 @@ void FinderSidebar::showItemContextMenu(const QPoint& pos)
     else if (removePinAct && picked == removePinAct)
     {
         removePinnedFavorite(path);
+    }
+    else if (resetOrderAct && picked == resetOrderAct)
+    {
+        resetDevicesOrder();
     }
     else if (ejectAct && picked == ejectAct)
     {
@@ -1882,6 +2092,37 @@ void FinderSidebar::reorderFavorite(const QString& path, int targetIndex)
     }
     m_favoritesOrder = next;
     saveFavoritesOrder(finderConfigJsonPath(), m_favoritesOrder);
+    rebuildItems();
+    updateSelectionForPath();
+}
+
+QStringList FinderSidebar::currentDevicesOrder() const
+{
+    const QVector<SidebarLocationItem> visible = collectVisibleLocations(m_prefs, m_mounts, m_customLabels);
+    return buildOrderedLocations(visible, m_devicesOrder);
+}
+
+void FinderSidebar::reorderDevice(const QString& path, int targetIndex)
+{
+    const QStringList next = reorderFavoritePath(currentDevicesOrder(), path, targetIndex);
+    if (next == m_devicesOrder)
+    {
+        return;
+    }
+    m_devicesOrder = next;
+    saveDevicesOrder(finderConfigJsonPath(), m_devicesOrder);
+    rebuildItems();
+    updateSelectionForPath();
+}
+
+void FinderSidebar::resetDevicesOrder()
+{
+    if (m_devicesOrder.isEmpty())
+    {
+        return;
+    }
+    m_devicesOrder.clear();
+    saveDevicesOrder(finderConfigJsonPath(), {});
     rebuildItems();
     updateSelectionForPath();
 }

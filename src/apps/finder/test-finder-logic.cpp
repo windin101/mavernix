@@ -1405,6 +1405,61 @@ class TestFinderLogic : public QObject
         lg.dark = true;
         QVERIFY(finderScrollBarStylesheet(lg).contains(QStringLiteral("rgba(255,255,255,0.28)")));
     }
+
+    void locationsOrderTiersAndCustomReorder()
+    {
+        QCOMPARE(locationSortTier(true, false, false), 0);
+        QCOMPARE(locationSortTier(false, false, false), 0);
+        QCOMPARE(locationSortTier(false, true, false), 1);
+        QCOMPARE(locationSortTier(false, false, true), 2);
+        QCOMPARE(locationSortTier(false, true, true), 2);
+
+        const QVector<SidebarLocationItem> items = {
+            {QStringLiteral("/mnt/net-fast"), QStringLiteral("Network Fast Storage"), false, false, true},
+            {QStringLiteral("/mnt/personal"), QStringLiteral("Personal Storage HD"), false, false, false},
+            {QStringLiteral("/"), QStringLiteral("System HD"), true, false, false},
+            {QStringLiteral("/mnt/net-bulk"), QStringLiteral("Network Bulk Storage"), false, false, true},
+            {QStringLiteral("/mnt/large"), QStringLiteral("Large Storage HD"), false, false, false},
+            {QStringLiteral("/run/media/leeo/USB"), QStringLiteral("USB Stick"), false, true, false},
+        };
+
+        const QStringList defaultOrder = buildOrderedLocations(items, {});
+        QCOMPARE(defaultOrder, (QStringList{
+                                   QStringLiteral("/"),
+                                   QStringLiteral("/mnt/large"),
+                                   QStringLiteral("/mnt/personal"),
+                                   QStringLiteral("/run/media/leeo/USB"),
+                                   QStringLiteral("/mnt/net-bulk"),
+                                   QStringLiteral("/mnt/net-fast"),
+                               }));
+
+        const QStringList custom = reorderFavoritePath(defaultOrder, QStringLiteral("/mnt/personal"), 1);
+        QCOMPARE(custom.at(1), QStringLiteral("/mnt/personal"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfg = dir.filePath(QStringLiteral("finder.json"));
+        QVERIFY(saveDevicesOrder(cfg, custom));
+        const QStringList loaded = loadDevicesOrder(cfg);
+        QCOMPARE(loaded, custom);
+
+        // Plugging in a new USB drive inserts it after local drives and before network drives.
+        QVector<SidebarLocationItem> withNewUsb = items;
+        withNewUsb.push_back({QStringLiteral("/run/media/leeo/SDCARD"), QStringLiteral("SD Card"), false, true, false});
+        const QStringList merged = buildOrderedLocations(withNewUsb, loaded);
+        const int sdIdx = merged.indexOf(QStringLiteral("/run/media/leeo/SDCARD"));
+        const int netBulkIdx = merged.indexOf(QStringLiteral("/mnt/net-bulk"));
+        const int netFastIdx = merged.indexOf(QStringLiteral("/mnt/net-fast"));
+        const int personalIdx = merged.indexOf(QStringLiteral("/mnt/personal"));
+        QVERIFY(sdIdx > personalIdx);
+        QVERIFY(sdIdx < netBulkIdx);
+        QVERIFY(sdIdx < netFastIdx);
+
+        // Clearing saved order restores automatic Local -> Removable -> Network ordering.
+        QVERIFY(saveDevicesOrder(cfg, {}));
+        QCOMPARE(loadDevicesOrder(cfg), QStringList{});
+        QCOMPARE(buildOrderedLocations(items, loadDevicesOrder(cfg)), defaultOrder);
+    }
 };
 
 QTEST_MAIN(TestFinderLogic)

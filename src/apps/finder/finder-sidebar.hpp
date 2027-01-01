@@ -40,6 +40,15 @@ struct FinderWindowPrefs
     QStringList hiddenSidebarKeys;
 };
 
+struct SidebarLocationItem
+{
+    QString path;
+    QString displayLabel;
+    bool isRoot = false;
+    bool isRemovable = false;
+    bool isNetwork = false;
+};
+
 QString finderConfigJsonPath();
 QStringList loadPinnedFavorites(const QString& jsonPath);
 bool savePinnedFavorites(const QString& jsonPath, const QStringList& paths);
@@ -51,6 +60,11 @@ QStringList buildOrderedFavorites(const QStringList& defaultPaths,
 QStringList reorderFavoritePath(const QStringList& currentOrder,
                                 const QString& movingPath,
                                 int targetIndex);
+int locationSortTier(bool isRoot, bool isRemovable, bool isNetwork);
+QStringList loadDevicesOrder(const QString& jsonPath);
+bool saveDevicesOrder(const QString& jsonPath, const QStringList& orderedPaths);
+QStringList buildOrderedLocations(const QVector<SidebarLocationItem>& items,
+                                  const QStringList& savedOrder);
 FinderWindowPrefs loadFinderWindowPrefs(const QString& jsonPath);
 bool saveFinderWindowPrefs(const QString& jsonPath, const FinderWindowPrefs& prefs);
 QMap<QString, QString> loadCustomLabels(const QString& jsonPath);
@@ -96,7 +110,10 @@ class FinderSidebar : public QWidget
     void removePinnedFavorite(const QString& path);
     void toggleSectionCollapsed(int section);
     void reorderFavorite(const QString& path, int targetIndex);
+    void reorderDevice(const QString& path, int targetIndex);
+    void resetDevicesOrder();
     QStringList currentFavoritesOrder() const;
+    QStringList currentDevicesOrder() const;
     static QVector<MountLocation> readSystemMounts();
 
     FinderThemeSpec m_theme;
@@ -104,6 +121,7 @@ class FinderSidebar : public QWidget
     QVector<MountLocation> m_mounts;
     QStringList m_pinnedFavorites;
     QStringList m_favoritesOrder;
+    QStringList m_devicesOrder;
     QMap<QString, QString> m_customLabels;
     FinderWindowPrefs m_prefs;
     bool m_favoritesCollapsed = false;
