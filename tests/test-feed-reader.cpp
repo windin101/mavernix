@@ -140,6 +140,9 @@ class TestFeedReader : public QObject
         QVERIFY(ssrfItems[0].link.isEmpty());
         QVERIFY(ssrfItems[0].audioUrl.isEmpty());
         QVERIFY(ssrfItems[0].imageUrl.isEmpty());
+
+        // Safe artwork cache never exposes uncached/non-public remote imageUrl via localImageUrl
+        QVERIFY(reader.items().isEmpty());
     }
 
     void stripHtmlDecodesBeforeStrippingAndNeutralizesDoubleEncoding()

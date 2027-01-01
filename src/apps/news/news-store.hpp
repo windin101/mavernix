@@ -25,6 +25,8 @@
 namespace NewsBackend
 {
 
+class SafeAudioProxy;
+
 struct NewsCountry
 {
     QString code;        // NZ, AU, CA, UK, IE, INTL
@@ -233,6 +235,8 @@ class NewsStore : public QObject
     void requestReaderArticle(const NewsArticle& article, bool forceNetwork = false);
     void resolvePublicMediaUrl(const QUrl& url,
                                std::function<void(const QUrl& resolvedUrl, const QString& err)> done);
+    QUrl createAudioProxyUrl(const QUrl& remoteUrl);
+    void stopAudioProxy();
 
     // Thumbnail cache
     QPixmap cachedThumbnail(const QString& url) const;
@@ -272,6 +276,7 @@ class NewsStore : public QObject
     QVector<NewsFetchError> m_lastErrors;
 
     QNetworkAccessManager m_net;
+    SafeAudioProxy* m_audioProxy = nullptr;
     QList<QPointer<QNetworkReply>> m_activeFeedReplies;
     QList<QPointer<QNetworkReply>> m_activeReaderReplies;
     bool m_refreshing = false;

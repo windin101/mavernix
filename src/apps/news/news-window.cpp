@@ -3143,7 +3143,17 @@ void NewsWindow::playAudioEpisode(const NewsBackend::NewsArticle& episode)
             }
             return;
         }
-        self->m_audioPlayer->setSource(resolved);
+        const QUrl proxyUrl = self->m_store ? self->m_store->createAudioProxyUrl(resolved) : QUrl();
+        if (!proxyUrl.isValid())
+        {
+            if (self->m_audioError)
+            {
+                self->m_audioError->setText(QStringLiteral("Could not initialize local audio proxy."));
+                self->m_audioError->setVisible(true);
+            }
+            return;
+        }
+        self->m_audioPlayer->setSource(proxyUrl);
         self->m_audioPlayer->play();
         self->updateAudioPlayButton();
     });
@@ -3155,6 +3165,10 @@ void NewsWindow::stopAndHideAudioBar()
     {
         m_audioPlayer->stop();
         m_audioPlayer->setSource(QUrl());
+    }
+    if (m_store)
+    {
+        m_store->stopAudioProxy();
     }
     m_hasActiveEpisode = false;
     if (m_audioBar) m_audioBar->setVisible(false);

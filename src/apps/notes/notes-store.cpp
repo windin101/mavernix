@@ -2279,10 +2279,10 @@ QString NotesStore::lockNote(const QString& relPath, const QString& password, bo
     return newRel;
 }
 
-bool NotesStore::unlockNoteContent(const QString& relPath, const QString& password, QString* plaintextOut) const
+bool NotesStore::readLockedNoteBytes(const QString& relPath, QByteArray* rawOut) const
 {
-    if (!isSafeRelativePath(relPath) || !relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive) ||
-        password.isEmpty())
+    if (!rawOut || !isSafeRelativePath(relPath) ||
+        !relPath.endsWith(QLatin1String(".md.locked"), Qt::CaseInsensitive))
     {
         return false;
     }
@@ -2291,8 +2291,17 @@ bool NotesStore::unlockNoteContent(const QString& relPath, const QString& passwo
     {
         return false;
     }
+    return readPrivateFileBoundedLocal(absPath, kMaxNoteBytes, *rawOut);
+}
+
+bool NotesStore::unlockNoteContent(const QString& relPath, const QString& password, QString* plaintextOut) const
+{
+    if (password.isEmpty())
+    {
+        return false;
+    }
     QByteArray raw;
-    if (!readPrivateFileBoundedLocal(absPath, kMaxNoteBytes, raw))
+    if (!readLockedNoteBytes(relPath, &raw))
     {
         return false;
     }

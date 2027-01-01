@@ -56,14 +56,26 @@ class TestNotesStore : public QObject
 
     void filterAndSortOrdering()
     {
-        NotesStoreUtil::NoteEntry a{QStringLiteral("a.md"), QString(), QStringLiteral("Old pinned"), QString(),
-                                    QStringLiteral("alpha"), 100, true, false};
-        NotesStoreUtil::NoteEntry b{QStringLiteral("b.md"), QStringLiteral("Work"), QStringLiteral("Newest"),
-                                    QString(), QStringLiteral("beta"), 500, false, false};
-        NotesStoreUtil::NoteEntry c{QStringLiteral("c.md"), QStringLiteral("Work"), QStringLiteral("Middle"),
-                                    QString(), QStringLiteral("gamma"), 300, false, false};
-        NotesStoreUtil::NoteEntry t{QStringLiteral(".Trash/d.md"), QString(), QStringLiteral("Deleted"), QString(),
-                                    QStringLiteral("alpha"), 900, false, true};
+        auto mkEntry = [](const QString& rel, const QString& folder, const QString& title,
+                          const QString& content, qint64 mod, bool pinned, bool trashed) {
+            NotesStoreUtil::NoteEntry e;
+            e.relPath = rel;
+            e.folder = folder;
+            e.title = title;
+            e.content = content;
+            e.modifiedEpoch = mod;
+            e.pinned = pinned;
+            e.trashed = trashed;
+            return e;
+        };
+        const NotesStoreUtil::NoteEntry a = mkEntry(QStringLiteral("a.md"), QString(), QStringLiteral("Old pinned"),
+                                                    QStringLiteral("alpha"), 100, true, false);
+        const NotesStoreUtil::NoteEntry b = mkEntry(QStringLiteral("b.md"), QStringLiteral("Work"),
+                                                    QStringLiteral("Newest"), QStringLiteral("beta"), 500, false, false);
+        const NotesStoreUtil::NoteEntry c = mkEntry(QStringLiteral("c.md"), QStringLiteral("Work"),
+                                                    QStringLiteral("Middle"), QStringLiteral("gamma"), 300, false, false);
+        const NotesStoreUtil::NoteEntry t = mkEntry(QStringLiteral(".Trash/d.md"), QString(), QStringLiteral("Deleted"),
+                                                    QStringLiteral("alpha"), 900, false, true);
         const QList<NotesStoreUtil::NoteEntry> all = {b, c, a, t};
 
         const auto sorted = NotesStoreUtil::filterAndSortNotes(all, QStringLiteral("__ALL__"), QString(), false);

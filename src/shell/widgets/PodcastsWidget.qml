@@ -37,9 +37,9 @@ Item {
     }
 
     readonly property var episodes: previewMode ? [
-        { title: "Ep. 142: Inside Modern Compositors", source: "Linux Unplugged", duration: "54:12", ageLabel: "1d", imageUrl: "", audioUrl: "", link: "" },
-        { title: "How Zero-Knowledge Backups Work", source: "Darknet Diaries", duration: "48:30", ageLabel: "3d", imageUrl: "", audioUrl: "", link: "" },
-        { title: "Hardware Design & Local AI", source: "Hard Fork", duration: "62:05", ageLabel: "5d", imageUrl: "", audioUrl: "", link: "" }
+        { title: "Ep. 142: Inside Modern Compositors", source: "Linux Unplugged", duration: "54:12", ageLabel: "1d", imageUrl: "", localImageUrl: "", audioUrl: "", link: "" },
+        { title: "How Zero-Knowledge Backups Work", source: "Darknet Diaries", duration: "48:30", ageLabel: "3d", imageUrl: "", localImageUrl: "", audioUrl: "", link: "" },
+        { title: "Hardware Design & Local AI", source: "Hard Fork", duration: "62:05", ageLabel: "5d", imageUrl: "", localImageUrl: "", audioUrl: "", link: "" }
     ] : reader.items
 
     readonly property var visibleEpisodes: episodes.slice(0, isSmall ? 1 : (isLarge ? 5 : 3))
@@ -119,13 +119,13 @@ Item {
 
                 Image {
                     anchors.fill: parent
-                    visible: (podSmallCol.firstEp?.imageUrl ?? "") !== ""
-                    source: podSmallCol.firstEp?.imageUrl ?? ""
+                    visible: (podSmallCol.firstEp?.localImageUrl ?? "") !== ""
+                    source: podSmallCol.firstEp?.localImageUrl ?? ""
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                 }
                 Shell.ControlCenterGlyph {
-                    visible: (podSmallCol.firstEp?.imageUrl ?? "") === ""
+                    visible: (podSmallCol.firstEp?.localImageUrl ?? "") === ""
                     anchors.centerIn: parent
                     name: "music"
                     size: 20
@@ -236,13 +236,13 @@ Item {
 
                         Image {
                             anchors.fill: parent
-                            visible: (modelData.imageUrl ?? "") !== ""
-                            source: modelData.imageUrl ?? ""
+                            visible: (modelData.localImageUrl ?? "") !== ""
+                            source: modelData.localImageUrl ?? ""
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                         }
                         Shell.ControlCenterGlyph {
-                            visible: (modelData.imageUrl ?? "") === ""
+                            visible: (modelData.localImageUrl ?? "") === ""
                             anchors.centerIn: parent
                             name: "music"
                             size: 18

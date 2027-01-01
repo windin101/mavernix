@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -526,6 +527,27 @@ void TestNewsStore::testPhase50dHardening()
     const int added = s2.importOpmlChannels(manyOpml, &err);
     QCOMPARE(added, 200);
     QCOMPARE(s2.state().customChannels.size(), 200);
+
+    // SafeAudioProxy rejects non-public URLs, binds loopback, and rejects wrong token with 403
+    QVERIFY(!s2.createAudioProxyUrl(QUrl(QStringLiteral("http://127.0.0.1/a.mp3"))).isValid());
+    const QUrl proxyUrl = s2.createAudioProxyUrl(QUrl(QStringLiteral("https://cdn.example.com/ep.mp3")));
+    QVERIFY(proxyUrl.isValid());
+    QCOMPARE(proxyUrl.scheme(), QStringLiteral("http"));
+    QCOMPARE(proxyUrl.host(), QStringLiteral("127.0.0.1"));
+    QVERIFY(proxyUrl.path().startsWith(QStringLiteral("/stream/")));
+
+    QTcpSocket client;
+    QByteArray resp;
+    QObject::connect(&client, &QTcpSocket::connected, &client, [&client]() {
+        client.write("GET /stream/wrongtoken HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    });
+    QObject::connect(&client, &QTcpSocket::readyRead, &client, [&client, &resp]() {
+        resp.append(client.readAll());
+    });
+    client.connectToHost(QStringLiteral("127.0.0.1"), static_cast<quint16>(proxyUrl.port()));
+    QTRY_VERIFY_WITH_TIMEOUT(resp.contains("\r\n\r\n"), 2000);
+    QVERIFY(resp.startsWith("HTTP/1.1 403"));
+    s2.stopAudioProxy();
 }
 
 QTEST_GUILESS_MAIN(TestNewsStore)

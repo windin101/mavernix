@@ -1,17 +1,26 @@
 #include "feed-reader.hpp"
 #include "../../apps/common/url-safety.hpp"
 
+#include <QBuffer>
+#include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QVariantMap>
 #include <QXmlStreamReader>
 
 #include <algorithm>
 #include <memory>
+#include <sys/stat.h>
 
 namespace
 {
@@ -22,6 +31,10 @@ constexpr int kHardWallTimeoutMs = 25000;
 constexpr int kMaxRedirects = 5;
 constexpr int kMaxCombinedItems = 24;
 constexpr qint64 kMaxFeedBytes = 2 * 1024 * 1024;
+constexpr qint64 kMaxArtworkBytes = 2 * 1024 * 1024;
+constexpr int kMaxArtworkDim = 2048;
+constexpr int kMaxArtworkDiskFiles = 64;
+constexpr qint64 kMaxArtworkDiskBytes = 32LL * 1024 * 1024;
 
 bool isSafeHttpUrl(const QString& raw)
 {
@@ -286,6 +299,15 @@ QList<FeedEntry> parseFeedXml(const QByteArray& xml, const QString& fallbackSour
 
 FeedReader::FeedReader(QObject* parent) : QObject(parent)
 {
+    artworkCacheDir =
+        QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) +
+        QStringLiteral("/mavernix/shell/podcasts");
+    QDir().mkpath(artworkCacheDir);
+    if (!QFileInfo(artworkCacheDir).isSymLink())
+    {
+        ::chmod(QFile::encodeName(artworkCacheDir).constData(), 0700);
+    }
+
     manager.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
     manager.setTransferTimeout(kRequestTimeoutMs);
 
@@ -499,6 +521,243 @@ void FeedReader::refresh()
     }
 }
 
+QString FeedReader::artworkCachePathForUrl(const QString& url) const
+{
+    const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return artworkCacheDir + QLatin1Char('/') + QString::fromLatin1(hash) + QStringLiteral(".img");
+}
+
+void FeedReader::pruneArtworkCacheIfNeeded() const
+{
+    QDir dir(artworkCacheDir);
+    QFileInfoList files = dir.entryInfoList({QStringLiteral("*.img")}, QDir::Files | QDir::NoSymLinks);
+    qint64 totalBytes = 0;
+    for (const QFileInfo& fi : files)
+    {
+        totalBytes += fi.size();
+    }
+    if (files.size() <= kMaxArtworkDiskFiles && totalBytes <= kMaxArtworkDiskBytes)
+    {
+        return;
+    }
+    std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() < b.lastModified();
+    });
+    int remaining = files.size();
+    for (const QFileInfo& fi : files)
+    {
+        if (remaining <= kMaxArtworkDiskFiles && totalBytes <= kMaxArtworkDiskBytes)
+        {
+            break;
+        }
+        if (QFile::remove(fi.absoluteFilePath()))
+        {
+            totalBytes -= fi.size();
+            --remaining;
+        }
+    }
+}
+
+QString FeedReader::ensureLocalArtworkUrl(const QString& remoteUrl)
+{
+    if (!isSafeHttpUrl(remoteUrl))
+    {
+        return QString();
+    }
+    auto it = artworkLocalUrls.constFind(remoteUrl);
+    if (it != artworkLocalUrls.cend())
+    {
+        if (QFileInfo::exists(QUrl(it.value()).toLocalFile()))
+        {
+            return it.value();
+        }
+        artworkLocalUrls.remove(remoteUrl);
+    }
+    const QString path = artworkCachePathForUrl(remoteUrl);
+    QFileInfo fi(path);
+    if (fi.exists() && !fi.isSymLink() && fi.size() > 0 && fi.size() <= kMaxArtworkBytes)
+    {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly))
+        {
+            QImageReader reader(&f);
+            const QByteArray fmt = reader.format().toLower();
+            const QSize sz = reader.size();
+            if ((fmt == "png" || fmt == "jpeg" || fmt == "jpg" || fmt == "webp" || fmt == "gif") &&
+                sz.isValid() && sz.width() > 0 && sz.height() > 0 &&
+                sz.width() <= kMaxArtworkDim && sz.height() <= kMaxArtworkDim)
+            {
+                const QString localUrl = QUrl::fromLocalFile(path).toString();
+                artworkLocalUrls.insert(remoteUrl, localUrl);
+                return localUrl;
+            }
+        }
+        QFile::remove(path);
+    }
+    if (!artworkInFlight.contains(remoteUrl) && !artworkFailed.contains(remoteUrl))
+    {
+        artworkInFlight.insert(remoteUrl);
+        fetchSafeArtwork(remoteUrl, QUrl(remoteUrl), kMaxRedirects);
+    }
+    return QString();
+}
+
+void FeedReader::fetchSafeArtwork(const QString& originalUrl, const QUrl& fetchUrl, int redirectsLeft)
+{
+    if (!isSafeHttpUrl(fetchUrl.toString(QUrl::FullyEncoded)))
+    {
+        artworkInFlight.remove(originalUrl);
+        artworkFailed.insert(originalUrl);
+        return;
+    }
+
+    UrlSafety::validateHostPublicAsync(
+        fetchUrl.host(), this,
+        [this, originalUrl, fetchUrl, redirectsLeft](bool hostOk, const QString&) {
+            if (!hostOk)
+            {
+                artworkInFlight.remove(originalUrl);
+                artworkFailed.insert(originalUrl);
+                return;
+            }
+            QNetworkRequest req{fetchUrl};
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+            req.setTransferTimeout(kRequestTimeoutMs);
+            req.setRawHeader("User-Agent", "Mavernix-Shell/0.8");
+            QNetworkReply* reply = manager.get(req);
+            activeReplies.append(reply);
+
+            auto* wallTimer = new QTimer(reply);
+            wallTimer->setSingleShot(true);
+            auto bodyBuf = std::make_shared<QByteArray>();
+            auto tooLarge = std::make_shared<bool>(false);
+            connect(wallTimer, &QTimer::timeout, reply, &QNetworkReply::abort);
+            wallTimer->start(kHardWallTimeoutMs);
+
+            connect(reply, &QNetworkReply::readyRead, this, [reply, bodyBuf, tooLarge]() {
+                if (*tooLarge)
+                {
+                    return;
+                }
+                const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+                if (lenVar.isValid() && lenVar.toLongLong() > kMaxArtworkBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                    reply->abort();
+                    return;
+                }
+                const QByteArray chunk = reply->readAll();
+                if (bodyBuf->size() + chunk.size() > kMaxArtworkBytes)
+                {
+                    *tooLarge = true;
+                    bodyBuf->clear();
+                    reply->abort();
+                    return;
+                }
+                bodyBuf->append(chunk);
+            });
+
+            connect(reply, &QNetworkReply::finished, this,
+                    [this, reply, wallTimer, originalUrl, fetchUrl, redirectsLeft, bodyBuf, tooLarge]() {
+                        wallTimer->stop();
+                        activeReplies.removeAll(QPointer<QNetworkReply>(reply));
+                        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                        const QVariant locVar = reply->header(QNetworkRequest::LocationHeader);
+                        if (!*tooLarge)
+                        {
+                            const QByteArray tail = reply->readAll();
+                            if (bodyBuf->size() + tail.size() > kMaxArtworkBytes)
+                            {
+                                *tooLarge = true;
+                                bodyBuf->clear();
+                            }
+                            else
+                            {
+                                bodyBuf->append(tail);
+                            }
+                        }
+                        const bool ok = !*tooLarge && (reply->error() == QNetworkReply::NoError) && httpStatus < 400;
+                        reply->deleteLater();
+
+                        if ((httpStatus == 301 || httpStatus == 302 || httpStatus == 303 ||
+                             httpStatus == 307 || httpStatus == 308) && locVar.isValid())
+                        {
+                            if (redirectsLeft > 0)
+                            {
+                                const QUrl next = fetchUrl.resolved(locVar.toUrl());
+                                if (isSafeHttpUrl(next.toString(QUrl::FullyEncoded)))
+                                {
+                                    fetchSafeArtwork(originalUrl, next, redirectsLeft - 1);
+                                    return;
+                                }
+                            }
+                            artworkInFlight.remove(originalUrl);
+                            artworkFailed.insert(originalUrl);
+                            return;
+                        }
+
+                        artworkInFlight.remove(originalUrl);
+                        if (!ok || bodyBuf->isEmpty())
+                        {
+                            artworkFailed.insert(originalUrl);
+                            return;
+                        }
+                        QBuffer buf(bodyBuf.get());
+                        buf.open(QIODevice::ReadOnly);
+                        QImageReader reader(&buf);
+                        const QByteArray fmt = reader.format().toLower();
+                        const QSize sz = reader.size();
+                        if ((fmt != "png" && fmt != "jpeg" && fmt != "jpg" && fmt != "webp" && fmt != "gif") ||
+                            !sz.isValid() || sz.width() <= 0 || sz.height() <= 0 ||
+                            sz.width() > kMaxArtworkDim || sz.height() > kMaxArtworkDim || reader.read().isNull())
+                        {
+                            artworkFailed.insert(originalUrl);
+                            return;
+                        }
+
+                        QDir().mkpath(artworkCacheDir);
+                        if (!QFileInfo(artworkCacheDir).isSymLink())
+                        {
+                            ::chmod(QFile::encodeName(artworkCacheDir).constData(), 0700);
+                        }
+                        const QString path = artworkCachePathForUrl(originalUrl);
+                        QSaveFile sf(path);
+                        if (!sf.open(QIODevice::WriteOnly) || sf.write(*bodyBuf) != bodyBuf->size() || !sf.commit())
+                        {
+                            artworkFailed.insert(originalUrl);
+                            return;
+                        }
+                        ::chmod(QFile::encodeName(path).constData(), 0600);
+                        if (++artworkWritesSincePrune >= 10)
+                        {
+                            artworkWritesSincePrune = 0;
+                            pruneArtworkCacheIfNeeded();
+                        }
+
+                        const QString localUrl = QUrl::fromLocalFile(path).toString();
+                        artworkLocalUrls.insert(originalUrl, localUrl);
+
+                        bool updated = false;
+                        for (int i = 0; i < feedItems.size(); ++i)
+                        {
+                            QVariantMap m = feedItems[i].toMap();
+                            if (m.value(QStringLiteral("imageUrl")).toString() == originalUrl &&
+                                m.value(QStringLiteral("localImageUrl")).toString() != localUrl)
+                            {
+                                m.insert(QStringLiteral("localImageUrl"), localUrl);
+                                feedItems[i] = m;
+                                updated = true;
+                            }
+                        }
+                        if (updated)
+                        {
+                            emit itemsChanged();
+                        }
+                    });
+        });
+}
+
 void FeedReader::finalizeBatch()
 {
     isLoading = false;
@@ -544,6 +803,7 @@ void FeedReader::finalizeBatch()
         m.insert(QStringLiteral("link"), e.link);
         m.insert(QStringLiteral("audioUrl"), e.audioUrl);
         m.insert(QStringLiteral("imageUrl"), e.imageUrl);
+        m.insert(QStringLiteral("localImageUrl"), e.imageUrl.isEmpty() ? QString() : ensureLocalArtworkUrl(e.imageUrl));
         m.insert(QStringLiteral("duration"), e.duration);
         m.insert(QStringLiteral("source"), e.source);
         m.insert(QStringLiteral("summary"), e.summary);

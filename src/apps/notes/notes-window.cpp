@@ -41,6 +41,7 @@
 #include <QPdfDocument>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QProcess>
@@ -56,6 +57,7 @@
 #include <QStyledItemDelegate>
 #include <QTextBrowser>
 #include <QTextCursor>
+#include <QThread>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QUuid>
@@ -2624,9 +2626,9 @@ void NotesWindow::setupUi()
     m_unlockPwEdit->setFixedWidth(220);
     connect(m_unlockPwEdit, &QLineEdit::returnPressed, this, &NotesWindow::attemptUnlockCurrentNote);
     pwRow->addWidget(m_unlockPwEdit);
-    auto* unlockBtn = new QPushButton(QStringLiteral("Unlock"), m_lockedPage);
-    connect(unlockBtn, &QPushButton::clicked, this, &NotesWindow::attemptUnlockCurrentNote);
-    pwRow->addWidget(unlockBtn);
+    m_unlockBtn = new QPushButton(QStringLiteral("Unlock"), m_lockedPage);
+    connect(m_unlockBtn, &QPushButton::clicked, this, &NotesWindow::attemptUnlockCurrentNote);
+    pwRow->addWidget(m_unlockBtn);
     pwRow->addStretch();
     lkLay->addLayout(pwRow);
 
@@ -3492,6 +3494,9 @@ void NotesWindow::rebuildNoteTagsBar(const NotesStoreUtil::NoteEntry* note)
 
 void NotesWindow::loadNoteIntoEditor(const NoteRef& ref)
 {
+    ++m_unlockRequestId;
+    if (m_unlockPwEdit) m_unlockPwEdit->setEnabled(true);
+    if (m_unlockBtn) m_unlockBtn->setEnabled(true);
     m_currentRef = ref;
     m_dirty = false;
     m_saveTimer.stop();
@@ -5572,20 +5577,76 @@ void NotesWindow::attemptUnlockCurrentNote()
     {
         return;
     }
-    const QString pw = m_unlockPwEdit->text();
-    QString plaintext;
-    if (!store->unlockNoteContent(m_currentRef.relPath, pw, &plaintext))
+    const NoteRef ref = m_currentRef;
+    QString pw = m_unlockPwEdit->text();
+    if (pw.isEmpty())
     {
-        m_unlockErrorLabel->setText(QStringLiteral("Incorrect password."));
-        m_unlockPwEdit->selectAll();
+        m_unlockErrorLabel->setText(QStringLiteral("Enter password."));
         return;
     }
-    m_unlockedPasswords.insert(m_currentRef.key(), pw);
-    m_unlockedContents.insert(m_currentRef.key(), plaintext);
-    m_unlockPwEdit->clear();
-    m_unlockErrorLabel->clear();
-    resetLockTimer();
-    loadNoteIntoEditor(m_currentRef);
+    QByteArray rawBytes;
+    if (!store->readLockedNoteBytes(ref.relPath, &rawBytes))
+    {
+        if (!pw.isEmpty())
+        {
+            sodium_memzero(pw.data(), static_cast<size_t>(pw.size()) * sizeof(QChar));
+        }
+        m_unlockErrorLabel->setText(QStringLiteral("Could not read locked note."));
+        return;
+    }
+
+    const quint64 reqId = ++m_unlockRequestId;
+    m_unlockPwEdit->setEnabled(false);
+    if (m_unlockBtn) m_unlockBtn->setEnabled(false);
+    m_unlockErrorLabel->setText(QStringLiteral("Unlocking…"));
+
+    QPointer<NotesWindow> self(this);
+    QThread* worker = QThread::create([self, reqId, ref, rawBytes = std::move(rawBytes), pw]() mutable {
+        NotesCrypto::DecryptedNote dec = NotesCrypto::decryptNote(rawBytes, pw);
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, reqId, ref, pw = std::move(pw), dec = std::move(dec)]() mutable {
+                auto scrub = [](QString& s) {
+                    if (!s.isEmpty())
+                    {
+                        sodium_memzero(s.data(), static_cast<size_t>(s.size()) * sizeof(QChar));
+                        s.clear();
+                    }
+                };
+                if (!self)
+                {
+                    scrub(pw);
+                    scrub(dec.plaintext);
+                    return;
+                }
+                if (reqId != self->m_unlockRequestId || self->m_currentRef != ref)
+                {
+                    scrub(pw);
+                    scrub(dec.plaintext);
+                    return;
+                }
+                self->m_unlockPwEdit->setEnabled(true);
+                if (self->m_unlockBtn) self->m_unlockBtn->setEnabled(true);
+                if (!dec.ok)
+                {
+                    scrub(pw);
+                    scrub(dec.plaintext);
+                    self->m_unlockErrorLabel->setText(QStringLiteral("Incorrect password."));
+                    self->m_unlockPwEdit->selectAll();
+                    self->m_unlockPwEdit->setFocus();
+                    return;
+                }
+                self->m_unlockedPasswords.insert(ref.key(), std::move(pw));
+                self->m_unlockedContents.insert(ref.key(), std::move(dec.plaintext));
+                self->m_unlockPwEdit->clear();
+                self->m_unlockErrorLabel->clear();
+                self->resetLockTimer();
+                self->loadNoteIntoEditor(ref);
+            },
+            Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
 }
 
 void NotesWindow::lockAllNotes()

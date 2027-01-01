@@ -3,11 +3,13 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -71,12 +73,22 @@ class FeedReader : public QObject
   private:
     void finalizeBatch();
     void startSafeFeedGet(const QUrl& url, const QString& originalUrlStr, int thisBatch, int redirectsLeft);
+    QString artworkCachePathForUrl(const QString& url) const;
+    QString ensureLocalArtworkUrl(const QString& remoteUrl);
+    void pruneArtworkCacheIfNeeded() const;
+    void fetchSafeArtwork(const QString& originalUrl, const QUrl& fetchUrl, int redirectsLeft);
 
     QStringList feedUrls;
     bool isActive = false;
     bool isLoading = false;
     QString lastError;
     QVariantList feedItems;
+
+    QString artworkCacheDir;
+    QHash<QString, QString> artworkLocalUrls;
+    QSet<QString> artworkInFlight;
+    QSet<QString> artworkFailed;
+    int artworkWritesSincePrune = 0;
 
     QNetworkAccessManager manager;
     QList<QPointer<QNetworkReply>> activeReplies;

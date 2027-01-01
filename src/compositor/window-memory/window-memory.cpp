@@ -8,6 +8,7 @@
 #include "window-memory-logic.hpp"
 
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -336,7 +337,7 @@ void record_view_position(const wayfire_toplevel_view& view)
         state.positions.erase(state.positions.begin());
     }
 
-    state.positions[key] = {geo.x, geo.y};
+    state.positions[key] = {static_cast<int>(std::lround(geo.x)), static_cast<int>(std::lround(geo.y))};
     save_store_atomic(state);
 }
 
@@ -424,12 +425,18 @@ class screen_t : public wf::per_output_plugin_instance_t
             if (other->get_app_id() == app_id)
             {
                 const auto og = other->get_pending_geometry();
-                existing.push_back({og.x, og.y, og.width, og.height});
+                existing.push_back({static_cast<int>(std::lround(og.x)), static_cast<int>(std::lround(og.y)),
+                                    static_cast<int>(std::lround(og.width)), static_cast<int>(std::lround(og.height))});
             }
         }
 
-        const pos_t target = compute_restored_pos(*saved, {geo.x, geo.y, geo.width, geo.height},
-                                                  {wa.x, wa.y, wa.width, wa.height}, existing);
+        const pos_t target = compute_restored_pos(
+            *saved,
+            {static_cast<int>(std::lround(geo.x)), static_cast<int>(std::lround(geo.y)),
+             static_cast<int>(std::lround(geo.width)), static_cast<int>(std::lround(geo.height))},
+            {static_cast<int>(std::lround(wa.x)), static_cast<int>(std::lround(wa.y)),
+             static_cast<int>(std::lround(wa.width)), static_cast<int>(std::lround(wa.height))},
+            existing);
 
         auto updated = geo;
         updated.x = target.x;

@@ -141,6 +141,7 @@ class NotesStore : public QObject
 
     // Locked notes (*.md.locked via libsodium)
     QString lockNote(const QString& relPath, const QString& password, bool lightKdfForTest = false);
+    bool readLockedNoteBytes(const QString& relPath, QByteArray* rawOut) const;
     bool unlockNoteContent(const QString& relPath, const QString& password, QString* plaintextOut) const;
     bool saveLockedNote(const QString& relPath, const QString& plaintext, const QString& password,
                         bool lightKdfForTest = false);

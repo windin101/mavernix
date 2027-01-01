@@ -318,7 +318,9 @@ class NotesWindow : public QMainWindow
     QWidget* m_lockedPage = nullptr;
     QLabel* m_lockedHintLabel = nullptr;
     QLineEdit* m_unlockPwEdit = nullptr;
+    QPushButton* m_unlockBtn = nullptr;
     QLabel* m_unlockErrorLabel = nullptr;
+    quint64 m_unlockRequestId = 0;
     QWidget* m_attachmentsStrip = nullptr;
     QLabel* m_emptyTitleLabel = nullptr;
 

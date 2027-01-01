@@ -16,9 +16,12 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTimer>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -617,6 +620,355 @@ NewsChannel channelFromJson(const QJsonObject& o)
 }
 
 } // namespace
+
+class SafeAudioProxy : public QObject
+{
+  public:
+    explicit SafeAudioProxy(QNetworkAccessManager& net, QObject* parent = nullptr)
+        : QObject(parent), m_net(net)
+    {
+        connect(&m_server, &QTcpServer::newConnection, this, &SafeAudioProxy::handleNewConnection);
+    }
+
+    ~SafeAudioProxy() override
+    {
+        clearTarget();
+        m_server.close();
+    }
+
+    QUrl registerTarget(const QUrl& remoteUrl)
+    {
+        if (!isSafeHttpUrl(remoteUrl.toString(QUrl::FullyEncoded)))
+        {
+            return {};
+        }
+        if (!m_server.isListening())
+        {
+            if (!m_server.listen(QHostAddress::LocalHost, 0))
+            {
+                return {};
+            }
+        }
+        const quint64 r1 = QRandomGenerator::system()->generate64();
+        const quint64 r2 = QRandomGenerator::system()->generate64();
+        m_activeToken = QStringLiteral("%1%2").arg(r1, 16, 16, QLatin1Char('0')).arg(r2, 16, 16, QLatin1Char('0')).toLatin1();
+        m_activeTargetUrl = remoteUrl;
+        return QUrl(QStringLiteral("http://127.0.0.1:%1/stream/%2").arg(m_server.serverPort()).arg(QString::fromLatin1(m_activeToken)));
+    }
+
+    void clearTarget()
+    {
+        m_activeToken.clear();
+        m_activeTargetUrl = QUrl();
+        for (const QPointer<QNetworkReply>& r : m_activeReplies)
+        {
+            if (r) r->abort();
+        }
+        m_activeReplies.clear();
+    }
+
+  private:
+    static constexpr int kMaxActiveSockets = 4;
+    static constexpr qint64 kMaxHeaderBytes = 8 * 1024;
+    static constexpr qint64 kMaxStreamBytes = 256LL * 1024 * 1024;
+    static constexpr int kHeaderTimeoutMs = 5000;
+
+    static bool constantTimeEq(const QByteArray& a, const QByteArray& b)
+    {
+        if (a.size() != b.size() || a.isEmpty())
+        {
+            return false;
+        }
+        unsigned char diff = 0;
+        for (qsizetype i = 0; i < a.size(); ++i)
+        {
+            diff |= static_cast<unsigned char>(a.at(i) ^ b.at(i));
+        }
+        return diff == 0;
+    }
+
+    static QByteArray sanitizeHeaderVal(QByteArray val)
+    {
+        val.replace('\r', ' ');
+        val.replace('\n', ' ');
+        return val.trimmed();
+    }
+
+    static void sendError(QTcpSocket* sock, int code, const char* reason)
+    {
+        if (!sock || sock->state() != QAbstractSocket::ConnectedState)
+        {
+            return;
+        }
+        const QByteArray resp =
+            QByteArray("HTTP/1.1 ") + QByteArray::number(code) + " " + reason +
+            "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        sock->write(resp);
+        sock->disconnectFromHost();
+    }
+
+    void handleNewConnection()
+    {
+        while (m_server.hasPendingConnections())
+        {
+            QTcpSocket* sock = m_server.nextPendingConnection();
+            if (!sock) continue;
+            if (!sock->peerAddress().isLoopback() || m_activeSockets >= kMaxActiveSockets)
+            {
+                sock->disconnectFromHost();
+                sock->deleteLater();
+                continue;
+            }
+            ++m_activeSockets;
+            auto reqBuf = std::make_shared<QByteArray>();
+            auto handled = std::make_shared<bool>(false);
+            auto* hdrTimer = new QTimer(sock);
+            hdrTimer->setSingleShot(true);
+            hdrTimer->setInterval(kHeaderTimeoutMs);
+
+            connect(sock, &QTcpSocket::disconnected, this, [this, sock]() {
+                --m_activeSockets;
+                sock->deleteLater();
+            });
+            connect(hdrTimer, &QTimer::timeout, sock, [sock, handled]() {
+                if (!*handled)
+                {
+                    *handled = true;
+                    sendError(sock, 408, "Request Timeout");
+                }
+            });
+            hdrTimer->start();
+
+            connect(sock, &QTcpSocket::readyRead, this, [this, sock, reqBuf, handled, hdrTimer]() {
+                if (*handled) return;
+                reqBuf->append(sock->readAll());
+                if (reqBuf->size() > kMaxHeaderBytes)
+                {
+                    *handled = true;
+                    hdrTimer->stop();
+                    sendError(sock, 431, "Request Header Fields Too Large");
+                    return;
+                }
+                const int endIdx = reqBuf->indexOf("\r\n\r\n");
+                if (endIdx < 0) return;
+
+                *handled = true;
+                hdrTimer->stop();
+                processRequest(sock, reqBuf->left(endIdx));
+            });
+        }
+    }
+
+    void processRequest(QTcpSocket* sock, const QByteArray& rawHeaders)
+    {
+        const QList<QByteArray> lines = rawHeaders.split('\n');
+        if (lines.isEmpty())
+        {
+            sendError(sock, 400, "Bad Request");
+            return;
+        }
+        const QList<QByteArray> reqLine = lines.first().trimmed().split(' ');
+        if (reqLine.size() < 2)
+        {
+            sendError(sock, 400, "Bad Request");
+            return;
+        }
+        const QByteArray method = reqLine[0].toUpper();
+        const QByteArray path = reqLine[1];
+        if ((method != "GET" && method != "HEAD") || !path.startsWith("/stream/"))
+        {
+            sendError(sock, 403, "Forbidden");
+            return;
+        }
+        const QByteArray token = path.mid(8);
+        if (!constantTimeEq(token, m_activeToken) || !m_activeTargetUrl.isValid())
+        {
+            sendError(sock, 403, "Forbidden");
+            return;
+        }
+
+        QByteArray rangeHdr;
+        static const QRegularExpression rangeRe(QStringLiteral("^bytes=\\d*-\\d*$"));
+        for (int i = 1; i < lines.size(); ++i)
+        {
+            const QByteArray line = lines[i].trimmed();
+            const int colon = line.indexOf(':');
+            if (colon > 0 && line.left(colon).trimmed().toLower() == "range")
+            {
+                const QByteArray cand = line.mid(colon + 1).trimmed();
+                if (rangeRe.match(QString::fromLatin1(cand)).hasMatch())
+                {
+                    rangeHdr = cand;
+                }
+            }
+        }
+
+        forwardStream(QPointer<QTcpSocket>(sock), m_activeTargetUrl, method == "HEAD", rangeHdr, kMaxRedirects);
+    }
+
+    void forwardStream(QPointer<QTcpSocket> sock, const QUrl& url, bool isHead,
+                       const QByteArray& rangeHdr, int redirectsLeft)
+    {
+        if (!sock || sock->state() != QAbstractSocket::ConnectedState)
+        {
+            return;
+        }
+        if (!isSafeHttpUrl(url.toString(QUrl::FullyEncoded)))
+        {
+            sendError(sock.data(), 502, "Bad Gateway");
+            return;
+        }
+        UrlSafety::validateHostPublicAsync(
+            url.host(), this,
+            [this, sock, url, isHead, rangeHdr, redirectsLeft](bool ok, const QString&) {
+                if (!sock || sock->state() != QAbstractSocket::ConnectedState)
+                {
+                    return;
+                }
+                if (!ok)
+                {
+                    sendError(sock.data(), 502, "Bad Gateway");
+                    return;
+                }
+                QNetworkRequest req = makeNewsRequest(url);
+                req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+                req.setTransferTimeout(kNetworkTimeoutMs);
+                if (!rangeHdr.isEmpty())
+                {
+                    req.setRawHeader("Range", rangeHdr);
+                }
+                QNetworkReply* reply = isHead ? m_net.head(req) : m_net.get(req);
+                m_activeReplies.append(reply);
+
+                connect(sock.data(), &QTcpSocket::disconnected, reply, [reply]() {
+                    reply->abort();
+                });
+
+                auto headersSent = std::make_shared<bool>(false);
+                auto isRedirect = std::make_shared<bool>(false);
+                auto bytesSent = std::make_shared<qint64>(0);
+
+                auto sendUpstreamHeaders = [sock, reply, headersSent, isRedirect]() {
+                    if (*headersSent || *isRedirect || !sock || sock->state() != QAbstractSocket::ConnectedState)
+                    {
+                        return;
+                    }
+                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    if (status == 0)
+                    {
+                        return;
+                    }
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                    {
+                        *isRedirect = true;
+                        return;
+                    }
+                    *headersSent = true;
+                    const char* reason = (status == 206) ? "Partial Content"
+                                       : (status == 200) ? "OK"
+                                                         : "Status";
+                    QByteArray hdr = QByteArray("HTTP/1.1 ") + QByteArray::number(status) + " " + reason + "\r\n";
+                    const QByteArray ctype = sanitizeHeaderVal(reply->rawHeader("Content-Type"));
+                    if (!ctype.isEmpty())
+                    {
+                        hdr += "Content-Type: " + ctype + "\r\n";
+                    }
+                    const QByteArray clen = sanitizeHeaderVal(reply->rawHeader("Content-Length"));
+                    if (!clen.isEmpty())
+                    {
+                        bool lenOk = false;
+                        const qint64 n = clen.toLongLong(&lenOk);
+                        if (lenOk && n >= 0 && n <= kMaxStreamBytes)
+                        {
+                            hdr += "Content-Length: " + QByteArray::number(n) + "\r\n";
+                        }
+                    }
+                    if (status == 206)
+                    {
+                        const QByteArray cr = sanitizeHeaderVal(reply->rawHeader("Content-Range"));
+                        if (!cr.isEmpty())
+                        {
+                            hdr += "Content-Range: " + cr + "\r\n";
+                        }
+                    }
+                    hdr += "Accept-Ranges: bytes\r\nConnection: close\r\n\r\n";
+                    sock->write(hdr);
+                };
+
+                connect(reply, &QNetworkReply::metaDataChanged, this, sendUpstreamHeaders);
+                connect(reply, &QNetworkReply::readyRead, this,
+                        [sock, reply, sendUpstreamHeaders, isRedirect, bytesSent]() {
+                            sendUpstreamHeaders();
+                            if (*isRedirect || !sock || sock->state() != QAbstractSocket::ConnectedState)
+                            {
+                                return;
+                            }
+                            const QByteArray chunk = reply->readAll();
+                            *bytesSent += chunk.size();
+                            if (*bytesSent > kMaxStreamBytes)
+                            {
+                                reply->abort();
+                                sock->disconnectFromHost();
+                                return;
+                            }
+                            sock->write(chunk);
+                        });
+                connect(reply, &QNetworkReply::finished, this,
+                        [this, sock, reply, url, isHead, rangeHdr, redirectsLeft, sendUpstreamHeaders,
+                         headersSent, isRedirect, bytesSent]() {
+                            m_activeReplies.removeAll(QPointer<QNetworkReply>(reply));
+                            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                            const QVariant locVar = reply->header(QNetworkRequest::LocationHeader);
+                            const bool isRedir = (status == 301 || status == 302 || status == 303 ||
+                                                  status == 307 || status == 308) && locVar.isValid();
+                            if (isRedir)
+                            {
+                                *isRedirect = true;
+                                reply->deleteLater();
+                                if (redirectsLeft <= 0 || !sock || sock->state() != QAbstractSocket::ConnectedState)
+                                {
+                                    sendError(sock.data(), 502, "Bad Gateway");
+                                    return;
+                                }
+                                const QUrl next = url.resolved(locVar.toUrl());
+                                forwardStream(sock, next, isHead, rangeHdr, redirectsLeft - 1);
+                                return;
+                            }
+                            if (!*headersSent && sock && sock->state() == QAbstractSocket::ConnectedState)
+                            {
+                                if (status == 0)
+                                {
+                                    reply->deleteLater();
+                                    sendError(sock.data(), 502, "Bad Gateway");
+                                    return;
+                                }
+                                sendUpstreamHeaders();
+                            }
+                            if (!*isRedirect && sock && sock->state() == QAbstractSocket::ConnectedState && !isHead)
+                            {
+                                const QByteArray tail = reply->readAll();
+                                *bytesSent += tail.size();
+                                if (*bytesSent <= kMaxStreamBytes && !tail.isEmpty())
+                                {
+                                    sock->write(tail);
+                                }
+                            }
+                            reply->deleteLater();
+                            if (sock && sock->state() == QAbstractSocket::ConnectedState)
+                            {
+                                sock->disconnectFromHost();
+                            }
+                        });
+            });
+    }
+
+    QNetworkAccessManager& m_net;
+    QTcpServer m_server;
+    QByteArray m_activeToken;
+    QUrl m_activeTargetUrl;
+    QList<QPointer<QNetworkReply>> m_activeReplies;
+    int m_activeSockets = 0;
+};
 
 QVector<NewsCountry> builtInCountries()
 {
@@ -2817,6 +3169,23 @@ void NewsStore::resolvePublicMediaUrl(const QUrl& url,
             });
     };
     (*step)(url, kMaxRedirects);
+}
+
+QUrl NewsStore::createAudioProxyUrl(const QUrl& remoteUrl)
+{
+    if (!m_audioProxy)
+    {
+        m_audioProxy = new SafeAudioProxy(m_net, this);
+    }
+    return m_audioProxy->registerTarget(remoteUrl);
+}
+
+void NewsStore::stopAudioProxy()
+{
+    if (m_audioProxy)
+    {
+        m_audioProxy->clearTarget();
+    }
 }
 
 void NewsStore::fetchChannels(const QVector<NewsChannel>& channels, bool replaceExisting)
