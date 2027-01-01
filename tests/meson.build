@@ -159,6 +159,7 @@ tests = {
     'reminders-api': {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/reminders/reminders-api.cpp',
             test_sources / 'apps/reminders/reminders-store.cpp',
@@ -166,6 +167,7 @@ tests = {
             qt.compile_moc(
                 headers: [
                     test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/common/microsoft-token.hpp',
                     test_sources / 'apps/reminders/reminders-api.hpp',
                 ],
                 dependencies: qt_widgets,

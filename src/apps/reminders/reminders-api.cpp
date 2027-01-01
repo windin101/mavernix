@@ -15,11 +15,46 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <cstring>
+#include <memory>
 
 namespace
 {
 
 const char* const kTasksBaseUrl = "https://tasks.googleapis.com/tasks/v1";
+const char* const kGraphTodoBaseUrl = "https://graph.microsoft.com/v1.0/me/todo";
+
+QString stripSimpleHtml(QString text)
+{
+    static const QRegularExpression kBrRe(QStringLiteral("<\\s*br\\s*/?\\s*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kBlockEndRe(QStringLiteral("</\\s*(?:p|div|li|tr)\\s*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kTagRe(QStringLiteral("<[^>]*>"));
+    text.replace(kBrRe, QStringLiteral("\n"));
+    text.replace(kBlockEndRe, QStringLiteral("\n"));
+    text.remove(kTagRe);
+    text.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+    text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    text.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+    text.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+    text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    return text.trimmed();
+}
+
+QString extractGraphError(const QByteArray& body, const QString& fallback)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (doc.isObject())
+    {
+        const QString msg = doc.object().value(QStringLiteral("error")).toObject()
+                                .value(QStringLiteral("message")).toString().trimmed();
+        if (!msg.isEmpty())
+        {
+            return msg;
+        }
+    }
+    return fallback;
+}
 
 QString formatDueLabel(const QDate& due, const QDate& today, bool completed, bool& overdue)
 {
@@ -71,6 +106,60 @@ QNetworkRequest authorizedJsonRequest(const QUrl& url, const QString& accessToke
 namespace RemindersApiUtil
 {
 
+bool isMicrosoftListId(const QString& listId)
+{
+    return listId.startsWith(QLatin1String(kMicrosoftListPrefix));
+}
+
+QString makeMicrosoftListId(const QString& rawId)
+{
+    if (rawId.isEmpty())
+    {
+        return {};
+    }
+    return isMicrosoftListId(rawId) ? rawId : (QLatin1String(kMicrosoftListPrefix) + rawId);
+}
+
+QString stripMicrosoftListPrefix(const QString& listId)
+{
+    return isMicrosoftListId(listId)
+               ? listId.mid(static_cast<qsizetype>(std::strlen(kMicrosoftListPrefix)))
+               : listId;
+}
+
+bool isMicrosoftChecklistId(const QString& taskId)
+{
+    return taskId.startsWith(QLatin1String(kMicrosoftChecklistPrefix));
+}
+
+QString makeMicrosoftChecklistId(const QString& parentTaskId, const QString& itemId)
+{
+    if (parentTaskId.isEmpty() || itemId.isEmpty())
+    {
+        return {};
+    }
+    return QLatin1String(kMicrosoftChecklistPrefix) + parentTaskId + QLatin1Char('|') + itemId;
+}
+
+bool splitMicrosoftChecklistId(const QString& taskId, QString& parentTaskIdOut, QString& itemIdOut)
+{
+    parentTaskIdOut.clear();
+    itemIdOut.clear();
+    if (!isMicrosoftChecklistId(taskId))
+    {
+        return false;
+    }
+    const QString rest = taskId.mid(static_cast<qsizetype>(std::strlen(kMicrosoftChecklistPrefix)));
+    const int bar = rest.indexOf(QLatin1Char('|'));
+    if (bar <= 0 || bar + 1 >= rest.size())
+    {
+        return false;
+    }
+    parentTaskIdOut = rest.left(bar);
+    itemIdOut = rest.mid(bar + 1);
+    return true;
+}
+
 QList<TaskList> parseTaskListsJson(const QByteArray& raw)
 {
     QList<TaskList> out;
@@ -97,9 +186,164 @@ QList<TaskList> parseTaskListsJson(const QByteArray& raw)
         {
             title = QStringLiteral("Tasks");
         }
-        out.append({id, title});
+        out.append({id, title, TaskProvider::Google, false});
     }
     return out;
+}
+
+QList<TaskList> parseMicrosoftTaskListsJson(const QByteArray& raw)
+{
+    QList<TaskList> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return out;
+    }
+    const QJsonArray items = doc.object().value(QStringLiteral("value")).toArray();
+    for (const QJsonValue& val : items)
+    {
+        if (!val.isObject())
+        {
+            continue;
+        }
+        const QJsonObject obj = val.toObject();
+        const QString rawId = obj.value(QStringLiteral("id")).toString().trimmed();
+        if (rawId.isEmpty())
+        {
+            continue;
+        }
+        QString title = obj.value(QStringLiteral("displayName")).toString().trimmed();
+        if (title.isEmpty())
+        {
+            title = QStringLiteral("Tasks");
+        }
+        const QString wk = obj.value(QStringLiteral("wellknownListName")).toString().trimmed();
+        const bool isWellknown = !wk.isEmpty() && wk != QLatin1String("none");
+        out.append({makeMicrosoftListId(rawId), title, TaskProvider::Microsoft, isWellknown});
+    }
+    return out;
+}
+
+QList<Task> parseMicrosoftTasksJson(const QByteArray& raw, const QString& listId, const QString& listTitle,
+                                    const QDate& today, bool includeCompleted)
+{
+    QList<Task> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return out;
+    }
+    const QJsonArray items = doc.object().value(QStringLiteral("value")).toArray();
+    for (const QJsonValue& val : items)
+    {
+        if (!val.isObject())
+        {
+            continue;
+        }
+        const QJsonObject obj = val.toObject();
+        const bool completed = (obj.value(QStringLiteral("status")).toString() == QLatin1String("completed"));
+        if (!includeCompleted && completed)
+        {
+            continue;
+        }
+        const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
+        const QString title = obj.value(QStringLiteral("title")).toString().trimmed();
+        if (id.isEmpty() || title.isEmpty())
+        {
+            continue;
+        }
+
+        Task task;
+        task.id = id;
+        task.listId = listId;
+        task.listTitle = listTitle;
+        task.title = title;
+        task.completed = completed;
+
+        const QJsonObject bodyObj = obj.value(QStringLiteral("body")).toObject();
+        const QString bodyType = bodyObj.value(QStringLiteral("contentType")).toString();
+        const QString bodyContent = bodyObj.value(QStringLiteral("content")).toString();
+        task.notes = bodyType.compare(QLatin1String("html"), Qt::CaseInsensitive) == 0
+                         ? stripSimpleHtml(bodyContent)
+                         : bodyContent.trimmed();
+        task.inlineTags = extractInlineTags(task.notes);
+        task.completedAt = obj.value(QStringLiteral("completedDateTime")).toObject()
+                               .value(QStringLiteral("dateTime")).toString().trimmed();
+
+        const QString dueRaw = obj.value(QStringLiteral("dueDateTime")).toObject()
+                                   .value(QStringLiteral("dateTime")).toString().left(10);
+        if (!dueRaw.isEmpty())
+        {
+            const QDate due = QDate::fromString(dueRaw, QStringLiteral("yyyy-MM-dd"));
+            if (due.isValid())
+            {
+                task.dueDate = dueRaw;
+                task.dueLabel = formatDueLabel(due, today, task.completed, task.overdue);
+            }
+        }
+        out.append(task);
+
+        const QJsonArray checklist = obj.value(QStringLiteral("checklistItems")).toArray();
+        for (const QJsonValue& cv : checklist)
+        {
+            if (!cv.isObject()) continue;
+            const QJsonObject co = cv.toObject();
+            const QString itemId = co.value(QStringLiteral("id")).toString().trimmed();
+            const QString itemTitle = co.value(QStringLiteral("displayName")).toString().trimmed();
+            const bool itemDone = co.value(QStringLiteral("isChecked")).toBool(false);
+            if (itemId.isEmpty() || itemTitle.isEmpty()) continue;
+            if (!includeCompleted && itemDone) continue;
+
+            Task child;
+            child.id = makeMicrosoftChecklistId(id, itemId);
+            child.listId = listId;
+            child.listTitle = listTitle;
+            child.title = itemTitle;
+            child.completed = itemDone;
+            child.parentId = id;
+            out.append(child);
+        }
+    }
+    return out;
+}
+
+QByteArray buildMicrosoftTaskPayload(const QString& title, const QString& notes, const QString& dueDateIso,
+                                     const QString& status)
+{
+    QJsonObject obj;
+    const QString trimmedTitle = title.trimmed();
+    if (!trimmedTitle.isEmpty())
+    {
+        obj.insert(QStringLiteral("title"), trimmedTitle);
+    }
+    if (!notes.isNull())
+    {
+        obj.insert(QStringLiteral("body"), QJsonObject{
+            {QStringLiteral("contentType"), QStringLiteral("text")},
+            {QStringLiteral("content"), notes.trimmed()},
+        });
+    }
+    if (dueDateIso == QLatin1String("-"))
+    {
+        obj.insert(QStringLiteral("dueDateTime"), QJsonValue::Null);
+    }
+    else if (!dueDateIso.isEmpty())
+    {
+        const QDate due = QDate::fromString(dueDateIso.left(10), QStringLiteral("yyyy-MM-dd"));
+        if (due.isValid())
+        {
+            obj.insert(QStringLiteral("dueDateTime"), QJsonObject{
+                {QStringLiteral("dateTime"), due.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T00:00:00")},
+                {QStringLiteral("timeZone"), QStringLiteral("UTC")},
+            });
+        }
+    }
+    if (!status.isEmpty())
+    {
+        obj.insert(QStringLiteral("status"),
+                   status == QLatin1String("completed") ? QStringLiteral("completed") : QStringLiteral("notStarted"));
+    }
+    return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
 QList<Task> parseTasksJson(const QByteArray& raw, const QString& listId, const QString& listTitle,
@@ -273,8 +517,19 @@ QString setInlineTagsInNotes(const QString& notes, const QStringList& tags)
 
 } // namespace RemindersApiUtil
 
-RemindersClient::RemindersClient(QObject* parent) : QObject(parent), m_tokenStore(this)
+RemindersClient::RemindersClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+}
+
+QString RemindersClient::accountEmail() const
+{
+    const QString g = m_tokenStore.accountEmail();
+    const QString m = m_msTokenStore.accountEmail();
+    if (!g.isEmpty() && !m.isEmpty())
+    {
+        return QStringLiteral("%1 \u00B7 %2").arg(g, m);
+    }
+    return !g.isEmpty() ? g : m;
 }
 
 void RemindersClient::publishDockBadge() const
@@ -300,61 +555,120 @@ void RemindersClient::publishDockBadge() const
 void RemindersClient::refreshAll()
 {
     m_tokenStore.reload();
-    if (!m_tokenStore.tasksEnabled())
+    m_msTokenStore.reload();
+    const bool useGoogle = m_tokenStore.tasksEnabled();
+    const bool useMs = m_msTokenStore.tasksEnabled();
+
+    if (!useGoogle && !useMs)
     {
         m_lists.clear();
         m_tasks.clear();
         emit dataChanged();
         publishDockBadge();
-        emit errorOccurred(m_tokenStore.hasToken()
-                               ? QStringLiteral("Google Tasks is turned off in Internet Accounts.")
-                               : QStringLiteral("Google account is not connected."));
+        emit errorOccurred((m_tokenStore.hasToken() || m_msTokenStore.hasToken())
+                               ? QStringLiteral("Reminders sync is turned off in Internet Accounts.")
+                               : QStringLiteral("No Google or Microsoft account is connected."));
         return;
     }
 
     emit loadingChanged(true);
-    emit statusChanged(QStringLiteral("Syncing reminders…"));
+    emit statusChanged(QStringLiteral("Syncing reminders\u2026"));
 
-    m_tokenStore.ensureValidToken(m_network, [this](bool ok, const QString& accessToken, const QString& error) {
+    m_batchId += 1;
+    const int batchId = m_batchId;
+    m_batchLists.clear();
+    m_batchTasks.clear();
+    m_batchErrors.clear();
+    m_pendingLists = 0;
+    m_succeededLists = 0;
+    m_pendingProviders = (useGoogle ? 1 : 0) + (useMs ? 1 : 0);
+
+    if (useGoogle)
+    {
+        fetchGoogleLists(batchId);
+    }
+    if (useMs)
+    {
+        fetchMicrosoftLists(batchId);
+    }
+}
+
+void RemindersClient::fetchGoogleLists(int batchId)
+{
+    m_tokenStore.ensureValidToken(m_network, [this, batchId](bool ok, const QString& accessToken, const QString& error) {
+        if (batchId != m_batchId) return;
         if (!ok)
         {
-            emit loadingChanged(false);
-            emit errorOccurred(error);
+            m_batchErrors.append(error);
+            m_pendingProviders -= 1;
+            maybeFinalizeBatch(batchId);
             return;
         }
 
         const QUrl url(QStringLiteral("%1/users/@me/lists?maxResults=100").arg(QLatin1String(kTasksBaseUrl)));
         QNetworkRequest req = authorizedJsonRequest(url, accessToken);
         QNetworkReply* reply = m_network.get(req);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, accessToken]() {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
             reply->deleteLater();
+            if (batchId != m_batchId) return;
             if (reply->error() != QNetworkReply::NoError)
             {
-                emit loadingChanged(false);
-                emit errorOccurred(QStringLiteral("Failed to load task lists: %1").arg(reply->errorString()));
+                m_batchErrors.append(QStringLiteral("Google Tasks: %1").arg(reply->errorString()));
+                m_pendingProviders -= 1;
+                maybeFinalizeBatch(batchId);
                 return;
             }
-            m_lists = RemindersApiUtil::parseTaskListsJson(reply->readAll());
-            m_batchId += 1;
-            const int batchId = m_batchId;
-            m_batchTasks.clear();
-            m_pendingLists = m_lists.size();
-            m_succeededLists = 0;
+            const auto lists = RemindersApiUtil::parseTaskListsJson(reply->readAll());
+            m_batchLists.append(lists);
+            m_pendingLists += lists.size();
+            m_pendingProviders -= 1;
 
-            if (m_lists.isEmpty())
-            {
-                m_tasks.clear();
-                emit loadingChanged(false);
-                emit dataChanged();
-                publishDockBadge();
-                emit statusChanged(QStringLiteral("No task lists found."));
-                return;
-            }
-
-            for (const RemindersApiUtil::TaskList& list : m_lists)
+            for (const RemindersApiUtil::TaskList& list : lists)
             {
                 fetchTasksForList(batchId, list, accessToken);
             }
+            maybeFinalizeBatch(batchId);
+        });
+    });
+}
+
+void RemindersClient::fetchMicrosoftLists(int batchId)
+{
+    m_msTokenStore.ensureValidToken(m_network, [this, batchId](bool ok, const QString& accessToken, const QString& error) {
+        if (batchId != m_batchId) return;
+        if (!ok)
+        {
+            m_batchErrors.append(error);
+            m_pendingProviders -= 1;
+            maybeFinalizeBatch(batchId);
+            return;
+        }
+
+        const QUrl url(QStringLiteral("%1/lists?$top=100").arg(QLatin1String(kGraphTodoBaseUrl)));
+        QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+        QNetworkReply* reply = m_network.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
+            const QByteArray body = reply->readAll();
+            reply->deleteLater();
+            if (batchId != m_batchId) return;
+            if (reply->error() != QNetworkReply::NoError)
+            {
+                m_batchErrors.append(
+                    QStringLiteral("Microsoft To Do: %1").arg(extractGraphError(body, reply->errorString())));
+                m_pendingProviders -= 1;
+                maybeFinalizeBatch(batchId);
+                return;
+            }
+            const auto lists = RemindersApiUtil::parseMicrosoftTaskListsJson(body);
+            m_batchLists.append(lists);
+            m_pendingLists += lists.size();
+            m_pendingProviders -= 1;
+
+            for (const RemindersApiUtil::TaskList& list : lists)
+            {
+                fetchMicrosoftTasksForList(batchId, list, accessToken);
+            }
+            maybeFinalizeBatch(batchId);
         });
     });
 }
@@ -380,27 +694,86 @@ void RemindersClient::fetchTasksForList(int batchId, const RemindersApiUtil::Tas
                 RemindersApiUtil::parseTasksJson(reply->readAll(), list.id, list.title, QDate::currentDate(), true));
         }
         m_pendingLists -= 1;
-        if (m_pendingLists <= 0)
-        {
-            finalizeBatch();
-        }
+        maybeFinalizeBatch(batchId);
     });
+}
+
+void RemindersClient::fetchMicrosoftTasksForList(int batchId, const RemindersApiUtil::TaskList& list,
+                                                 const QString& accessToken)
+{
+    const QString rawId = RemindersApiUtil::stripMicrosoftListPrefix(list.id);
+    const QString encodedId = QString::fromUtf8(QUrl::toPercentEncoding(rawId));
+    const QUrl url(QStringLiteral("%1/lists/%2/tasks?$top=100&$expand=checklistItems")
+                       .arg(QLatin1String(kGraphTodoBaseUrl), encodedId));
+    QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+    QNetworkReply* reply = m_network.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+        if (batchId != m_batchId)
+        {
+            return;
+        }
+        if (reply->error() == QNetworkReply::NoError)
+        {
+            m_succeededLists += 1;
+            m_batchTasks.append(RemindersApiUtil::parseMicrosoftTasksJson(
+                body, list.id, list.title, QDate::currentDate(), true));
+        }
+        m_pendingLists -= 1;
+        maybeFinalizeBatch(batchId);
+    });
+}
+
+void RemindersClient::maybeFinalizeBatch(int batchId)
+{
+    if (batchId != m_batchId)
+    {
+        return;
+    }
+    if (m_pendingProviders <= 0 && m_pendingLists <= 0)
+    {
+        finalizeBatch();
+    }
 }
 
 void RemindersClient::finalizeBatch()
 {
     emit loadingChanged(false);
-    if (m_succeededLists == 0 && !m_lists.isEmpty())
+    if (m_succeededLists == 0 && !m_batchLists.isEmpty())
     {
-        emit errorOccurred(QStringLiteral("Could not load tasks from Google."));
+        emit errorOccurred(m_batchErrors.isEmpty()
+                               ? QStringLiteral("Could not load tasks from connected accounts.")
+                               : m_batchErrors.join(QStringLiteral(" \u00B7 ")));
         return;
     }
+    if (m_batchLists.isEmpty() && !m_batchErrors.isEmpty())
+    {
+        emit errorOccurred(m_batchErrors.join(QStringLiteral(" \u00B7 ")));
+        return;
+    }
+
+    std::sort(m_batchLists.begin(), m_batchLists.end(),
+              [](const RemindersApiUtil::TaskList& a, const RemindersApiUtil::TaskList& b) {
+                  if (a.provider != b.provider)
+                  {
+                      return a.provider == RemindersApiUtil::TaskProvider::Google;
+                  }
+                  return a.title.compare(b.title, Qt::CaseInsensitive) < 0;
+              });
+
+    m_lists = m_batchLists;
     m_tasks = m_batchTasks;
     emit dataChanged();
     publishDockBadge();
-    emit statusChanged(QStringLiteral("Synced %1 reminders across %2 lists.")
-                           .arg(m_tasks.size())
-                           .arg(m_lists.size()));
+    QString status = QStringLiteral("Synced %1 reminders across %2 lists.")
+                         .arg(m_tasks.size())
+                         .arg(m_lists.size());
+    if (!m_batchErrors.isEmpty())
+    {
+        status += QStringLiteral(" (%1)").arg(m_batchErrors.join(QStringLiteral("; ")));
+    }
+    emit statusChanged(status);
 }
 
 void RemindersClient::createTask(const QString& listId, const QString& title, const QString& notes,
@@ -411,6 +784,71 @@ void RemindersClient::createTask(const QString& listId, const QString& title, co
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        QString effectiveParent = parentId;
+        if (RemindersApiUtil::isMicrosoftChecklistId(parentId))
+        {
+            QString realParent, ignored;
+            if (RemindersApiUtil::splitMicrosoftChecklistId(parentId, realParent, ignored))
+            {
+                effectiveParent = realParent;
+            }
+        }
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList, title, notes, dueDateIso, effectiveParent,
+                        onCreated = std::move(onCreated), refreshAfter](
+                           bool ok, const QString& accessToken, const QString& error) {
+                if (!ok)
+                {
+                    emit errorOccurred(error);
+                    return;
+                }
+                const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(rawList));
+                const bool isChecklist = !effectiveParent.isEmpty();
+                const QUrl url = isChecklist
+                                     ? QUrl(QStringLiteral("%1/lists/%2/tasks/%3/checklistItems")
+                                                .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                                     QString::fromUtf8(QUrl::toPercentEncoding(effectiveParent))))
+                                     : QUrl(QStringLiteral("%1/lists/%2/tasks")
+                                                .arg(QLatin1String(kGraphTodoBaseUrl), encodedList));
+                const QByteArray payload =
+                    isChecklist
+                        ? QJsonDocument(QJsonObject{{QStringLiteral("displayName"), title.trimmed()}})
+                              .toJson(QJsonDocument::Compact)
+                        : RemindersApiUtil::buildMicrosoftTaskPayload(
+                              title, notes.trimmed().isEmpty() ? QString() : notes.trimmed(), dueDateIso);
+                QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+                QNetworkReply* reply = m_network.post(req, payload);
+                connect(reply, &QNetworkReply::finished, this,
+                        [this, reply, isChecklist, effectiveParent, onCreated, refreshAfter]() {
+                            const QByteArray body = reply->readAll();
+                            reply->deleteLater();
+                            if (reply->error() != QNetworkReply::NoError)
+                            {
+                                emit errorOccurred(QStringLiteral("Could not create Microsoft reminder: %1")
+                                                       .arg(extractGraphError(body, reply->errorString())));
+                                return;
+                            }
+                            const QString newId =
+                                QJsonDocument::fromJson(body).object().value(QStringLiteral("id")).toString();
+                            if (onCreated && !newId.isEmpty())
+                            {
+                                onCreated(isChecklist
+                                              ? RemindersApiUtil::makeMicrosoftChecklistId(effectiveParent, newId)
+                                              : newId);
+                            }
+                            emit statusChanged(QStringLiteral("Reminder added."));
+                            if (refreshAfter)
+                            {
+                                refreshAll();
+                            }
+                        });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(
         m_network, [this, listId, title, notes, dueDateIso, parentId, previousId,
                     onCreated = std::move(onCreated), refreshAfter](
@@ -468,6 +906,52 @@ void RemindersClient::updateTask(const QString& listId, const QString& taskId, c
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList, taskId, title, notes, dueDateIso](
+                           bool ok, const QString& accessToken, const QString& error) {
+                if (!ok)
+                {
+                    emit errorOccurred(error);
+                    return;
+                }
+                const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(rawList));
+                QString pId, itemId;
+                const bool isChecklist = RemindersApiUtil::splitMicrosoftChecklistId(taskId, pId, itemId);
+                const QUrl url =
+                    isChecklist
+                        ? QUrl(QStringLiteral("%1/lists/%2/tasks/%3/checklistItems/%4")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                        QString::fromUtf8(QUrl::toPercentEncoding(pId)),
+                                        QString::fromUtf8(QUrl::toPercentEncoding(itemId))))
+                        : QUrl(QStringLiteral("%1/lists/%2/tasks/%3")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                        QString::fromUtf8(QUrl::toPercentEncoding(taskId))));
+                const QByteArray payload =
+                    isChecklist
+                        ? QJsonDocument(QJsonObject{{QStringLiteral("displayName"), title.trimmed()}})
+                              .toJson(QJsonDocument::Compact)
+                        : RemindersApiUtil::buildMicrosoftTaskPayload(title, notes, dueDateIso);
+                QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+                QNetworkReply* reply = m_network.sendCustomRequest(req, "PATCH", payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not update Microsoft reminder: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("Reminder updated."));
+                    refreshAll();
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(m_network, [this, listId, taskId, title, notes, dueDateIso](
                                                  bool ok, const QString& accessToken, const QString& error) {
         if (!ok)
@@ -515,6 +999,59 @@ void RemindersClient::setTaskCompleted(const QString& listId, const QString& tas
     emit dataChanged();
     publishDockBadge();
 
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList, taskId, completed](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok)
+                {
+                    emit errorOccurred(error);
+                    refreshAll();
+                    return;
+                }
+                const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(rawList));
+                QString pId, itemId;
+                const bool isChecklist = RemindersApiUtil::splitMicrosoftChecklistId(taskId, pId, itemId);
+                const QUrl url =
+                    isChecklist
+                        ? QUrl(QStringLiteral("%1/lists/%2/tasks/%3/checklistItems/%4")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                        QString::fromUtf8(QUrl::toPercentEncoding(pId)),
+                                        QString::fromUtf8(QUrl::toPercentEncoding(itemId))))
+                        : QUrl(QStringLiteral("%1/lists/%2/tasks/%3")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                        QString::fromUtf8(QUrl::toPercentEncoding(taskId))));
+                QJsonObject body;
+                if (isChecklist)
+                {
+                    body.insert(QStringLiteral("isChecked"), completed);
+                }
+                else
+                {
+                    body.insert(QStringLiteral("status"),
+                                completed ? QStringLiteral("completed") : QStringLiteral("notStarted"));
+                }
+                QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+                QNetworkReply* reply =
+                    m_network.sendCustomRequest(req, "PATCH", QJsonDocument(body).toJson(QJsonDocument::Compact));
+                connect(reply, &QNetworkReply::finished, this, [this, reply, completed]() {
+                    const QByteArray resp = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not update completion: %1")
+                                               .arg(extractGraphError(resp, reply->errorString())));
+                        refreshAll();
+                        return;
+                    }
+                    emit statusChanged(completed ? QStringLiteral("Marked completed.")
+                                                 : QStringLiteral("Marked incomplete."));
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(m_network, [this, listId, taskId, completed](
                                                  bool ok, const QString& accessToken, const QString& error) {
         if (!ok)
@@ -553,6 +1090,46 @@ void RemindersClient::deleteTask(const QString& listId, const QString& taskId)
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList, taskId](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok)
+                {
+                    emit errorOccurred(error);
+                    return;
+                }
+                const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(rawList));
+                QString pId, itemId;
+                const bool isChecklist = RemindersApiUtil::splitMicrosoftChecklistId(taskId, pId, itemId);
+                const QUrl url =
+                    isChecklist
+                        ? QUrl(QStringLiteral("%1/lists/%2/tasks/%3/checklistItems/%4")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                        QString::fromUtf8(QUrl::toPercentEncoding(pId)),
+                                        QString::fromUtf8(QUrl::toPercentEncoding(itemId))))
+                        : QUrl(QStringLiteral("%1/lists/%2/tasks/%3")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                        QString::fromUtf8(QUrl::toPercentEncoding(taskId))));
+                QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+                QNetworkReply* reply = m_network.deleteResource(req);
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not delete Microsoft reminder: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("Reminder deleted."));
+                    refreshAll();
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(m_network, [this, listId, taskId](
                                                  bool ok, const QString& accessToken, const QString& error) {
         if (!ok)
@@ -581,11 +1158,54 @@ void RemindersClient::deleteTask(const QString& listId, const QString& taskId)
 
 void RemindersClient::createList(const QString& title)
 {
+    const auto provider = m_tokenStore.tasksEnabled()
+                              ? RemindersApiUtil::TaskProvider::Google
+                              : RemindersApiUtil::TaskProvider::Microsoft;
+    createList(title, provider);
+}
+
+void RemindersClient::createList(const QString& title, RemindersApiUtil::TaskProvider provider)
+{
     const QString trimmed = title.trimmed();
     if (trimmed.isEmpty())
     {
         return;
     }
+    if (provider == RemindersApiUtil::TaskProvider::Microsoft)
+    {
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, trimmed](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok)
+                {
+                    emit errorOccurred(error);
+                    return;
+                }
+                const QUrl url(QStringLiteral("%1/lists").arg(QLatin1String(kGraphTodoBaseUrl)));
+                QNetworkRequest req = authorizedJsonRequest(url, accessToken);
+                QJsonObject body{{QStringLiteral("displayName"), trimmed}};
+                QNetworkReply* reply = m_network.post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray resp = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not create Microsoft list: %1")
+                                               .arg(extractGraphError(resp, reply->errorString())));
+                        return;
+                    }
+                    const QString rawId =
+                        QJsonDocument::fromJson(resp).object().value(QStringLiteral("id")).toString();
+                    emit statusChanged(QStringLiteral("List created."));
+                    if (!rawId.isEmpty())
+                    {
+                        emit listCreated(RemindersApiUtil::makeMicrosoftListId(rawId));
+                    }
+                    refreshAll();
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(m_network, [this, trimmed](
                                                  bool ok, const QString& accessToken, const QString& error) {
         if (!ok)
@@ -621,6 +1241,11 @@ void RemindersClient::moveTask(const QString& listId, const QString& taskId, con
 {
     if (listId.isEmpty() || taskId.isEmpty())
     {
+        return;
+    }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        emit statusChanged(QStringLiteral("Microsoft To Do does not support manual task reordering."));
         return;
     }
     m_tokenStore.ensureValidToken(
@@ -669,6 +1294,11 @@ void RemindersClient::moveTaskToList(const QString& sourceListId, const QString&
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftChecklistId(taskId))
+    {
+        emit statusChanged(QStringLiteral("Checklist subtasks cannot be moved across lists."));
+        return;
+    }
     RemindersApiUtil::Task copy;
     bool found = false;
     for (const auto& t : m_tasks)
@@ -685,22 +1315,91 @@ void RemindersClient::moveTaskToList(const QString& sourceListId, const QString&
         return;
     }
 
+    const bool srcIsMs = RemindersApiUtil::isMicrosoftListId(sourceListId);
+    const bool dstIsMs = RemindersApiUtil::isMicrosoftListId(targetListId);
+    auto deleteSource = [this, copy, srcIsMs]() {
+        if (srcIsMs)
+        {
+            const QString rawSrc = RemindersApiUtil::stripMicrosoftListPrefix(copy.listId);
+            m_msTokenStore.ensureValidToken(m_network, [this, rawSrc, copy](bool ok, const QString& tok, const QString&) {
+                if (!ok) { refreshAll(); return; }
+                const QUrl delUrl(QStringLiteral("%1/lists/%2/tasks/%3")
+                                      .arg(QLatin1String(kGraphTodoBaseUrl),
+                                           QString::fromUtf8(QUrl::toPercentEncoding(rawSrc)),
+                                           QString::fromUtf8(QUrl::toPercentEncoding(copy.id))));
+                QNetworkReply* delReply = m_network.deleteResource(authorizedJsonRequest(delUrl, tok));
+                connect(delReply, &QNetworkReply::finished, this, [this, delReply]() {
+                    delReply->deleteLater();
+                    emit statusChanged(QStringLiteral("Reminder moved to list."));
+                    refreshAll();
+                });
+            });
+        }
+        else
+        {
+            m_tokenStore.ensureValidToken(m_network, [this, copy](bool ok, const QString& tok, const QString&) {
+                if (!ok) { refreshAll(); return; }
+                const QUrl delUrl(QStringLiteral("%1/lists/%2/tasks/%3")
+                                      .arg(QLatin1String(kTasksBaseUrl),
+                                           QString::fromUtf8(QUrl::toPercentEncoding(copy.listId)),
+                                           QString::fromUtf8(QUrl::toPercentEncoding(copy.id))));
+                QNetworkReply* delReply = m_network.deleteResource(authorizedJsonRequest(delUrl, tok));
+                connect(delReply, &QNetworkReply::finished, this, [this, delReply]() {
+                    delReply->deleteLater();
+                    emit statusChanged(QStringLiteral("Reminder moved to list."));
+                    refreshAll();
+                });
+            });
+        }
+    };
+
+    if (dstIsMs)
+    {
+        const QString rawDst = RemindersApiUtil::stripMicrosoftListPrefix(targetListId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, copy, targetListId, rawDst, deleteSource](
+                           bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl createUrl(QStringLiteral("%1/lists/%2/tasks")
+                                         .arg(QLatin1String(kGraphTodoBaseUrl),
+                                              QString::fromUtf8(QUrl::toPercentEncoding(rawDst))));
+                const QByteArray payload = RemindersApiUtil::buildMicrosoftTaskPayload(
+                    copy.title, copy.notes, copy.dueDate,
+                    copy.completed ? QStringLiteral("completed") : QStringLiteral("notStarted"));
+                QNetworkReply* reply = m_network.post(authorizedJsonRequest(createUrl, accessToken), payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply, copy, targetListId, deleteSource]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not move reminder: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    const QString newTaskId =
+                        QJsonDocument::fromJson(body).object().value(QStringLiteral("id")).toString();
+                    if (!newTaskId.isEmpty())
+                    {
+                        emit taskMovedAcrossLists(copy.listId, copy.id, targetListId, newTaskId);
+                    }
+                    deleteSource();
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(
-        m_network, [this, copy, targetListId](bool ok, const QString& accessToken, const QString& error) {
-            if (!ok)
-            {
-                emit errorOccurred(error);
-                return;
-            }
+        m_network, [this, copy, targetListId, deleteSource](
+                       bool ok, const QString& accessToken, const QString& error) {
+            if (!ok) { emit errorOccurred(error); return; }
             const QString encodedTarget = QString::fromUtf8(QUrl::toPercentEncoding(targetListId));
             const QUrl createUrl(
                 QStringLiteral("%1/lists/%2/tasks").arg(QLatin1String(kTasksBaseUrl), encodedTarget));
             const QByteArray payload = RemindersApiUtil::buildTaskPayload(
                 copy.title, copy.notes, copy.dueDate,
                 copy.completed ? QStringLiteral("completed") : QStringLiteral("needsAction"));
-            QNetworkRequest req = authorizedJsonRequest(createUrl, accessToken);
-            QNetworkReply* reply = m_network.post(req, payload);
-            connect(reply, &QNetworkReply::finished, this, [this, reply, copy, targetListId, accessToken]() {
+            QNetworkReply* reply = m_network.post(authorizedJsonRequest(createUrl, accessToken), payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, copy, targetListId, deleteSource]() {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
                 {
@@ -713,17 +1412,7 @@ void RemindersClient::moveTaskToList(const QString& sourceListId, const QString&
                 {
                     emit taskMovedAcrossLists(copy.listId, copy.id, targetListId, newTaskId);
                 }
-                const QString encodedSrc = QString::fromUtf8(QUrl::toPercentEncoding(copy.listId));
-                const QString encodedTask = QString::fromUtf8(QUrl::toPercentEncoding(copy.id));
-                const QUrl delUrl(QStringLiteral("%1/lists/%2/tasks/%3")
-                                      .arg(QLatin1String(kTasksBaseUrl), encodedSrc, encodedTask));
-                QNetworkRequest delReq = authorizedJsonRequest(delUrl, accessToken);
-                QNetworkReply* delReply = m_network.deleteResource(delReq);
-                connect(delReply, &QNetworkReply::finished, this, [this, delReply]() {
-                    delReply->deleteLater();
-                    emit statusChanged(QStringLiteral("Reminder moved to list."));
-                    refreshAll();
-                });
+                deleteSource();
             });
         });
 }
@@ -735,6 +1424,42 @@ void RemindersClient::renameList(const QString& listId, const QString& newTitle)
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        for (const auto& l : m_lists)
+        {
+            if (l.id == listId && l.isWellknown)
+            {
+                emit errorOccurred(QStringLiteral("Built-in Microsoft To Do lists cannot be renamed."));
+                return;
+            }
+        }
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList, trimmed](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/lists/%2")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl),
+                                        QString::fromUtf8(QUrl::toPercentEncoding(rawList))));
+                QJsonObject body{{QStringLiteral("displayName"), trimmed}};
+                QNetworkReply* reply = m_network.sendCustomRequest(
+                    authorizedJsonRequest(url, accessToken), "PATCH", QJsonDocument(body).toJson(QJsonDocument::Compact));
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray resp = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not rename Microsoft list: %1")
+                                               .arg(extractGraphError(resp, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("List renamed."));
+                    refreshAll();
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(
         m_network, [this, listId, trimmed](bool ok, const QString& accessToken, const QString& error) {
             if (!ok)
@@ -768,6 +1493,40 @@ void RemindersClient::deleteList(const QString& listId)
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        for (const auto& l : m_lists)
+        {
+            if (l.id == listId && l.isWellknown)
+            {
+                emit errorOccurred(QStringLiteral("Built-in Microsoft To Do lists cannot be deleted."));
+                return;
+            }
+        }
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/lists/%2")
+                                   .arg(QLatin1String(kGraphTodoBaseUrl),
+                                        QString::fromUtf8(QUrl::toPercentEncoding(rawList))));
+                QNetworkReply* reply = m_network.deleteResource(authorizedJsonRequest(url, accessToken));
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray resp = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not delete Microsoft list: %1")
+                                               .arg(extractGraphError(resp, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("List deleted."));
+                    refreshAll();
+                });
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(m_network, [this, listId](bool ok, const QString& accessToken, const QString& error) {
         if (!ok)
         {
@@ -797,6 +1556,47 @@ void RemindersClient::clearCompleted(const QString& listId)
     {
         return;
     }
+    if (RemindersApiUtil::isMicrosoftListId(listId))
+    {
+        QStringList toDelete;
+        for (const auto& t : m_tasks)
+        {
+            if (t.listId == listId && t.completed && !RemindersApiUtil::isMicrosoftChecklistId(t.id))
+            {
+                toDelete.append(t.id);
+            }
+        }
+        if (toDelete.isEmpty())
+        {
+            emit statusChanged(QStringLiteral("No completed reminders to clear."));
+            return;
+        }
+        const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawList, toDelete](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                auto remaining = std::make_shared<int>(toDelete.size());
+                const QString encodedList = QString::fromUtf8(QUrl::toPercentEncoding(rawList));
+                for (const QString& taskId : toDelete)
+                {
+                    const QUrl url(QStringLiteral("%1/lists/%2/tasks/%3")
+                                       .arg(QLatin1String(kGraphTodoBaseUrl), encodedList,
+                                            QString::fromUtf8(QUrl::toPercentEncoding(taskId))));
+                    QNetworkReply* reply = m_network.deleteResource(authorizedJsonRequest(url, accessToken));
+                    connect(reply, &QNetworkReply::finished, this, [this, reply, remaining]() {
+                        reply->deleteLater();
+                        *remaining -= 1;
+                        if (*remaining <= 0)
+                        {
+                            emit statusChanged(QStringLiteral("Cleared completed reminders."));
+                            refreshAll();
+                        }
+                    });
+                }
+            });
+        return;
+    }
+
     m_tokenStore.ensureValidToken(m_network, [this, listId](bool ok, const QString& accessToken, const QString& error) {
         if (!ok)
         {

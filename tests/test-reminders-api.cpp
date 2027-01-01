@@ -455,6 +455,90 @@ class TestRemindersApi : public QObject
         QCOMPARE(ltm.repeat, ReminderRepeat::Monthly);
         QCOMPARE(ltm.earlyReminderMinutes, 60);
     }
+
+    void parseMicrosoftTaskLists()
+    {
+        const QByteArray raw =
+            "{\"value\":["
+            "{\"id\":\"L1\",\"displayName\":\"Tasks\",\"wellknownListName\":\"defaultList\"},"
+            "{\"id\":\"L2\",\"displayName\":\"Shopping\",\"wellknownListName\":\"none\"}"
+            "]}";
+        const auto lists = RemindersApiUtil::parseMicrosoftTaskListsJson(raw);
+        QCOMPARE(lists.size(), 2);
+        QCOMPARE(lists[0].id, QStringLiteral("ms:L1"));
+        QCOMPARE(lists[0].title, QStringLiteral("Tasks"));
+        QCOMPARE(lists[0].provider, RemindersApiUtil::TaskProvider::Microsoft);
+        QCOMPARE(lists[0].isWellknown, true);
+        QCOMPARE(lists[1].id, QStringLiteral("ms:L2"));
+        QCOMPARE(lists[1].isWellknown, false);
+    }
+
+    void parseMicrosoftTasksAndChecklistItems()
+    {
+        const QDate today(2026, 12, 30);
+        const QByteArray raw =
+            "{\"value\":["
+            "{\"id\":\"t1\",\"title\":\"Prepare trip\",\"status\":\"notStarted\","
+            "\"body\":{\"contentType\":\"html\",\"content\":\"<p>Book flights &amp; hotel</p><p>#travel</p>\"},"
+            "\"dueDateTime\":{\"dateTime\":\"2026-12-30T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"checklistItems\":["
+            "{\"id\":\"c1\",\"displayName\":\"Passport\",\"isChecked\":true},"
+            "{\"id\":\"c2\",\"displayName\":\"Charger\",\"isChecked\":false}"
+            "]},"
+            "{\"id\":\"t2\",\"title\":\"Old task\",\"status\":\"completed\","
+            "\"dueDateTime\":{\"dateTime\":\"2026-12-20T00:00:00.0000000\",\"timeZone\":\"UTC\"}}"
+            "]}";
+
+        const auto all = RemindersApiUtil::parseMicrosoftTasksJson(
+            raw, QStringLiteral("ms:L1"), QStringLiteral("Tasks"), today, true);
+        QCOMPARE(all.size(), 4);
+        QCOMPARE(all[0].id, QStringLiteral("t1"));
+        QVERIFY(all[0].notes.contains(QStringLiteral("Book flights & hotel")));
+        QVERIFY(!all[0].notes.contains(QStringLiteral("<p>")));
+        QCOMPARE(all[0].dueDate, QStringLiteral("2026-12-30"));
+        QCOMPARE(all[0].dueLabel, QStringLiteral("Today"));
+        QVERIFY(all[0].inlineTags.contains(QStringLiteral("travel")));
+
+        QCOMPARE(all[1].parentId, QStringLiteral("t1"));
+        QCOMPARE(all[1].completed, true);
+        QString pId, itemId;
+        QVERIFY(RemindersApiUtil::splitMicrosoftChecklistId(all[1].id, pId, itemId));
+        QCOMPARE(pId, QStringLiteral("t1"));
+        QCOMPARE(itemId, QStringLiteral("c1"));
+
+        QCOMPARE(all[2].title, QStringLiteral("Charger"));
+        QCOMPARE(all[2].completed, false);
+        QCOMPARE(all[3].id, QStringLiteral("t2"));
+        QCOMPARE(all[3].completed, true);
+
+        const auto openOnly = RemindersApiUtil::parseMicrosoftTasksJson(
+            raw, QStringLiteral("ms:L1"), QStringLiteral("Tasks"), today, false);
+        QCOMPARE(openOnly.size(), 2);
+        QCOMPARE(openOnly[0].id, QStringLiteral("t1"));
+        QCOMPARE(openOnly[1].title, QStringLiteral("Charger"));
+    }
+
+    void buildMicrosoftTaskPayload()
+    {
+        const QJsonObject created = QJsonDocument::fromJson(
+            RemindersApiUtil::buildMicrosoftTaskPayload(
+                QStringLiteral("Pay bill"), QStringLiteral("Power company"), QStringLiteral("2027-01-05"),
+                QStringLiteral("needsAction")))
+            .object();
+        QCOMPARE(created.value(QStringLiteral("title")).toString(), QStringLiteral("Pay bill"));
+        QCOMPARE(created.value(QStringLiteral("body")).toObject().value(QStringLiteral("content")).toString(),
+                 QStringLiteral("Power company"));
+        QCOMPARE(created.value(QStringLiteral("dueDateTime")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2027-01-05T00:00:00"));
+        QCOMPARE(created.value(QStringLiteral("status")).toString(), QStringLiteral("notStarted"));
+
+        const QJsonObject cleared = QJsonDocument::fromJson(
+            RemindersApiUtil::buildMicrosoftTaskPayload(
+                QStringLiteral("Pay bill"), QString(), QStringLiteral("-"), QStringLiteral("completed")))
+            .object();
+        QVERIFY(cleared.value(QStringLiteral("dueDateTime")).isNull());
+        QCOMPARE(cleared.value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+    }
 };
 
 QTEST_MAIN(TestRemindersApi)

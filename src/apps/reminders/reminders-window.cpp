@@ -2483,22 +2483,57 @@ void RemindersWindow::rebuildSidebarLists()
         }
     }
 
-    // Ungrouped lists
+    // Ungrouped lists (grouped by provider header when both accounts have ungrouped lists)
+    QList<RemindersApiUtil::TaskList> ungroupedGoogle;
+    QList<RemindersApiUtil::TaskList> ungroupedMs;
     for (const auto& list : m_client.lists())
     {
         if (groupedIds.contains(list.id)) continue;
-        const ListMeta lm = listMetaFor(list.id);
-        auto* item = new QListWidgetItem(
-            makeListBadgeIcon(lm.colorHex, lm.iconId),
-            QStringLiteral("%1   (%2)").arg(list.title).arg(countIncomplete(list.id)),
-            m_listsWidget);
-        item->setData(Qt::UserRole, QStringLiteral("list"));
-        item->setData(Qt::UserRole + 1, list.id);
-        if (m_filter == SmartFilter::CustomList && m_selectedListId == list.id)
+        if (list.provider == RemindersApiUtil::TaskProvider::Microsoft)
         {
-            item->setSelected(true);
+            ungroupedMs.append(list);
+        }
+        else
+        {
+            ungroupedGoogle.append(list);
         }
     }
+    const bool showProviderHeaders = !ungroupedGoogle.isEmpty() && !ungroupedMs.isEmpty();
+    auto addProviderSection = [&](const QString& header, const QList<RemindersApiUtil::TaskList>& items,
+                                  const QString& providerTip) {
+        if (items.isEmpty()) return;
+        if (showProviderHeaders)
+        {
+            auto* hdr = new QListWidgetItem(header, m_listsWidget);
+            QFont hf = hdr->font();
+            hf.setBold(true);
+            hf.setPointSize(qMax(8, hf.pointSize() - 2));
+            hdr->setFont(hf);
+            hdr->setForeground(m_theme.sidebarMuted);
+            hdr->setFlags(Qt::NoItemFlags);
+        }
+        for (const auto& list : items)
+        {
+            const ListMeta lm = listMetaFor(list.id);
+            auto* item = new QListWidgetItem(
+                makeListBadgeIcon(lm.colorHex, lm.iconId),
+                QStringLiteral("%1   (%2)").arg(list.title).arg(countIncomplete(list.id)),
+                m_listsWidget);
+            item->setData(Qt::UserRole, QStringLiteral("list"));
+            item->setData(Qt::UserRole + 1, list.id);
+            item->setToolTip(providerTip);
+            if (m_filter == SmartFilter::CustomList && m_selectedListId == list.id)
+            {
+                item->setSelected(true);
+            }
+        }
+    };
+    const QString gEmail = m_client.googleEmail();
+    const QString mEmail = m_client.microsoftEmail();
+    addProviderSection(QStringLiteral("GOOGLE"), ungroupedGoogle,
+                       gEmail.isEmpty() ? QStringLiteral("Google Tasks") : QStringLiteral("Google (%1)").arg(gEmail));
+    addProviderSection(QStringLiteral("MICROSOFT"), ungroupedMs,
+                       mEmail.isEmpty() ? QStringLiteral("Microsoft To Do") : QStringLiteral("Microsoft (%1)").arg(mEmail));
 }
 
 void RemindersWindow::rebuildTagsSection()
@@ -3424,10 +3459,18 @@ void RemindersWindow::openInspector(const RemindersApiUtil::Task& task)
     m_inspTagsEdit->setText(task.inlineTags.join(QStringLiteral(", ")));
 
     m_inspListCombo->clear();
+    const bool bothProviders = m_client.isGoogleEnabled() && m_client.isMicrosoftEnabled();
     for (const auto& l : m_client.lists())
     {
         const ListMeta lm = listMetaFor(l.id);
-        m_inspListCombo->addItem(makeListBadgeIcon(lm.colorHex, lm.iconId, 14), l.title, l.id);
+        const QString label = bothProviders
+                                  ? QStringLiteral("%1 (%2)").arg(
+                                        l.title,
+                                        l.provider == RemindersApiUtil::TaskProvider::Microsoft
+                                            ? QStringLiteral("Microsoft")
+                                            : QStringLiteral("Google"))
+                                  : l.title;
+        m_inspListCombo->addItem(makeListBadgeIcon(lm.colorHex, lm.iconId, 14), label, l.id);
     }
     m_inspListCombo->setCurrentIndex(qMax(0, m_inspListCombo->findData(task.listId)));
     populateInspectorSections(task.listId, meta.sectionId);
@@ -3628,6 +3671,42 @@ void RemindersWindow::promptPreferences()
 
 void RemindersWindow::promptNewList()
 {
+    if (m_client.isGoogleEnabled() && m_client.isMicrosoftEnabled())
+    {
+        QDialog dlg(this);
+        dlg.setWindowTitle(QStringLiteral("New List"));
+        dlg.setStyleSheet(finderDialogStylesheet(m_theme));
+        auto* lay = new QVBoxLayout(&dlg);
+        auto* form = new QFormLayout;
+        auto* nameEdit = new QLineEdit(&dlg);
+        nameEdit->setPlaceholderText(QStringLiteral("List name"));
+        form->addRow(QStringLiteral("Name:"), nameEdit);
+        auto* acctCombo = new QComboBox(&dlg);
+        acctCombo->addItem(QStringLiteral("Google"), static_cast<int>(RemindersApiUtil::TaskProvider::Google));
+        acctCombo->addItem(QStringLiteral("Microsoft"), static_cast<int>(RemindersApiUtil::TaskProvider::Microsoft));
+        if (RemindersApiUtil::isMicrosoftListId(m_selectedListId))
+        {
+            acctCombo->setCurrentIndex(1);
+        }
+        applyFinderComboPalette(acctCombo, m_theme);
+        form->addRow(QStringLiteral("Account:"), acctCombo);
+        lay->addLayout(form);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        lay->addWidget(buttons);
+        if (dlg.exec() == QDialog::Accepted)
+        {
+            const QString name = nameEdit->text().trimmed();
+            if (!name.isEmpty())
+            {
+                const auto provider = static_cast<RemindersApiUtil::TaskProvider>(acctCombo->currentData().toInt());
+                m_client.createList(name, provider);
+            }
+        }
+        return;
+    }
+
     bool ok = false;
     const QString name =
         QInputDialog::getText(this, QStringLiteral("New List"), QStringLiteral("List name:"), QLineEdit::Normal,
@@ -4228,10 +4307,18 @@ void RemindersWindow::showTaskContextMenu(const RemindersApiUtil::Task& task, co
 
     auto* moveMenu = menu.addMenu(QStringLiteral("Move to List"));
     QHash<QAction*, QString> moveMap;
+    const bool bothProviders = m_client.isGoogleEnabled() && m_client.isMicrosoftEnabled();
     for (const auto& l : m_client.lists())
     {
         if (l.id == task.listId) continue;
-        moveMap.insert(moveMenu->addAction(l.title), l.id);
+        const QString label = bothProviders
+                                  ? QStringLiteral("%1 (%2)").arg(
+                                        l.title,
+                                        l.provider == RemindersApiUtil::TaskProvider::Microsoft
+                                            ? QStringLiteral("Microsoft")
+                                            : QStringLiteral("Google"))
+                                  : l.title;
+        moveMap.insert(moveMenu->addAction(label), l.id);
     }
     moveMenu->setEnabled(!moveMap.isEmpty());
 

@@ -1,4 +1,5 @@
-// Google Tasks API client and pure JSON/payload helpers for mavernix-reminders.
+// Multi-provider Reminders API client (Google Tasks + Microsoft To Do)
+// and pure JSON/payload helpers for mavernix-reminders.
 
 #pragma once
 
@@ -13,14 +14,33 @@
 #include <functional>
 
 #include "google-token.hpp"
+#include "microsoft-token.hpp"
 
 namespace RemindersApiUtil
 {
+
+enum class TaskProvider
+{
+    Google,
+    Microsoft,
+};
+
+inline constexpr const char* kMicrosoftListPrefix = "ms:";
+inline constexpr const char* kMicrosoftChecklistPrefix = "mschk:";
+
+bool isMicrosoftListId(const QString& listId);
+QString makeMicrosoftListId(const QString& rawId);
+QString stripMicrosoftListPrefix(const QString& listId);
+bool isMicrosoftChecklistId(const QString& taskId);
+QString makeMicrosoftChecklistId(const QString& parentTaskId, const QString& itemId);
+bool splitMicrosoftChecklistId(const QString& taskId, QString& parentTaskIdOut, QString& itemIdOut);
 
 struct TaskList
 {
     QString id;
     QString title;
+    TaskProvider provider = TaskProvider::Google;
+    bool isWellknown = false;
 };
 
 struct Task
@@ -46,6 +66,11 @@ QList<Task> parseTasksJson(const QByteArray& raw, const QString& listId, const Q
                            const QDate& today, bool includeCompleted = true);
 QByteArray buildTaskPayload(const QString& title, const QString& notes, const QString& dueDateIso,
                             const QString& status = QString());
+QList<TaskList> parseMicrosoftTaskListsJson(const QByteArray& raw);
+QList<Task> parseMicrosoftTasksJson(const QByteArray& raw, const QString& listId, const QString& listTitle,
+                                    const QDate& today, bool includeCompleted = true);
+QByteArray buildMicrosoftTaskPayload(const QString& title, const QString& notes, const QString& dueDateIso,
+                                     const QString& status = QString());
 int countDueTodayOrOverdue(const QList<Task>& tasks);
 QStringList extractInlineTags(const QString& text);
 QString setInlineTagsInNotes(const QString& notes, const QStringList& tags);
@@ -59,9 +84,13 @@ class RemindersClient : public QObject
   public:
     explicit RemindersClient(QObject* parent = nullptr);
 
-    bool isEnabled() const { return m_tokenStore.tasksEnabled(); }
-    bool isConnected() const { return m_tokenStore.hasToken(); }
-    QString accountEmail() const { return m_tokenStore.accountEmail(); }
+    bool isGoogleEnabled() const { return m_tokenStore.tasksEnabled(); }
+    bool isMicrosoftEnabled() const { return m_msTokenStore.tasksEnabled(); }
+    bool isEnabled() const { return m_tokenStore.tasksEnabled() || m_msTokenStore.tasksEnabled(); }
+    bool isConnected() const { return m_tokenStore.hasToken() || m_msTokenStore.hasToken(); }
+    QString googleEmail() const { return m_tokenStore.accountEmail(); }
+    QString microsoftEmail() const { return m_msTokenStore.accountEmail(); }
+    QString accountEmail() const;
     const QList<RemindersApiUtil::TaskList>& lists() const { return m_lists; }
     const QList<RemindersApiUtil::Task>& tasks() const { return m_tasks; }
 
@@ -78,6 +107,7 @@ class RemindersClient : public QObject
                   const QString& previousId = QString());
     void moveTaskToList(const QString& sourceListId, const QString& taskId, const QString& targetListId);
     void createList(const QString& title);
+    void createList(const QString& title, RemindersApiUtil::TaskProvider provider);
     void renameList(const QString& listId, const QString& newTitle);
     void deleteList(const QString& listId);
     void clearCompleted(const QString& listId);
@@ -93,16 +123,24 @@ class RemindersClient : public QObject
                               const QString& newListId, const QString& newTaskId);
 
   private:
+    void fetchGoogleLists(int batchId);
+    void fetchMicrosoftLists(int batchId);
     void fetchTasksForList(int batchId, const RemindersApiUtil::TaskList& list, const QString& accessToken);
+    void fetchMicrosoftTasksForList(int batchId, const RemindersApiUtil::TaskList& list, const QString& accessToken);
+    void maybeFinalizeBatch(int batchId);
     void finalizeBatch();
 
     GoogleTokenStore m_tokenStore;
+    MicrosoftTokenStore m_msTokenStore;
     QNetworkAccessManager m_network;
     QList<RemindersApiUtil::TaskList> m_lists;
     QList<RemindersApiUtil::Task> m_tasks;
 
     int m_batchId = 0;
+    int m_pendingProviders = 0;
     int m_pendingLists = 0;
     int m_succeededLists = 0;
+    QList<RemindersApiUtil::TaskList> m_batchLists;
     QList<RemindersApiUtil::Task> m_batchTasks;
+    QStringList m_batchErrors;
 };

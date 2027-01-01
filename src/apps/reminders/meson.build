@@ -1,7 +1,7 @@
 # Native Reminders app backed by Google Tasks.
 
 moc_sources = qt.compile_moc(
-    headers: ['../common/google-token.hpp', '../finder/finder-theme.hpp', 'reminders-api.hpp', 'reminders-window.hpp'],
+    headers: ['../common/google-token.hpp', '../common/microsoft-token.hpp', '../finder/finder-theme.hpp', 'reminders-api.hpp', 'reminders-window.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -10,6 +10,7 @@ executable(
     [
         'main.cpp',
         '../common/google-token.cpp',
+        '../common/microsoft-token.cpp',
         '../common/secret-store.cpp',
         '../common/window-state.cpp',
         '../finder/finder-theme.cpp',
