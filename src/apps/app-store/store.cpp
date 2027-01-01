@@ -10,8 +10,23 @@
 #include <QTextDocument>
 #include <QUrl>
 
-// The back end, as installed (meson defines BACKEND_DIRECTORY).
-static const QString back_end = QStringLiteral(BACKEND_DIRECTORY "/app_store.py");
+// The back end, as installed (meson defines BACKEND_DIRECTORY), with a build-tree fallback.
+static QString resolve_back_end()
+{
+    const QString installed = QStringLiteral(BACKEND_DIRECTORY "/app_store.py");
+    if (QFileInfo::exists(installed))
+    {
+        return installed;
+    }
+#ifdef SOURCE_BACKEND_DIRECTORY
+    const QString sourcePath = QStringLiteral(SOURCE_BACKEND_DIRECTORY "/app_store.py");
+    if (QFileInfo::exists(sourcePath))
+    {
+        return sourcePath;
+    }
+#endif
+    return installed;
+}
 
 // How long closing the window waits for an install to finish its swap.
 static const int finish_ms = 5000;
@@ -92,7 +107,7 @@ QProcess* Store::startBackEnd(const QStringList& arguments)
                 process, [process]() { emit process->finished(-1, QProcess::CrashExit); }, Qt::QueuedConnection);
         }
     });
-    process->start(QStringLiteral("python3"), QStringList{back_end} + arguments);
+    process->start(QStringLiteral("python3"), QStringList{resolve_back_end()} + arguments);
     return process;
 }
 

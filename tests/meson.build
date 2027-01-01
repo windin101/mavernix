@@ -247,6 +247,21 @@ tests = {
         'include': test_sources / 'apps/common',
         'dependencies': [qt_widgets],
     },
+    'pkg-catalog': {
+        'sources': [
+            test_sources / 'apps/common/pkg-backend.cpp',
+            test_sources / 'apps/common/pkg-catalog.cpp',
+            qt.compile_moc(
+                headers: [
+                    test_sources / 'apps/common/pkg-backend.hpp',
+                    test_sources / 'apps/common/pkg-catalog.hpp',
+                ],
+                dependencies: qt_widgets,
+            ),
+        ],
+        'include': test_sources / 'apps/common',
+        'dependencies': [qt_widgets],
+    },
     'settings-controls': {
         'sources': [
             test_sources / 'apps/settings/pane-parts.cpp',

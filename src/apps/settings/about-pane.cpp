@@ -249,14 +249,20 @@ void clearLayout(QLayout* layout)
     {
         if (QWidget* w = item->widget())
         {
+            w->hide();
+            w->setParent(nullptr);
             w->deleteLater();
+            delete item;
         }
         else if (QLayout* child = item->layout())
         {
             clearLayout(child);
-            delete child;
+            delete child; // QLayout inherits QLayoutItem (child == item)
         }
-        delete item;
+        else
+        {
+            delete item;
+        }
     }
 }
 

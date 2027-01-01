@@ -1,25 +1,38 @@
-# The App Store: a Qt Quick window over a Python back end that finds, installs
-# and removes the apps an organisation publishes on GitHub.
+# The App Store: era-themed Qt6 Widgets frontend over Arch/Manjaro AppStream
+# repositories, Flathub Flatpaks, opt-in AUR, Software Updates, and the Python
+# back end for Mavernix GitHub apps/extensions.
 
 backend_install_dir = mavernix_libdir / 'app-store'
 install_subdir('backend', install_dir: backend_install_dir, strip_directory: true)
 
 moc_sources = qt.compile_moc(
-    headers: ['store.hpp'],
-    dependencies: qt_quick,
+    headers: [
+        'store.hpp',
+        'app-store-window.hpp',
+        '../common/pkg-backend.hpp',
+        '../common/pkg-catalog.hpp',
+        '../finder/finder-theme.hpp',
+    ],
+    dependencies: qt_widgets,
 )
-
-qml_install_dir = mavernix_datadir / 'apps' / 'app-store' / 'qml'
-install_subdir('qml', install_dir: qml_install_dir, strip_directory: true)
 
 executable(
     'mavernix-app-store',
-    ['main.cpp', 'store.cpp', moc_sources],
-    dependencies: [qt_quick],
+    [
+        'main.cpp',
+        'store.cpp',
+        'app-store-window.cpp',
+        '../common/pkg-backend.cpp',
+        '../common/pkg-catalog.cpp',
+        '../finder/finder-theme.cpp',
+        moc_sources,
+        mavernix_controls_res,
+    ],
+    include_directories: include_directories('../common', '../finder'),
+    dependencies: [qt_widgets],
     cpp_args: [
-        # Where the program finds its QML files and the back end, as installed.
-        '-DQML_DIRECTORY="' + (get_option('prefix') / qml_install_dir) + '"',
         '-DBACKEND_DIRECTORY="' + (get_option('prefix') / backend_install_dir) + '"',
+        '-DSOURCE_BACKEND_DIRECTORY="' + meson.current_source_dir() / 'backend' + '"',
     ],
     install: true,
     install_dir: mavernix_bindir,

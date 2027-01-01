@@ -1,95 +1,64 @@
-// The App Store: installs the apps the Mavernix organisation publishes on
-// GitHub, for the user alone. A Qt Quick window (qml/) over a Python back end
-// (backend/) that does the fetching and the installing.
+// The App Store: era-themed Qt6 Widgets frontend for Arch/Manjaro repositories
+// (AppStream + pamac/pacman), Flathub Flatpaks, opt-in AUR, Software Updates,
+// and Mavernix GitHub apps/extensions (backend/app_store.py).
 //
-// Its look is the theme's [app_store] table; its words, and where it looks
-// for apps, the desktop config's [app_store].
+//   mavernix-app-store [updates|installed|extensions|search QUERY]
 
+#include <QApplication>
 #include <QFile>
-#include <QGuiApplication>
-#include <QIcon>
+#include <QFont>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
-#include <QQuickImageProvider>
+#include <QStringList>
+#include <QVariantMap>
 
-#include <cstdio>
-#include <cstdlib>
-
+#include "app-store-window.hpp"
 #include "store.hpp"
 
-// The desktop's settings, as the session wrote them (make_shell_config.py).
-static QVariantMap read_settings()
+static QVariantMap read_shell_settings()
 {
     const QString path = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
     if (path.isEmpty())
     {
-        std::fprintf(stderr, "mavernix-app-store: DESKTOP_SHELL_SETTINGS is not set. The program is meant to be "
-                             "started inside the desktop session, which sets it (start-desktop).\n");
-        std::exit(1);
+        return {};
     }
-
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
     {
-        std::fprintf(stderr, "mavernix-app-store: cannot read the settings file %s\n", qPrintable(path));
-        std::exit(1);
+        return {};
     }
     return QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
 }
 
-// "image://theme-icon/NAME": the icon theme's icon NAME, for an app or
-// extension whose listing has none (AppIcon.qml). "image://theme-icon/if-themed/NAME"
-// is the same, but nothing (an error, to QML) when the theme has no icon NAME,
-// so the listing's own icon can stand in. A pixmap provider, as Qt asks those
-// on the main thread only, where QIcon may be used.
-class ThemeIconProvider : public QQuickImageProvider
-{
-  public:
-    ThemeIconProvider() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
-
-    QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requested_size) override
-    {
-        static const QString if_themed = QStringLiteral("if-themed/");
-        const QString name = id.startsWith(if_themed) ? id.mid(if_themed.size()) : id;
-        if (id.startsWith(if_themed) && !QIcon::hasThemeIcon(name))
-        {
-            return QPixmap();
-        }
-        const QSize wanted = requested_size.isEmpty() ? QSize(128, 128) : requested_size;
-        const QPixmap drawn = QIcon::fromTheme(name).pixmap(wanted);
-        if (size != nullptr)
-        {
-            *size = drawn.size();
-        }
-        return drawn;
-    }
-};
-
 int main(int argc, char** argv)
 {
-    QGuiApplication app(argc, argv);
-    // The dock and the panel recognise the window by its desktop entry.
-    QGuiApplication::setDesktopFileName(QStringLiteral("mavernix-app-store"));
+    QApplication app(argc, argv);
+    QApplication::setDesktopFileName(QStringLiteral("mavernix-app-store"));
+    QApplication::setApplicationName(QStringLiteral("App Store"));
 
-    const QVariantMap settings = read_settings();
+    const QVariantMap settings = read_shell_settings();
+    const QVariantMap face =
+        settings.value(QStringLiteral("theme")).toMap().value(QStringLiteral("fonts")).toMap().value(QStringLiteral("interface")).toMap();
+    if (face.contains(QStringLiteral("family")))
+    {
+        QFont font(face.value(QStringLiteral("family")).toString());
+        font.setPixelSize(face.value(QStringLiteral("size"), 13).toInt());
+        QApplication::setFont(font);
+    }
+
     const QVariantMap wishes =
         settings.value(QStringLiteral("config")).toMap().value(QStringLiteral("app_store")).toMap();
-    Store store(wishes.value(QStringLiteral("organisation"), QStringLiteral("Mavernix")).toString(),
+    Store mavernixStore(
+        wishes.value(QStringLiteral("organisation"), QStringLiteral("Mavernix")).toString(),
         wishes.value(QStringLiteral("topic"), QStringLiteral("mavernix-app")).toString(),
         wishes.value(QStringLiteral("extensions_repository"), QStringLiteral("mavernix-extensions")).toString(),
         wishes.value(QStringLiteral("apps_repository"), QStringLiteral("mavernix-apps")).toString());
 
-    QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("theme-icon"), new ThemeIconProvider);
-    engine.rootContext()->setContextProperty(QStringLiteral("settings"), settings);
-    engine.rootContext()->setContextProperty(QStringLiteral("store"), &store);
-    engine.load(QStringLiteral(QML_DIRECTORY "/Main.qml"));
-    if (engine.rootObjects().isEmpty())
-    {
-        std::fprintf(stderr, "mavernix-app-store: could not load %s/Main.qml (messages above)\n", QML_DIRECTORY);
-        return 1;
-    }
+    const QStringList args = app.arguments();
+    const QString initialPage = args.size() > 1 ? args[1] : QString();
+    const QString initialQuery = args.size() > 2 ? args.mid(2).join(QLatin1Char(' ')) : QString();
+
+    AppStoreWindow window(&mavernixStore, initialPage, initialQuery);
+    window.show();
     return app.exec();
 }
