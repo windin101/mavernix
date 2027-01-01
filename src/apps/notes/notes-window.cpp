@@ -75,6 +75,7 @@ namespace
 const char* const kNoteMimeType = "application/x-mavernix-note";
 const char* const kQuickNotesFolder = "Quick Notes";
 const char* const kCloudAccountId = "cloud";
+const char* const kOneDriveAccountId = "onedrive";
 const char* const kLocalAccountId = "local";
 
 QString notesGoldHex(bool dark)
@@ -1113,6 +1114,7 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     m_theme = m_themeEngine.spec();
     m_primaryStore.setAccountId(m_primaryStore.usingGoogleDrive() ? QLatin1String(kCloudAccountId)
+                                : m_primaryStore.usingOneDrive()  ? QLatin1String(kOneDriveAccountId)
                                                                   : QLatin1String(kLocalAccountId));
     syncLocalStorePresence();
     connectStoreSignals(&m_primaryStore);
@@ -1242,7 +1244,20 @@ void NotesWindow::closeEvent(QCloseEvent* event)
 
 void NotesWindow::syncLocalStorePresence()
 {
-    const bool wantLocal = m_primaryStore.usingGoogleDrive() && m_prefs.enableOnMyMac;
+    const bool wantExtraOneDrive = m_primaryStore.usingGoogleDrive() && NotesStoreUtil::isOneDriveMounted();
+    if (wantExtraOneDrive && !m_oneDriveStore)
+    {
+        const QString odRoot = QDir::homePath() + QStringLiteral("/OneDrive/Notes");
+        m_oneDriveStore = std::make_unique<NotesStore>(odRoot, this);
+        m_oneDriveStore->setAccountId(QLatin1String(kOneDriveAccountId));
+        connectStoreSignals(m_oneDriveStore.get());
+    }
+    else if (!wantExtraOneDrive && m_oneDriveStore)
+    {
+        m_oneDriveStore.reset();
+    }
+
+    const bool wantLocal = m_primaryStore.usingCloudDrive() && m_prefs.enableOnMyMac;
     if (wantLocal && !m_localStore)
     {
         const QString localRoot = QDir::homePath() + QStringLiteral("/.local/share/mavernix/notes");
@@ -1298,6 +1313,10 @@ NotesStore* NotesWindow::storeForAccount(const QString& accountId) const
     {
         return const_cast<NotesStore*>(&m_primaryStore);
     }
+    if (m_oneDriveStore && m_oneDriveStore->accountId() == accountId)
+    {
+        return m_oneDriveStore.get();
+    }
     if (m_localStore && m_localStore->accountId() == accountId)
     {
         return m_localStore.get();
@@ -1309,6 +1328,10 @@ QList<NotesStore*> NotesWindow::activeStores() const
 {
     QList<NotesStore*> list;
     list.append(const_cast<NotesStore*>(&m_primaryStore));
+    if (m_oneDriveStore)
+    {
+        list.append(m_oneDriveStore.get());
+    }
     if (m_localStore)
     {
         list.append(m_localStore.get());
@@ -1322,6 +1345,11 @@ QString NotesWindow::defaultAccountId() const
     {
         return QLatin1String(kLocalAccountId);
     }
+    if (m_prefs.defaultAccount == QLatin1String(kOneDriveAccountId) &&
+        storeForAccount(QLatin1String(kOneDriveAccountId)))
+    {
+        return QLatin1String(kOneDriveAccountId);
+    }
     return m_primaryStore.accountId();
 }
 
@@ -1330,6 +1358,10 @@ QString NotesWindow::accountDisplayName(const QString& accountId) const
     if (accountId == QLatin1String(kCloudAccountId))
     {
         return QStringLiteral("Google Drive");
+    }
+    if (accountId == QLatin1String(kOneDriveAccountId))
+    {
+        return QStringLiteral("OneDrive");
     }
     return QStringLiteral("On My Mac");
 }
@@ -2405,7 +2437,9 @@ void NotesWindow::setupUi()
     auto* dbLay = new QHBoxLayout(m_driveBanner);
     dbLay->setContentsMargins(16, 6, 12, 6);
     dbLay->setSpacing(8);
-    auto* dbLbl = new QLabel(QStringLiteral("Google Drive isn\u2019t mounted \u2014 showing On My Mac notes."), m_driveBanner);
+    auto* dbLbl = new QLabel(
+        QStringLiteral("No cloud drive (Google Drive or OneDrive) is mounted \u2014 showing On My Mac notes."),
+        m_driveBanner);
     dbLbl->setWordWrap(true);
     dbLay->addWidget(dbLbl, 1);
     auto* dbAcctBtn = new QPushButton(QStringLiteral("Open Internet Accounts"), m_driveBanner);
@@ -2996,6 +3030,18 @@ void NotesWindow::rebuildSidebar()
     if (m_primaryStore.usingGoogleDrive())
     {
         buildAccountSection(&m_primaryStore, QStringLiteral("Google Drive"));
+        if (m_oneDriveStore)
+        {
+            buildAccountSection(m_oneDriveStore.get(), QStringLiteral("OneDrive"));
+        }
+        if (m_localStore)
+        {
+            buildAccountSection(m_localStore.get(), QStringLiteral("On My Mac"));
+        }
+    }
+    else if (m_primaryStore.usingOneDrive())
+    {
+        buildAccountSection(&m_primaryStore, QStringLiteral("OneDrive"));
         if (m_localStore)
         {
             buildAccountSection(m_localStore.get(), QStringLiteral("On My Mac"));
@@ -4500,8 +4546,9 @@ void NotesWindow::updateDriveBannerVisibility()
         return;
     }
     const QString unitPath = QDir::homePath() + QStringLiteral("/.config/systemd/user/mavernix-gdrive.service");
-    const bool unitExists = QFileInfo::exists(unitPath);
-    const bool shouldShow = unitExists && !m_primaryStore.usingGoogleDrive() && !m_driveBannerDismissed;
+    const QString odUnitPath = QDir::homePath() + QStringLiteral("/.config/systemd/user/mavernix-onedrive.service");
+    const bool unitExists = QFileInfo::exists(unitPath) || QFileInfo::exists(odUnitPath);
+    const bool shouldShow = unitExists && !m_primaryStore.usingCloudDrive() && !m_driveBannerDismissed;
     m_driveBanner->setVisible(shouldShow);
 }
 
@@ -4687,6 +4734,10 @@ void NotesWindow::openPreferencesDialog()
     {
         acctCombo->addItem(QStringLiteral("Google Drive"), QLatin1String(kCloudAccountId));
     }
+    if (m_primaryStore.usingOneDrive() || m_oneDriveStore)
+    {
+        acctCombo->addItem(QStringLiteral("OneDrive"), QLatin1String(kOneDriveAccountId));
+    }
     acctCombo->addItem(QStringLiteral("On My Mac"), QLatin1String(kLocalAccountId));
     acctCombo->setCurrentIndex(qMax(0, acctCombo->findData(m_prefs.defaultAccount)));
     applyFinderComboPalette(acctCombo, m_theme);
@@ -4709,8 +4760,8 @@ void NotesWindow::openPreferencesDialog()
     form->addRow(QStringLiteral("Math Notes:"), mathCombo);
 
     auto* enableLocal = new QCheckBox(QStringLiteral("Enable the On My Mac account"), &dlg);
-    enableLocal->setChecked(m_prefs.enableOnMyMac || !m_primaryStore.usingGoogleDrive());
-    enableLocal->setEnabled(m_primaryStore.usingGoogleDrive());
+    enableLocal->setChecked(m_prefs.enableOnMyMac || !m_primaryStore.usingCloudDrive());
+    enableLocal->setEnabled(m_primaryStore.usingCloudDrive());
     form->addRow(QString(), enableLocal);
 
     auto* sizeRow = new QWidget(&dlg);
@@ -4818,7 +4869,7 @@ void NotesWindow::openPreferencesDialog()
     m_prefs.resumeLastQuickNote = resumeQuick->isChecked();
     m_prefs.autoSortCheckedItems = autoSortChk->isChecked();
     m_prefs.mathNotesMode = mathCombo->currentData().toString();
-    if (m_primaryStore.usingGoogleDrive())
+    if (m_primaryStore.usingCloudDrive())
     {
         m_prefs.enableOnMyMac = enableLocal->isChecked();
     }

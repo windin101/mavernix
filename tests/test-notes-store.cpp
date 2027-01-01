@@ -861,6 +861,16 @@ class TestNotesStore : public QObject
             "lrwxrwxrwx  2.0 unx       12 b- defN 24-Jan-01 12:00 Takeout/Keep/link.json\n");
         QVERIFY(!NotesKeepImport::validateTakeoutZipListing(symlinkZip, &err));
     }
+
+    void oneDriveMountDetection()
+    {
+        const QByteArray procMounts =
+            "mavernix-onedrive: /home/leeo/OneDrive fuse.rclone rw,nosuid,nodev 0 0\n"
+            "mavernix-gdrive: /home/leeo/Google\\040Drive fuse.rclone rw,nosuid,nodev 0 0\n";
+        QVERIFY(NotesStoreUtil::isMountPointActive(QStringLiteral("/home/leeo/OneDrive"), procMounts));
+        QVERIFY(NotesStoreUtil::isMountPointActive(QStringLiteral("/home/leeo/Google Drive"), procMounts));
+        QVERIFY(!NotesStoreUtil::isMountPointActive(QStringLiteral("/home/leeo/Dropbox"), procMounts));
+    }
 };
 
 QTEST_MAIN(TestNotesStore)

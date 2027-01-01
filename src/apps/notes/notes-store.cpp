@@ -872,6 +872,17 @@ bool saveNotesPrefs(const NotesPrefs& prefs, const QString& pathOverride)
     return writePrivateAtomicFileLocal(path, QJsonDocument(obj).toJson(QJsonDocument::Indented));
 }
 
+bool isOneDriveMounted()
+{
+    QFile file(QStringLiteral("/proc/mounts"));
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return false;
+    }
+    const QString oneDriveMount = QDir::homePath() + QStringLiteral("/OneDrive");
+    return isMountPointActive(oneDriveMount, file.readAll());
+}
+
 } // namespace NotesStoreUtil
 
 NotesStore::NotesStore(const QString& overrideRoot, QObject* parent) : QObject(parent)
@@ -880,21 +891,33 @@ NotesStore::NotesStore(const QString& overrideRoot, QObject* parent) : QObject(p
     {
         m_rootDir = QDir::cleanPath(overrideRoot.trimmed());
         m_usingGoogleDrive = false;
+        m_usingOneDrive = false;
         m_accountId = QStringLiteral("local");
     }
     else
     {
+        const QByteArray mounts = readProcMounts();
         const QString gdriveMount = QDir::homePath() + QStringLiteral("/Google Drive");
-        if (NotesStoreUtil::isMountPointActive(gdriveMount, readProcMounts()))
+        const QString oneDriveMount = QDir::homePath() + QStringLiteral("/OneDrive");
+        if (NotesStoreUtil::isMountPointActive(gdriveMount, mounts))
         {
             m_rootDir = gdriveMount + QStringLiteral("/Notes");
             m_usingGoogleDrive = true;
+            m_usingOneDrive = false;
             m_accountId = QStringLiteral("cloud");
+        }
+        else if (NotesStoreUtil::isMountPointActive(oneDriveMount, mounts))
+        {
+            m_rootDir = oneDriveMount + QStringLiteral("/Notes");
+            m_usingGoogleDrive = false;
+            m_usingOneDrive = true;
+            m_accountId = QStringLiteral("onedrive");
         }
         else
         {
             m_rootDir = QDir::homePath() + QStringLiteral("/.local/share/mavernix/notes");
             m_usingGoogleDrive = false;
+            m_usingOneDrive = false;
             m_accountId = QStringLiteral("local");
         }
     }

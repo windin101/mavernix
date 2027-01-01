@@ -70,6 +70,40 @@ class TestGoogleWorkspace : public QObject
         QCOMPARE(contacts[1].name, QStringLiteral("Zara Smith"));
         QCOMPARE(contacts[1].email, QStringLiteral("zara@example.com"));
     }
+
+    void testMicrosoftWorkspaceParsing()
+    {
+        const auto lists = GoogleWorkspaceUtil::parseMicrosoftTaskListsJson(
+            "{\"value\":[{\"id\":\"L1\",\"displayName\":\"Tasks\"}]}");
+        QCOMPARE(lists.size(), 1);
+        QCOMPARE(lists[0].id, QStringLiteral("ms:L1"));
+
+        const auto tasks = GoogleWorkspaceUtil::parseMicrosoftTasksJson(
+            "{\"value\":["
+            "{\"id\":\"t1\",\"title\":\"Send report\",\"status\":\"notStarted\","
+            "\"dueDateTime\":{\"dateTime\":\"2026-12-30T00:00:00.0000000\",\"timeZone\":\"UTC\"}},"
+            "{\"id\":\"t2\",\"title\":\"Done\",\"status\":\"completed\"}"
+            "]}",
+            QStringLiteral("ms:L1"), QStringLiteral("Tasks"), QDate(2026, 12, 30));
+        QCOMPARE(tasks.size(), 1);
+        QCOMPARE(tasks[0].dueLabel, QStringLiteral("Today"));
+
+        const QJsonObject payload = QJsonDocument::fromJson(
+            GoogleWorkspaceUtil::buildMicrosoftCreateTaskPayload(QStringLiteral("Renew"), QStringLiteral("2027-01-04")))
+            .object();
+        QCOMPARE(payload.value(QStringLiteral("title")).toString(), QStringLiteral("Renew"));
+        QCOMPARE(payload.value(QStringLiteral("dueDateTime")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2027-01-04T00:00:00"));
+
+        const auto contacts = GoogleWorkspaceUtil::parseMicrosoftContactsJson(
+            "{\"value\":[{\"id\":\"c1\",\"displayName\":\"Sam Taylor\","
+            "\"emailAddresses\":[{\"address\":\"sam@example.com\"}],"
+            "\"mobilePhone\":\"+64 21 111\",\"categories\":[\"Starred\"]}]}");
+        QCOMPARE(contacts.size(), 1);
+        QCOMPARE(contacts[0].resourceId, QStringLiteral("ms:c1"));
+        QVERIFY(contacts[0].starred);
+        QCOMPARE(contacts[0].email, QStringLiteral("sam@example.com"));
+    }
 };
 
 QTEST_MAIN(TestGoogleWorkspace)

@@ -79,6 +79,7 @@ struct NotesPrefs
 };
 
 bool isMountPointActive(const QString& mountDir, const QByteArray& procMountsRaw);
+bool isOneDriveMounted();
 QPair<QString, QString> extractTitleAndSnippet(const QString& content);
 QString sanitizeFolderName(const QString& raw);
 QString sanitizeFolderPath(const QString& raw);
@@ -111,6 +112,8 @@ class NotesStore : public QObject
     void reload();
     QString rootDir() const { return m_rootDir; }
     bool usingGoogleDrive() const { return m_usingGoogleDrive; }
+    bool usingOneDrive() const { return m_usingOneDrive; }
+    bool usingCloudDrive() const { return m_usingGoogleDrive || m_usingOneDrive; }
     QString accountId() const { return m_accountId; }
     void setAccountId(const QString& id) { m_accountId = id; }
     QStringList folders() const { return m_folders; }
@@ -167,6 +170,7 @@ class NotesStore : public QObject
 
     QString m_rootDir;
     bool m_usingGoogleDrive = false;
+    bool m_usingOneDrive = false;
     QString m_accountId;
     QStringList m_folders;
     QList<NotesStoreUtil::NoteEntry> m_notes;

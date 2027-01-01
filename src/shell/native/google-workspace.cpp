@@ -346,9 +346,140 @@ QList<ContactItem> parseContactsJson(const QByteArray& raw)
     return out;
 }
 
+QList<TaskListItem> parseMicrosoftTaskListsJson(const QByteArray& raw)
+{
+    QList<TaskListItem> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) return out;
+    for (const QJsonValue& val : doc.object().value(QStringLiteral("value")).toArray())
+    {
+        if (!val.isObject()) continue;
+        const QJsonObject obj = val.toObject();
+        const QString rawId = obj.value(QStringLiteral("id")).toString().trimmed();
+        if (rawId.isEmpty()) continue;
+        QString title = obj.value(QStringLiteral("displayName")).toString().trimmed();
+        if (title.isEmpty()) title = QStringLiteral("Tasks");
+        out.append({QStringLiteral("ms:") + rawId, title});
+    }
+    return out;
+}
+
+QList<TaskItem> parseMicrosoftTasksJson(const QByteArray& raw, const QString& listId, const QString& listTitle,
+                                        const QDate& today)
+{
+    QList<TaskItem> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) return out;
+    for (const QJsonValue& val : doc.object().value(QStringLiteral("value")).toArray())
+    {
+        if (!val.isObject()) continue;
+        const QJsonObject obj = val.toObject();
+        if (obj.value(QStringLiteral("status")).toString() == QLatin1String("completed")) continue;
+        const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
+        const QString title = obj.value(QStringLiteral("title")).toString().trimmed();
+        if (id.isEmpty() || title.isEmpty()) continue;
+
+        TaskItem item;
+        item.id = id;
+        item.listId = listId;
+        item.listTitle = listTitle;
+        item.title = title;
+        item.notes = obj.value(QStringLiteral("body")).toObject().value(QStringLiteral("content")).toString().trimmed();
+        const QString dueRaw = obj.value(QStringLiteral("dueDateTime")).toObject()
+                                   .value(QStringLiteral("dateTime")).toString().left(10);
+        if (!dueRaw.isEmpty())
+        {
+            const QDate due = QDate::fromString(dueRaw, QStringLiteral("yyyy-MM-dd"));
+            if (due.isValid())
+            {
+                item.dueDate = dueRaw;
+                if (due < today) { item.overdue = true; item.dueLabel = QStringLiteral("Overdue"); }
+                else if (due == today) item.dueLabel = QStringLiteral("Today");
+                else if (due == today.addDays(1)) item.dueLabel = QStringLiteral("Tomorrow");
+                else item.dueLabel = due.toString(QStringLiteral("MMM d"));
+            }
+        }
+        out.append(item);
+    }
+    return out;
+}
+
+QByteArray buildMicrosoftCreateTaskPayload(const QString& title, const QString& dueDateIso)
+{
+    QJsonObject obj;
+    obj.insert(QStringLiteral("title"), title.trimmed());
+    if (!dueDateIso.trimmed().isEmpty())
+    {
+        const QDate due = QDate::fromString(dueDateIso.trimmed().left(10), QStringLiteral("yyyy-MM-dd"));
+        if (due.isValid())
+        {
+            obj.insert(QStringLiteral("dueDateTime"), QJsonObject{
+                {QStringLiteral("dateTime"), due.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T00:00:00")},
+                {QStringLiteral("timeZone"), QStringLiteral("UTC")},
+            });
+        }
+    }
+    return QJsonDocument(obj).toJson(QJsonDocument::Compact);
+}
+
+QList<ContactItem> parseMicrosoftContactsJson(const QByteArray& raw)
+{
+    QList<ContactItem> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) return out;
+    for (const QJsonValue& val : doc.object().value(QStringLiteral("value")).toArray())
+    {
+        if (!val.isObject()) continue;
+        const QJsonObject obj = val.toObject();
+        const QString rawId = obj.value(QStringLiteral("id")).toString().trimmed();
+        if (rawId.isEmpty()) continue;
+
+        ContactItem c;
+        c.resourceId = QStringLiteral("ms:") + rawId;
+        c.name = obj.value(QStringLiteral("displayName")).toString().trimmed();
+        if (c.name.isEmpty())
+        {
+            c.name = (obj.value(QStringLiteral("givenName")).toString() + QLatin1Char(' ') +
+                      obj.value(QStringLiteral("surname")).toString()).trimmed();
+        }
+        for (const QJsonValue& ev : obj.value(QStringLiteral("emailAddresses")).toArray())
+        {
+            const QString addr = ev.toObject().value(QStringLiteral("address")).toString().trimmed();
+            if (!addr.isEmpty()) { c.email = addr; break; }
+        }
+        c.phone = obj.value(QStringLiteral("mobilePhone")).toString().trimmed();
+        if (c.phone.isEmpty())
+        {
+            const QJsonArray bp = obj.value(QStringLiteral("businessPhones")).toArray();
+            if (!bp.isEmpty()) c.phone = bp.first().toString().trimmed();
+        }
+        if (c.name.isEmpty()) c.name = !c.email.isEmpty() ? c.email : c.phone;
+        if (c.name.isEmpty()) continue;
+        for (const QJsonValue& cv : obj.value(QStringLiteral("categories")).toArray())
+        {
+            const QString cat = cv.toString();
+            if (cat.compare(QLatin1String("Starred"), Qt::CaseInsensitive) == 0 ||
+                cat.compare(QLatin1String("Favorites"), Qt::CaseInsensitive) == 0)
+            {
+                c.starred = true;
+                break;
+            }
+        }
+        c.initials = initialsFor(c.name);
+        c.color = colorForKey(c.resourceId);
+        c.webUrl = QStringLiteral("https://outlook.live.com/people/");
+        out.append(c);
+    }
+    std::sort(out.begin(), out.end(), [](const ContactItem& a, const ContactItem& b) {
+        if (a.starred != b.starred) return a.starred;
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    return out;
+}
+
 } // namespace GoogleWorkspaceUtil
 
-GoogleWorkspace::GoogleWorkspace(QObject* parent) : QObject(parent)
+GoogleWorkspace::GoogleWorkspace(QObject* parent) : QObject(parent), m_msTokenStore(this)
 {
     m_watchDebounce.setSingleShot(true);
     m_watchDebounce.setInterval(250);
@@ -373,10 +504,18 @@ GoogleWorkspace::GoogleWorkspace(QObject* parent) : QObject(parent)
     {
         m_watcher.addPath(oauthFilePath());
     }
+    if (QFileInfo::exists(msOAuthFilePath()))
+    {
+        m_watcher.addPath(msOAuthFilePath());
+    }
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
         if (QFileInfo::exists(oauthFilePath()) && !m_watcher.files().contains(oauthFilePath()))
         {
             m_watcher.addPath(oauthFilePath());
+        }
+        if (QFileInfo::exists(msOAuthFilePath()) && !m_watcher.files().contains(msOAuthFilePath()))
+        {
+            m_watcher.addPath(msOAuthFilePath());
         }
         m_watchDebounce.start();
     });
@@ -402,6 +541,11 @@ GoogleWorkspace::GoogleWorkspace(QObject* parent) : QObject(parent)
 QString GoogleWorkspace::oauthFilePath() const
 {
     return QDir::homePath() + QStringLiteral("/.config/mavernix/google-oauth.json");
+}
+
+QString GoogleWorkspace::msOAuthFilePath() const
+{
+    return QDir::homePath() + QStringLiteral("/.config/mavernix/microsoft-oauth.json");
 }
 
 void GoogleWorkspace::setTasksLoading(bool value)
@@ -449,24 +593,19 @@ bool GoogleWorkspace::loadOAuthState()
     const bool prevTasks = m_tasksEnabled;
     const bool prevContacts = m_contactsEnabled;
 
+    m_googleTasksEnabled = false;
+    m_googleContactsEnabled = false;
     QFile file(oauthFilePath());
     if (!file.exists() || !file.open(QIODevice::ReadOnly))
     {
         m_oauthJson = QJsonObject();
         m_accessToken.clear();
         m_refreshToken.clear();
-        m_tasksEnabled = false;
-        m_contactsEnabled = false;
     }
     else
     {
         const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-        if (!doc.isObject())
-        {
-            m_tasksEnabled = false;
-            m_contactsEnabled = false;
-        }
-        else
+        if (doc.isObject())
         {
             const QJsonObject diskObj = doc.object();
             QJsonObject merged = diskObj;
@@ -501,10 +640,17 @@ bool GoogleWorkspace::loadOAuthState()
             m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
 
             const bool hasToken = !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
-            m_tasksEnabled = hasToken && m_oauthJson.value(QStringLiteral("tasks_enabled")).toBool(true);
-            m_contactsEnabled = hasToken && m_oauthJson.value(QStringLiteral("contacts_enabled")).toBool(true);
+            m_googleTasksEnabled = hasToken && m_oauthJson.value(QStringLiteral("tasks_enabled")).toBool(true);
+            m_googleContactsEnabled = hasToken && m_oauthJson.value(QStringLiteral("contacts_enabled")).toBool(true);
         }
     }
+
+    m_msTokenStore.reload();
+    m_msTasksEnabled = m_msTokenStore.tasksEnabled();
+    m_msContactsEnabled = m_msTokenStore.contactsEnabled();
+
+    m_tasksEnabled = m_googleTasksEnabled || m_msTasksEnabled;
+    m_contactsEnabled = m_googleContactsEnabled || m_msContactsEnabled;
 
     if (m_tasksEnabled)
     {
@@ -619,68 +765,124 @@ void GoogleWorkspace::ensureValidToken(std::function<void(bool ok)> done)
 
 void GoogleWorkspace::refreshTasks()
 {
+    loadOAuthState();
     if (!m_tasksEnabled)
     {
-        loadOAuthState();
-        if (!m_tasksEnabled)
-        {
-            return;
-        }
+        return;
     }
     setTasksLoading(true);
     setTasksError(QString());
-    ensureValidToken([this](bool ok) {
-        if (!ok)
-        {
-            setTasksLoading(false);
-            setTasksError(QStringLiteral("Sign in again in Internet Accounts"));
-            return;
-        }
-        fetchTaskLists();
-    });
+
+    m_taskBatchId += 1;
+    const int currentBatch = m_taskBatchId;
+    m_pendingTaskProviders = (m_googleTasksEnabled ? 1 : 0) + (m_msTasksEnabled ? 1 : 0);
+    m_pendingLists = 0;
+    m_succeededLists = 0;
+    m_batchLists.clear();
+    m_batchTasks.clear();
+    m_taskErrors.clear();
+
+    if (m_googleTasksEnabled)
+    {
+        ensureValidToken([this, currentBatch](bool ok) {
+            if (currentBatch != m_taskBatchId) return;
+            if (!ok)
+            {
+                m_taskErrors.append(QStringLiteral("Google Tasks token error"));
+                m_pendingTaskProviders -= 1;
+                maybeFinalizeTasksBatch(currentBatch);
+                return;
+            }
+            fetchTaskLists(currentBatch);
+        });
+    }
+    if (m_msTasksEnabled)
+    {
+        fetchMicrosoftTaskLists(currentBatch);
+    }
 }
 
-void GoogleWorkspace::fetchTaskLists()
+void GoogleWorkspace::fetchTaskLists(int batchId)
 {
     QNetworkRequest req{QUrl(QStringLiteral("https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=10"))};
     req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
     req.setTransferTimeout(12000);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
+        if (batchId != m_taskBatchId) return;
 
         if (!ok)
         {
-            setTasksLoading(false);
-            setTasksError(status == 401 || status == 403 ? QStringLiteral("Tasks permission denied")
-                                                         : QStringLiteral("Could not load task lists"));
+            m_taskErrors.append(status == 401 || status == 403 ? QStringLiteral("Google Tasks permission denied")
+                                                               : QStringLiteral("Could not load Google task lists"));
+            m_pendingTaskProviders -= 1;
+            maybeFinalizeTasksBatch(batchId);
             return;
         }
 
-        m_parsedLists = GoogleWorkspaceUtil::parseTaskListsJson(raw);
-        if (m_parsedLists.isEmpty())
+        auto lists = GoogleWorkspaceUtil::parseTaskListsJson(raw);
+        if (lists.isEmpty())
         {
-            m_parsedLists.append({QStringLiteral("@default"), QStringLiteral("My Tasks")});
+            lists.append({QStringLiteral("@default"), QStringLiteral("My Tasks")});
         }
-        if (m_parsedLists.size() > kMaxTaskLists)
+        if (lists.size() > kMaxTaskLists) lists = lists.mid(0, kMaxTaskLists);
+
+        m_batchLists.append(lists);
+        m_pendingLists += lists.size();
+        m_pendingTaskProviders -= 1;
+        for (const auto& list : lists)
         {
-            m_parsedLists = m_parsedLists.mid(0, kMaxTaskLists);
+            fetchTasksForList(batchId, list);
+        }
+        maybeFinalizeTasksBatch(batchId);
+    });
+}
+
+void GoogleWorkspace::fetchMicrosoftTaskLists(int batchId)
+{
+    m_msTokenStore.ensureValidToken(m_network, [this, batchId](bool ok, const QString& accessToken, const QString&) {
+        if (batchId != m_taskBatchId) return;
+        if (!ok)
+        {
+            m_taskErrors.append(QStringLiteral("Microsoft To Do token error"));
+            m_pendingTaskProviders -= 1;
+            maybeFinalizeTasksBatch(batchId);
+            return;
         }
 
-        m_taskBatchId += 1;
-        const int currentBatch = m_taskBatchId;
-        m_pendingLists = m_parsedLists.size();
-        m_succeededLists = 0;
-        m_batchTasks.clear();
+        QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists?$top=20"))};
+        req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+        req.setTransferTimeout(12000);
+        QNetworkReply* reply = m_network.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
+            const QByteArray raw = reply->readAll();
+            const bool netOk = (reply->error() == QNetworkReply::NoError);
+            reply->deleteLater();
+            if (batchId != m_taskBatchId) return;
+            if (!netOk)
+            {
+                m_taskErrors.append(QStringLiteral("Could not load Microsoft To Do lists"));
+                m_pendingTaskProviders -= 1;
+                maybeFinalizeTasksBatch(batchId);
+                return;
+            }
 
-        for (const auto& list : m_parsedLists)
-        {
-            fetchTasksForList(currentBatch, list);
-        }
+            auto lists = GoogleWorkspaceUtil::parseMicrosoftTaskListsJson(raw);
+            if (lists.size() > kMaxTaskLists) lists = lists.mid(0, kMaxTaskLists);
+            m_batchLists.append(lists);
+            m_pendingLists += lists.size();
+            m_pendingTaskProviders -= 1;
+            for (const auto& list : lists)
+            {
+                fetchMicrosoftTasksForList(batchId, list, accessToken);
+            }
+            maybeFinalizeTasksBatch(batchId);
+        });
     });
 }
 
@@ -699,23 +901,53 @@ void GoogleWorkspace::fetchTasksForList(int batchId, const GoogleWorkspaceUtil::
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         reply->deleteLater();
-
-        if (batchId != m_taskBatchId)
+        if (batchId != m_taskBatchId) return;
+        if (ok)
         {
-            return;
+            m_succeededLists += 1;
+            m_batchTasks.append(GoogleWorkspaceUtil::parseTasksJson(raw, list.id, list.title, QDate::currentDate()));
         }
+        m_pendingLists -= 1;
+        maybeFinalizeTasksBatch(batchId);
+    });
+}
+
+void GoogleWorkspace::fetchMicrosoftTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list,
+                                                 const QString& accessToken)
+{
+    const QString rawId = list.id.mid(3); // strip "ms:"
+    const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(rawId));
+    const QUrl url(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks"
+                                  "?$filter=status ne 'completed'&$top=40")
+                       .arg(encoded));
+    QNetworkRequest req{url};
+    req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+    req.setTransferTimeout(12000);
+
+    QNetworkReply* reply = m_network.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, list]() {
+        const QByteArray raw = reply->readAll();
+        const bool ok = (reply->error() == QNetworkReply::NoError);
+        reply->deleteLater();
+        if (batchId != m_taskBatchId) return;
         if (ok)
         {
             m_succeededLists += 1;
             m_batchTasks.append(
-                GoogleWorkspaceUtil::parseTasksJson(raw, list.id, list.title, QDate::currentDate()));
+                GoogleWorkspaceUtil::parseMicrosoftTasksJson(raw, list.id, list.title, QDate::currentDate()));
         }
         m_pendingLists -= 1;
-        if (m_pendingLists <= 0)
-        {
-            finalizeTasksBatch();
-        }
+        maybeFinalizeTasksBatch(batchId);
     });
+}
+
+void GoogleWorkspace::maybeFinalizeTasksBatch(int batchId)
+{
+    if (batchId != m_taskBatchId) return;
+    if (m_pendingTaskProviders <= 0 && m_pendingLists <= 0)
+    {
+        finalizeTasksBatch();
+    }
 }
 
 void GoogleWorkspace::finalizeTasksBatch()
@@ -723,26 +955,19 @@ void GoogleWorkspace::finalizeTasksBatch()
     setTasksLoading(false);
     if (m_succeededLists == 0)
     {
-        setTasksError(QStringLiteral("Could not load tasks"));
+        setTasksError(m_taskErrors.isEmpty() ? QStringLiteral("Could not load tasks")
+                                             : m_taskErrors.join(QStringLiteral(" · ")));
         return;
     }
 
+    m_parsedLists = m_batchLists;
     std::sort(m_batchTasks.begin(), m_batchTasks.end(),
               [](const GoogleWorkspaceUtil::TaskItem& a, const GoogleWorkspaceUtil::TaskItem& b) {
-                  if (a.overdue != b.overdue)
-                  {
-                      return a.overdue;
-                  }
+                  if (a.overdue != b.overdue) return a.overdue;
                   const bool aHasDue = !a.dueDate.isEmpty();
                   const bool bHasDue = !b.dueDate.isEmpty();
-                  if (aHasDue != bHasDue)
-                  {
-                      return aHasDue;
-                  }
-                  if (aHasDue && a.dueDate != b.dueDate)
-                  {
-                      return a.dueDate < b.dueDate;
-                  }
+                  if (aHasDue != bHasDue) return aHasDue;
+                  if (aHasDue && a.dueDate != b.dueDate) return a.dueDate < b.dueDate;
                   return a.title.compare(b.title, Qt::CaseInsensitive) < 0;
               });
 
@@ -798,6 +1023,27 @@ void GoogleWorkspace::completeTask(const QString& listId, const QString& taskId)
         }
     }
 
+    if (listId.startsWith(QLatin1String("ms:")))
+    {
+        const QString rawList = listId.mid(3);
+        m_msTokenStore.ensureValidToken(m_network, [this, rawList, taskId](bool ok, const QString& accessToken, const QString&) {
+            if (!ok) { refreshTasks(); return; }
+            const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(rawList));
+            const QString encTask = QString::fromLatin1(QUrl::toPercentEncoding(taskId));
+            QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks/%2").arg(encList, encTask))};
+            req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            req.setTransferTimeout(12000);
+            QNetworkReply* reply = m_network.sendCustomRequest(req, "PATCH", "{\"status\":\"completed\"}");
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                const bool netOk = (reply->error() == QNetworkReply::NoError);
+                reply->deleteLater();
+                if (!netOk) { setTasksError(QStringLiteral("Could not complete task")); refreshTasks(); }
+            });
+        });
+        return;
+    }
+
     ensureValidToken([this, listId, taskId](bool ok) {
         if (!ok)
         {
@@ -838,7 +1084,43 @@ void GoogleWorkspace::createTask(const QString& listId, const QString& title, co
         return;
     }
 
-    const QString targetList = listId.trimmed().isEmpty() ? QStringLiteral("@default") : listId.trimmed();
+    const QString targetList = listId.trimmed().isEmpty()
+                                   ? (m_googleTasksEnabled ? QStringLiteral("@default")
+                                                           : (!m_parsedLists.isEmpty() ? m_parsedLists.first().id : QString()))
+                                   : listId.trimmed();
+    if (targetList.startsWith(QLatin1String("ms:")))
+    {
+        const QString rawList = targetList.mid(3);
+        const QByteArray payload = GoogleWorkspaceUtil::buildMicrosoftCreateTaskPayload(title, dueDateIso);
+        m_msTokenStore.ensureValidToken(m_network, [this, rawList, payload](bool ok, const QString& accessToken, const QString&) {
+            if (!ok)
+            {
+                emit taskCreated(false, QStringLiteral("Could not refresh Microsoft token."));
+                return;
+            }
+            const QString encList = QString::fromLatin1(QUrl::toPercentEncoding(rawList));
+            QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/todo/lists/%1/tasks").arg(encList))};
+            req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            req.setTransferTimeout(12000);
+            QNetworkReply* reply = m_network.post(req, payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                const bool netOk = (reply->error() == QNetworkReply::NoError);
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                reply->deleteLater();
+                if (netOk && status >= 200 && status < 300)
+                {
+                    emit taskCreated(true, QStringLiteral("Reminder added."));
+                    refreshTasks();
+                }
+                else
+                {
+                    emit taskCreated(false, QStringLiteral("Failed to add reminder (HTTP %1).").arg(status));
+                }
+            });
+        });
+        return;
+    }
     const QByteArray payload = GoogleWorkspaceUtil::buildCreateTaskPayload(title, dueDateIso);
 
     ensureValidToken([this, targetList, payload](bool ok) {
@@ -874,28 +1156,42 @@ void GoogleWorkspace::createTask(const QString& listId, const QString& title, co
 
 void GoogleWorkspace::refreshContacts()
 {
+    loadOAuthState();
     if (!m_contactsEnabled)
     {
-        loadOAuthState();
-        if (!m_contactsEnabled)
-        {
-            return;
-        }
+        return;
     }
     setContactsLoading(true);
     setContactsError(QString());
-    ensureValidToken([this](bool ok) {
-        if (!ok)
-        {
-            setContactsLoading(false);
-            setContactsError(QStringLiteral("Sign in again in Internet Accounts"));
-            return;
-        }
-        fetchContacts();
-    });
+
+    m_contactBatchId += 1;
+    const int currentBatch = m_contactBatchId;
+    m_pendingContactProviders = (m_googleContactsEnabled ? 1 : 0) + (m_msContactsEnabled ? 1 : 0);
+    m_succeededContactProviders = 0;
+    m_batchContacts.clear();
+    m_contactErrors.clear();
+
+    if (m_googleContactsEnabled)
+    {
+        ensureValidToken([this, currentBatch](bool ok) {
+            if (currentBatch != m_contactBatchId) return;
+            if (!ok)
+            {
+                m_contactErrors.append(QStringLiteral("Google Contacts token error"));
+                m_pendingContactProviders -= 1;
+                maybeFinalizeContactsBatch(currentBatch);
+                return;
+            }
+            fetchContacts(currentBatch);
+        });
+    }
+    if (m_msContactsEnabled)
+    {
+        fetchMicrosoftContacts(currentBatch);
+    }
 }
 
-void GoogleWorkspace::fetchContacts()
+void GoogleWorkspace::fetchContacts(int batchId)
 {
     const QUrl url(
         QStringLiteral("https://people.googleapis.com/v1/people/me/connections"
@@ -906,39 +1202,97 @@ void GoogleWorkspace::fetchContacts()
     req.setTransferTimeout(12000);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
+        if (batchId != m_contactBatchId) return;
+        if (ok)
+        {
+            m_succeededContactProviders += 1;
+            m_batchContacts.append(GoogleWorkspaceUtil::parseContactsJson(raw));
+        }
+        else
+        {
+            m_contactErrors.append(status == 401 || status == 403 ? QStringLiteral("Google Contacts permission denied")
+                                                                  : QStringLiteral("Could not load Google contacts"));
+        }
+        m_pendingContactProviders -= 1;
+        maybeFinalizeContactsBatch(batchId);
+    });
+}
 
-        setContactsLoading(false);
+void GoogleWorkspace::fetchMicrosoftContacts(int batchId)
+{
+    m_msTokenStore.ensureValidToken(m_network, [this, batchId](bool ok, const QString& accessToken, const QString&) {
+        if (batchId != m_contactBatchId) return;
         if (!ok)
         {
-            setContactsError(status == 401 || status == 403 ? QStringLiteral("Contacts permission denied")
-                                                            : QStringLiteral("Could not load contacts"));
+            m_contactErrors.append(QStringLiteral("Microsoft Contacts token error"));
+            m_pendingContactProviders -= 1;
+            maybeFinalizeContactsBatch(batchId);
             return;
         }
-
-        const auto parsed = GoogleWorkspaceUtil::parseContactsJson(raw);
-        QVariantList out;
-        out.reserve(parsed.size());
-        for (const auto& c : parsed)
-        {
-            out.append(QVariantMap{
-                {QStringLiteral("resourceId"), c.resourceId},
-                {QStringLiteral("name"), c.name},
-                {QStringLiteral("initials"), c.initials},
-                {QStringLiteral("color"), c.color},
-                {QStringLiteral("email"), c.email},
-                {QStringLiteral("phone"), c.phone},
-                {QStringLiteral("starred"), c.starred},
-                {QStringLiteral("webUrl"), c.webUrl},
-            });
-        }
-        m_contacts = out;
-        emit contactsChanged();
+        const QUrl url(QStringLiteral("https://graph.microsoft.com/v1.0/me/contacts?$top=100"));
+        QNetworkRequest req{url};
+        req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+        req.setTransferTimeout(12000);
+        QNetworkReply* reply = m_network.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
+            const QByteArray raw = reply->readAll();
+            const bool netOk = (reply->error() == QNetworkReply::NoError);
+            reply->deleteLater();
+            if (batchId != m_contactBatchId) return;
+            if (netOk)
+            {
+                m_succeededContactProviders += 1;
+                m_batchContacts.append(GoogleWorkspaceUtil::parseMicrosoftContactsJson(raw));
+            }
+            else
+            {
+                m_contactErrors.append(QStringLiteral("Could not load Microsoft contacts"));
+            }
+            m_pendingContactProviders -= 1;
+            maybeFinalizeContactsBatch(batchId);
+        });
     });
+}
+
+void GoogleWorkspace::maybeFinalizeContactsBatch(int batchId)
+{
+    if (batchId != m_contactBatchId || m_pendingContactProviders > 0) return;
+    setContactsLoading(false);
+    if (m_succeededContactProviders == 0)
+    {
+        setContactsError(m_contactErrors.isEmpty() ? QStringLiteral("Could not load contacts")
+                                                   : m_contactErrors.join(QStringLiteral(" · ")));
+        return;
+    }
+
+    std::sort(m_batchContacts.begin(), m_batchContacts.end(),
+              [](const GoogleWorkspaceUtil::ContactItem& a, const GoogleWorkspaceUtil::ContactItem& b) {
+                  if (a.starred != b.starred) return a.starred;
+                  return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+              });
+
+    QVariantList out;
+    out.reserve(m_batchContacts.size());
+    for (const auto& c : m_batchContacts)
+    {
+        out.append(QVariantMap{
+            {QStringLiteral("resourceId"), c.resourceId},
+            {QStringLiteral("name"), c.name},
+            {QStringLiteral("initials"), c.initials},
+            {QStringLiteral("color"), c.color},
+            {QStringLiteral("email"), c.email},
+            {QStringLiteral("phone"), c.phone},
+            {QStringLiteral("starred"), c.starred},
+            {QStringLiteral("webUrl"), c.webUrl},
+        });
+    }
+    m_contacts = out;
+    emit contactsChanged();
 }
 
 void GoogleWorkspace::copyText(const QString& text) const

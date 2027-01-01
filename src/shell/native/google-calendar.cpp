@@ -29,6 +29,7 @@ namespace
 
 const char* const kDefaultTokenUri = "https://oauth2.googleapis.com/token";
 const char* const kDefaultColor = "#0a84ff";
+const char* const kDefaultMsColor = "#0078d4";
 constexpr int kPollIntervalMs = 5 * 60 * 1000;
 constexpr int kReminderIntervalMs = 60 * 1000;
 constexpr int kMaxCalendars = 8;
@@ -112,6 +113,124 @@ bool writePrivateAtomic(const QString& path, const QByteArray& data)
 
 namespace GoogleCalendarUtil
 {
+
+QList<CalendarEvent> parseMicrosoftEventsJson(const QByteArray& raw, const QString& calendarId,
+                                                const QString& calendarColor)
+{
+    QList<CalendarEvent> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return out;
+    }
+
+    const QString fallbackColor = calendarColor.trimmed().isEmpty() ? QLatin1String(kDefaultMsColor) : calendarColor;
+    const QJsonArray items = doc.object().value(QStringLiteral("value")).toArray();
+
+    for (const QJsonValue& val : items)
+    {
+        if (!val.isObject()) continue;
+        const QJsonObject obj = val.toObject();
+        if (obj.value(QStringLiteral("isCancelled")).toBool(false)) continue;
+
+        CalendarEvent ev;
+        ev.id = obj.value(QStringLiteral("id")).toString();
+        ev.calendarId = calendarId;
+        ev.title = obj.value(QStringLiteral("subject")).toString().trimmed();
+        if (ev.title.isEmpty()) ev.title = QStringLiteral("(No title)");
+        ev.location = obj.value(QStringLiteral("location")).toObject().value(QStringLiteral("displayName")).toString().trimmed();
+        ev.htmlLink = obj.value(QStringLiteral("webLink")).toString().trimmed();
+        ev.color = fallbackColor;
+
+        const QJsonObject startObj = obj.value(QStringLiteral("start")).toObject();
+        const QJsonObject endObj = obj.value(QStringLiteral("end")).toObject();
+        const QString startStr = startObj.value(QStringLiteral("dateTime")).toString().trimmed();
+        const QString endStr = endObj.value(QStringLiteral("dateTime")).toString().trimmed();
+        const bool isAllDay = obj.value(QStringLiteral("isAllDay")).toBool(false);
+
+        if (isAllDay)
+        {
+            const QDate startDate = QDate::fromString(startStr.left(10), QStringLiteral("yyyy-MM-dd"));
+            if (!startDate.isValid()) continue;
+            const QDate parsedEnd = QDate::fromString(endStr.left(10), QStringLiteral("yyyy-MM-dd"));
+            const QDate endDate = (parsedEnd.isValid() && parsedEnd > startDate) ? parsedEnd.addDays(-1) : startDate;
+            ev.allDay = true;
+            ev.startDateKey = startDate.toString(QStringLiteral("yyyy-MM-dd"));
+            ev.endDateKey = endDate.toString(QStringLiteral("yyyy-MM-dd"));
+            ev.startEpoch = startDate.startOfDay().toSecsSinceEpoch();
+            ev.endEpoch = endDate.addDays(1).startOfDay().toSecsSinceEpoch();
+            ev.timeLabel = QStringLiteral("All day");
+        }
+        else
+        {
+            auto parseUtc = [](const QString& s) -> QDateTime {
+                QDateTime dt = QDateTime::fromString(s, Qt::ISODateWithMs);
+                if (!dt.isValid()) dt = QDateTime::fromString(s, Qt::ISODate);
+                if (dt.isValid() && dt.timeSpec() == Qt::LocalTime)
+                {
+                    dt = QDateTime(dt.date(), dt.time(), QTimeZone::UTC);
+                }
+                return dt.toLocalTime();
+            };
+            const QDateTime startDt = parseUtc(startStr);
+            if (!startDt.isValid()) continue;
+            QDateTime endDt = parseUtc(endStr);
+            if (!endDt.isValid() || endDt <= startDt) endDt = startDt.addSecs(3600);
+            ev.allDay = false;
+            ev.startEpoch = startDt.toSecsSinceEpoch();
+            ev.endEpoch = endDt.toSecsSinceEpoch();
+            ev.startDateKey = startDt.date().toString(QStringLiteral("yyyy-MM-dd"));
+            QDate endDay = endDt.date();
+            if (endDay > startDt.date() && endDt.time() == QTime(0, 0, 0)) endDay = endDay.addDays(-1);
+            if (endDay < startDt.date()) endDay = startDt.date();
+            ev.endDateKey = endDay.toString(QStringLiteral("yyyy-MM-dd"));
+            ev.timeLabel = startDt.toString(QStringLiteral("h:mm AP"));
+        }
+        out.append(ev);
+    }
+    return out;
+}
+
+QByteArray buildMicrosoftQuickAddPayload(const QString& title, const QString& dateIso, const QString& startTimeHHMM,
+                                         int durationMinutes, const QTimeZone& tz)
+{
+    const QDate date = QDate::fromString(dateIso.trimmed(), QStringLiteral("yyyy-MM-dd"));
+    QJsonObject obj;
+    obj.insert(QStringLiteral("subject"), title.trimmed());
+    const QString tTrim = startTimeHHMM.trimmed();
+    if (tTrim.isEmpty())
+    {
+        obj.insert(QStringLiteral("isAllDay"), true);
+        obj.insert(QStringLiteral("start"), QJsonObject{
+            {QStringLiteral("dateTime"), date.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T00:00:00")},
+            {QStringLiteral("timeZone"), QStringLiteral("UTC")},
+        });
+        obj.insert(QStringLiteral("end"), QJsonObject{
+            {QStringLiteral("dateTime"), date.addDays(1).toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T00:00:00")},
+            {QStringLiteral("timeZone"), QStringLiteral("UTC")},
+        });
+    }
+    else
+    {
+        QTime startTime = QTime::fromString(tTrim, QStringLiteral("HH:mm"));
+        if (!startTime.isValid()) startTime = QTime::fromString(tTrim, QStringLiteral("H:mm"));
+        if (!startTime.isValid()) startTime = QTime(9, 0);
+        const int mins = qBound(15, durationMinutes, 24 * 60);
+        const QTimeZone effTz = tz.isValid() ? tz : QTimeZone::systemTimeZone();
+        const QDateTime startDt = QDateTime(date, startTime, effTz).toUTC();
+        const QDateTime endDt = startDt.addSecs(mins * 60);
+        obj.insert(QStringLiteral("isAllDay"), false);
+        obj.insert(QStringLiteral("start"), QJsonObject{
+            {QStringLiteral("dateTime"), startDt.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"))},
+            {QStringLiteral("timeZone"), QStringLiteral("UTC")},
+        });
+        obj.insert(QStringLiteral("end"), QJsonObject{
+            {QStringLiteral("dateTime"), endDt.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"))},
+            {QStringLiteral("timeZone"), QStringLiteral("UTC")},
+        });
+    }
+    return QJsonDocument(obj).toJson(QJsonDocument::Compact);
+}
 
 QList<CalendarEvent> parseEventsJson(const QByteArray& raw, const QString& calendarId, const QString& calendarColor)
 {
@@ -314,7 +433,7 @@ QVariantMap buildDayDotsMap(const QList<CalendarEvent>& events)
 
 } // namespace GoogleCalendarUtil
 
-GoogleCalendar::GoogleCalendar(QObject* parent) : QObject(parent)
+GoogleCalendar::GoogleCalendar(QObject* parent) : QObject(parent), m_msTokenStore(this)
 {
     m_watchDebounce.setSingleShot(true);
     m_watchDebounce.setInterval(250);
@@ -334,10 +453,18 @@ GoogleCalendar::GoogleCalendar(QObject* parent) : QObject(parent)
     {
         m_watcher.addPath(oauthFilePath());
     }
+    if (QFileInfo::exists(msOAuthFilePath()))
+    {
+        m_watcher.addPath(msOAuthFilePath());
+    }
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
         if (QFileInfo::exists(oauthFilePath()) && !m_watcher.files().contains(oauthFilePath()))
         {
             m_watcher.addPath(oauthFilePath());
+        }
+        if (QFileInfo::exists(msOAuthFilePath()) && !m_watcher.files().contains(msOAuthFilePath()))
+        {
+            m_watcher.addPath(msOAuthFilePath());
         }
         m_watchDebounce.start();
     });
@@ -359,6 +486,11 @@ GoogleCalendar::GoogleCalendar(QObject* parent) : QObject(parent)
 QString GoogleCalendar::oauthFilePath() const
 {
     return QDir::homePath() + QStringLiteral("/.config/mavernix/google-oauth.json");
+}
+
+QString GoogleCalendar::msOAuthFilePath() const
+{
+    return QDir::homePath() + QStringLiteral("/.config/mavernix/microsoft-oauth.json");
 }
 
 void GoogleCalendar::setEnabled(bool value)
@@ -415,60 +547,73 @@ void GoogleCalendar::setAccountEmail(const QString& value)
 
 bool GoogleCalendar::loadOAuthState()
 {
+    m_googleEnabled = false;
+    QString googleEmail;
     QFile file(oauthFilePath());
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    if (file.exists() && file.open(QIODevice::ReadOnly))
+    {
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        if (doc.isObject())
+        {
+            const QJsonObject diskObj = doc.object();
+            QJsonObject merged = diskObj;
+            QString secretRaw;
+            if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
+            {
+                const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
+                if (secretDoc.isObject())
+                {
+                    merged = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
+                }
+            }
+            if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
+            {
+                const QString secretPayload = QString::fromUtf8(
+                    QJsonDocument(SecretStoreUtil::extractOAuthSecrets(merged)).toJson(QJsonDocument::Compact));
+                if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
+                                             QStringLiteral("Mavernix Google Account"), secretPayload))
+                {
+                    writePrivateAtomic(
+                        oauthFilePath(),
+                        QJsonDocument(SecretStoreUtil::stripOAuthSecrets(merged)).toJson(QJsonDocument::Indented));
+                }
+            }
+
+            m_oauthJson = merged;
+            m_clientId = m_oauthJson.value(QStringLiteral("client_id")).toString();
+            m_clientSecret = m_oauthJson.value(QStringLiteral("client_secret")).toString();
+            m_tokenUri = m_oauthJson.value(QStringLiteral("token_uri")).toString(QLatin1String(kDefaultTokenUri));
+            m_accessToken = m_oauthJson.value(QStringLiteral("access_token")).toString();
+            m_refreshToken = m_oauthJson.value(QStringLiteral("refresh_token")).toString();
+            m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
+            googleEmail = m_oauthJson.value(QStringLiteral("email")).toString().trimmed();
+
+            const bool calFlag = m_oauthJson.value(QStringLiteral("calendar_enabled")).toBool(true);
+            const bool hasToken = !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
+            m_googleEnabled = calFlag && hasToken;
+        }
+    }
+    else
     {
         m_oauthJson = QJsonObject();
         m_accessToken.clear();
         m_refreshToken.clear();
-        setAccountEmail(QString());
-        setEnabled(false);
-        return false;
     }
 
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
+    m_msTokenStore.reload();
+    m_msEnabled = m_msTokenStore.calendarEnabled();
+    const QString msEmail = m_msTokenStore.accountEmail();
+
+    if (!googleEmail.isEmpty() && !msEmail.isEmpty())
     {
-        setEnabled(false);
-        return false;
+        setAccountEmail(QStringLiteral("%1 \u00B7 %2").arg(googleEmail, msEmail));
     }
-
-    const QJsonObject diskObj = doc.object();
-    QJsonObject merged = diskObj;
-    QString secretRaw;
-    if (SecretStore::lookupSecret(QStringLiteral("google-oauth"), QStringLiteral("default"), secretRaw))
+    else
     {
-        const QJsonDocument secretDoc = QJsonDocument::fromJson(secretRaw.toUtf8());
-        if (secretDoc.isObject())
-        {
-            merged = SecretStoreUtil::mergeOAuthSecrets(diskObj, secretDoc.object());
-        }
-    }
-    if (SecretStoreUtil::hasPlaintextOAuthSecrets(diskObj) && SecretStore::isAvailable())
-    {
-        const QString secretPayload =
-            QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(merged)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(QStringLiteral("google-oauth"), QStringLiteral("default"),
-                                     QStringLiteral("Mavernix Google Account"), secretPayload))
-        {
-            writePrivateAtomic(
-                oauthFilePath(),
-                QJsonDocument(SecretStoreUtil::stripOAuthSecrets(merged)).toJson(QJsonDocument::Indented));
-        }
+        setAccountEmail(!googleEmail.isEmpty() ? googleEmail : msEmail);
     }
 
-    m_oauthJson = merged;
-    m_clientId = m_oauthJson.value(QStringLiteral("client_id")).toString();
-    m_clientSecret = m_oauthJson.value(QStringLiteral("client_secret")).toString();
-    m_tokenUri = m_oauthJson.value(QStringLiteral("token_uri")).toString(QLatin1String(kDefaultTokenUri));
-    m_accessToken = m_oauthJson.value(QStringLiteral("access_token")).toString();
-    m_refreshToken = m_oauthJson.value(QStringLiteral("refresh_token")).toString();
-    m_expiryEpoch = m_oauthJson.value(QStringLiteral("expiry_epoch")).toVariant().toLongLong();
-    setAccountEmail(m_oauthJson.value(QStringLiteral("email")).toString());
-
-    const bool calFlag = m_oauthJson.value(QStringLiteral("calendar_enabled")).toBool(true);
-    const bool hasToken = !m_refreshToken.isEmpty() || !m_accessToken.isEmpty();
-    setEnabled(calFlag && hasToken);
+    setEnabled(m_googleEnabled || m_msEnabled);
     return m_enabled;
 }
 
@@ -559,39 +704,55 @@ void GoogleCalendar::ensureValidToken(std::function<void(bool ok)> done)
 
 void GoogleCalendar::refresh()
 {
+    loadOAuthState();
     if (!m_enabled)
     {
-        loadOAuthState();
-        if (!m_enabled)
-        {
-            return;
-        }
+        return;
     }
 
     setLoading(true);
     setError(QString());
-    ensureValidToken([this](bool ok) {
-        if (!ok)
-        {
-            setLoading(false);
-            return;
-        }
-        fetchCalendarList();
-    });
+    m_batchId += 1;
+    const int currentBatch = m_batchId;
+    m_pendingProviders = (m_googleEnabled ? 1 : 0) + (m_msEnabled ? 1 : 0);
+    m_pendingCalendars = 0;
+    m_succeededCalendars = 0;
+    m_batchEvents.clear();
+    m_batchErrors.clear();
+
+    if (m_googleEnabled)
+    {
+        ensureValidToken([this, currentBatch](bool ok) {
+            if (currentBatch != m_batchId) return;
+            if (!ok)
+            {
+                m_batchErrors.append(QStringLiteral("Google Calendar token error"));
+                m_pendingProviders -= 1;
+                maybeFinalizeBatch(currentBatch);
+                return;
+            }
+            fetchCalendarList(currentBatch);
+        });
+    }
+    if (m_msEnabled)
+    {
+        fetchMicrosoftCalendarList(currentBatch);
+    }
 }
 
-void GoogleCalendar::fetchCalendarList()
+void GoogleCalendar::fetchCalendarList(int batchId)
 {
     QNetworkRequest req{QUrl(QStringLiteral("https://www.googleapis.com/calendar/v3/users/me/calendarList"))};
     req.setRawHeader("Authorization", QByteArray("Bearer ") + m_accessToken.toUtf8());
     req.setTransferTimeout(12000);
 
     QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId]() {
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
+        if (batchId != m_batchId) return;
 
         QList<CalendarRef> cals;
         if (ok)
@@ -606,26 +767,18 @@ void GoogleCalendar::fetchCalendarList()
                     continue;
                 }
                 const QString id = obj.value(QStringLiteral("id")).toString();
-                if (id.isEmpty())
-                {
-                    continue;
-                }
+                if (id.isEmpty()) continue;
                 QString col = obj.value(QStringLiteral("backgroundColor")).toString();
-                if (col.isEmpty())
-                {
-                    col = QLatin1String(kDefaultColor);
-                }
+                if (col.isEmpty()) col = QLatin1String(kDefaultColor);
                 cals.append({id, col});
-                if (cals.size() >= kMaxCalendars)
-                {
-                    break;
-                }
+                if (cals.size() >= kMaxCalendars) break;
             }
         }
         else if (status == 401 || status == 403)
         {
-            setLoading(false);
-            setError(QStringLiteral("Calendar permission denied"));
+            m_batchErrors.append(QStringLiteral("Google Calendar permission denied"));
+            m_pendingProviders -= 1;
+            maybeFinalizeBatch(batchId);
             return;
         }
 
@@ -634,11 +787,8 @@ void GoogleCalendar::fetchCalendarList()
             cals.append({QStringLiteral("primary"), QLatin1String(kDefaultColor)});
         }
 
-        m_batchId += 1;
-        const int currentBatch = m_batchId;
-        m_pendingCalendars = cals.size();
-        m_succeededCalendars = 0;
-        m_batchEvents.clear();
+        m_pendingCalendars += cals.size();
+        m_pendingProviders -= 1;
 
         const QDate today = QDate::currentDate();
         const QDate minDate = QDate(today.year(), today.month(), 1).addDays(-7);
@@ -650,8 +800,68 @@ void GoogleCalendar::fetchCalendarList()
 
         for (const CalendarRef& cal : cals)
         {
-            fetchEventsForCalendar(currentBatch, cal, timeMin, timeMax);
+            fetchEventsForCalendar(batchId, cal, timeMin, timeMax);
         }
+        maybeFinalizeBatch(batchId);
+    });
+}
+
+void GoogleCalendar::fetchMicrosoftCalendarList(int batchId)
+{
+    m_msTokenStore.ensureValidToken(m_network, [this, batchId](bool ok, const QString& accessToken, const QString&) {
+        if (batchId != m_batchId) return;
+        if (!ok)
+        {
+            m_batchErrors.append(QStringLiteral("Microsoft Calendar token error"));
+            m_pendingProviders -= 1;
+            maybeFinalizeBatch(batchId);
+            return;
+        }
+
+        QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/calendars?$top=20&$select=id,hexColor"))};
+        req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+        req.setTransferTimeout(12000);
+        QNetworkReply* reply = m_network.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, accessToken]() {
+            const QByteArray raw = reply->readAll();
+            const bool netOk = (reply->error() == QNetworkReply::NoError);
+            reply->deleteLater();
+            if (batchId != m_batchId) return;
+            if (!netOk)
+            {
+                m_batchErrors.append(QStringLiteral("Could not load Microsoft calendars"));
+                m_pendingProviders -= 1;
+                maybeFinalizeBatch(batchId);
+                return;
+            }
+
+            QList<CalendarRef> cals;
+            for (const QJsonValue& val : QJsonDocument::fromJson(raw).object().value(QStringLiteral("value")).toArray())
+            {
+                const QJsonObject obj = val.toObject();
+                const QString id = obj.value(QStringLiteral("id")).toString();
+                if (id.isEmpty()) continue;
+                QString col = obj.value(QStringLiteral("hexColor")).toString();
+                if (col.isEmpty()) col = QLatin1String(kDefaultMsColor);
+                cals.append({id, col});
+                if (cals.size() >= kMaxCalendars) break;
+            }
+
+            m_pendingCalendars += cals.size();
+            m_pendingProviders -= 1;
+
+            const QDate today = QDate::currentDate();
+            const QDate minDate = QDate(today.year(), today.month(), 1).addDays(-7);
+            const QDate maxDate = QDate(today.year(), today.month(), today.daysInMonth()).addDays(45);
+            const QString timeMin = QDateTime(minDate, QTime(0, 0, 0), QTimeZone::UTC).toString(Qt::ISODate);
+            const QString timeMax = QDateTime(maxDate, QTime(23, 59, 59), QTimeZone::UTC).toString(Qt::ISODate);
+
+            for (const CalendarRef& cal : cals)
+            {
+                fetchMicrosoftEventsForCalendar(batchId, cal, timeMin, timeMax, accessToken);
+            }
+            maybeFinalizeBatch(batchId);
+        });
     });
 }
 
@@ -677,25 +887,58 @@ void GoogleCalendar::fetchEventsForCalendar(int batchId, const CalendarRef& cal,
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         reply->deleteLater();
-
-        if (batchId != m_batchId)
-        {
-            return;
-        }
-
+        if (batchId != m_batchId) return;
         if (ok)
         {
             m_succeededCalendars += 1;
-            const auto parsed = GoogleCalendarUtil::parseEventsJson(raw, cal.id, cal.color);
-            m_batchEvents.append(parsed);
+            m_batchEvents.append(GoogleCalendarUtil::parseEventsJson(raw, cal.id, cal.color));
         }
-
         m_pendingCalendars -= 1;
-        if (m_pendingCalendars <= 0)
-        {
-            finalizeBatch();
-        }
+        maybeFinalizeBatch(batchId);
     });
+}
+
+void GoogleCalendar::fetchMicrosoftEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin,
+                                                     const QString& timeMax, const QString& accessToken)
+{
+    const QString encodedId = QString::fromLatin1(QUrl::toPercentEncoding(cal.id));
+    QUrl url(QStringLiteral("https://graph.microsoft.com/v1.0/me/calendars/%1/calendarView").arg(encodedId));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("startDateTime"), timeMin);
+    query.addQueryItem(QStringLiteral("endDateTime"), timeMax);
+    query.addQueryItem(QStringLiteral("$top"), QStringLiteral("100"));
+    query.addQueryItem(QStringLiteral("$select"), QStringLiteral("id,subject,location,webLink,start,end,isAllDay,isCancelled"));
+    url.setQuery(query);
+
+    QNetworkRequest req{url};
+    req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+    req.setRawHeader("Prefer", "outlook.timezone=\"UTC\"");
+    req.setTransferTimeout(12000);
+
+    QNetworkReply* reply = m_network.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, batchId, cal]() {
+        const QByteArray raw = reply->readAll();
+        const bool ok = (reply->error() == QNetworkReply::NoError);
+        reply->deleteLater();
+        if (batchId != m_batchId) return;
+        if (ok)
+        {
+            m_succeededCalendars += 1;
+            m_batchEvents.append(
+                GoogleCalendarUtil::parseMicrosoftEventsJson(raw, QStringLiteral("ms:") + cal.id, cal.color));
+        }
+        m_pendingCalendars -= 1;
+        maybeFinalizeBatch(batchId);
+    });
+}
+
+void GoogleCalendar::maybeFinalizeBatch(int batchId)
+{
+    if (batchId != m_batchId) return;
+    if (m_pendingProviders <= 0 && m_pendingCalendars <= 0)
+    {
+        finalizeBatch();
+    }
 }
 
 void GoogleCalendar::finalizeBatch()
@@ -703,7 +946,8 @@ void GoogleCalendar::finalizeBatch()
     setLoading(false);
     if (m_succeededCalendars == 0)
     {
-        setError(QStringLiteral("Could not load calendar events"));
+        setError(m_batchErrors.isEmpty() ? QStringLiteral("Could not load calendar events")
+                                         : m_batchErrors.join(QStringLiteral(" · ")));
         return;
     }
 
@@ -813,6 +1057,39 @@ void GoogleCalendar::createQuickEvent(const QString& title, const QString& dateI
     if (!date.isValid())
     {
         emit quickEventCreated(false, QStringLiteral("Invalid date."));
+        return;
+    }
+
+    if (!m_googleEnabled && m_msEnabled)
+    {
+        const QByteArray payload = GoogleCalendarUtil::buildMicrosoftQuickAddPayload(
+            title, dateIso, startTimeHHMM, durationMinutes, QTimeZone::systemTimeZone());
+        m_msTokenStore.ensureValidToken(m_network, [this, payload](bool ok, const QString& accessToken, const QString&) {
+            if (!ok)
+            {
+                emit quickEventCreated(false, QStringLiteral("Could not refresh Microsoft token."));
+                return;
+            }
+            QNetworkRequest req{QUrl(QStringLiteral("https://graph.microsoft.com/v1.0/me/events"))};
+            req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            req.setTransferTimeout(12000);
+            QNetworkReply* reply = m_network.post(req, payload);
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                const bool netOk = (reply->error() == QNetworkReply::NoError);
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                reply->deleteLater();
+                if (netOk && status >= 200 && status < 300)
+                {
+                    emit quickEventCreated(true, QStringLiteral("Event added."));
+                    refresh();
+                }
+                else
+                {
+                    emit quickEventCreated(false, QStringLiteral("Failed to create event (HTTP %1).").arg(status));
+                }
+            });
+        });
         return;
     }
 

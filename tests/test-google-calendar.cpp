@@ -102,6 +102,41 @@ class TestGoogleCalendar : public QObject
         QCOMPARE(list.size(), 3);
         QCOMPARE(list, QStringList({QStringLiteral("#ff0000"), QStringLiteral("#00ff00"), QStringLiteral("#0000ff")}));
     }
+
+    void testMicrosoftEventsAndQuickAdd()
+    {
+        const QByteArray raw =
+            "{\"value\":["
+            "{\"id\":\"m1\",\"subject\":\"Summit\",\"isAllDay\":true,\"isCancelled\":false,"
+            "\"start\":{\"dateTime\":\"2026-12-28T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"end\":{\"dateTime\":\"2026-12-30T00:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"location\":{\"displayName\":\"Wellington\"}},"
+            "{\"id\":\"m2\",\"subject\":\"Cancelled\",\"isCancelled\":true,"
+            "\"start\":{\"dateTime\":\"2026-12-29T09:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"end\":{\"dateTime\":\"2026-12-29T10:00:00.0000000\",\"timeZone\":\"UTC\"}},"
+            "{\"id\":\"m3\",\"subject\":\"Review\",\"isAllDay\":false,"
+            "\"start\":{\"dateTime\":\"2026-12-30T10:00:00.0000000\",\"timeZone\":\"UTC\"},"
+            "\"end\":{\"dateTime\":\"2026-12-30T11:00:00.0000000\",\"timeZone\":\"UTC\"}}"
+            "]}";
+        const auto events = GoogleCalendarUtil::parseMicrosoftEventsJson(
+            raw, QStringLiteral("ms:cal1"), QStringLiteral("#0078d4"));
+        QCOMPARE(events.size(), 2);
+        QCOMPARE(events[0].startDateKey, QStringLiteral("2026-12-28"));
+        QCOMPARE(events[0].endDateKey, QStringLiteral("2026-12-29"));
+        QVERIFY(events[0].allDay);
+        QCOMPARE(events[1].id, QStringLiteral("m3"));
+        QVERIFY(!events[1].allDay);
+
+        const QJsonObject qa = QJsonDocument::fromJson(
+            GoogleCalendarUtil::buildMicrosoftQuickAddPayload(
+                QStringLiteral("Call"), QStringLiteral("2026-12-30"), QStringLiteral("14:00"), 30, QTimeZone::UTC))
+            .object();
+        QCOMPARE(qa.value(QStringLiteral("subject")).toString(), QStringLiteral("Call"));
+        QCOMPARE(qa.value(QStringLiteral("start")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2026-12-30T14:00:00"));
+        QCOMPARE(qa.value(QStringLiteral("end")).toObject().value(QStringLiteral("dateTime")).toString(),
+                 QStringLiteral("2026-12-30T14:30:00"));
+    }
 };
 
 QTEST_MAIN(TestGoogleCalendar)

@@ -17,6 +17,8 @@
 
 #include <functional>
 
+#include "microsoft-token.hpp"
+
 namespace GoogleWorkspaceUtil
 {
 
@@ -56,6 +58,11 @@ QList<TaskItem> parseTasksJson(const QByteArray& raw, const QString& listId, con
                                const QDate& today);
 QByteArray buildCreateTaskPayload(const QString& title, const QString& dueDateIso);
 QList<ContactItem> parseContactsJson(const QByteArray& raw);
+QList<TaskListItem> parseMicrosoftTaskListsJson(const QByteArray& raw);
+QList<TaskItem> parseMicrosoftTasksJson(const QByteArray& raw, const QString& listId, const QString& listTitle,
+                                        const QDate& today);
+QByteArray buildMicrosoftCreateTaskPayload(const QString& title, const QString& dueDateIso);
+QList<ContactItem> parseMicrosoftContactsJson(const QByteArray& raw);
 
 } // namespace GoogleWorkspaceUtil
 
@@ -105,14 +112,21 @@ class GoogleWorkspace : public QObject
 
   private:
     QString oauthFilePath() const;
+    QString msOAuthFilePath() const;
     bool loadOAuthState();
     bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
     void ensureValidToken(std::function<void(bool ok)> done);
-    void fetchTaskLists();
+    void fetchTaskLists(int batchId);
+    void fetchMicrosoftTaskLists(int batchId);
     void fetchTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list);
+    void fetchMicrosoftTasksForList(int batchId, const GoogleWorkspaceUtil::TaskListItem& list,
+                                    const QString& accessToken);
+    void maybeFinalizeTasksBatch(int batchId);
     void finalizeTasksBatch();
     void rebuildTasks();
-    void fetchContacts();
+    void fetchContacts(int batchId);
+    void fetchMicrosoftContacts(int batchId);
+    void maybeFinalizeContactsBatch(int batchId);
     void setTasksLoading(bool value);
     void setTasksError(const QString& value);
     void setContactsLoading(bool value);
@@ -125,6 +139,12 @@ class GoogleWorkspace : public QObject
     QString m_accessToken;
     QString m_refreshToken;
     qint64 m_expiryEpoch = 0;
+
+    MicrosoftTokenStore m_msTokenStore;
+    bool m_googleTasksEnabled = false;
+    bool m_msTasksEnabled = false;
+    bool m_googleContactsEnabled = false;
+    bool m_msContactsEnabled = false;
 
     bool m_tasksEnabled = false;
     bool m_tasksLoading = false;
@@ -146,7 +166,16 @@ class GoogleWorkspace : public QObject
     QTimer m_contactsTimer;
 
     int m_taskBatchId = 0;
+    int m_pendingTaskProviders = 0;
     int m_pendingLists = 0;
     int m_succeededLists = 0;
+    QList<GoogleWorkspaceUtil::TaskListItem> m_batchLists;
     QList<GoogleWorkspaceUtil::TaskItem> m_batchTasks;
+    QStringList m_taskErrors;
+
+    int m_contactBatchId = 0;
+    int m_pendingContactProviders = 0;
+    int m_succeededContactProviders = 0;
+    QList<GoogleWorkspaceUtil::ContactItem> m_batchContacts;
+    QStringList m_contactErrors;
 };

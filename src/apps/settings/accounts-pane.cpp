@@ -646,13 +646,19 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
     connect(ms_open_onedrive_btn, &QPushButton::clicked, this, &AccountsPane::openOneDriveFolder);
     od_row->addWidget(ms_open_onedrive_btn);
 
+    auto* ms_open_notes_btn = new QPushButton(QStringLiteral("Open Notes"));
+    connect(ms_open_notes_btn, &QPushButton::clicked, this,
+            []() { QProcess::startDetached(QStringLiteral("mavernix-notes"), {}); });
+    od_row->addWidget(ms_open_notes_btn);
+
     ms_remount_btn = new QPushButton(QStringLiteral("Remount"));
     connect(ms_remount_btn, &QPushButton::clicked, this, [this]() { ms_manager->remountOneDrive(); });
     od_row->addWidget(ms_remount_btn);
     ms_svc_col->addLayout(od_row);
 
     auto* od_note = new QLabel(QStringLiteral(
-        "Mounts your OneDrive via rclone VFS at ~/OneDrive and adds it to Finder and Dolphin sidebars."));
+        "Mounts your OneDrive via rclone VFS at ~/OneDrive, adds it to Finder and Dolphin sidebars, and syncs "
+        "Notes in ~/OneDrive/Notes."));
     od_note->setWordWrap(true);
     od_note->setFont(scaled_font(od_note->font(), small_words_scale));
     od_note->setContentsMargins(24, 0, 0, 2);
@@ -660,32 +666,30 @@ AccountsPane::AccountsPane(Choices& choices, QWidget* parent) : QWidget(parent),
 
     ms_svc_col->addWidget(makeDivider());
 
-    ms_calendar_check = new QCheckBox(QStringLiteral("Calendar \u2014 Outlook / Microsoft 365 calendars"));
+    ms_calendar_check = new QCheckBox(QStringLiteral("Calendar \u2014 Calendar app, desktop widget & menu bar"));
     connect(ms_calendar_check, &QCheckBox::toggled, this,
             [this](bool on) { ms_manager->setServiceToggle(QStringLiteral("calendar"), on); });
-    ms_svc_col->addWidget(ms_calendar_check);
+    makeServiceRow(ms_svc_col, ms_calendar_check,
+                   QStringLiteral("Syncs Outlook / Microsoft 365 calendars to Calendar, desktop widget, and menu bar clock."),
+                   QStringLiteral("mavernix-calendar"));
 
     ms_svc_col->addWidget(makeDivider());
 
-    ms_tasks_check = new QCheckBox(QStringLiteral("Reminders \u2014 Microsoft To Do lists & tasks"));
+    ms_tasks_check = new QCheckBox(QStringLiteral("Reminders \u2014 Reminders app & desktop widget"));
     connect(ms_tasks_check, &QCheckBox::toggled, this,
             [this](bool on) { ms_manager->setServiceToggle(QStringLiteral("tasks"), on); });
-    ms_svc_col->addWidget(ms_tasks_check);
+    makeServiceRow(ms_svc_col, ms_tasks_check,
+                   QStringLiteral("Syncs Microsoft To Do lists and checklist subtasks to Reminders and desktop widget."),
+                   QStringLiteral("mavernix-reminders"));
 
     ms_svc_col->addWidget(makeDivider());
 
-    ms_contacts_check = new QCheckBox(QStringLiteral("Contacts \u2014 Outlook / Microsoft 365 people"));
+    ms_contacts_check = new QCheckBox(QStringLiteral("Contacts \u2014 Contacts app & desktop widget"));
     connect(ms_contacts_check, &QCheckBox::toggled, this,
             [this](bool on) { ms_manager->setServiceToggle(QStringLiteral("contacts"), on); });
-    ms_svc_col->addWidget(ms_contacts_check);
-
-    auto* phase_note = new QLabel(QStringLiteral(
-        "Calendar, Reminders, and Contacts sync preferences are saved now and will populate the native apps "
-        "in the next update (Phase 48B); OneDrive mounting works immediately."));
-    phase_note->setWordWrap(true);
-    phase_note->setFont(scaled_font(phase_note->font(), small_words_scale));
-    phase_note->setContentsMargins(24, 2, 0, 0);
-    ms_svc_col->addWidget(phase_note);
+    makeServiceRow(ms_svc_col, ms_contacts_check,
+                   QStringLiteral("Syncs Outlook / Microsoft 365 contacts, folders, and photos to Contacts and desktop widget."),
+                   QStringLiteral("mavernix-contacts"));
 
     m_root->addWidget(ms_services_card);
     m_root->addStretch();

@@ -233,6 +233,7 @@ class NotesWindow : public QMainWindow
     FinderThemeEngine m_themeEngine;
     FinderThemeSpec m_theme;
     NotesStore m_primaryStore;
+    std::unique_ptr<NotesStore> m_oneDriveStore;
     std::unique_ptr<NotesStore> m_localStore;
     NotesStoreUtil::NotesPrefs m_prefs;
 

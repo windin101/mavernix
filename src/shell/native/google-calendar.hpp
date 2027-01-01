@@ -1,7 +1,5 @@
-// Google Calendar API v3 provider for the Calendar desktop widget and menu bar
-// ClockPopover. Reads and refreshes tokens from ~/.config/mavernix/google-oauth.json
-// (mode 600), polls every 5 minutes, emits pre-meeting desktop notifications, and
-// supports quick-adding events.
+// Multi-provider Calendar provider (Google Calendar API v3 + Microsoft Graph)
+// for the Calendar desktop widget and menu bar ClockPopover.
 
 #pragma once
 
@@ -20,6 +18,8 @@
 #include <QVariantMap>
 
 #include <functional>
+
+#include "microsoft-token.hpp"
 
 namespace GoogleCalendarUtil
 {
@@ -41,9 +41,13 @@ struct CalendarEvent
 };
 
 QList<CalendarEvent> parseEventsJson(const QByteArray& raw, const QString& calendarId, const QString& calendarColor);
+QList<CalendarEvent> parseMicrosoftEventsJson(const QByteArray& raw, const QString& calendarId,
+                                                const QString& calendarColor);
 QStringList eventDateKeys(const CalendarEvent& ev);
 QByteArray buildQuickAddPayload(const QString& title, const QString& dateIso, const QString& startTimeHHMM,
                                 int durationMinutes, const QTimeZone& tz);
+QByteArray buildMicrosoftQuickAddPayload(const QString& title, const QString& dateIso, const QString& startTimeHHMM,
+                                         int durationMinutes, const QTimeZone& tz);
 QVariantMap buildDayDotsMap(const QList<CalendarEvent>& events);
 
 } // namespace GoogleCalendarUtil
@@ -91,11 +95,16 @@ class GoogleCalendar : public QObject
     };
 
     QString oauthFilePath() const;
+    QString msOAuthFilePath() const;
     bool loadOAuthState();
     bool saveUpdatedToken(const QString& accessToken, const QString& refreshToken, qint64 expiryEpoch);
     void ensureValidToken(std::function<void(bool ok)> done);
-    void fetchCalendarList();
+    void fetchCalendarList(int batchId);
+    void fetchMicrosoftCalendarList(int batchId);
     void fetchEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin, const QString& timeMax);
+    void fetchMicrosoftEventsForCalendar(int batchId, const CalendarRef& cal, const QString& timeMin,
+                                         const QString& timeMax, const QString& accessToken);
+    void maybeFinalizeBatch(int batchId);
     void finalizeBatch();
     void rebuildViews();
     void checkReminders();
@@ -114,6 +123,9 @@ class GoogleCalendar : public QObject
     QString m_refreshToken;
     qint64 m_expiryEpoch = 0;
 
+    MicrosoftTokenStore m_msTokenStore;
+    bool m_googleEnabled = false;
+    bool m_msEnabled = false;
     bool m_enabled = false;
     bool m_loading = false;
     QString m_error;
@@ -131,8 +143,10 @@ class GoogleCalendar : public QObject
     QTimer m_reminderTimer;
 
     int m_batchId = 0;
+    int m_pendingProviders = 0;
     int m_pendingCalendars = 0;
     int m_succeededCalendars = 0;
     QList<GoogleCalendarUtil::CalendarEvent> m_batchEvents;
+    QStringList m_batchErrors;
     QSet<QString> m_notifiedKeys;
 };
