@@ -372,15 +372,15 @@ ContactsWindow::ContactsWindow(QWidget* parent)
                 m_pendingSelectContactId.clear();
             }
         }
-        m_readOnlyBanner->setVisible(m_client.isEnabled() && !m_client.hasWriteScope());
+        m_readOnlyBanner->setVisible(m_client.isGoogleEnabled() && !m_client.hasGoogleWriteScope());
         rebuildSidebarLists();
         rebuildContactList();
         refreshPopoutWindows();
         updateActionStates();
         if (!m_client.isEnabled() && m_client.contacts().isEmpty())
         {
-            showEmptyState(QStringLiteral("Google Contacts Not Connected"),
-                           QStringLiteral("Sign in with Google in Internet Accounts to view your contacts."), true);
+            showEmptyState(QStringLiteral("Contacts Not Connected"),
+                           QStringLiteral("Sign in with Google or Microsoft in Internet Accounts to view your contacts."), true);
         }
     });
     connect(&m_client, &ContactsClient::contactCreated, this, [this](const QString& resId) {
@@ -720,6 +720,8 @@ void ContactsWindow::setupUi()
         const QString id = item->data(Qt::UserRole + 1).toString();
         if (kind == QLatin1String("all")) selectSidebarFilter(SidebarFilter::AllContacts);
         else if (kind == QLatin1String("starred")) selectSidebarFilter(SidebarFilter::Starred);
+        else if (kind == QLatin1String("account_google")) selectSidebarFilter(SidebarFilter::AccountGoogle);
+        else if (kind == QLatin1String("account_microsoft")) selectSidebarFilter(SidebarFilter::AccountMicrosoft);
         else if (kind == QLatin1String("group")) selectSidebarFilter(SidebarFilter::Group, id);
         else if (kind == QLatin1String("lastImport")) selectSidebarFilter(SidebarFilter::LastImport);
         else if (kind == QLatin1String("birthdays")) selectSidebarFilter(SidebarFilter::BirthdaysThisMonth);
@@ -1196,6 +1198,10 @@ QString ContactsWindow::activeListDisplayName() const
         return QStringLiteral("All Contacts");
     case SidebarFilter::Starred:
         return QStringLiteral("Starred");
+    case SidebarFilter::AccountGoogle:
+        return QStringLiteral("Google");
+    case SidebarFilter::AccountMicrosoft:
+        return QStringLiteral("Microsoft");
     case SidebarFilter::LastImport:
         return QStringLiteral("Last Import");
     case SidebarFilter::BirthdaysThisMonth:
@@ -1245,29 +1251,66 @@ void ContactsWindow::rebuildSidebarLists()
     const auto& all = m_client.contacts();
     int starredCount = 0;
     int bdayCount = 0;
+    int googleCount = 0;
+    int msCount = 0;
     const int thisMonth = QDate::currentDate().month();
     for (const auto& c : all)
     {
         if (c.starred) ++starredCount;
         if (c.birthdayMonth == thisMonth) ++bdayCount;
+        if (c.provider == ContactsApiUtil::ContactProvider::Microsoft) ++msCount;
+        else ++googleCount;
     }
 
-    addHeader(QStringLiteral("GOOGLE"));
     addRow(QStringLiteral("All Contacts   (%1)").arg(all.size()), QStringLiteral("all"), QString(),
            QColor(m_accentHex), QStringLiteral("A"), m_filter == SidebarFilter::AllContacts);
     addRow(QStringLiteral("Starred   (%1)").arg(starredCount), QStringLiteral("starred"), QString(),
            QColor(0xff, 0x9f, 0x0a), QStringLiteral("\u2605"), m_filter == SidebarFilter::Starred);
 
+    bool hasGoogleGroups = false;
+    bool hasMsGroups = false;
     for (const auto& g : m_client.groups())
     {
-        int cnt = 0;
-        for (const auto& c : all)
+        if (g.provider == ContactsApiUtil::ContactProvider::Microsoft) hasMsGroups = true;
+        else hasGoogleGroups = true;
+    }
+
+    if (m_client.isGoogleEnabled() || googleCount > 0 || hasGoogleGroups)
+    {
+        addHeader(QStringLiteral("GOOGLE"));
+        addRow(QStringLiteral("All Google   (%1)").arg(googleCount), QStringLiteral("account_google"), QString(),
+               QColor(0x42, 0x85, 0xf4), QStringLiteral("G"), m_filter == SidebarFilter::AccountGoogle);
+        for (const auto& g : m_client.groups())
         {
-            if (c.groupIds.contains(g.groupId)) ++cnt;
+            if (g.provider != ContactsApiUtil::ContactProvider::Google) continue;
+            int cnt = 0;
+            for (const auto& c : all)
+            {
+                if (c.groupIds.contains(g.groupId)) ++cnt;
+            }
+            addRow(QStringLiteral("%1   (%2)").arg(g.name).arg(cnt), QStringLiteral("group"), g.groupId,
+                   QColor(0x58, 0x56, 0xd6), g.name.left(1).toUpper(),
+                   m_filter == SidebarFilter::Group && m_selectedGroupId == g.groupId);
         }
-        addRow(QStringLiteral("%1   (%2)").arg(g.name).arg(cnt), QStringLiteral("group"), g.groupId,
-               QColor(0x58, 0x56, 0xd6), g.name.left(1).toUpper(),
-               m_filter == SidebarFilter::Group && m_selectedGroupId == g.groupId);
+    }
+
+    if (m_client.isMicrosoftEnabled() || msCount > 0 || hasMsGroups)
+    {
+        addHeader(QStringLiteral("MICROSOFT"));
+        addRow(QStringLiteral("All Microsoft   (%1)").arg(msCount), QStringLiteral("account_microsoft"), QString(),
+               QColor(0x00, 0x78, 0xd4), QStringLiteral("M"), m_filter == SidebarFilter::AccountMicrosoft);
+        for (const auto& g : m_client.groups())
+        {
+            if (g.provider != ContactsApiUtil::ContactProvider::Microsoft) continue;
+            int cnt = 0;
+            for (const auto& c : all)
+            {
+                if (c.groupIds.contains(g.groupId)) ++cnt;
+            }
+            addRow(QStringLiteral("%1   (%2)").arg(g.name).arg(cnt), QStringLiteral("group"), g.groupId,
+                   QColor(0x00, 0xa4, 0xef), g.name.left(1).toUpper(),
+                   m_filter == SidebarFilter::Group && m_selectedGroupId == g.groupId);
+        }
     }
 
     addHeader(QStringLiteral("SMART LISTS"));
@@ -1324,6 +1367,12 @@ QList<ContactsApiUtil::ContactDetail> ContactsWindow::contactsForCurrentFilter()
             break;
         case SidebarFilter::Starred:
             keep = c.starred;
+            break;
+        case SidebarFilter::AccountGoogle:
+            keep = (c.provider == ContactsApiUtil::ContactProvider::Google);
+            break;
+        case SidebarFilter::AccountMicrosoft:
+            keep = (c.provider == ContactsApiUtil::ContactProvider::Microsoft);
             break;
         case SidebarFilter::Group:
             keep = c.groupIds.contains(m_selectedGroupId);
@@ -2014,6 +2063,19 @@ void ContactsWindow::enterEditMode(const ContactsApiUtil::ContactDetail& existin
 
     if (isNew)
     {
+        if (m_filter == SidebarFilter::AccountMicrosoft ||
+            (m_filter == SidebarFilter::Group && ContactsApiUtil::isMicrosoftId(m_selectedGroupId)))
+        {
+            m_editDraft.provider = ContactsApiUtil::ContactProvider::Microsoft;
+        }
+        else if (m_client.isGoogleEnabled() && m_client.hasGoogleWriteScope())
+        {
+            m_editDraft.provider = ContactsApiUtil::ContactProvider::Google;
+        }
+        else if (m_client.isMicrosoftEnabled())
+        {
+            m_editDraft.provider = ContactsApiUtil::ContactProvider::Microsoft;
+        }
         for (const QString& f : m_store.defaultTemplateFields)
         {
             m_visibleOptionalFields.insert(f);
@@ -2038,6 +2100,7 @@ void ContactsWindow::cancelEditMode()
     m_editIsNew = false;
     m_pendingPhotoBytes.clear();
     m_pendingPhotoDelete = false;
+    m_edAccountCombo = nullptr;
     m_edPrefix = m_edFirst = m_edMiddle = m_edLast = m_edSuffix = nullptr;
     m_edPhoneticFirst = m_edPhoneticLast = m_edNickname = nullptr;
     m_edCompany = m_edJobTitle = m_edDepartment = nullptr;
@@ -2135,6 +2198,11 @@ void ContactsWindow::removeContactPhoto()
 void ContactsWindow::collectEditorDraft()
 {
     if (!m_editMode) return;
+    if (m_edAccountCombo)
+    {
+        m_editDraft.provider =
+            static_cast<ContactsApiUtil::ContactProvider>(m_edAccountCombo->currentData().toInt());
+    }
     if (m_edPrefix) m_editDraft.honorificPrefix = m_edPrefix->text().trimmed();
     if (m_edFirst) m_editDraft.givenName = m_edFirst->text().trimmed();
     if (m_edMiddle) m_editDraft.middleName = m_edMiddle->text().trimmed();
@@ -2232,6 +2300,7 @@ void ContactsWindow::collectEditorDraft()
 void ContactsWindow::rebuildInlineEditor()
 {
     resetDetailContainer();
+    m_edAccountCombo = nullptr;
     m_edPrefix = m_edFirst = m_edMiddle = m_edLast = m_edSuffix = nullptr;
     m_edPhoneticFirst = m_edPhoneticLast = m_edNickname = nullptr;
     m_edCompany = m_edJobTitle = m_edDepartment = nullptr;
@@ -2410,6 +2479,21 @@ void ContactsWindow::rebuildInlineEditor()
     compRow->addWidget(m_edCompany, 1);
     compRow->addWidget(m_edIsCompany);
     nameCol->addLayout(compRow);
+
+    if (m_editIsNew && m_client.isGoogleEnabled() && m_client.hasGoogleWriteScope() && m_client.isMicrosoftEnabled())
+    {
+        auto* acctRow = new QHBoxLayout();
+        acctRow->addWidget(new QLabel(QStringLiteral("Account:"), hdrCard));
+        m_edAccountCombo = new QComboBox(hdrCard);
+        m_edAccountCombo->addItem(QStringLiteral("Google"), static_cast<int>(ContactsApiUtil::ContactProvider::Google));
+        m_edAccountCombo->addItem(QStringLiteral("Microsoft"),
+                                  static_cast<int>(ContactsApiUtil::ContactProvider::Microsoft));
+        m_edAccountCombo->setCurrentIndex(
+            m_editDraft.provider == ContactsApiUtil::ContactProvider::Microsoft ? 1 : 0);
+        applyFinderComboPalette(m_edAccountCombo, m_theme);
+        acctRow->addWidget(m_edAccountCombo, 1);
+        nameCol->addLayout(acctRow);
+    }
 
     if (m_visibleOptionalFields.contains(QStringLiteral("jobTitle")) ||
         m_visibleOptionalFields.contains(QStringLiteral("department")))
@@ -2733,6 +2817,19 @@ void ContactsWindow::commitInlineEdit()
 
     if (isNew)
     {
+        if (m_filter == SidebarFilter::AccountMicrosoft ||
+            (m_filter == SidebarFilter::Group && ContactsApiUtil::isMicrosoftId(m_selectedGroupId)))
+        {
+            m_editDraft.provider = ContactsApiUtil::ContactProvider::Microsoft;
+        }
+        else if (m_client.isGoogleEnabled() && m_client.hasGoogleWriteScope())
+        {
+            m_editDraft.provider = ContactsApiUtil::ContactProvider::Google;
+        }
+        else if (m_client.isMicrosoftEnabled())
+        {
+            m_editDraft.provider = ContactsApiUtil::ContactProvider::Microsoft;
+        }
         const QStringList initGroups = draft.groupIds;
         m_client.createContact(draft, [this, initGroups, photoBytes](const QString& newId) {
             for (const QString& gId : initGroups)
@@ -2766,6 +2863,43 @@ void ContactsWindow::commitInlineEdit()
 
 void ContactsWindow::promptNewGroup()
 {
+    if (m_client.isGoogleEnabled() && m_client.hasGoogleWriteScope() && m_client.isMicrosoftEnabled())
+    {
+        QDialog dlg(this);
+        dlg.setWindowTitle(QStringLiteral("New List"));
+        dlg.setStyleSheet(finderDialogStylesheet(m_theme));
+        auto* lay = new QVBoxLayout(&dlg);
+        auto* form = new QFormLayout();
+        auto* nameEdit = new QLineEdit(&dlg);
+        nameEdit->setPlaceholderText(QStringLiteral("List name"));
+        form->addRow(QStringLiteral("Name:"), nameEdit);
+        auto* acctCombo = new QComboBox(&dlg);
+        acctCombo->addItem(QStringLiteral("Google"), static_cast<int>(ContactsApiUtil::ContactProvider::Google));
+        acctCombo->addItem(QStringLiteral("Microsoft"), static_cast<int>(ContactsApiUtil::ContactProvider::Microsoft));
+        if (m_filter == SidebarFilter::AccountMicrosoft ||
+            (m_filter == SidebarFilter::Group && ContactsApiUtil::isMicrosoftId(m_selectedGroupId)))
+        {
+            acctCombo->setCurrentIndex(1);
+        }
+        applyFinderComboPalette(acctCombo, m_theme);
+        form->addRow(QStringLiteral("Account:"), acctCombo);
+        lay->addLayout(form);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        lay->addWidget(buttons);
+        if (dlg.exec() == QDialog::Accepted)
+        {
+            const QString name = nameEdit->text().trimmed();
+            if (!name.isEmpty())
+            {
+                const auto provider = static_cast<ContactsApiUtil::ContactProvider>(acctCombo->currentData().toInt());
+                m_client.createGroup(name, provider);
+            }
+        }
+        return;
+    }
+
     bool ok = false;
     const QString name =
         QInputDialog::getText(this, QStringLiteral("New List"), QStringLiteral("List name:"), QLineEdit::Normal,
@@ -3377,17 +3511,20 @@ void ContactsWindow::showContactContextMenu(const ContactsApiUtil::ContactDetail
 
     QHash<QAction*, QString> addMap;
     QHash<QAction*, QString> remMap;
-    if (!m_client.groups().isEmpty() && m_client.hasWriteScope())
+    if (contact.provider == ContactsApiUtil::ContactProvider::Google &&
+        !m_client.groups().isEmpty() && m_client.hasGoogleWriteScope())
     {
         auto* grpMenu = menu.addMenu(QStringLiteral("Lists"));
         for (const auto& g : m_client.groups())
         {
+            if (g.provider != ContactsApiUtil::ContactProvider::Google) continue;
             const bool inGroup = contact.groupIds.contains(g.groupId);
             QAction* act = grpMenu->addAction(
                 inGroup ? QStringLiteral("\u2713  %1").arg(g.name) : QStringLiteral("    %1").arg(g.name));
             if (inGroup) remMap.insert(act, g.groupId);
             else addMap.insert(act, g.groupId);
         }
+        if (grpMenu->isEmpty()) grpMenu->menuAction()->setVisible(false);
     }
 
     auto* myCardAct = menu.addAction(QStringLiteral("Make This My Card"));

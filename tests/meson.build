@@ -179,6 +179,7 @@ tests = {
     'contacts-api': {
         'sources': [
             test_sources / 'apps/common/google-token.cpp',
+            test_sources / 'apps/common/microsoft-token.cpp',
             test_sources / 'apps/common/secret-store.cpp',
             test_sources / 'apps/contacts/contacts-api.cpp',
             test_sources / 'apps/contacts/contacts-store.cpp',
@@ -186,6 +187,7 @@ tests = {
             qt.compile_moc(
                 headers: [
                     test_sources / 'apps/common/google-token.hpp',
+                    test_sources / 'apps/common/microsoft-token.hpp',
                     test_sources / 'apps/contacts/contacts-api.hpp',
                 ],
                 dependencies: qt_widgets,

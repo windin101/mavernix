@@ -1,4 +1,5 @@
 #include <QDate>
+#include <QJsonArray>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -407,6 +408,82 @@ class TestContactsApi : public QObject
         QVERIFY(merged.groupIds.contains(QStringLiteral("g2")));
         QVERIFY(merged.notes.contains(QStringLiteral("Neighbor")));
         QVERIFY(merged.notes.contains(QStringLiteral("Book club")));
+    }
+
+    void parseMicrosoftContactsAndFolders()
+    {
+        const QByteArray raw =
+            "{\"@odata.nextLink\":\"https://graph.microsoft.com/v1.0/me/contacts?$skip=200\","
+            "\"value\":[{"
+            "\"id\":\"C1\",\"changeKey\":\"ck1\",\"displayName\":\"Sam Taylor\","
+            "\"givenName\":\"Sam\",\"surname\":\"Taylor\",\"companyName\":\"KiwiCo\","
+            "\"jobTitle\":\"Engineer\",\"department\":\"Core\","
+            "\"emailAddresses\":[{\"address\":\"sam@kiwico.nz\"}],"
+            "\"mobilePhone\":\"021 111 222\",\"homePhones\":[\"09 333 444\"],"
+            "\"businessPhones\":[\"09 555 666\"],"
+            "\"homeAddress\":{\"street\":\"10 Oak Rd\",\"city\":\"Auckland\",\"postalCode\":\"1010\",\"countryOrRegion\":\"NZ\"},"
+            "\"birthday\":\"1990-05-14T00:00:00Z\",\"personalNotes\":\"Met at conf\","
+            "\"categories\":[\"Work\",\"Starred\"],\"parentFolderId\":\"F1\""
+            "}]}";
+
+        const auto contacts = ContactsApiUtil::parseMicrosoftContactsJson(raw);
+        QCOMPARE(contacts.size(), 1);
+        const auto& c = contacts[0];
+        QCOMPARE(c.resourceId, QStringLiteral("ms:C1"));
+        QCOMPARE(c.provider, ContactsApiUtil::ContactProvider::Microsoft);
+        QCOMPARE(c.organization, QStringLiteral("KiwiCo"));
+        QCOMPARE(c.emails, QStringList{QStringLiteral("sam@kiwico.nz")});
+        QCOMPARE(c.typedPhones.size(), 3);
+        QCOMPARE(c.typedAddresses.size(), 1);
+        QCOMPARE(c.typedAddresses[0].city, QStringLiteral("Auckland"));
+        QCOMPARE(c.birthdayYear, 1990);
+        QCOMPARE(c.birthdayMonth, 5);
+        QCOMPARE(c.birthdayDay, 14);
+        QCOMPARE(c.starred, true);
+        QVERIFY(c.groupIds.contains(QStringLiteral("ms:F1")));
+        QVERIFY(c.photoUrl.contains(QStringLiteral("graph.microsoft.com/v1.0/me/contacts/C1/photo/$value")));
+
+        QVERIFY(!ContactsApiUtil::extractMicrosoftNextLink(raw).isEmpty());
+        QVERIFY(ContactsApiUtil::extractMicrosoftNextLink("{\"@odata.nextLink\":\"https://evil.example/x\"}").isEmpty());
+
+        const auto folders = ContactsApiUtil::parseMicrosoftContactFoldersJson(
+            "{\"value\":[{\"id\":\"F1\",\"displayName\":\"Work\"}]}");
+        QCOMPARE(folders.size(), 1);
+        QCOMPARE(folders[0].groupId, QStringLiteral("ms:F1"));
+        QCOMPARE(folders[0].provider, ContactsApiUtil::ContactProvider::Microsoft);
+    }
+
+    void buildMicrosoftContactPayload()
+    {
+        ContactsApiUtil::ContactDetail d;
+        d.provider = ContactsApiUtil::ContactProvider::Microsoft;
+        d.givenName = QStringLiteral("Sam");
+        d.familyName = QStringLiteral("Taylor");
+        d.organization = QStringLiteral("KiwiCo");
+        d.typedEmails = {{QStringLiteral("work"), QStringLiteral("sam@kiwico.nz")}};
+        d.typedPhones = {{QStringLiteral("mobile"), QStringLiteral("021 111 222")},
+                         {QStringLiteral("home"), QStringLiteral("09 333 444")},
+                         {QStringLiteral("work"), QStringLiteral("09 555 666")}};
+        d.typedAddresses = {{QStringLiteral("home"), QStringLiteral("10 Oak Rd"), QStringLiteral("Auckland"),
+                             QString(), QStringLiteral("1010"), QStringLiteral("NZ"), QString()}};
+        d.birthdayYear = 0;
+        d.birthdayMonth = 5;
+        d.birthdayDay = 14;
+        d.notes = QStringLiteral("VIP");
+        d.categories = {QStringLiteral("Work")};
+        d.starred = true;
+
+        const QJsonObject obj = QJsonDocument::fromJson(ContactsApiUtil::buildMicrosoftContactPayload(d)).object();
+        QCOMPARE(obj.value(QStringLiteral("givenName")).toString(), QStringLiteral("Sam"));
+        QCOMPARE(obj.value(QStringLiteral("surname")).toString(), QStringLiteral("Taylor"));
+        QCOMPARE(obj.value(QStringLiteral("companyName")).toString(), QStringLiteral("KiwiCo"));
+        QCOMPARE(obj.value(QStringLiteral("mobilePhone")).toString(), QStringLiteral("021 111 222"));
+        QCOMPARE(obj.value(QStringLiteral("homePhones")).toArray().size(), 1);
+        QCOMPARE(obj.value(QStringLiteral("businessPhones")).toArray().size(), 1);
+        QCOMPARE(obj.value(QStringLiteral("birthday")).toString(), QStringLiteral("1604-05-14T00:00:00Z"));
+        const QStringList cats = obj.value(QStringLiteral("categories")).toVariant().toStringList();
+        QVERIFY(cats.contains(QStringLiteral("Work")));
+        QVERIFY(cats.contains(QStringLiteral("Starred")));
     }
 };
 

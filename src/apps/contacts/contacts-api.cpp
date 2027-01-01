@@ -11,6 +11,7 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 
 namespace
@@ -20,6 +21,7 @@ constexpr qint64 kMaxPhotoBytes = 4 * 1024 * 1024;
 constexpr int kMaxPages = 10;
 
 const char* const kPeopleBaseUrl = "https://people.googleapis.com/v1";
+const char* const kGraphContactsBaseUrl = "https://graph.microsoft.com/v1.0/me";
 const char* const kPersonFields =
     "names,nicknames,emailAddresses,phoneNumbers,organizations,addresses,"
     "biographies,birthdays,urls,relations,imClients,memberships,photos";
@@ -135,10 +137,68 @@ QString buildFormattedAddress(const ContactsApiUtil::PostalAddress& a)
     return lines.join(QLatin1Char('\n'));
 }
 
+QString extractGraphError(const QByteArray& body, const QString& fallback)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (doc.isObject())
+    {
+        const QString msg = doc.object().value(QStringLiteral("error")).toObject()
+                                .value(QStringLiteral("message")).toString().trimmed();
+        if (!msg.isEmpty())
+        {
+            return msg;
+        }
+    }
+    return fallback;
+}
+
+QByteArray detectImageContentType(const QByteArray& bytes)
+{
+    if (bytes.startsWith("\x89PNG\r\n\x1a\n"))
+    {
+        return "image/png";
+    }
+    if (bytes.startsWith("GIF87a") || bytes.startsWith("GIF89a"))
+    {
+        return "image/gif";
+    }
+    return "image/jpeg";
+}
+
+QJsonObject buildGraphAddress(const ContactsApiUtil::PostalAddress& pa)
+{
+    QJsonObject o;
+    if (!pa.street.trimmed().isEmpty()) o.insert(QStringLiteral("street"), pa.street.trimmed());
+    if (!pa.city.trimmed().isEmpty()) o.insert(QStringLiteral("city"), pa.city.trimmed());
+    if (!pa.region.trimmed().isEmpty()) o.insert(QStringLiteral("state"), pa.region.trimmed());
+    if (!pa.postalCode.trimmed().isEmpty()) o.insert(QStringLiteral("postalCode"), pa.postalCode.trimmed());
+    if (!pa.country.trimmed().isEmpty()) o.insert(QStringLiteral("countryOrRegion"), pa.country.trimmed());
+    return o;
+}
+
 } // namespace
 
 namespace ContactsApiUtil
 {
+
+bool isMicrosoftId(const QString& id)
+{
+    return id.startsWith(QLatin1String(kMicrosoftIdPrefix));
+}
+
+QString makeMicrosoftId(const QString& rawId)
+{
+    if (rawId.isEmpty())
+    {
+        return {};
+    }
+    return isMicrosoftId(rawId) ? rawId : (QLatin1String(kMicrosoftIdPrefix) + rawId);
+}
+
+QString stripMicrosoftIdPrefix(const QString& id)
+{
+    return isMicrosoftId(id) ? id.mid(static_cast<qsizetype>(std::strlen(kMicrosoftIdPrefix))) : id;
+}
 
 QList<ContactDetail> parseContactsJson(const QByteArray& raw)
 {
@@ -582,6 +642,373 @@ QByteArray buildPersonPayload(const ContactDetail& contact, bool includeEtag)
     return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
+QList<ContactDetail> parseMicrosoftContactsJson(const QByteArray& raw)
+{
+    QList<ContactDetail> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return out;
+    }
+
+    const QJsonArray items = doc.object().value(QStringLiteral("value")).toArray();
+    for (const QJsonValue& val : items)
+    {
+        if (!val.isObject())
+        {
+            continue;
+        }
+        const QJsonObject obj = val.toObject();
+        const QString rawId = obj.value(QStringLiteral("id")).toString().trimmed();
+        if (rawId.isEmpty())
+        {
+            continue;
+        }
+
+        ContactDetail d;
+        d.provider = ContactProvider::Microsoft;
+        d.resourceId = makeMicrosoftId(rawId);
+        d.etag = obj.value(QStringLiteral("changeKey")).toString();
+        d.webUrl = QStringLiteral("https://outlook.live.com/people/");
+        d.photoUrl = QStringLiteral("%1/contacts/%2/photo/$value")
+                         .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId));
+
+        d.name = obj.value(QStringLiteral("displayName")).toString().trimmed();
+        d.givenName = obj.value(QStringLiteral("givenName")).toString().trimmed();
+        d.middleName = obj.value(QStringLiteral("middleName")).toString().trimmed();
+        d.familyName = obj.value(QStringLiteral("surname")).toString().trimmed();
+        d.honorificPrefix = obj.value(QStringLiteral("title")).toString().trimmed();
+        d.honorificSuffix = obj.value(QStringLiteral("generation")).toString().trimmed();
+        d.phoneticGivenName = obj.value(QStringLiteral("yomiGivenName")).toString().trimmed();
+        d.phoneticFamilyName = obj.value(QStringLiteral("yomiSurname")).toString().trimmed();
+        d.nickname = obj.value(QStringLiteral("nickName")).toString().trimmed();
+        d.organization = obj.value(QStringLiteral("companyName")).toString().trimmed();
+        d.jobTitle = obj.value(QStringLiteral("jobTitle")).toString().trimmed();
+        d.department = obj.value(QStringLiteral("department")).toString().trimmed();
+        d.notes = obj.value(QStringLiteral("personalNotes")).toString().trimmed();
+
+        for (const QJsonValue& ev : obj.value(QStringLiteral("emailAddresses")).toArray())
+        {
+            const QJsonObject eo = ev.toObject();
+            const QString addr = eo.value(QStringLiteral("address")).toString().trimmed();
+            if (!addr.isEmpty())
+            {
+                if (!d.emails.contains(addr)) d.emails.append(addr);
+                d.typedEmails.append({QStringLiteral("other"), addr});
+            }
+        }
+
+        const QString mobile = obj.value(QStringLiteral("mobilePhone")).toString().trimmed();
+        if (!mobile.isEmpty())
+        {
+            d.phones.append(mobile);
+            d.typedPhones.append({QStringLiteral("mobile"), mobile});
+        }
+        for (const QJsonValue& pv : obj.value(QStringLiteral("homePhones")).toArray())
+        {
+            const QString phone = pv.toString().trimmed();
+            if (!phone.isEmpty())
+            {
+                if (!d.phones.contains(phone)) d.phones.append(phone);
+                d.typedPhones.append({QStringLiteral("home"), phone});
+            }
+        }
+        for (const QJsonValue& pv : obj.value(QStringLiteral("businessPhones")).toArray())
+        {
+            const QString phone = pv.toString().trimmed();
+            if (!phone.isEmpty())
+            {
+                if (!d.phones.contains(phone)) d.phones.append(phone);
+                d.typedPhones.append({QStringLiteral("work"), phone});
+            }
+        }
+
+        auto addAddr = [&](const char* key, const QString& label) {
+            const QJsonObject ao = obj.value(QLatin1String(key)).toObject();
+            if (ao.isEmpty()) return;
+            PostalAddress pa;
+            pa.label = label;
+            pa.street = ao.value(QStringLiteral("street")).toString().trimmed();
+            pa.city = ao.value(QStringLiteral("city")).toString().trimmed();
+            pa.region = ao.value(QStringLiteral("state")).toString().trimmed();
+            pa.postalCode = ao.value(QStringLiteral("postalCode")).toString().trimmed();
+            pa.country = ao.value(QStringLiteral("countryOrRegion")).toString().trimmed();
+            const QString eff = buildFormattedAddress(pa);
+            if (!eff.isEmpty())
+            {
+                pa.formatted = eff;
+                d.typedAddresses.append(pa);
+                if (!d.addresses.contains(eff)) d.addresses.append(eff);
+            }
+        };
+        addAddr("homeAddress", QStringLiteral("home"));
+        addAddr("businessAddress", QStringLiteral("work"));
+        addAddr("otherAddress", QStringLiteral("other"));
+
+        const QString web = obj.value(QStringLiteral("businessHomePage")).toString().trimmed();
+        if (!web.isEmpty())
+        {
+            d.urls.append({QStringLiteral("work"), web});
+        }
+
+        for (const QJsonValue& imv : obj.value(QStringLiteral("imAddresses")).toArray())
+        {
+            const QString u = imv.toString().trimmed();
+            if (!u.isEmpty())
+            {
+                d.imHandles.append({QStringLiteral("other"), QString(), u});
+            }
+        }
+
+        const QString bdayRaw = obj.value(QStringLiteral("birthday")).toString().trimmed().left(10);
+        if (!bdayRaw.isEmpty())
+        {
+            const QDate bd = QDate::fromString(bdayRaw, QStringLiteral("yyyy-MM-dd"));
+            if (bd.isValid())
+            {
+                d.birthdayYear = (bd.year() == 1604) ? 0 : bd.year();
+                d.birthdayMonth = bd.month();
+                d.birthdayDay = bd.day();
+                d.birthday = formatBirthdayDate(d.birthdayYear, d.birthdayMonth, d.birthdayDay);
+            }
+        }
+
+        for (const QJsonValue& cv : obj.value(QStringLiteral("categories")).toArray())
+        {
+            const QString cat = cv.toString().trimmed();
+            if (!cat.isEmpty() && !d.categories.contains(cat))
+            {
+                d.categories.append(cat);
+            }
+            if (cat.compare(QLatin1String("Starred"), Qt::CaseInsensitive) == 0 ||
+                cat.compare(QLatin1String("Favorites"), Qt::CaseInsensitive) == 0)
+            {
+                d.starred = true;
+            }
+        }
+
+        const QString parentFolder = obj.value(QStringLiteral("parentFolderId")).toString().trimmed();
+        if (!parentFolder.isEmpty())
+        {
+            d.groupIds.append(makeMicrosoftId(parentFolder));
+        }
+
+        d.isCompany = d.givenName.isEmpty() && d.familyName.isEmpty() && !d.organization.isEmpty();
+        if (d.name.isEmpty())
+        {
+            const QString joined = (d.givenName + QLatin1Char(' ') + d.familyName).trimmed();
+            if (!joined.isEmpty()) d.name = joined;
+            else if (!d.emails.isEmpty()) d.name = d.emails.first();
+            else if (!d.phones.isEmpty()) d.name = d.phones.first();
+            else if (!d.organization.isEmpty()) d.name = d.organization;
+            else continue;
+        }
+        d.initials = initialsFor(d.name);
+        d.color = colorForKey(d.resourceId);
+        out.append(d);
+    }
+    return out;
+}
+
+QString extractMicrosoftNextLink(const QByteArray& raw)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return QString();
+    }
+    const QString next = doc.object().value(QStringLiteral("@odata.nextLink")).toString().trimmed();
+    if (next.isEmpty())
+    {
+        return QString();
+    }
+    const QUrl u(next);
+    if (!isSafeHttpsUrl(u) || u.host().compare(QLatin1String("graph.microsoft.com"), Qt::CaseInsensitive) != 0)
+    {
+        return QString();
+    }
+    return next;
+}
+
+QList<ContactGroup> parseMicrosoftContactFoldersJson(const QByteArray& raw)
+{
+    QList<ContactGroup> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+    {
+        return out;
+    }
+    for (const QJsonValue& val : doc.object().value(QStringLiteral("value")).toArray())
+    {
+        const QJsonObject o = val.toObject();
+        const QString rawId = o.value(QStringLiteral("id")).toString().trimmed();
+        const QString name = o.value(QStringLiteral("displayName")).toString().trimmed();
+        if (rawId.isEmpty() || name.isEmpty())
+        {
+            continue;
+        }
+        ContactGroup g;
+        g.provider = ContactProvider::Microsoft;
+        g.resourceName = QStringLiteral("contactFolders/%1").arg(rawId);
+        g.groupId = makeMicrosoftId(rawId);
+        g.name = name;
+        g.groupType = QStringLiteral("MICROSOFT_CONTACT_FOLDER");
+        out.append(g);
+    }
+    std::sort(out.begin(), out.end(), [](const ContactGroup& a, const ContactGroup& b) {
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    return out;
+}
+
+QByteArray buildMicrosoftContactPayload(const ContactDetail& contact)
+{
+    QJsonObject obj;
+    if (!contact.givenName.isEmpty()) obj.insert(QStringLiteral("givenName"), contact.givenName);
+    if (!contact.middleName.isEmpty()) obj.insert(QStringLiteral("middleName"), contact.middleName);
+    if (!contact.familyName.isEmpty()) obj.insert(QStringLiteral("surname"), contact.familyName);
+    if (!contact.honorificPrefix.isEmpty()) obj.insert(QStringLiteral("title"), contact.honorificPrefix);
+    if (!contact.honorificSuffix.isEmpty()) obj.insert(QStringLiteral("generation"), contact.honorificSuffix);
+    if (!contact.phoneticGivenName.isEmpty()) obj.insert(QStringLiteral("yomiGivenName"), contact.phoneticGivenName);
+    if (!contact.phoneticFamilyName.isEmpty()) obj.insert(QStringLiteral("yomiSurname"), contact.phoneticFamilyName);
+    if (!contact.nickname.isEmpty()) obj.insert(QStringLiteral("nickName"), contact.nickname);
+
+    QString display = contact.name.trimmed();
+    if (display.isEmpty())
+    {
+        display = (contact.givenName + QLatin1Char(' ') + contact.familyName).trimmed();
+    }
+    if (display.isEmpty())
+    {
+        display = contact.organization.trimmed();
+    }
+    if (!display.isEmpty()) obj.insert(QStringLiteral("displayName"), display);
+
+    if (!contact.organization.isEmpty()) obj.insert(QStringLiteral("companyName"), contact.organization);
+    if (!contact.jobTitle.isEmpty()) obj.insert(QStringLiteral("jobTitle"), contact.jobTitle);
+    if (!contact.department.isEmpty()) obj.insert(QStringLiteral("department"), contact.department);
+    if (!contact.notes.isEmpty()) obj.insert(QStringLiteral("personalNotes"), contact.notes);
+
+    QJsonArray emails;
+    if (!contact.typedEmails.isEmpty())
+    {
+        for (const auto& lv : contact.typedEmails)
+        {
+            if (lv.value.trimmed().isEmpty()) continue;
+            emails.append(QJsonObject{
+                {QStringLiteral("address"), lv.value.trimmed()},
+                {QStringLiteral("name"), display.isEmpty() ? lv.value.trimmed() : display},
+            });
+        }
+    }
+    else
+    {
+        for (const QString& e : contact.emails)
+        {
+            if (e.trimmed().isEmpty()) continue;
+            emails.append(QJsonObject{
+                {QStringLiteral("address"), e.trimmed()},
+                {QStringLiteral("name"), display.isEmpty() ? e.trimmed() : display},
+            });
+        }
+    }
+    obj.insert(QStringLiteral("emailAddresses"), emails);
+
+    QString mobilePhone;
+    QJsonArray homePhones;
+    QJsonArray businessPhones;
+    auto pushPhone = [&](const QString& label, const QString& rawVal) {
+        const QString p = rawVal.trimmed();
+        if (p.isEmpty()) return;
+        const QString lbl = label.trimmed().toLower();
+        if (lbl == QLatin1String("home"))
+        {
+            if (homePhones.size() < 2) homePhones.append(p);
+        }
+        else if (lbl == QLatin1String("work") || lbl == QLatin1String("business"))
+        {
+            if (businessPhones.size() < 2) businessPhones.append(p);
+        }
+        else if (mobilePhone.isEmpty())
+        {
+            mobilePhone = p;
+        }
+        else if (businessPhones.size() < 2)
+        {
+            businessPhones.append(p);
+        }
+    };
+    if (!contact.typedPhones.isEmpty())
+    {
+        for (const auto& lv : contact.typedPhones) pushPhone(lv.label, lv.value);
+    }
+    else
+    {
+        for (const QString& p : contact.phones) pushPhone(QStringLiteral("mobile"), p);
+    }
+    if (!mobilePhone.isEmpty()) obj.insert(QStringLiteral("mobilePhone"), mobilePhone);
+    obj.insert(QStringLiteral("homePhones"), homePhones);
+    obj.insert(QStringLiteral("businessPhones"), businessPhones);
+
+    for (const auto& pa : contact.typedAddresses)
+    {
+        const QJsonObject ao = buildGraphAddress(pa);
+        if (ao.isEmpty()) continue;
+        const QString lbl = pa.label.trimmed().toLower();
+        if (lbl == QLatin1String("work") || lbl == QLatin1String("business"))
+            obj.insert(QStringLiteral("businessAddress"), ao);
+        else if (lbl == QLatin1String("other"))
+            obj.insert(QStringLiteral("otherAddress"), ao);
+        else
+            obj.insert(QStringLiteral("homeAddress"), ao);
+    }
+
+    if (!contact.urls.isEmpty() && !contact.urls.first().value.trimmed().isEmpty())
+    {
+        obj.insert(QStringLiteral("businessHomePage"), contact.urls.first().value.trimmed());
+    }
+
+    if (!contact.imHandles.isEmpty())
+    {
+        QJsonArray ims;
+        for (const auto& im : contact.imHandles)
+        {
+            if (!im.username.trimmed().isEmpty()) ims.append(im.username.trimmed());
+        }
+        if (!ims.isEmpty()) obj.insert(QStringLiteral("imAddresses"), ims);
+    }
+
+    if (contact.birthdayMonth >= 1 && contact.birthdayMonth <= 12 &&
+        contact.birthdayDay >= 1 && contact.birthdayDay <= 31)
+    {
+        const int yr = contact.birthdayYear > 0 ? contact.birthdayYear : 1604;
+        const QDate bd(yr, contact.birthdayMonth, contact.birthdayDay);
+        if (bd.isValid())
+        {
+            obj.insert(QStringLiteral("birthday"), bd.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T00:00:00Z"));
+        }
+    }
+
+    QStringList cats;
+    for (const QString& c : contact.categories)
+    {
+        if (c.compare(QLatin1String("Starred"), Qt::CaseInsensitive) != 0)
+        {
+            cats.append(c);
+        }
+    }
+    if (contact.starred)
+    {
+        cats.append(QStringLiteral("Starred"));
+    }
+    if (!cats.isEmpty() || !contact.categories.isEmpty())
+    {
+        obj.insert(QStringLiteral("categories"), QJsonArray::fromStringList(cats));
+    }
+
+    return QJsonDocument(obj).toJson(QJsonDocument::Compact);
+}
+
 QList<ContactDetail> filterContacts(const QList<ContactDetail>& contacts, const QString& query, bool starredOnly)
 {
     const QString needle = query.trimmed().toLower();
@@ -669,8 +1096,28 @@ QString sectionLetter(const ContactDetail& contact, bool sortByLastName)
 
 } // namespace ContactsApiUtil
 
-ContactsClient::ContactsClient(QObject* parent) : QObject(parent), m_tokenStore(this)
+ContactsClient::ContactsClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+}
+
+QString ContactsClient::accountEmail() const
+{
+    const QString g = m_tokenStore.accountEmail();
+    const QString m = m_msTokenStore.accountEmail();
+    if (!g.isEmpty() && !m.isEmpty())
+    {
+        return QStringLiteral("%1 \u00B7 %2").arg(g, m);
+    }
+    return !g.isEmpty() ? g : m;
+}
+
+bool ContactsClient::canWriteContact(const QString& resourceId) const
+{
+    if (ContactsApiUtil::isMicrosoftId(resourceId))
+    {
+        return m_msTokenStore.contactsEnabled();
+    }
+    return m_tokenStore.contactsEnabled() && m_tokenStore.hasContactsWriteScope();
 }
 
 bool ContactsClient::ensureWriteAccess()
@@ -689,17 +1136,32 @@ bool ContactsClient::ensureWriteAccess()
     return true;
 }
 
+bool ContactsClient::ensureMicrosoftAccess()
+{
+    m_msTokenStore.reload();
+    if (!m_msTokenStore.contactsEnabled())
+    {
+        emit errorOccurred(QStringLiteral("Microsoft Contacts is not connected."));
+        return false;
+    }
+    return true;
+}
+
 void ContactsClient::refresh()
 {
     m_tokenStore.reload();
-    if (!m_tokenStore.contactsEnabled())
+    m_msTokenStore.reload();
+    const bool useGoogle = m_tokenStore.contactsEnabled();
+    const bool useMs = m_msTokenStore.contactsEnabled();
+
+    if (!useGoogle && !useMs)
     {
         m_contacts.clear();
         m_groups.clear();
         emit dataChanged();
-        emit errorOccurred(m_tokenStore.hasToken()
-                               ? QStringLiteral("Google Contacts is turned off in Internet Accounts.")
-                               : QStringLiteral("Google account is not connected."));
+        emit errorOccurred((m_tokenStore.hasToken() || m_msTokenStore.hasToken())
+                               ? QStringLiteral("Contacts sync is turned off in Internet Accounts.")
+                               : QStringLiteral("No Google or Microsoft account is connected."));
         return;
     }
 
@@ -709,18 +1171,90 @@ void ContactsClient::refresh()
     m_syncGeneration += 1;
     const int gen = m_syncGeneration;
     m_accumulatedContacts.clear();
+    m_accumulatedGroups.clear();
+    m_syncErrors.clear();
+    m_pendingSyncParts = (useGoogle ? 2 : 0) + (useMs ? 2 : 0);
 
-    m_tokenStore.ensureValidToken(m_network, [this, gen](bool ok, const QString& accessToken, const QString& error) {
-        if (gen != m_syncGeneration) return;
-        if (!ok)
+    if (useGoogle)
+    {
+        m_tokenStore.ensureValidToken(m_network, [this, gen](bool ok, const QString& accessToken, const QString& error) {
+            if (gen != m_syncGeneration) return;
+            if (!ok)
+            {
+                m_syncErrors.append(error);
+                finishSyncPart(gen);
+                finishSyncPart(gen);
+                return;
+            }
+            fetchGroups(gen, accessToken);
+            fetchConnectionsPage(gen, accessToken, QString(), 0);
+        });
+    }
+
+    if (useMs)
+    {
+        m_msTokenStore.ensureValidToken(m_network, [this, gen](bool ok, const QString& accessToken, const QString& error) {
+            if (gen != m_syncGeneration) return;
+            if (!ok)
+            {
+                m_syncErrors.append(error);
+                finishSyncPart(gen);
+                finishSyncPart(gen);
+                return;
+            }
+            fetchMicrosoftFolders(gen, accessToken);
+            fetchMicrosoftContactsPage(gen, accessToken,
+                                       QUrl(QStringLiteral("%1/contacts?$top=200").arg(QLatin1String(kGraphContactsBaseUrl))),
+                                       0);
+        });
+    }
+}
+
+void ContactsClient::finishSyncPart(int generation)
+{
+    if (generation != m_syncGeneration) return;
+    m_pendingSyncParts -= 1;
+    if (m_pendingSyncParts > 0) return;
+
+    // Populate member counts for Microsoft folders from fetched contacts.
+    for (auto& g : m_accumulatedGroups)
+    {
+        if (g.provider == ContactsApiUtil::ContactProvider::Microsoft)
         {
-            emit loadingChanged(false);
-            emit errorOccurred(error);
-            return;
+            int cnt = 0;
+            for (const auto& c : m_accumulatedContacts)
+            {
+                if (c.groupIds.contains(g.groupId)) ++cnt;
+            }
+            g.memberCount = cnt;
         }
-        fetchGroups(gen, accessToken);
-        fetchConnectionsPage(gen, accessToken, QString(), 0);
-    });
+    }
+    std::sort(m_accumulatedGroups.begin(), m_accumulatedGroups.end(),
+              [](const ContactsApiUtil::ContactGroup& a, const ContactsApiUtil::ContactGroup& b) {
+                  if (a.provider != b.provider)
+                  {
+                      return a.provider == ContactsApiUtil::ContactProvider::Google;
+                  }
+                  return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+              });
+
+    m_contacts = m_accumulatedContacts;
+    m_groups = m_accumulatedGroups;
+    emit loadingChanged(false);
+    emit dataChanged();
+
+    if (m_contacts.isEmpty() && !m_syncErrors.isEmpty())
+    {
+        emit errorOccurred(m_syncErrors.join(QStringLiteral(" \u00B7 ")));
+        return;
+    }
+
+    QString status = QStringLiteral("Loaded %1 contacts.").arg(m_contacts.size());
+    if (!m_syncErrors.isEmpty())
+    {
+        status += QStringLiteral(" (%1)").arg(m_syncErrors.join(QStringLiteral("; ")));
+    }
+    emit statusChanged(status);
 }
 
 void ContactsClient::fetchGroups(int generation, const QString& accessToken)
@@ -732,9 +1266,24 @@ void ContactsClient::fetchGroups(int generation, const QString& accessToken)
         if (generation != m_syncGeneration) return;
         if (reply->error() == QNetworkReply::NoError)
         {
-            m_groups = ContactsApiUtil::parseContactGroupsJson(reply->readAll());
-            emit dataChanged();
+            m_accumulatedGroups.append(ContactsApiUtil::parseContactGroupsJson(reply->readAll()));
         }
+        finishSyncPart(generation);
+    });
+}
+
+void ContactsClient::fetchMicrosoftFolders(int generation, const QString& accessToken)
+{
+    const QUrl url(QStringLiteral("%1/contactFolders?$top=100").arg(QLatin1String(kGraphContactsBaseUrl)));
+    QNetworkReply* reply = m_network.get(authorizedPeopleRequest(url, accessToken));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation]() {
+        reply->deleteLater();
+        if (generation != m_syncGeneration) return;
+        if (reply->error() == QNetworkReply::NoError)
+        {
+            m_accumulatedGroups.append(ContactsApiUtil::parseMicrosoftContactFoldersJson(reply->readAll()));
+        }
+        finishSyncPart(generation);
     });
 }
 
@@ -758,8 +1307,8 @@ void ContactsClient::fetchConnectionsPage(int generation, const QString& accessT
         if (generation != m_syncGeneration) return;
         if (reply->error() != QNetworkReply::NoError)
         {
-            emit loadingChanged(false);
-            emit errorOccurred(QStringLiteral("Failed to load contacts: %1").arg(reply->errorString()));
+            m_syncErrors.append(QStringLiteral("Google Contacts: %1").arg(reply->errorString()));
+            finishSyncPart(generation);
             return;
         }
         const QByteArray raw = reply->readAll();
@@ -770,10 +1319,33 @@ void ContactsClient::fetchConnectionsPage(int generation, const QString& accessT
             fetchConnectionsPage(generation, accessToken, nextToken, pageCount + 1);
             return;
         }
-        m_contacts = m_accumulatedContacts;
-        emit loadingChanged(false);
-        emit dataChanged();
-        emit statusChanged(QStringLiteral("Loaded %1 contacts.").arg(m_contacts.size()));
+        finishSyncPart(generation);
+    });
+}
+
+void ContactsClient::fetchMicrosoftContactsPage(int generation, const QString& accessToken,
+                                                const QUrl& url, int pageCount)
+{
+    QNetworkReply* reply = m_network.get(authorizedPeopleRequest(url, accessToken));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, accessToken, pageCount]() {
+        const QByteArray raw = reply->readAll();
+        reply->deleteLater();
+        if (generation != m_syncGeneration) return;
+        if (reply->error() != QNetworkReply::NoError)
+        {
+            m_syncErrors.append(QStringLiteral("Microsoft Contacts: %1")
+                                    .arg(extractGraphError(raw, reply->errorString())));
+            finishSyncPart(generation);
+            return;
+        }
+        m_accumulatedContacts.append(ContactsApiUtil::parseMicrosoftContactsJson(raw));
+        const QString nextLink = ContactsApiUtil::extractMicrosoftNextLink(raw);
+        if (!nextLink.isEmpty() && pageCount + 1 < kMaxPages)
+        {
+            fetchMicrosoftContactsPage(generation, accessToken, QUrl(nextLink), pageCount + 1);
+            return;
+        }
+        finishSyncPart(generation);
     });
 }
 
@@ -781,6 +1353,52 @@ void ContactsClient::createContact(const ContactsApiUtil::ContactDetail& draft,
                                    std::function<void(const QString& newResourceId)> onCreated,
                                    bool refreshAfter)
 {
+    const bool useMs = (draft.provider == ContactsApiUtil::ContactProvider::Microsoft) ||
+                       (!isGoogleEnabled() && isMicrosoftEnabled());
+    if (useMs)
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QByteArray payload = ContactsApiUtil::buildMicrosoftContactPayload(draft);
+        QString targetFolderRaw;
+        for (const QString& gId : draft.groupIds)
+        {
+            if (ContactsApiUtil::isMicrosoftId(gId))
+            {
+                targetFolderRaw = ContactsApiUtil::stripMicrosoftIdPrefix(gId);
+                break;
+            }
+        }
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, payload, targetFolderRaw, onCreated = std::move(onCreated), refreshAfter](
+                           bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url = targetFolderRaw.isEmpty()
+                                     ? QUrl(QStringLiteral("%1/contacts").arg(QLatin1String(kGraphContactsBaseUrl)))
+                                     : QUrl(QStringLiteral("%1/contactFolders/%2/contacts")
+                                                .arg(QLatin1String(kGraphContactsBaseUrl),
+                                                     encodeSegment(targetFolderRaw)));
+                QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply, onCreated, refreshAfter]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not create Microsoft contact: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    const QString rawId =
+                        QJsonDocument::fromJson(body).object().value(QStringLiteral("id")).toString();
+                    const QString resId = ContactsApiUtil::makeMicrosoftId(rawId);
+                    if (onCreated && !resId.isEmpty()) onCreated(resId);
+                    if (!resId.isEmpty()) emit contactCreated(resId);
+                    emit statusChanged(QStringLiteral("Contact created."));
+                    if (refreshAfter) refresh();
+                });
+            });
+        return;
+    }
+
     if (!ensureWriteAccess()) return;
     const QByteArray payload = ContactsApiUtil::buildPersonPayload(draft, false);
     m_tokenStore.ensureValidToken(
@@ -813,7 +1431,36 @@ void ContactsClient::createContact(const ContactsApiUtil::ContactDetail& draft,
 
 void ContactsClient::updateContact(const ContactsApiUtil::ContactDetail& updated)
 {
-    if (updated.resourceId.isEmpty() || !ensureWriteAccess()) return;
+    if (updated.resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isMicrosoftId(updated.resourceId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(updated.resourceId);
+        const QByteArray payload = ContactsApiUtil::buildMicrosoftContactPayload(updated);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawId, payload](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/contacts/%2")
+                                   .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId)));
+                QNetworkReply* reply =
+                    m_network.sendCustomRequest(authorizedPeopleRequest(url, accessToken, true), "PATCH", payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not update Microsoft contact: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("Contact updated."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     const QByteArray payload = ContactsApiUtil::buildPersonPayload(updated, true);
     m_tokenStore.ensureValidToken(
         m_network, [this, id = updated.resourceId, payload](bool ok, const QString& accessToken, const QString& error) {
@@ -842,7 +1489,34 @@ void ContactsClient::updateContact(const ContactsApiUtil::ContactDetail& updated
 
 void ContactsClient::deleteContact(const QString& resourceId)
 {
-    if (resourceId.isEmpty() || !ensureWriteAccess()) return;
+    if (resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isMicrosoftId(resourceId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(resourceId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawId](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/contacts/%2")
+                                   .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId)));
+                QNetworkReply* reply = m_network.deleteResource(authorizedPeopleRequest(url, accessToken));
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not delete Microsoft contact: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("Contact deleted."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     m_tokenStore.ensureValidToken(
         m_network, [this, resourceId](bool ok, const QString& accessToken, const QString& error) {
             if (!ok)
@@ -868,13 +1542,97 @@ void ContactsClient::deleteContact(const QString& resourceId)
 
 void ContactsClient::setContactStarred(const QString& resourceId, bool starred)
 {
+    if (ContactsApiUtil::isMicrosoftId(resourceId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        QStringList cats;
+        for (const auto& c : m_contacts)
+        {
+            if (c.resourceId == resourceId)
+            {
+                for (const QString& existing : c.categories)
+                {
+                    if (existing.compare(QLatin1String("Starred"), Qt::CaseInsensitive) != 0)
+                    {
+                        cats.append(existing);
+                    }
+                }
+                break;
+            }
+        }
+        if (starred) cats.append(QStringLiteral("Starred"));
+        const QByteArray payload =
+            QJsonDocument(QJsonObject{{QStringLiteral("categories"), QJsonArray::fromStringList(cats)}})
+                .toJson(QJsonDocument::Compact);
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(resourceId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawId, payload, starred](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/contacts/%2")
+                                   .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId)));
+                QNetworkReply* reply =
+                    m_network.sendCustomRequest(authorizedPeopleRequest(url, accessToken, true), "PATCH", payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply, starred]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not update Starred status: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(starred ? QStringLiteral("Starred.") : QStringLiteral("Unstarred."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
     modifyGroupMembership(QStringLiteral("starred"), resourceId, starred);
 }
 
 void ContactsClient::createGroup(const QString& name)
 {
+    const auto provider = (m_tokenStore.contactsEnabled() && m_tokenStore.hasContactsWriteScope())
+                              ? ContactsApiUtil::ContactProvider::Google
+                              : ContactsApiUtil::ContactProvider::Microsoft;
+    createGroup(name, provider);
+}
+
+void ContactsClient::createGroup(const QString& name, ContactsApiUtil::ContactProvider provider)
+{
     const QString trimmed = name.trimmed();
-    if (trimmed.isEmpty() || !ensureWriteAccess()) return;
+    if (trimmed.isEmpty()) return;
+    if (provider == ContactsApiUtil::ContactProvider::Microsoft)
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QByteArray payload =
+            QJsonDocument(QJsonObject{{QStringLiteral("displayName"), trimmed}}).toJson(QJsonDocument::Compact);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, payload](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/contactFolders").arg(QLatin1String(kGraphContactsBaseUrl)));
+                QNetworkReply* reply = m_network.post(authorizedPeopleRequest(url, accessToken, true), payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not create Microsoft folder: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    const QString rawId =
+                        QJsonDocument::fromJson(body).object().value(QStringLiteral("id")).toString();
+                    if (!rawId.isEmpty()) emit groupCreated(ContactsApiUtil::makeMicrosoftId(rawId));
+                    emit statusChanged(QStringLiteral("List created."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     const QByteArray payload =
         QJsonDocument(QJsonObject{{QStringLiteral("contactGroup"), QJsonObject{{QStringLiteral("name"), trimmed}}}})
             .toJson(QJsonDocument::Compact);
@@ -907,7 +1665,37 @@ void ContactsClient::createGroup(const QString& name)
 void ContactsClient::renameGroup(const QString& groupId, const QString& newName, const QString& etag)
 {
     const QString trimmed = newName.trimmed();
-    if (groupId.isEmpty() || trimmed.isEmpty() || !ensureWriteAccess()) return;
+    if (groupId.isEmpty() || trimmed.isEmpty()) return;
+    if (ContactsApiUtil::isMicrosoftId(groupId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(groupId);
+        const QByteArray payload =
+            QJsonDocument(QJsonObject{{QStringLiteral("displayName"), trimmed}}).toJson(QJsonDocument::Compact);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawId, payload](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/contactFolders/%2")
+                                   .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId)));
+                QNetworkReply* reply =
+                    m_network.sendCustomRequest(authorizedPeopleRequest(url, accessToken, true), "PATCH", payload);
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not rename Microsoft folder: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("List renamed."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     QJsonObject grp{{QStringLiteral("name"), trimmed}};
     if (!etag.isEmpty()) grp.insert(QStringLiteral("etag"), etag);
     const QByteArray payload =
@@ -937,7 +1725,34 @@ void ContactsClient::renameGroup(const QString& groupId, const QString& newName,
 
 void ContactsClient::deleteGroup(const QString& groupId)
 {
-    if (groupId.isEmpty() || !ensureWriteAccess()) return;
+    if (groupId.isEmpty()) return;
+    if (ContactsApiUtil::isMicrosoftId(groupId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(groupId);
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, rawId](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                const QUrl url(QStringLiteral("%1/contactFolders/%2")
+                                   .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId)));
+                QNetworkReply* reply = m_network.deleteResource(authorizedPeopleRequest(url, accessToken));
+                connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not delete Microsoft folder: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    emit statusChanged(QStringLiteral("List deleted."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     m_tokenStore.ensureValidToken(
         m_network, [this, groupId](bool ok, const QString& accessToken, const QString& error) {
             if (!ok)
@@ -963,7 +1778,17 @@ void ContactsClient::deleteGroup(const QString& groupId)
 
 void ContactsClient::modifyGroupMembership(const QString& groupId, const QString& resourceId, bool add)
 {
-    if (groupId.isEmpty() || resourceId.isEmpty() || !ensureWriteAccess()) return;
+    if (groupId.isEmpty() || resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isMicrosoftId(groupId) || ContactsApiUtil::isMicrosoftId(resourceId))
+    {
+        if (ContactsApiUtil::isMicrosoftId(groupId) && ContactsApiUtil::isMicrosoftId(resourceId) && add)
+        {
+            return; // Microsoft folder assigned during createContact.
+        }
+        emit statusChanged(QStringLiteral("Microsoft contact folders use one folder per contact."));
+        return;
+    }
+    if (!ensureWriteAccess()) return;
     const QString field = add ? QStringLiteral("resourceNamesToAdd") : QStringLiteral("resourceNamesToRemove");
     const QByteArray payload =
         QJsonDocument(QJsonObject{{field, QJsonArray{QStringLiteral("people/%1").arg(resourceId)}}})
@@ -993,12 +1818,45 @@ void ContactsClient::modifyGroupMembership(const QString& groupId, const QString
 
 void ContactsClient::updateContactPhoto(const QString& resourceId, const QByteArray& imageBytes)
 {
-    if (resourceId.isEmpty() || imageBytes.isEmpty() || !ensureWriteAccess()) return;
+    if (resourceId.isEmpty() || imageBytes.isEmpty()) return;
     if (imageBytes.size() > kMaxPhotoBytes)
     {
         emit errorOccurred(QStringLiteral("Photo exceeds 4 MB limit."));
         return;
     }
+    if (ContactsApiUtil::isMicrosoftId(resourceId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(resourceId);
+        const QString photoUrlStr = QStringLiteral("%1/contacts/%2/photo/$value")
+                                        .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId));
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, photoUrlStr, imageBytes](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                QNetworkRequest req{QUrl(photoUrlStr)};
+                req.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+                req.setHeader(QNetworkRequest::ContentTypeHeader, detectImageContentType(imageBytes));
+                req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+                req.setTransferTimeout(15000);
+                QNetworkReply* reply = m_network.put(req, imageBytes);
+                connect(reply, &QNetworkReply::finished, this, [this, reply, photoUrlStr]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not update Microsoft photo: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    m_photoCache.remove(photoUrlStr);
+                    emit statusChanged(QStringLiteral("Photo updated."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     const QByteArray payload =
         QJsonDocument(QJsonObject{{QStringLiteral("photoBytes"), QString::fromLatin1(imageBytes.toBase64())}})
             .toJson(QJsonDocument::Compact);
@@ -1028,7 +1886,35 @@ void ContactsClient::updateContactPhoto(const QString& resourceId, const QByteAr
 
 void ContactsClient::deleteContactPhoto(const QString& resourceId)
 {
-    if (resourceId.isEmpty() || !ensureWriteAccess()) return;
+    if (resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isMicrosoftId(resourceId))
+    {
+        if (!ensureMicrosoftAccess()) return;
+        const QString rawId = ContactsApiUtil::stripMicrosoftIdPrefix(resourceId);
+        const QString photoUrlStr = QStringLiteral("%1/contacts/%2/photo/$value")
+                                        .arg(QLatin1String(kGraphContactsBaseUrl), encodeSegment(rawId));
+        m_msTokenStore.ensureValidToken(
+            m_network, [this, photoUrlStr](bool ok, const QString& accessToken, const QString& error) {
+                if (!ok) { emit errorOccurred(error); return; }
+                QNetworkReply* reply = m_network.deleteResource(authorizedPeopleRequest(QUrl(photoUrlStr), accessToken));
+                connect(reply, &QNetworkReply::finished, this, [this, reply, photoUrlStr]() {
+                    const QByteArray body = reply->readAll();
+                    reply->deleteLater();
+                    if (reply->error() != QNetworkReply::NoError)
+                    {
+                        emit errorOccurred(QStringLiteral("Could not remove Microsoft photo: %1")
+                                               .arg(extractGraphError(body, reply->errorString())));
+                        return;
+                    }
+                    m_photoCache.remove(photoUrlStr);
+                    emit statusChanged(QStringLiteral("Photo removed."));
+                    refresh();
+                });
+            });
+        return;
+    }
+
+    if (!ensureWriteAccess()) return;
     m_tokenStore.ensureValidToken(
         m_network, [this, resourceId](bool ok, const QString& accessToken, const QString& error) {
             if (!ok)
@@ -1065,54 +1951,77 @@ void ContactsClient::fetchPhoto(const QString& url, std::function<void(const QPi
         done(m_photoCache.value(url));
         return;
     }
-    QNetworkRequest req{parsed};
-    req.setTransferTimeout(10000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkReply* reply = m_network.get(req);
-    auto buf = std::make_shared<QByteArray>();
-    auto tooLarge = std::make_shared<bool>(false);
-    connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
-        if (*tooLarge)
+
+    auto startFetch = [this, url, parsed, done = std::move(done)](const QString& bearerToken) mutable {
+        QNetworkRequest req{parsed};
+        if (!bearerToken.isEmpty())
         {
-            return;
+            req.setRawHeader("Authorization", "Bearer " + bearerToken.toUtf8());
         }
-        const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
-        if (lenVar.isValid() && lenVar.toLongLong() > kMaxPhotoBytes)
-        {
-            *tooLarge = true;
-            buf->clear();
-            reply->abort();
-            return;
-        }
-        buf->append(reply->readAll());
-        if (buf->size() > kMaxPhotoBytes)
-        {
-            *tooLarge = true;
-            buf->clear();
-            reply->abort();
-        }
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url, buf, tooLarge, done = std::move(done)]() {
-        if (!*tooLarge)
-        {
+        req.setTransferTimeout(10000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        QNetworkReply* reply = m_network.get(req);
+        auto buf = std::make_shared<QByteArray>();
+        auto tooLarge = std::make_shared<bool>(false);
+        connect(reply, &QNetworkReply::readyRead, this, [reply, buf, tooLarge]() {
+            if (*tooLarge) return;
+            const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+            if (lenVar.isValid() && lenVar.toLongLong() > kMaxPhotoBytes)
+            {
+                *tooLarge = true;
+                buf->clear();
+                reply->abort();
+                return;
+            }
             buf->append(reply->readAll());
             if (buf->size() > kMaxPhotoBytes)
             {
                 *tooLarge = true;
                 buf->clear();
+                reply->abort();
             }
-        }
-        const bool ok = !*tooLarge && reply->error() == QNetworkReply::NoError;
-        reply->deleteLater();
-        QPixmap pix;
-        if (ok)
-        {
-            pix.loadFromData(*buf);
-            if (!pix.isNull())
+        });
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, buf, tooLarge, done = std::move(done)]() {
+            if (!*tooLarge)
             {
-                m_photoCache.insert(url, pix);
+                buf->append(reply->readAll());
+                if (buf->size() > kMaxPhotoBytes)
+                {
+                    *tooLarge = true;
+                    buf->clear();
+                }
             }
-        }
-        done(pix);
-    });
+            const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const bool ok = !*tooLarge && reply->error() == QNetworkReply::NoError;
+            reply->deleteLater();
+            QPixmap pix;
+            if (ok)
+            {
+                pix.loadFromData(*buf);
+                if (!pix.isNull())
+                {
+                    m_photoCache.insert(url, pix);
+                }
+            }
+            else if (statusCode == 404)
+            {
+                m_photoCache.insert(url, QPixmap());
+            }
+            done(pix);
+        });
+    };
+
+    if (parsed.host().compare(QLatin1String("graph.microsoft.com"), Qt::CaseInsensitive) == 0)
+    {
+        m_msTokenStore.ensureValidToken(m_network, [startFetch = std::move(startFetch)](bool ok, const QString& tok, const QString&) mutable {
+            if (!ok)
+            {
+                return;
+            }
+            startFetch(tok);
+        });
+        return;
+    }
+
+    startFetch(QString());
 }

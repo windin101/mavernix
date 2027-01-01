@@ -55,6 +55,8 @@ class ContactsWindow : public QMainWindow
     {
         AllContacts,
         Starred,
+        AccountGoogle,
+        AccountMicrosoft,
         Group,
         LastImport,
         BirthdaysThisMonth,
@@ -198,6 +200,7 @@ class ContactsWindow : public QMainWindow
         QLineEdit* country = nullptr;
     };
 
+    QComboBox* m_edAccountCombo = nullptr;
     QLineEdit* m_edPrefix = nullptr;
     QLineEdit* m_edFirst = nullptr;
     QLineEdit* m_edMiddle = nullptr;
