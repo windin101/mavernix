@@ -87,7 +87,7 @@ def arrange_taking_settings_back(config, state_dir):
         # A value naming our state folder or toolkit theme is left over from
         # a crashed session.
         value = before.get(name)
-        if value is None or "/mavernix/" in value or value == "DesktopTheme":
+        if value is None or "/mavernix/" in value or value.startswith("DesktopTheme"):
             settings.append(name)
         else:
             settings.append(f"{name}={value}")

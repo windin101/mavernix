@@ -23,6 +23,7 @@ replaces only what the desktop theme describes.
 import argparse
 import base64
 import configparser
+import hashlib
 import io
 import re
 import shutil
@@ -31,6 +32,7 @@ import tomllib
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
+import themes as theme_paths
 from themes import apply_accent_color, apply_font_family, usable_icon_theme
 from write_interface_settings import POINTS_PER_PIXEL, wanted_interface_values
 
@@ -381,7 +383,8 @@ def use_stretching_picture(section, element, slice_edges):
 
 
 def safe_theme_asset(theme_directory, rel_path):
-    """Resolves a relative asset path strictly inside `theme_directory`, or None."""
+    """Resolves a relative asset path inside `theme_directory` or a trusted
+    theme root (so joined-theme symlinks work), or returns None."""
     if not isinstance(rel_path, str) or not rel_path or "\0" in rel_path:
         return None
     rel = Path(rel_path)
@@ -389,9 +392,15 @@ def safe_theme_asset(theme_directory, rel_path):
         return None
     base = theme_directory.resolve()
     candidate = (base / rel).resolve()
-    if not candidate.is_relative_to(base):
-        return None
-    return candidate
+    trusted_roots = (
+        base,
+        theme_paths.THEMES_DIR.resolve(),
+        theme_paths.user_themes_dir().resolve(),
+        theme_paths.user_theme_overrides_dir().resolve(),
+    )
+    if any(candidate.is_relative_to(root) for root in trusted_roots):
+        return candidate
+    return None
 
 
 def write_kvantum_theme(theme, theme_directory, output_directory):
@@ -1001,6 +1010,60 @@ def cut_middles(assets_directory, middles):
             image.crop(box).save(assets_directory / f"{middle_stem}{suffix}.{extension}")
 
 
+def gtk_css_color(value):
+    """Converts #rrggbbaa hex colours to CSS rgba() for GTK 3/4 compatibility."""
+    if not isinstance(value, str):
+        return value
+    s = value.strip()
+    if s.startswith("#") and len(s) == 9:
+        try:
+            r = int(s[1:3], 16)
+            g = int(s[3:5], 16)
+            b = int(s[5:7], 16)
+            a = int(s[7:9], 16) / 255.0
+            return f"rgba({r}, {g}, {b}, {a:.3f})"
+        except ValueError:
+            return s
+    return s
+
+
+def _is_transparent_color(value):
+    if not isinstance(value, str):
+        return True
+    s = value.strip().lower()
+    return (s.startswith("#") and len(s) == 9 and s.endswith("00")) or s == "transparent"
+
+
+def gtk_fill_css(fill_spec, fallback_color=None):
+    """Returns CSS background declarations for a theme fill dict or fallback colour."""
+    if isinstance(fill_spec, dict):
+        if "color" in fill_spec:
+            return [
+                f"  background-color: {gtk_css_color(fill_spec['color'])};",
+                "  background-image: none;",
+            ]
+        grad = fill_spec.get("gradient")
+        if isinstance(grad, list) and len(grad) >= 2:
+            positions = fill_spec.get("positions")
+            stops = []
+            for idx, col in enumerate(grad):
+                css_col = gtk_css_color(col)
+                if isinstance(positions, list) and idx < len(positions):
+                    stops.append(f"{css_col} {positions[idx] * 100:g}%")
+                else:
+                    stops.append(css_col)
+            return [
+                f"  background-color: {gtk_css_color(grad[0])};",
+                f"  background-image: linear-gradient(to bottom, {', '.join(stops)});",
+            ]
+    if fallback_color:
+        return [
+            f"  background-color: {gtk_css_color(fallback_color)};",
+            "  background-image: none;",
+        ]
+    return []
+
+
 def gtk_css(theme, theme_directory, version):
     """The CSS for one GTK version; returns (text, middles for cut_middles())."""
     controls = theme["controls"]
@@ -1052,6 +1115,55 @@ def gtk_css(theme, theme_directory, version):
             f"selection, *:selected {{ background-color: {controls['highlight_color']}; color: {selected_text}; }}",
             "",
         ]
+
+    # Style GTK 3/4 CSD headerbars / titlebars from [window.titlebar] so apps
+    # such as Chromium PWAs (under "Use GTK") get era-matched titlebar chrome.
+    titlebar = theme.get("window", {}).get("titlebar", {})
+    tool_bar = controls.get("tool_bar")
+    fallback_tb_bg = (
+        tool_bar["fill"][0]
+        if isinstance(tool_bar, dict) and tool_bar.get("fill")
+        else controls.get("window_color")
+    )
+
+    def headerbar_block(selectors, bg_spec, title_col, sep_list, hi_list):
+        decls = []
+        if not has_window_texture:
+            decls += gtk_fill_css(bg_spec, fallback_color=fallback_tb_bg)
+        if title_col:
+            decls.append(f"  color: {gtk_css_color(title_col)};")
+        sep_col = sep_list[-1] if isinstance(sep_list, list) and sep_list else None
+        if sep_col and not _is_transparent_color(sep_col):
+            decls.append(f"  border-bottom: 1px solid {gtk_css_color(sep_col)};")
+        hi_col = hi_list[0] if isinstance(hi_list, list) and hi_list else None
+        if hi_col and not _is_transparent_color(hi_col):
+            decls.append(f"  box-shadow: inset 0 1px {gtk_css_color(hi_col)};")
+        if not decls:
+            return []
+        block = [f"{', '.join(selectors)} {{"] + decls + ["}"]
+        if title_col:
+            title_sels = [f"{sel} .title" for sel in selectors]
+            block.append(f"{', '.join(title_sels)} {{ color: {gtk_css_color(title_col)}; }}")
+        return block
+
+    active_hb_sels = ["headerbar", ".titlebar", "headerbar.titlebar", "headerbar.default-decoration"]
+    backdrop_hb_sels = [f"{sel}:backdrop" for sel in active_hb_sels]
+    active_title_col = titlebar.get("title_color") or controls.get("text_color")
+    inactive_title_col = titlebar.get("title_color_inactive") or active_title_col
+    active_sep = titlebar.get("separator", [])
+    inactive_sep = titlebar.get("separator_inactive", active_sep)
+    active_hi = titlebar.get("highlight", [])
+    inactive_hi = titlebar.get("highlight_inactive", active_hi)
+    hb_lines = headerbar_block(active_hb_sels, titlebar.get("background"), active_title_col, active_sep, active_hi)
+    hb_lines += headerbar_block(
+        backdrop_hb_sels,
+        titlebar.get("background_inactive", titlebar.get("background")),
+        inactive_title_col,
+        inactive_sep,
+        inactive_hi,
+    )
+    if hb_lines:
+        lines += hb_lines + [""]
 
     # Libadwaita (GTK 4) reads named @define-color tokens rather than GTK 3's
     # theme_bg_color / theme_fg_color, so provide them from [controls].
@@ -1296,6 +1408,8 @@ def gtk_css(theme, theme_directory, version):
                 "  border-image: none;",
                 "  border-radius: 0;",
                 "  box-shadow: none;",
+                "  color: transparent;",
+                "  text-shadow: none;",
                 "}",
                 "headerbar.default-decoration windowcontrols > button > image, headerbar windowcontrols > button > image, windowcontrols > button > image, headerbar button.titlebutton image, .titlebar button.titlebutton image {",
                 "  opacity: 0;",
@@ -1309,18 +1423,34 @@ def gtk_css(theme, theme_directory, version):
                 "",
             ]
         else:
-            half_gap = spacing / 2
-            gap_str = f"{int(half_gap)}" if half_gap == int(half_gap) else f"{half_gap:g}"
+            def margin_lr(left, right):
+                if left == 0 and right == 0:
+                    return "0"
+                if left == right:
+                    return f"0 {left}px"
+                right_s = f"{right}px" if right else "0"
+                left_s = f"{left}px" if left else "0"
+                return f"0 {right_s} 0 {left_s}"
+
+            # Real GTK 3 GtkHeaderBar has built-in spacing = 6px between buttons.
+            btn_w_i = int(round(btn_w))
+            spacing_i = int(round(spacing))
+            gtk3_delta = max(0, spacing_i - 6)
+            gtk3_ml = gtk3_delta // 2
+            gtk3_mr = gtk3_delta - gtk3_ml
             lines += [
                 "headerbar.default-decoration button.titlebutton, .titlebar.default-decoration button.titlebutton, headerbar button.titlebutton:not(.appmenu), .titlebar button.titlebutton:not(.appmenu) {",
                 f"  min-width: {btn_w}px;",
                 f"  min-height: {btn_h}px;",
                 "  padding: 0;",
-                f"  margin: 0 {gap_str}px;",
+                f"  margin: {margin_lr(gtk3_ml, gtk3_mr)};",
                 "  border: none;",
                 "  border-image: none;",
                 "  border-radius: 0;",
                 "  box-shadow: none;",
+                "  color: transparent;",
+                "  text-shadow: none;",
+                "  -gtk-icon-shadow: none;",
                 "}",
                 "headerbar button.titlebutton image, .titlebar button.titlebutton image {",
                 "  opacity: 0;",
@@ -1330,8 +1460,26 @@ def gtk_css(theme, theme_directory, version):
                 "  margin: 0;",
                 "  background: none;",
                 "}",
-                "",
             ]
+            # Chromium's NavButtonProviderGtk uses a synthetic `windowcontrols`
+            # node on GTK 3, hardcodes kHeaderSpacing = 6, and measures 16px
+            # symbolic icons inside the hidden `image` child.
+            cr_delta = spacing_i - 6
+            cr_ml = cr_delta // 2
+            cr_mr = cr_delta - cr_ml
+            lines += [
+                "headerbar.default-decoration windowcontrols > button.titlebutton, headerbar.header-bar windowcontrols > button.titlebutton, headerbar windowcontrols > button.titlebutton:not(.appmenu) {",
+                f"  margin: {margin_lr(cr_ml, cr_mr)};",
+                "}",
+            ]
+            img_inset = max(0, (16 - btn_w_i + 1) // 2)
+            if img_inset > 0:
+                lines += [
+                    "headerbar.default-decoration windowcontrols > button.titlebutton image, headerbar.header-bar windowcontrols > button.titlebutton image, headerbar windowcontrols > button.titlebutton image {",
+                    f"  margin: 0 -{img_inset}px;",
+                    "}",
+                ]
+            lines.append("")
 
         for kind in ("close", "minimize", "maximize"):
             kind_table = window_buttons.get(kind)
@@ -1349,33 +1497,35 @@ def gtk_css(theme, theme_directory, version):
                     "}",
                 ]
 
+            classes = ("maximize", "restore") if kind == "maximize" else (kind,)
             if version == "gtk-4.0":
-                bases = [
-                    f"headerbar windowcontrols > button.image-button.{kind}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
-                    f"windowcontrols > button.image-button.{kind}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
-                    f"headerbar button.titlebutton.{kind}:not(.appmenu)",
-                ]
-                hover_sels = (
-                    [
-                        f"headerbar windowcontrols:hover > button.image-button.{kind}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
-                        f"windowcontrols:hover > button.image-button.{kind}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
+                bases = []
+                hover_sels = []
+                hover_backdrop = []
+                for cls in classes:
+                    bases += [
+                        f"headerbar windowcontrols > button.image-button.{cls}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
+                        f"windowcontrols > button.image-button.{cls}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
+                        f"headerbar button.titlebutton.{cls}:not(.appmenu)",
                     ]
-                    if hover_together
-                    else []
-                ) + [f"{b}:hover" for b in bases]
-                hover_backdrop = (
-                    [
-                        f"headerbar windowcontrols:hover > button.image-button.{kind}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):backdrop",
-                        f"windowcontrols:hover > button.image-button.{kind}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):backdrop",
-                    ]
-                    if hover_together
-                    else []
-                ) + [f"{b}:backdrop:hover" for b in bases]
+                    if hover_together:
+                        hover_sels += [
+                            f"headerbar windowcontrols:hover > button.image-button.{cls}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
+                            f"windowcontrols:hover > button.image-button.{cls}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque)",
+                        ]
+                        hover_backdrop += [
+                            f"headerbar windowcontrols:hover > button.image-button.{cls}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):backdrop",
+                            f"windowcontrols:hover > button.image-button.{cls}:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):backdrop",
+                        ]
+                hover_sels += [f"{b}:hover" for b in bases]
+                hover_backdrop += [f"{b}:backdrop:hover" for b in bases]
             else:
-                bases = [
-                    f"headerbar button.titlebutton.{kind}:not(.appmenu)",
-                    f".titlebar button.titlebutton.{kind}:not(.appmenu)",
-                ]
+                bases = []
+                for cls in classes:
+                    bases += [
+                        f"headerbar button.titlebutton.{cls}:not(.appmenu)",
+                        f".titlebar button.titlebutton.{cls}:not(.appmenu)",
+                    ]
                 hover_sels = [f"{b}:hover" for b in bases]
                 hover_backdrop = [f"{b}:backdrop:hover" for b in bases]
 
@@ -1566,13 +1716,31 @@ def write_kde_settings(theme, output_directory):
     (settings_directory / "kdeglobals").write_text("\n".join(lines))
 
 
-def write_gtk_settings(theme, output_directory):
+def gtk_theme_variant_name(output_directory):
+    """Content-addressed GTK theme name so running apps reload on theme switch."""
+    digest = hashlib.sha256()
+    theme_root = output_directory / "share" / "themes" / APP_THEME_NAME
+    for version in GTK_BASE_IMPORT:
+        css_file = theme_root / version / "gtk.css"
+        if css_file.is_file():
+            digest.update(f"{version}/gtk.css\0".encode("utf-8"))
+            digest.update(css_file.read_bytes())
+    assets_dir = theme_root / "gtk-3.0" / "assets"
+    if assets_dir.is_dir():
+        for asset in sorted(assets_dir.iterdir()):
+            if asset.is_file():
+                digest.update(f"gtk-3.0/assets/{asset.name}\0".encode("utf-8"))
+                digest.update(asset.read_bytes())
+    return f"{APP_THEME_NAME}-{digest.hexdigest()[:8]}"
+
+
+def write_gtk_settings(theme, output_directory, decoration_layout="", gtk_theme_name=APP_THEME_NAME):
     """Writes GTK's settings.ini (read from every XDG config dir).
 
     GTK on Wayland reads font and pointer from dconf
     (write_interface_settings.py); on X11, with no XSETTINGS service, only
     from here, so they are written here too, the same."""
-    lines = ["[Settings]"]
+    lines = ["[Settings]", f"gtk-theme-name={gtk_theme_name}"]
     icon_theme = theme.get("icons", {}).get("theme")
     if icon_theme is not None:
         lines.append(f"gtk-icon-theme-name={icon_theme}")
@@ -1585,6 +1753,8 @@ def write_gtk_settings(theme, output_directory):
                          ("cursor-size", "gtk-cursor-theme-size")):
         if key in interface:
             lines.append(f"{setting}={interface[key]}")
+    if decoration_layout:
+        lines.append(f"gtk-decoration-layout={decoration_layout}")
     if theme["controls"].get("dark", False):
         # Editors and terminals pick their own colours from this.
         lines.append("gtk-application-prefer-dark-theme=true")
@@ -1636,6 +1806,15 @@ def write_gtk_themes(theme, theme_directory, output_directory):
         text, middles = gtk_css(theme, theme_directory, version)
         (gtk_directory / "gtk.css").write_text(text)
         cut_middles(assets_directory, middles)
+
+    gtk_theme_name = gtk_theme_variant_name(output_directory)
+    themes_root = output_directory / "share" / "themes"
+    for entry in themes_root.glob(f"{APP_THEME_NAME}-*"):
+        if entry.is_symlink() or entry.is_file():
+            entry.unlink()
+    (themes_root / gtk_theme_name).symlink_to(APP_THEME_NAME)
+    (output_directory / "gtk-theme-name").write_text(f"{gtk_theme_name}\n")
+    return gtk_theme_name
 
 
 DOLPHIN_UI_RC = """<?xml version="1.0"?>
@@ -1842,6 +2021,7 @@ def main():
     parser.add_argument("--sound-pack", default="", help="the resolved sound pack name, if any")
     parser.add_argument("--accent", default="", help="the accent colour name the user picked, if any")
     parser.add_argument("--font", default="", help="the system font family the user picked, if any")
+    parser.add_argument("--decoration-layout", default="", help="GTK decoration layout string, if any")
     arguments = parser.parse_args()
 
     theme_file = arguments.theme / "theme.toml"
@@ -1863,8 +2043,8 @@ def main():
         shutil.rmtree(arguments.output)
 
     wrote_qt = write_kvantum_theme(theme, arguments.theme, arguments.output)
-    write_gtk_themes(theme, arguments.theme, arguments.output)
-    write_gtk_settings(theme, arguments.output)
+    gtk_theme_name = write_gtk_themes(theme, arguments.theme, arguments.output)
+    write_gtk_settings(theme, arguments.output, arguments.decoration_layout, gtk_theme_name=gtk_theme_name)
     write_kde_settings(theme, arguments.output)
     write_dolphin_defaults(arguments.output)
     toolkits = "Qt and GTK" if wrote_qt else "GTK only"

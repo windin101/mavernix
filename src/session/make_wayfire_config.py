@@ -766,7 +766,7 @@ def x11_settings_section(config):
 
 
 def xwayland_ready_line():
-    return f"xwayland_startup_script = python3 {SESSION_DIR / 'compositor_call.py'} x11-settings/xwayland-ready"
+    return f"xwayland_startup_script = {SESSION_DIR / 'xwayland-ready'}"
 
 
 def workarounds_section(config):

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Called by Wayfire once Xwayland is ready (core/xwayland_startup_script).
+# Notifies x11-settings and starts xsettingsd for X11 GTK programs when not
+# nested in another graphical session.
+set -euo pipefail
+
+session_dir="$(dirname "$(readlink -f "$0")")"
+python3 "$session_dir/compositor_call.py" x11-settings/xwayland-ready
+
+if [[ -n "${DESKTOP_SHELL_SETTINGS:-}" ]]; then
+    state_dir="$(dirname "$DESKTOP_SHELL_SETTINGS")"
+elif [[ -n "${DESKTOP_STATE_DIR:-}" ]]; then
+    state_dir="$DESKTOP_STATE_DIR"
+elif [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    state_dir="$XDG_RUNTIME_DIR/mavernix"
+else
+    state_dir=""
+fi
+
+if [[ -z "${DESKTOP_NESTED:-}" && -n "${DISPLAY:-}" && -n "$state_dir" && -f "$state_dir/xsettingsd.conf" ]] \
+   && command -v xsettingsd > /dev/null; then
+    pid_file="$state_dir/xsettingsd.pid"
+    if [[ -f "$pid_file" ]]; then
+        old_pid=$(cat "$pid_file" 2>/dev/null || true)
+        if [[ "$old_pid" =~ ^[0-9]+$ && -r "/proc/$old_pid/comm" && "$(cat "/proc/$old_pid/comm")" == "xsettingsd" ]]; then
+            kill "$old_pid" 2>/dev/null || true
+        fi
+    fi
+    xsettingsd -c "$state_dir/xsettingsd.conf" </dev/null >>"$state_dir/login.log" 2>&1 &
+    echo $! > "$pid_file"
+fi

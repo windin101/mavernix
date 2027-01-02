@@ -105,7 +105,7 @@ write_compositor_settings() {
 # Toolkit themes from the desktop theme (none without [controls]). Failing
 # here must not stop the desktop; applications then keep their own look.
 write_application_themes() {
-    local theme_directory icon_theme sound_pack accent font_family
+    local theme_directory icon_theme sound_pack accent font_family decoration_layout
     theme_directory=$(setting theme_directory "")
     # The icon theme picked for programs in Settings, App Style; else the resolved era theme.
     icon_theme=$(setting config icons programs "")
@@ -115,8 +115,13 @@ write_application_themes() {
     sound_pack=$(setting theme sounds pack "")
     accent=$(setting config appearance accent "")
     font_family=$(setting config appearance font "")
+    decoration_layout=$(python3 -c "
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from write_interface_settings import button_layout
+print(button_layout(json.load(open(sys.argv[2]))['config']) or '')" "$session_dir" "$shell_settings")
     rm -rf "$app_theme"
-    if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme" --sound-pack "$sound_pack" --accent "$accent" --font "$font_family"; then
+    if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme" --sound-pack "$sound_pack" --accent "$accent" --font "$font_family" --decoration-layout "$decoration_layout"; then
         echo "configure-desktop: could not write the themes for applications (message above)." >&2
         echo "configure-desktop: the desktop starts anyway; applications keep their own look." >&2
         rm -rf "$app_theme"
@@ -125,13 +130,44 @@ write_application_themes() {
     link_kvantum_theme
 }
 
+reload_xsettingsd() {
+    local pid_file="$state_dir/xsettingsd.pid"
+    if [[ -f "$pid_file" ]]; then
+        local pid
+        pid=$(cat "$pid_file" 2>/dev/null || true)
+        if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/comm" && "$(cat "/proc/$pid/comm")" == "xsettingsd" ]]; then
+            kill -HUP "$pid" 2>/dev/null && return 0
+        fi
+    fi
+    if [[ -z "${DESKTOP_NESTED:-}" && -n "${DISPLAY:-}" && -f "$state_dir/xsettingsd.conf" ]] \
+       && command -v xsettingsd > /dev/null; then
+        xsettingsd -c "$state_dir/xsettingsd.conf" </dev/null >>"$state_dir/login.log" 2>&1 &
+        echo $! > "$pid_file"
+    fi
+}
+
+current_gtk_theme_name() {
+    if [[ -r "$app_theme/gtk-theme-name" ]]; then
+        local name
+        name=$(head -n 1 "$app_theme/gtk-theme-name" | tr -d '\r\n')
+        if [[ -n "$name" ]]; then
+            printf '%s\n' "$name"
+            return 0
+        fi
+    fi
+    printf '%s\n' "DesktopTheme"
+}
+
 # The theme's values into the session's dconf database; open GTK programs
 # follow at once.
 write_interface_settings() {
+    local gtk_theme_name
+    gtk_theme_name=$(current_gtk_theme_name)
     export DCONF_PROFILE="$state_dir/dconf-profile"
-    if ! python3 "$session_dir/write_interface_settings.py" "$shell_settings" "$@"; then
+    if ! python3 "$session_dir/write_interface_settings.py" "$shell_settings" --xsettings-file "$state_dir/xsettingsd.conf" --gtk-theme-name "$gtk_theme_name" "$@"; then
         echo "configure-desktop: could not write the theme's settings for GTK (message above); GTK programs keep the user's own." >&2
     fi
+    reload_xsettingsd
 }
 
 write_default_programs() {
@@ -275,7 +311,12 @@ write_environment() {
             qt_style=kvantum
         fi
         if [[ $(config_flag gtk use_theme yes) == yes ]]; then
-            gtk_theme=DesktopTheme
+            # Leaving GTK_THEME unset when xsettingsd is available lets running
+            # GTK 3/4 apps (including Chrome and PWAs) reload themes live via
+            # xsettingsd (X11) and dconf (Wayland).
+            if ! command -v xsettingsd > /dev/null; then
+                gtk_theme=$(current_gtk_theme_name)
+            fi
         fi
     fi
     # Wire GTK3/GTK2 global menus automatically when appmenu-gtk-module is installed.

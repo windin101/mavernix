@@ -18,6 +18,7 @@ install_data(
     'keep-running',
     'after-session',
     'compositor_call.py',
+    'xwayland-ready',
     install_dir: session_dir,
     install_mode: 'rwxr-xr-x',
 )

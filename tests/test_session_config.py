@@ -895,10 +895,254 @@ class TestGtkSettingsFile(SessionTestCase):
         theme = {"controls": {}, "fonts": {"interface": {"family": "Lucida Grande", "size": 13}},
                  "cursors": {"theme": "Aqua", "size": 32}}
         make_app_theme.write_gtk_settings(theme, self.home)
-        written = (self.home / "xdg" / "gtk-3.0" / "settings.ini").read_text().splitlines()
-        self.assertIn("gtk-font-name=Lucida Grande 9.75", written)
-        self.assertIn("gtk-cursor-theme-name=Aqua", written)
-        self.assertIn("gtk-cursor-theme-size=32", written)
+        for version in ("gtk-3.0", "gtk-4.0"):
+            written = (self.home / "xdg" / version / "settings.ini").read_text().splitlines()
+            with self.subTest(version=version):
+                self.assertIn("gtk-theme-name=DesktopTheme", written)
+                self.assertIn("gtk-font-name=Lucida Grande 9.75", written)
+                self.assertIn("gtk-cursor-theme-name=Aqua", written)
+                self.assertIn("gtk-cursor-theme-size=32", written)
+                self.assertFalse(any(line.startswith("gtk-decoration-layout=") for line in written))
+
+        make_app_theme.write_gtk_settings(theme, self.home, decoration_layout="close,minimize,maximize:")
+        for version in ("gtk-3.0", "gtk-4.0"):
+            written = (self.home / "xdg" / version / "settings.ini").read_text().splitlines()
+            with self.subTest(version=version, decoration_layout=True):
+                self.assertIn("gtk-decoration-layout=close,minimize,maximize:", written)
+
+        make_app_theme.write_gtk_settings(theme, self.home, gtk_theme_name="DesktopTheme-1234abcd")
+        for version in ("gtk-3.0", "gtk-4.0"):
+            written = (self.home / "xdg" / version / "settings.ini").read_text().splitlines()
+            with self.subTest(version=version, variant=True):
+                self.assertIn("gtk-theme-name=DesktopTheme-1234abcd", written)
+
+    def test_write_interface_settings_writes_xsettings_file(self):
+        self.home.mkdir(parents=True, exist_ok=True)
+        settings_path = self.home / "shell-settings.json"
+        xsettings_path = self.home / "xsettingsd.conf"
+        settings_path.write_text(json.dumps({
+            "theme": {
+                "controls": {"dark": False},
+                "icons": {"theme": "MacOS-MountainLion"},
+                "sounds": {"pack": "MacOS-MountainLion"},
+                "fonts": {"interface": {"family": "Lucida Grande", "size": 13}},
+                "cursors": {"theme": "Adwaita", "size": 24},
+            },
+            "config": {
+                "window": {"button_side": "left", "button_order": ["close", "minimize", "maximize"]},
+            },
+        }))
+        self.run_script("write_interface_settings.py", settings_path, "--xsettings-file", xsettings_path)
+        lines = xsettings_path.read_text().splitlines()
+        self.assertIn('Net/ThemeName "DesktopTheme"', lines)
+        self.assertIn('Net/IconThemeName "MacOS-MountainLion"', lines)
+        self.assertIn('Net/SoundThemeName "MacOS-MountainLion"', lines)
+        self.assertIn("Net/EnableEventSounds 1", lines)
+        self.assertIn('Gtk/FontName "Lucida Grande 9.75"', lines)
+        self.assertIn('Gtk/CursorThemeName "Adwaita"', lines)
+        self.assertIn("Gtk/CursorThemeSize 24", lines)
+        self.assertIn('Gtk/DecorationLayout "close,minimize,maximize:"', lines)
+
+        # Updating with --window-buttons-only preserves all keys in xsettingsd.conf.
+        settings_path.write_text(json.dumps({
+            "theme": {
+                "controls": {"dark": False},
+                "icons": {"theme": "MacOS-MountainLion"},
+                "fonts": {"interface": {"family": "Lucida Grande", "size": 13}},
+                "cursors": {"theme": "Adwaita", "size": 24},
+            },
+            "config": {
+                "window": {"button_side": "right", "button_order": ["minimize", "maximize", "close"]},
+            },
+        }))
+        self.run_script("write_interface_settings.py", settings_path,
+                        "--window-buttons-only", "--xsettings-file", xsettings_path,
+                        "--gtk-theme-name", "DesktopTheme-1234abcd")
+        lines = xsettings_path.read_text().splitlines()
+        self.assertIn('Net/ThemeName "DesktopTheme-1234abcd"', lines)
+        self.assertIn('Net/IconThemeName "MacOS-MountainLion"', lines)
+        self.assertIn('Gtk/DecorationLayout ":minimize,maximize,close"', lines)
+
+    def test_xwayland_ready_line_uses_wrapper_script(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_wayfire_config
+        finally:
+            del sys.path[:2]
+        line = make_wayfire_config.xwayland_ready_line()
+        self.assertTrue(line.startswith("xwayland_startup_script = "), line)
+        self.assertTrue(line.endswith("/xwayland-ready"), line)
+
+    def test_write_interface_settings_sets_and_resets_gtk_theme(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import write_interface_settings
+        finally:
+            del sys.path[:2]
+        self.assertIn("gtk-theme", write_interface_settings.RESET_WHEN_UNSET)
+        self.assertEqual(
+            write_interface_settings.wanted_interface_values(
+                {"controls": {"dark": True}}, {"gtk": {"use_theme": True}}
+            ).get("gtk-theme"),
+            "DesktopTheme",
+        )
+        self.assertEqual(
+            write_interface_settings.wanted_interface_values(
+                {"controls": {"dark": True}}, {"gtk": {"use_theme": True}},
+                gtk_theme_name="DesktopTheme-1234abcd",
+            ).get("gtk-theme"),
+            "DesktopTheme-1234abcd",
+        )
+        self.assertNotIn(
+            "gtk-theme",
+            write_interface_settings.wanted_interface_values(
+                {"controls": {"dark": True}}, {"gtk": {"use_theme": False}}
+            ),
+        )
+        self.assertNotIn(
+            "gtk-theme",
+            write_interface_settings.wanted_interface_values({}, {"gtk": {"use_theme": True}}),
+        )
+
+    def test_gtk_headerbar_and_chromium_titlebutton_rules(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_app_theme
+        finally:
+            del sys.path[:2]
+        theme = {
+            "controls": {"window_color": "#ededed", "text_color": "#000000"},
+            "window": {
+                "titlebar": {
+                    "background": {"gradient": ["#ebebeb", "#d2d2d2"]},
+                    "background_inactive": {"gradient": ["#f4f4f4", "#e6e6e6"]},
+                    "separator": ["#969696"],
+                    "separator_inactive": ["#c2c2c2"],
+                    "highlight": ["#ffffff7a"],
+                    "highlight_inactive": ["#ffffff4a"],
+                    "title_color": "#282828",
+                    "title_color_inactive": "#828282",
+                },
+                "buttons": {
+                    "size": [13, 13],
+                    "spacing": 7,
+                    "maximize": {"normal": {"image": "images/maximize-normal.png"}},
+                },
+            },
+        }
+        for version in ("gtk-3.0", "gtk-4.0"):
+            css, _ = make_app_theme.gtk_css(theme, self.home, version)
+            with self.subTest(version=version):
+                self.assertIn("linear-gradient(to bottom, #ebebeb, #d2d2d2)", css)
+                self.assertIn("rgba(255, 255, 255,", css)
+                self.assertIn("border-bottom: 1px solid #969696;", css)
+                self.assertIn(":backdrop", css)
+                self.assertIn("color: transparent;", css)
+                self.assertIn(".titlebutton.restore", css)
+                if version == "gtk-3.0":
+                    self.assertIn("-gtk-icon-shadow: none;", css)
+                else:
+                    self.assertNotIn("-gtk-icon-shadow", css)
+                    self.assertIn("windowcontrols > button.image-button.restore", css)
+
+        # Cross-theme GTK 3 spacing matches Wayfire's button centre-to-centre spacing.
+        cases = [
+            ("modern-16-4", [16, 16], 4, "margin: 0;", "margin: 0 -1px;", None),
+            ("mountain-lion-13-7", [13, 13], 7, "margin: 0 1px 0 0;", "margin: 0 1px 0 0;", "margin: 0 -2px;"),
+            ("cheetah-14-7", [14, 14], 7, "margin: 0 1px 0 0;", "margin: 0 1px 0 0;", "margin: 0 -1px;"),
+        ]
+        for label, size, spacing, general_margin, cr_margin, img_margin in cases:
+            case_theme = {
+                "controls": {"window_color": "#ededed", "text_color": "#000000"},
+                "window": {
+                    "buttons": {
+                        "size": size,
+                        "spacing": spacing,
+                        "close": {"normal": {"image": "images/close-normal.png"}},
+                    },
+                },
+            }
+            css, _ = make_app_theme.gtk_css(case_theme, self.home, "gtk-3.0")
+            with self.subTest(case=label):
+                self.assertIn(f"  min-width: {size[0]}px;\n  min-height: {size[1]}px;\n  padding: 0;\n  {general_margin}", css)
+                self.assertIn(
+                    "headerbar.default-decoration windowcontrols > button.titlebutton, "
+                    "headerbar.header-bar windowcontrols > button.titlebutton, "
+                    "headerbar windowcontrols > button.titlebutton:not(.appmenu) {\n"
+                    f"  {cr_margin}\n}}",
+                    css,
+                )
+                if img_margin is None:
+                    self.assertNotIn("windowcontrols > button.titlebutton image", css)
+                else:
+                    self.assertIn(
+                        "headerbar.default-decoration windowcontrols > button.titlebutton image, "
+                        "headerbar.header-bar windowcontrols > button.titlebutton image, "
+                        "headerbar windowcontrols > button.titlebutton image {\n"
+                        f"  {img_margin}\n}}",
+                        css,
+                    )
+
+    def test_write_gtk_themes_copies_symlinked_window_buttons_from_joined_theme(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_app_theme
+            import themes as theme_paths
+        finally:
+            del sys.path[:2]
+
+        source_themes = self.home / "user-themes"
+        src_btn_dir = source_themes / "mountain-lion" / "images" / "buttons"
+        src_btn_dir.mkdir(parents=True)
+        for name in ("close-normal.png", "close-normal@2x.png"):
+            (src_btn_dir / name).write_bytes(b"PNGDATA-" + name.encode())
+
+        outside_secret = self.home / "secret.png"
+        outside_secret.write_bytes(b"NOPE")
+
+        joined_dir = self.home / "joined" / "mountain-lion"
+        joined_btn_dir = joined_dir / "images" / "buttons"
+        joined_btn_dir.mkdir(parents=True)
+        for name in ("close-normal.png", "close-normal@2x.png"):
+            (joined_btn_dir / name).symlink_to(src_btn_dir / name)
+        (joined_btn_dir / "escape.png").symlink_to(outside_secret)
+
+        theme = {
+            "controls": {"window_color": "#ededed", "text_color": "#000000"},
+            "window": {
+                "buttons": {
+                    "size": [13, 13],
+                    "spacing": 7,
+                    "close": {"normal": {"image": "images/buttons/close-normal.png"}},
+                }
+            },
+        }
+        out_dir = self.home / "out"
+        with unittest.mock.patch.object(theme_paths, "user_themes_dir", return_value=source_themes):
+            self.assertIsNone(make_app_theme.safe_theme_asset(joined_dir, "images/buttons/escape.png"))
+            name_one = make_app_theme.write_gtk_themes(theme, joined_dir, out_dir)
+            self.assertRegex(name_one, r"^DesktopTheme-[0-9a-f]{8}$")
+            self.assertEqual((out_dir / "gtk-theme-name").read_text().strip(), name_one)
+            alias_one = out_dir / "share" / "themes" / name_one
+            self.assertTrue(alias_one.is_symlink())
+            self.assertEqual(os.readlink(alias_one), "DesktopTheme")
+            self.assertEqual((alias_one / "gtk-3.0" / "gtk.css").read_text(),
+                             (out_dir / "share" / "themes" / "DesktopTheme" / "gtk-3.0" / "gtk.css").read_text())
+
+            # Changing button PNG bytes changes the generated theme variant name and replaces stale symlink.
+            (src_btn_dir / "close-normal.png").write_bytes(b"PNGDATA-CHANGED-THEME")
+            name_two = make_app_theme.write_gtk_themes(theme, joined_dir, out_dir)
+            self.assertRegex(name_two, r"^DesktopTheme-[0-9a-f]{8}$")
+            self.assertNotEqual(name_one, name_two)
+            self.assertFalse(alias_one.exists())
+            self.assertTrue((out_dir / "share" / "themes" / name_two).is_symlink())
+
+        for version in ("gtk-3.0", "gtk-4.0"):
+            assets = out_dir / "share" / "themes" / "DesktopTheme" / version / "assets"
+            with self.subTest(version=version):
+                self.assertTrue((assets / "close-normal.png").is_file())
+                self.assertTrue((assets / "close-normal@2x.png").is_file())
+                self.assertFalse((assets / "escape.png").exists())
 
     def test_gtk_csd_window_buttons_and_scaled_syntax(self):
         sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
@@ -929,7 +1173,8 @@ class TestGtkSettingsFile(SessionTestCase):
                     self.assertIn("border-spacing: 4px;", css)
                     self.assertIn("windowcontrols:hover > button.image-button.close", css)
                 else:
-                    self.assertIn("margin: 0 2px;", css)
+                    self.assertIn("margin: 0;", css)
+                    self.assertIn("margin: 0 -1px;", css)
                     self.assertIn("headerbar button.titlebutton.close:not(.appmenu)", css)
 
 

@@ -28,8 +28,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <wayfire/core.hpp>
@@ -42,6 +44,7 @@
 // Only pointed to there; its header needs files this build does not have.
 struct wlr_xdg_surface;
 #include <wayfire/unstable/wlr-view-events.hpp>
+#include <wayfire/unstable/xwl-toplevel-base.hpp>
 #include <wayfire/util.hpp>
 #include <wayfire/view.hpp>
 #include <wayfire/window-manager.hpp>
@@ -55,6 +58,33 @@ static wf::geometry_t box(int x, int y, int width, int height)
 {
     return {double(x), double(y), double(width), double(height)};
 }
+
+// Chrome/Chromium PWAs share WM_CLASS class "Google-chrome" while putting
+// their unique app ID ("crx_<id>" or "chrome-<id>-<profile>") in WM_CLASS
+// instance. Wayfire uses class as app_id, so PWAs collapse into Chrome and
+// never match their .desktop file.
+static bool should_prefer_x11_instance(const char* instance)
+{
+    if (instance == nullptr)
+    {
+        return false;
+    }
+    for (const char* prefix : {"crx_", "chrome-", "chromium-", "brave-", "msedge-"})
+    {
+        const std::size_t n = std::strlen(prefix);
+        if ((std::strncmp(instance, prefix, n) == 0) && (instance[n] != '\0'))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct xwl_app_id_accessor_t : wf::xwayland_view_base_t
+{
+    static constexpr void (wf::xwayland_view_base_t::*set_app_id)(std::string) =
+        &xwl_app_id_accessor_t::handle_app_id_changed;
+};
 
 struct wish_t
 {
@@ -144,7 +174,33 @@ class plugin_t : public wf::plugin_interface_t
         wishes[surface] = std::move(wish);
     };
 
+    void fix_x11_app_id(wayfire_view view)
+    {
+        if (!view)
+        {
+            return;
+        }
+        auto* xwl = dynamic_cast<wf::xwayland_view_base_t*>(view.get());
+        wlr_surface* main = xwl ? view->get_wlr_surface() : nullptr;
+        wlr_xwayland_surface* surface = main ? wlr_xwayland_surface_try_from_wlr_surface(main) : nullptr;
+        if (!surface || !should_prefer_x11_instance(surface->instance))
+        {
+            return;
+        }
+        const std::string wanted(surface->instance);
+        if (view->get_app_id() != wanted)
+        {
+            (xwl->*(xwl_app_id_accessor_t::set_app_id))(wanted);
+        }
+    }
+
+    wf::signal::connection_t<wf::view_app_id_changed_signal> on_app_id_changed =
+        [this](wf::view_app_id_changed_signal* event) {
+        fix_x11_app_id(event->view);
+    };
+
     wf::signal::connection_t<wf::view_mapped_signal> on_mapped = [this](wf::view_mapped_signal* event) {
+        fix_x11_app_id(event->view);
         consider(wf::toplevel_cast(event->view));
     };
 
@@ -222,10 +278,16 @@ class plugin_t : public wf::plugin_interface_t
     void init() override
     {
         wf::get_core().connect(&on_new_surface);
+        wf::get_core().connect(&on_app_id_changed);
         wf::get_core().connect(&on_mapped);
         wf::get_core().connect(&on_button);
         wf::get_core().connect(&on_finger_down);
         wf::get_core().connect(&on_finger_up);
+
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            fix_x11_app_id(view);
+        }
     }
 
     void fini() override
