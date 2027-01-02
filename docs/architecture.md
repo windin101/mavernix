@@ -2,6 +2,8 @@
 
 Mavernix is built from existing parts. [Wayfire](https://github.com/WayfireWM/wayfire) is the compositor, [Quickshell](https://quickshell.org) runs the shell, and Qt draws the desktop's own programs. Our code adds what none of them has: the panel, dock and overlays, a few compositor plugins, the session that ties it all together, and a theme format that every part reads.
 
+For the full subsystem-by-subsystem technical specification (IPC methods, D-Bus contracts, security threat model, all 25 compositor plugins, 31 `Shell.Native` types, 17 widgets, and 41 tests), see [the detailed technical design document](design.md).
+
 ## Three layers
 
 - **Code** builds the generic desktop parts: panel, dock, window frames, window overview, app grid, notifications, search. It knows nothing about any particular look.
@@ -17,7 +19,7 @@ One rule keeps these apart: you should be able to make a different desktop with 
 | `src/session/` | starts the desktop: turns a config and its theme into settings for the compositor and the shell, sets up the environment, then runs Wayfire | shell scripts, Python |
 | `src/compositor/` | Wayfire plugins: window frames drawn from the theme, minimize effects and opening/closing animations, `window-memory` (persisting per-app window positions), dock window reflections, pictures of single windows for the dock, touchpad gestures, snap keys, shared edges between tiled windows, reachable title bars, still surfaces, desktop aside for notifications, window attention, shortcut capture, game keys, and VRR control | C++ |
 | `src/shell/` | the panel, global menu, bento Control Center, dock, desktop icons, menus, notifications, app grid, window overview, search, lock screen, and `widgets/` (17 native desktop widgets) | QML, run by Quickshell |
-| `src/shell/native/` | a QML module for things QML can't do: application menus over D-Bus, file kinds, icons, folder watching, the compositor's socket, `feed-reader` (RSS/Atom + local podcast artwork cache), `google-calendar`, `google-workspace`, `launcher-badges`, `map-tile-cache`, `screen-time`, `system-stats`, and `dynamic-wallpaper` | C++ |
+| `src/shell/native/` | a QML module for things QML can't do: application menus over D-Bus, file kinds, icons, folder watching, the compositor's socket, `desktop-volumes`, `feed-reader` (RSS/Atom + local podcast artwork cache), `google-calendar`, `google-workspace`, `launcher-badges`, `map-tile-cache`, `screen-time`, `system-stats`, and `dynamic-wallpaper` | C++ |
 | `src/apps/common/` | shared libraries for OAuth 2.0 (`oauth-common`, `google-token`, `microsoft-token`), Secret Service storage (`secret-store`), anti-SSRF URL validation (`url-safety.hpp`), window geometry persistence (`window-state`), and package backend/catalog helpers (`pkg-backend`, `pkg-catalog`) | C++ |
 | `src/apps/finder/` | era-themed native file manager (Icon, List, and Miller Column views, tags, Quick Look, Get Info, thumbnails, Trash, archives) | C++, Qt Widgets |
 | `src/apps/notes/` | three-column Markdown notes app (rich formatting, checklists, Math Notes, media/PDF/audio, OCR, `libarchive` Keep Takeout import, Google Drive / OneDrive sync, `libsodium` locked notes) | C++, Qt Widgets |
@@ -25,13 +27,13 @@ One rule keeps these apart: you should be able to make a different desktop with 
 | `src/apps/reminders/` | lists, smart lists, subtasks, alerts, and Google Tasks / Microsoft To Do sync | C++, Qt Widgets |
 | `src/apps/contacts/` | card editor, groups, smart lists, duplicate merge, vCard import/export, and Google People / Microsoft Graph sync | C++, Qt Widgets |
 | `src/apps/news/` | multi-country open RSS/Atom news aggregator with Reader Mode, offline stories, OPML, Sports hub, and loopback `SafeAudioProxy` | C++, Qt Widgets |
-| `src/apps/settings/` | System Settings / Preferences window with 29 panes (including Internet Accounts, Software Update, Dynamic Wallpapers, Users & Groups + Howdy, and Extensions) | C++, Qt Widgets |
+| `src/apps/settings/` | System Settings / Preferences window with 27 panes (including Internet Accounts, Software Update, Dynamic Wallpapers, Users & Groups + Howdy, and Extensions) | C++, Qt Widgets |
 | `src/apps/app-store/` | era-themed Qt 6 frontend for Arch/AUR packages, Flatpak, ArtCraft Suite OCI Flatpak remote, and Mavernix GitHub app bundles & extensions ([app-store](app-store.md)) | C++, Qt Widgets |
 | `src/apps/setup/` | first-login Setup Assistant and bootstrapper | C++, Qt Widgets |
 | `src/apps/about/` | About This Computer hardware summary, displays, storage, and memory view | C++, Qt Widgets |
 | `src/apps/theme-installer/` | the Theme Installer: a window on top of a sandboxed back end (`backend/`) that builds looks from installers you own. Each look is a folder in `backend/looks/` ([looks](looks.md)) | C++ with QML; Python |
 | `data/` | what gets installed and read: configs, 20 theme definitions (`data/themes/`), looks for other programs, SDDM theme assets, and sound packs | TOML, pictures |
-| `tests/` | 40 automated Meson unit tests covering compositor logic, shell native modules, OAuth/keyring, apps, packages, and security regressions | C++, Python |
+| `tests/` | 41 automated Meson unit tests covering compositor logic, shell native modules, OAuth/keyring, apps, packages, and security regressions | C++, Python |
 | `dev/` | trying the desktop in a container, plus small tools that made some of the data | shell, Python |
 
 ## How they talk

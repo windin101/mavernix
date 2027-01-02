@@ -77,17 +77,27 @@ To remove a desktop, click its round button. Its windows move to the desktop bef
 
 ## The desktop and the dock
 
-- Whatever's in your Desktop folder shows up on the desktop. Put the icons wherever you like. "Clean Up" in the right-click menu lines them up on the grid again.
+- Whatever's in your Desktop folder shows up on the desktop. Put the icons wherever you like. "Clean Up" / "Tidy Up" in the right-click menu lines them up on the grid again.
+- **Mounted volumes:** Hard disks, external disks, CDs/DVDs/iPods, and connected servers can be shown right on the desktop alongside your files. Toggle each category live from **Finder Settings → General** or **Settings → Desktop**. Volumes reuse custom drive labels from Finder, open in Finder on double-click, and offer safe **Open** / **Eject** context menus (never Trash or Rename).
+- **Widgets & icons share the desktop:** Auto-placed icons, drag-and-drop, and **Tidy Up** automatically route around desktop widgets, and icons covered by a moved widget reflow to the nearest free grid slot so nothing hides behind a widget.
 - Drag a tile along the dock to move it, or pull it up and out to remove it. To keep a file or folder in the dock, drag it there from the file manager.
 - Drag files onto the Trash in the dock to throw them away. Right-click the Trash to empty it.
 - The dock can hide until you move the pointer to the bottom edge of the screen. Turn that on in Settings, Dock.
 - A minimised window waits at the end of the dock as a small picture of itself. Click it to bring the window back.
+
+![Mavernix desktop with widgets, mounted volumes, and Dock](images/desktop-golden-gate.jpg)
 
 ## Control Center, Notification Center & Desktop Widgets
 
 - **Control Center:** Click the Control Center icon at the right end of the panel for a bento layout with quick toggles and subviews (Wi-Fi, Bluetooth, Sound, Display, Do Not Disturb, and more).
 - **Notification Center:** Shows missed notifications alongside the Today view widgets.
 - **Desktop Widgets:** 17 native widgets can be added from the Widget Gallery: Calendar, Clock, Contacts, Find My (cached OpenStreetMap tiles), Home Assistant, News, Now Playing, Photos, Podcasts, Reminders, Screen Time, Sticky Note, Stocks, Storage, System Monitor, Tips, and Weather.
+
+| | |
+|---|---|
+| ![Notification Center and Today widgets](images/notification-center.jpg)<br><sub>Notification Center with Today view widgets</sub> | ![App Grid](images/app-grid.jpg)<br><sub>App Grid / Launchpad</sub> |
+
+![Window Overview / Mission Control](images/window-overview.jpg)
 
 ## Spotlight, Quick Look & Window Persistence
 
@@ -134,7 +144,7 @@ The themes are saved in `~/.local/share/mavernix/themes/`. Importing again repla
 
 ## Settings
 
-The Settings window has 29 panes and adapts its layout to the active era (classic icon grid, Big Sur/Monterey hybrid, Ventura–Sequoia sidebar, and Golden Gate Liquid Glass cards). To jump straight to a pane, type its name into the search field.
+The Settings window has 27 panes and adapts its layout to the active era (classic icon grid, Big Sur/Monterey hybrid, Ventura–Sequoia sidebar, and Golden Gate Liquid Glass cards). To jump straight to a pane, type its name into the search field.
 
 Beyond dock, displays, sound, Bluetooth, mouse/trackpad, keyboard layouts/shortcuts, default apps, energy saving, windows, workspaces, and icon packs, Settings also includes **Internet Accounts** (Google & Microsoft OAuth 2.0), **Software Update** (Arch repo/AUR split, Flatpak, and firmware updates), **Desktop & Dynamic Wallpapers** (solar/clock schedule, `.heic` import, 6K gallery), and **Users & Groups** (user management and Howdy face recognition GUI). Changes apply right away.
 

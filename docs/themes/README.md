@@ -309,6 +309,25 @@ The tests run it on the plain theme, and the Theme Installer runs it on every th
 
 The compositor also reads the window frame's tables when the session starts. If it finds an unknown or misspelt key, or a value of the wrong kind, it refuses the theme and names the key in its message. You'll find that in the session's log (`$XDG_RUNTIME_DIR/mavernix/session.log`), and the frames fall back to a built-in plain look. The tests check the two shipped themes the same way (`tests/test-theme-file.cpp`).
 
+## Era comparison
+
+| OS X Snow Leopard | macOS Sequoia | Golden Gate Dark (Liquid Glass) |
+|---|---|---|
+| ![Snow Leopard era](../images/era-snow-leopard.jpg) | ![Sequoia era](../images/era-sequoia.jpg) | ![Golden Gate Dark era](../images/desktop-golden-gate.jpg) |
+
+## User-local asset overrides & icon tooling
+
+To override individual images (without shadowing `theme.toml` or editing shipped themes), place matching relative paths under `~/.local/share/mavernix/theme-overrides/<theme-name>/`. At session configure time, `src/session/themes.py` interleaves each override layer ahead of its corresponding theme in the `based_on` chain and builds a content-hashed cache in `~/.cache/mavernix/joined-themes/<digest>/<name>/`.
+
+Local asset helpers in `tools/` populate themes, icons, and sounds outside Git:
+
+- `tools/generate_retro_themes.py` — clean-room procedural retro assets shipped in `data/themes/`.
+- `tools/generate_retro_panel_logos.py` — period-styled retro menu bar buttons derived locally from the user's Mojave `panel-logo@2x.png` into `~/.local/share/mavernix/theme-overrides/`.
+- `tools/generate_missing_era_icons.py` — clean-room SVG generator filling retro Dock, Settings, GoldenGate, and mimetype icon gaps locally.
+- `tools/generate_thirdparty_icons.py` — clean-room 6-era icons for third-party apps (ArtCraft suite, Steam, Chrome, VSCode, NordVPN, Filelight, KDE Connect, News, etc.) and retro Launchpad.
+- `tools/extract_osx_assets.py` — extracts `.icns` icons and sounds from user-owned OS X installers into `~/.local/share/{icons,sounds}/`.
+- `tools/import_macos27_icons.py` — maps local `macOS-27-Icons` assets into `~/.local/share/icons/GoldenGate{,-dark}`.
+
 ## What a theme must not contain
 
 - Behaviour or layout (button side, dock position, which parts are enabled).

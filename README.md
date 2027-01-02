@@ -16,8 +16,18 @@
 Mavernix is a complete Linux desktop environment with a global menu bar, bento Control Center, Notification Center, floating Dock, desktop widgets, a suite of 11 era-themed native Qt 6 apps, and a sandboxed Theme Installer. Under the hood it runs on [Wayfire](https://github.com/WayfireWM/wayfire) and [Quickshell](https://quickshell.org) and targets Arch-based Linux distributions (built and tested on Arch Linux and Manjaro).
 
 <p align="center">
-  <img src="docs/images/sea-lion.jpg" alt="The Sea Lion look, dark on the left and light on the right">
+  <img src="docs/images/desktop-golden-gate.jpg" alt="Mavernix desktop running the Golden Gate Dark theme with widgets, mounted volumes, and Dock">
 </p>
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Classic OS X Snow Leopard era](docs/images/era-snow-leopard.jpg)<br><sub>OS X Snow Leopard era (desktop, widgets & Finder)</sub> | ![macOS Sequoia era](docs/images/era-sequoia.jpg)<br><sub>macOS Sequoia era (light theme, widgets & Finder)</sub> |
+| ![Sea Lion look, dark and light](docs/images/sea-lion.jpg)<br><sub>Sea Lion look (OS X 10.9 Mavericks, dark & light)</sub> | ![Window Overview / Mission Control](docs/images/window-overview.jpg)<br><sub>Window Overview / Mission Control</sub> |
+| ![Finder](docs/images/finder.jpg)<br><sub>Finder (`mavernix-finder`)</sub> | ![News](docs/images/news.jpg)<br><sub>News (`mavernix-news`)</sub> |
+| ![App Store](docs/images/app-store.jpg)<br><sub>App Store (`mavernix-app-store`)</sub> | ![System Settings](docs/images/settings.jpg)<br><sub>System Settings (`mavernix-settings`)</sub> |
+| ![Notification Center & Today Widgets](docs/images/notification-center.jpg)<br><sub>Notification Center & Today widgets</sub> | ![App Grid](docs/images/app-grid.jpg)<br><sub>App Grid / Launchpad</sub> |
 
 ## Themes, Eras & Theme Installer
 
@@ -46,6 +56,7 @@ Mavernix doesn't ship any of Apple's files. Every imported look is built from yo
 - **Top bar & Global Menu:** Multi-monitor panels, overflow guard, lazy submenus with icons and radio marks, Help search, synthetic App/Window menus, reorderable status items, and a Clock calendar popover.
 - **Control Center & Notifications:** Bento-layout Control Center with subviews and Notification Center Today view with live Do Not Disturb.
 - **Dock & Switching:** Floating era-themed Dock with live Calendar icon, `LauncherBadges` D-Bus notification badges, Quick Look in Dock folder grids, Active-App Exposé, Hot Corners, and Sequoia-style window tiling presets.
+- **Desktop & Icons:** Mounted desktop volumes (hard disks, external disks, CDs/DVDs/iPods, connected servers) synced with Finder Settings, plus widget-icon grid collision avoidance.
 - **Spotlight & Quick Look:** Instant search with calculator and System Settings jumping, plus desktop file Quick Look preview.
 - **Compositor plugins:** Custom Wayfire plugins including `window-memory` (persisting per-app window positions across launches alongside native app size persistence), window reflections, rounded/shadowed decorations, snap keys, shake-to-find, touchpad gestures, and more.
 - **17 Native Desktop Widgets:** Calendar, Clock, Contacts, Find My (cached OpenStreetMap tiles), Home Assistant, News, Now Playing, Photos, Podcasts (with safe local artwork caching), Reminders, Screen Time, Sticky Note, Stocks, Storage, System Monitor, Tips, and Weather.
@@ -63,7 +74,7 @@ All 11 native Qt 6 apps live in `src/apps/`, share era-aware styling across ever
 | `mavernix-contacts` | Card editor, groups/folders, smart lists, duplicate detection & merge, vCard import/export, photos, and Google People / Microsoft Graph sync. |
 | `mavernix-news` | Multi-country open RSS/Atom news aggregator (NZ, AU, CA, UK, IE, International), clean Reader Mode, offline saved stories, OPML import/export, Sports hub, D-Bus notifications, and Audio briefings via a local loopback proxy. |
 | `mavernix-app-store` | Era-themed Qt 6 frontend for Arch/AUR packages, Flatpak apps, and the ArtCraft Suite OCI Flatpak remote, plus Mavernix GitHub app bundles and extensions. |
-| `mavernix-settings` | System Settings / Preferences with 29 panes including Appearance, Desktop & Dynamic Wallpapers, Dock, Displays, Sound, Network, Bluetooth, Printers & Scanners, Accessibility, Keyboard/Mouse/Trackpad, Internet Accounts, Software Update (Arch repo/AUR split, Flatpak, Firmware), Users & Groups (with Howdy face recognition GUI), and Extensions. |
+| `mavernix-settings` | System Settings / Preferences with 27 panes including Appearance, Desktop & Dynamic Wallpapers, Dock, Displays, Sound, Network, Bluetooth, Printers & Scanners, Accessibility, Keyboard/Mouse/Trackpad, Internet Accounts, Software Update (Arch repo/AUR split, Flatpak, Firmware), Users & Groups (with Howdy face recognition GUI), and Extensions. |
 | `mavernix-setup` | First-login Setup Assistant and bootstrapper. |
 | `mavernix-about` | Hardware summary, display refresh rate, multi-drive storage, and Memory tab. |
 | `mavernix-theme-installer` | Sandboxed GUI installer for building classic OS X and macOS looks from your own installer images. |
@@ -81,7 +92,7 @@ All 11 native Qt 6 apps live in `src/apps/`, share era-aware styling across ever
 - **Safe archives & files:** In-process `libarchive` Keep Takeout ZIP extraction over a single `O_NOFOLLOW` descriptor, symlink/root-containment checks across `NotesStore` and `Finder`, and `0600`/`0700` private atomic writes.
 - **Network & SSRF protection:** Shared `UrlSafety` public-IP validator with `ManualRedirectPolicy` and per-hop async DNS verification, wall-clock timeouts, streaming byte caps, loopback `SafeAudioProxy` for News audio, and locally cached `FeedReader` podcast artwork.
 - **Privileged helpers & dialogs:** Hardened Polkit dialogs, CLI argument validation, `yescrypt` password hashing in Users & Groups, and Qt `PlainText` escaping on untrusted labels and desktop notifications.
-- **Automated tests:** 40 Meson unit tests (`meson test -C build`) covering compositor plugins, theme/window state, OAuth, keyring, cloud APIs, Notes, News, `FeedReader`, Finder, package management, App Store, and Users admin.
+- **Automated tests:** 41 Meson unit tests (`meson test -C build`) covering compositor plugins, theme/window state, OAuth, keyring, cloud APIs, Notes, News, `FeedReader`, Finder, package management, App Store, and Users admin.
 
 ## Install
 
@@ -114,7 +125,7 @@ Bug reports, themes and docs fixes are all welcome, and you don't need to know a
 
 ## Docs
 
-[Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Themes](docs/themes/README.md) · [Looks](docs/looks.md) · [Panel items](docs/panel-items.md) · [Extensions](docs/extensions.md) · [App Store](docs/app-store.md) · [Sound packs](docs/sound-packs.md) · [Architecture](docs/architecture.md)
+[Design](docs/design.md) · [Architecture](docs/architecture.md) · [Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Themes](docs/themes/README.md) · [Looks](docs/looks.md) · [Panel items](docs/panel-items.md) · [Extensions](docs/extensions.md) · [App Store](docs/app-store.md) · [Sound packs](docs/sound-packs.md)
 
 ## License
 

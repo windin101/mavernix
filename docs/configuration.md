@@ -388,6 +388,33 @@ GLES renderer and its matching `blur` plugin. It adds GPU work; switching it off
 for both surfaces unloads the plugin. Changing a blur preference briefly restarts
 the desktop shell to remap the surfaces with the new matcher.
 
+## Desktop files, volumes & widgets
+
+The desktop icons and mounted volumes are configured under `[desktop_files]` (defaults in `data/config/plain.toml`, live user toggles in `~/.config/mavernix/<root-desktop>.json` edited from **Finder Settings → General** or **Settings → Desktop**):
+
+- `show` (default `true`): show files from `folder` (`"~/Desktop"`).
+- `show_hard_disks` (default `false`): show `/` and non-removable `/mnt/*` mounts.
+- `show_external_disks` (default `true`): show removable `/media/*`, `/run/media/*`, and USB block devices.
+- `show_optical_disks` (default `true`): show optical discs (`iso9660`/`udf`/`/dev/sr*`) and GVFS MTP/gphoto2/iPod devices.
+- `show_connected_servers` (default `false`): show network mounts (`cifs`, `nfs*`, `sshfs`, user `fuse.rclone` excluding `Google Drive`/`OneDrive`, and GVFS network shares).
+- `order`: sort order (`"name"`, `"kind"`, `"modified"`, `"added"`).
+- `places`: hand-placed icon offsets from the right/top edges (volumes are keyed as `"vol:<mountPath>"` so they never collide with filenames).
+- `[desktop_files.words]`: labels for context menu actions, including `eject = "Eject"`.
+
+Custom volume names set in Finder (`~/.config/mavernix/finder.json`, `custom_labels`) are reused live on the desktop.
+
+Desktop widgets live under `[desktop_widgets]` in the user choices file:
+
+- `enabled` (default `true`): show or hide widgets across screens.
+- `style`: `"full-color"`, `"auto"` (dim when focused), or `"monochrome"`.
+- `items`: array of `{ id, type, size, screen, x, y, config }` objects placed on the 170 px widget grid (`16 px` gutter). Desktop icons automatically avoid widget bounds during auto-placement, drag-and-drop, and **Tidy Up**.
+
+Notification Center's Today view reads `notification_widgets.items` (defaults to `["clock", "calendar", "system_monitor"]`).
+
+## User-local theme overrides
+
+To replace individual theme assets (such as retro menu bar logos) without modifying the repository or shadowing `theme.toml`, place files at `~/.local/share/mavernix/theme-overrides/<theme-name>/`. `src/session/themes.py` interleaves each override folder directly ahead of its matching theme in the `based_on` chain and materializes merged themes under `~/.cache/mavernix/joined-themes/`.
+
 ## Window position & size persistence
 
 - Native Qt 6 apps persist their window dimensions and positions in `~/.config/mavernix/window-state.json` via `src/apps/common/window-state.cpp`.
