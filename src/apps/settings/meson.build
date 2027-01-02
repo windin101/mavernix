@@ -102,7 +102,10 @@ executable(
         res_sources,
     ],
     include_directories: include_directories('../common', '../about'),
-    cpp_args: ['-DMAVERNIX_VERSION="' + meson.project_version() + '"'],
+    cpp_args: [
+        '-DMAVERNIX_VERSION="' + meson.project_version() + '"',
+        '-DMAVERNIX_SHELL_DIR="' + (get_option('prefix') / mavernix_datadir / 'shell') + '"',
+    ],
     dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio, libsecret, meson.get_compiler('cpp').find_library('crypt')],
     install: true,
     install_dir: mavernix_bindir,

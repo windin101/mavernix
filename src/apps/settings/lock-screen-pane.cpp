@@ -3,6 +3,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QProcess>
@@ -76,9 +77,18 @@ LockScreenPane::LockScreenPane(Choices& choices, QWidget* parent) : QWidget(pare
     });
     auto* preview_btn = new QPushButton(QStringLiteral("Preview"));
     connect(preview_btn, &QPushButton::clicked, this, []() {
+        QString shell_dir = QStringLiteral(MAVERNIX_SHELL_DIR);
+        if (!QFileInfo::exists(shell_dir))
+        {
+            shell_dir = QStringLiteral("/usr/share/mavernix/shell");
+        }
+        if (!QFileInfo::exists(shell_dir))
+        {
+            shell_dir = QStringLiteral("/usr/local/share/mavernix/shell");
+        }
         QProcess::startDetached(QStringLiteral("qs"),
-            {QStringLiteral("ipc"), QStringLiteral("call"), QStringLiteral("shell"),
-             QStringLiteral("run"), QStringLiteral("screensaver")});
+            {QStringLiteral("-p"), shell_dir, QStringLiteral("ipc"), QStringLiteral("call"),
+             QStringLiteral("shell"), QStringLiteral("run"), QStringLiteral("screensaver")});
     });
     auto* style_host = new QWidget;
     auto* style_row = new QHBoxLayout(style_host);

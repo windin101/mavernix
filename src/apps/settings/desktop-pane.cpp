@@ -304,7 +304,11 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
     auto* edit_widgets_btn =
         new QPushButton(words.value(QStringLiteral("desktop_edit_widgets"), QStringLiteral("Edit Widgets…")).toString());
     connect(edit_widgets_btn, &QPushButton::clicked, this, []() {
-        QString shell_dir = QStringLiteral("/usr/share/mavernix/shell");
+        QString shell_dir = QStringLiteral(MAVERNIX_SHELL_DIR);
+        if (!QFileInfo::exists(shell_dir))
+        {
+            shell_dir = QStringLiteral("/usr/share/mavernix/shell");
+        }
         if (!QFileInfo::exists(shell_dir))
         {
             shell_dir = QStringLiteral("/usr/local/share/mavernix/shell");

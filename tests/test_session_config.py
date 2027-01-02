@@ -3421,6 +3421,20 @@ class Phase6ParityTest(SessionTestCase):
         for fname in ("mavernix.plymouth", "mavernix.script", "logo.png", "bullet.png", "box.png", "lock.png"):
             self.assertTrue((plymouth / fname).is_file(), fname)
 
+    def test_screensaver_preview_uses_shell_dir_and_valid_qml_refs(self):
+        project_root = SESSION_SOURCE_DIR.parent.parent
+        settings_dir = project_root / "src" / "apps" / "settings"
+        for fname in ("lock-screen-pane.cpp", "energy-pane.cpp"):
+            src = (settings_dir / fname).read_text()
+            self.assertIn("MAVERNIX_SHELL_DIR", src, fname)
+            self.assertIn('"-p"', src, fname)
+            self.assertIn('"screensaver"', src, fname)
+
+        saver_qml = (project_root / "src" / "shell" / "ScreenSaver.qml").read_text()
+        self.assertNotIn("parent.visible", saver_qml)
+        self.assertNotIn("parent.photoIndex", saver_qml)
+        self.assertIn("slideshowPane.photoIndex", saver_qml)
+
 
 if __name__ == "__main__":
     unittest.main()

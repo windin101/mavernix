@@ -36,8 +36,8 @@ Scope {
     function stop() {
         active = false
     }
-    function wakeIfReady() {
-        if (Date.now() - openedAt > 500) {
+    function wakeOnClickOrKey() {
+        if (Date.now() - openedAt > 250) {
             stop()
         }
     }
@@ -67,6 +67,11 @@ Scope {
             required property var modelData
             screen: modelData
             visible: saver.active
+            onVisibleChanged: {
+                if (visible) {
+                    keyCatcher.forceActiveFocus()
+                }
+            }
 
             anchors { top: true; bottom: true; left: true; right: true }
             exclusionMode: ExclusionMode.Ignore
@@ -97,15 +102,31 @@ Scope {
                 visible: saver.style === "ribbons" && saver.active
                 anchors.fill: parent
                 property real phase: 0
+                property bool needsClear: true
+
+                onVisibleChanged: {
+                    if (visible) {
+                        phase = 0
+                        needsClear = true
+                        requestPaint()
+                    }
+                }
+                onWidthChanged: if (visible) { needsClear = true; requestPaint() }
+                onHeightChanged: if (visible) { needsClear = true; requestPaint() }
 
                 onPaint: {
                     const ctx = getContext("2d")
+                    if (!ctx || width <= 0 || height <= 0) return
+                    if (needsClear) {
+                        ctx.clearRect(0, 0, width, height)
+                        needsClear = false
+                    }
                     ctx.fillStyle = "rgba(0, 0, 0, 0.14)"
                     ctx.fillRect(0, 0, width, height)
                     const count = Math.min(5, win.accents.length)
                     for (let i = 0; i < count; i++) {
                         ctx.beginPath()
-                        ctx.strokeStyle = win.accents[i]
+                        ctx.strokeStyle = String(ThemeValues.color(win.accents[i]))
                         ctx.lineWidth = 2.6
                         ctx.globalAlpha = 0.55
                         const freq = 0.0022 + i * 0.0005
@@ -135,6 +156,7 @@ Scope {
 
             // Style: Photo Slideshow
             Item {
+                id: slideshowPane
                 visible: saver.style === "slideshow" && saver.active
                 anchors.fill: parent
                 property int photoIndex: 0
@@ -150,14 +172,14 @@ Scope {
                     anchors.fill: parent
                     fillMode: Image.PreserveAspectCrop
                     source: saver.photos.length > 0
-                        ? ("file://" + saver.photos[parent.photoIndex % saver.photos.length]) : ""
+                        ? ("file://" + saver.photos[slideshowPane.photoIndex % saver.photos.length]) : ""
                     asynchronous: true
                 }
                 Timer {
                     interval: 8000
                     repeat: true
-                    running: parent.visible && saver.photos.length > 1
-                    onTriggered: parent.photoIndex = (parent.photoIndex + 1) % saver.photos.length
+                    running: slideshowPane.visible && saver.photos.length > 1
+                    onTriggered: slideshowPane.photoIndex = (slideshowPane.photoIndex + 1) % saver.photos.length
                 }
             }
 
@@ -199,17 +221,42 @@ Scope {
             }
 
             Item {
+                id: keyCatcher
                 anchors.fill: parent
                 focus: true
-                Keys.onPressed: saver.stop()
+                Keys.onPressed: saver.wakeOnClickOrKey()
             }
 
             MouseArea {
+                id: wakeMouse
                 anchors.fill: parent
                 hoverEnabled: true
                 acceptedButtons: Qt.AllButtons
-                onPressed: saver.stop()
-                onPositionChanged: saver.wakeIfReady()
+                property real originX: -1
+                property real originY: -1
+
+                Connections {
+                    target: saver
+                    function onActiveChanged() {
+                        wakeMouse.originX = -1
+                        wakeMouse.originY = -1
+                    }
+                }
+
+                onPressed: saver.wakeOnClickOrKey()
+                onPositionChanged: mouse => {
+                    if (Date.now() - saver.openedAt <= 800) {
+                        return
+                    }
+                    if (originX < 0 || originY < 0) {
+                        originX = mouse.x
+                        originY = mouse.y
+                        return
+                    }
+                    if (Math.hypot(mouse.x - originX, mouse.y - originY) > 16) {
+                        saver.stop()
+                    }
+                }
             }
         }
     }
