@@ -56,6 +56,18 @@ Super = "⌘"
 Right = "→"
 ```
 
+The Help menu's search field (`HelpMenuPopover.qml`) can be styled separately with `[help_search]`. Every key is optional and falls back to `[menu]` and `[controls]` light/dark colors.
+
+```toml
+[help_search]
+background = "#ffffff"
+border_color = "#c8c8c8"
+focus_border_color = "#007aff"
+text_color = "#1d1d1f"
+placeholder_color = "#808080"
+radius = 4
+```
+
 A menu opens at once. How it goes away is up to `[animation.menu_close]`:
 
 ```toml

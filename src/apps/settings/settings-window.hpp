@@ -12,6 +12,14 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include "app-theme.hpp"
+
+namespace UnifiedChrome
+{
+class TrafficLightsWidget;
+class UnifiedTitleDragFilter;
+} // namespace UnifiedChrome
+
 class Choices;
 class Overview;
 class SettingsSidebar;
@@ -37,6 +45,7 @@ class SettingsWindow : public QMainWindow
     // Does nothing for a name the window has no pane for.
     void showPane(const QString& name);
     void showOverview();
+    void applyLiveTheme(const AppThemeSpec& spec);
 
   protected:
     // A pane that grows or shrinks while shown (a row appearing later) refits the window.
@@ -105,6 +114,8 @@ class SettingsWindow : public QMainWindow
     QAction* back_action = nullptr;
     QAction* forward_action = nullptr;
     QLineEdit* search = nullptr;
+    UnifiedChrome::TrafficLightsWidget* header_traffic_lights = nullptr;
+    QList<UnifiedChrome::UnifiedTitleDragFilter*> header_drag_filters;
     QStringList history;
     int history_place = -1;
 };

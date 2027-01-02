@@ -80,7 +80,8 @@ class decoration_layout_t
   public:
     /** When the theme changes, the layout needs to be created again. */
     decoration_layout_t(const decoration_theme_t& theme,
-        std::function<void(wf::geometry_t)> damage_callback);
+        std::function<void(wf::geometry_t)> damage_callback,
+        bool unified_chrome = false);
 
     /** Regenerate layout using the new size */
     void resize(int width, int height);
@@ -118,6 +119,7 @@ class decoration_layout_t
   private:
     const int titlebar_size;
     const int border_size;
+    const bool unified_chrome;
     const decoration_theme_t& theme;
 
     std::function<void(wf::geometry_t)> damage_callback;

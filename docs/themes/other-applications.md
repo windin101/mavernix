@@ -5,6 +5,8 @@
 ```toml
 [icons]
 theme = "Adwaita"         # the name of an icon theme
+squircle_mask = false     # clip icons to a continuous-corner superellipse
+squircle_radius_ratio = 0.2237
 ```
 
 Applications and the desktop's own parts (the dock) take their icons by name from this icon theme. It can be one that's installed on the system, or one your desktop theme brings along. A theme's `share/` folder is added to the folders where programs look these things up, so `share/icons/NAME/` gets found. If your theme leaves this table out, you get the system's icons. Users can pick other icon themes in Settings, App Style, for programs and for the desktop's own parts, which then take this one's place (see [configuration](../configuration.md#the-icon-theme)).
@@ -132,3 +134,58 @@ on = { normal = "…", pressed = "…", disabled = "…" }
 As everywhere else, pictures can come with an "@2x" version.
 
 These colours also reach KDE's programs. Those take their colours from their own settings rather than from the Qt style, so the translator writes them a colour scheme with the window, list, selection and text colours.
+
+## Native companion apps
+
+Mavernix's own Qt Widgets applications (`finder`, `notes`, `news`, `calendar`, `reminders`, `contacts`, `app-store`, `settings`, `setup`) read shared surface and chrome tokens from `[apps]`. Every key is optional; omitted keys fall back to the era preset computed by `AppThemeEngine`.
+
+```toml
+[apps]
+chrome_style = "separate"      # "separate" (classic title bar) or "unified" (modern full-height sidebar)
+window_bg = "#efefef"
+content_bg = "#ffffff"
+alt_row_bg = "#f5f5f5"
+sidebar_bg = "#f0f0f0"
+sidebar_text = "#202020"
+sidebar_muted = "#707070"
+toolbar_top = "#ededed"
+toolbar_bottom = "#dedede"
+toolbar_border = "#c0c0c0"
+divider = "#d4d4d4"
+text_color = "#202020"
+muted_text = "#707070"
+button_bg = "#ffffff"
+button_hover = "#f2f2f2"
+button_active = "#e4e4e4"
+button_border = "#c0c0c0"
+search_bg = "#ffffff"
+search_border = "#c0c0c0"
+menu_radius = 6
+sidebar_icon_size = 16
+toolbar_height = 40
+```
+
+## Materials and glass
+
+Optional translucency and Liquid Glass rim/refraction hints shared by shell surfaces and native companion apps. Omitted keys default to opaque surfaces with glass highlights disabled.
+
+```toml
+[materials.sidebar]
+translucent = false
+opacity = 1.0
+tint = "#00000000"
+
+[materials.toolbar]
+translucent = false
+opacity = 1.0
+tint = "#00000000"
+
+[materials.glass]
+enabled = false
+specular_rim_width = 1
+specular_rim_color = "#ffffff66"
+top_highlight_color = "#ffffff55"
+bottom_rim_color = "#00000022"
+refraction_tint = "#ffffff18"
+refraction_opacity = 0.0
+```

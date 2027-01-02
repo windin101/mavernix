@@ -24,5 +24,10 @@
 			<_long>Moves the window down: the whole screen goes back to where the window was, a floating window is put away into the dock, a half becomes its lower quarter.</_long>
 			<default>none</default>
 		</option>
+		<option name="tile_margin_px" type="int">
+			<_short>Tile margin (px)</_short>
+			<_long>Outer and inner gap in pixels applied when snapping windows to halves, quarters, or full workarea. 0 uses flush Wayfire tiling.</_long>
+			<default>0</default>
+		</option>
 	</plugin>
 </wayfire>

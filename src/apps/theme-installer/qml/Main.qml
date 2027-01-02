@@ -15,6 +15,7 @@ import "../../../shell/ThemeValues.js" as ThemeValues
 Window {
     id: window
 
+    readonly property var settings: settingsWatcher.settings
     readonly property var theme: settings.theme
     readonly property var looks: theme.theme_installer
     readonly property var fonts: theme.fonts

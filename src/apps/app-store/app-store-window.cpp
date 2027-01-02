@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "app-store-window.hpp"
 
 #include "store.hpp"
@@ -10,6 +12,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -18,6 +21,8 @@
 #include <QLineEdit>
 #include <QLinearGradient>
 #include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
@@ -41,6 +46,47 @@
 
 namespace
 {
+
+QString detectDistroRepoName()
+{
+    QFile file(QStringLiteral("/etc/os-release"));
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text))
+    {
+        QString id;
+        QString name;
+        while (!file.atEnd())
+        {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.startsWith(QLatin1String("ID=")))
+            {
+                id = line.mid(3).remove(QLatin1Char('"')).remove(QLatin1Char('\'')).trimmed().toLower();
+            }
+            else if (line.startsWith(QLatin1String("NAME=")))
+            {
+                name = line.mid(5).remove(QLatin1Char('"')).remove(QLatin1Char('\'')).trimmed();
+            }
+        }
+        if (id == QLatin1String("manjaro")) return QStringLiteral("Manjaro");
+        if (id == QLatin1String("arch")) return QStringLiteral("Arch");
+        if (id == QLatin1String("endeavouros")) return QStringLiteral("EndeavourOS");
+        if (id == QLatin1String("cachyos")) return QStringLiteral("CachyOS");
+        if (!name.isEmpty())
+        {
+            const QString clean = name.section(QLatin1Char(' '), 0, 0).trimmed();
+            if (!clean.isEmpty())
+            {
+                return clean;
+            }
+        }
+    }
+    return QStringLiteral("System");
+}
+
+const QString& distroRepoName()
+{
+    static const QString kName = detectDistroRepoName();
+    return kName;
+}
 
 constexpr int kRoleKind = Qt::UserRole;
 constexpr int kRoleKey = Qt::UserRole + 1;
@@ -632,6 +678,7 @@ AppStoreWindow::AppStoreWindow(Store* mavernixStore, const QString& initialPage,
     });
 
     buildUi();
+    buildMenuBar();
     wireBackendSignals();
     applyTheme(m_theme);
     connect(&m_themeEngine, &FinderThemeEngine::themeChanged, this, &AppStoreWindow::applyTheme);
@@ -683,6 +730,57 @@ AppStoreWindow::AppStoreWindow(Store* mavernixStore, const QString& initialPage,
     }
 }
 
+void AppStoreWindow::buildMenuBar()
+{
+    auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("App Store"),
+        QStringLiteral("App Store — Install system packages, Flatpaks, ArtCraft Suite, and Mavernix extensions."),
+        m_theme.era,
+        {},
+        {},
+        QString(),
+    });
+
+    auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
+    auto* closeAct = fileMenu->addAction(QStringLiteral("Close Window"));
+    closeAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+W")));
+    connect(closeAct, &QAction::triggered, this, &QWidget::close);
+
+    auto* editMenu = bar->addMenu(QStringLiteral("&Edit"));
+    auto* findAct = editMenu->addAction(QStringLiteral("Find…"));
+    findAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+F")));
+    connect(findAct, &QAction::triggered, this, [this]() {
+        if (m_searchEdit)
+        {
+            m_searchEdit->setFocus();
+            m_searchEdit->selectAll();
+        }
+    });
+
+    auto* storeMenu = bar->addMenu(QStringLiteral("&Store"));
+    storeMenu->addAction(QStringLiteral("Discover"), this, [this]() { navigateTo({PageKind::Discover, QString()}); });
+    storeMenu->addAction(QStringLiteral("Installed"), this, [this]() { navigateTo({PageKind::Installed, QString()}); });
+    storeMenu->addAction(QStringLiteral("Updates"), this, [this]() { navigateTo({PageKind::Updates, QString()}); });
+    storeMenu->addSeparator();
+    auto* reloadAct = storeMenu->addAction(QStringLiteral("Reload Catalog"));
+    reloadAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
+    connect(reloadAct, &QAction::triggered, this, [this]() {
+        m_catalogMgr.loadCatalogAsync(true);
+        m_catalogMgr.loadArtcraftCatalogAsync(true);
+    });
+
+    auto* viewMenu = bar->addMenu(QStringLiteral("&View"));
+    viewMenu->addAction(QStringLiteral("Back"), this, [this]() { stepHistory(-1); });
+    viewMenu->addAction(QStringLiteral("Forward"), this, [this]() { stepHistory(1); });
+
+    auto* winMenu = bar->addMenu(QStringLiteral("&Window"));
+    winMenu->addAction(QStringLiteral("Minimize"), QKeySequence(QStringLiteral("Ctrl+M")), this, &QWidget::showMinimized);
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("App Store"),
+                                QStringLiteral("Use Cmd+F to search apps and Cmd+R to reload package catalogs."));
+}
+
 void AppStoreWindow::buildUi()
 {
     auto* central = new QWidget(this);
@@ -698,6 +796,17 @@ void AppStoreWindow::buildUi()
     auto* sbLay = new QVBoxLayout(m_sidebarCard);
     sbLay->setContentsMargins(10, 12, 10, 10);
     sbLay->setSpacing(8);
+
+    auto* trafficRow = new QWidget(m_sidebarCard);
+    auto* trLay = new QHBoxLayout(trafficRow);
+    trLay->setContentsMargins(0, 0, 0, 0);
+    auto* storeLights = new UnifiedChrome::TrafficLightsWidget(trafficRow);
+    storeLights->setObjectName(QStringLiteral("unifiedTrafficLights"));
+    trLay->addWidget(storeLights);
+    trLay->addStretch(1);
+    trafficRow->setVisible(false);
+    sbLay->addWidget(trafficRow);
+    new UnifiedChrome::UnifiedTitleDragFilter(trafficRow, this);
 
     m_searchEdit = new QLineEdit(m_sidebarCard);
     m_searchEdit->setObjectName(QStringLiteral("storeSearch"));
@@ -724,7 +833,7 @@ void AppStoreWindow::buildUi()
     m_aurCheck->setChecked(false);
     m_aurCheck->setToolTip(
         QStringLiteral("Include community-maintained Arch User Repository packages when searching. "
-                       "AUR packages compile from source and are not verified by Manjaro."));
+                       "AUR packages compile from source and are not verified by %1.").arg(distroRepoName()));
     connect(m_aurCheck, &QCheckBox::toggled, this, [this](bool on) {
         const QString q = m_searchEdit->text().trimmed();
         if (!on)
@@ -808,6 +917,7 @@ void AppStoreWindow::buildUi()
     m_toolbar = new QWidget(rightCol);
     m_toolbar->setObjectName(QStringLiteral("storeToolbar"));
     m_toolbar->setFixedHeight(48);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_toolbar, this);
     auto* tbLay = new QHBoxLayout(m_toolbar);
     tbLay->setContentsMargins(16, 6, 16, 6);
     tbLay->setSpacing(8);
@@ -834,7 +944,7 @@ void AppStoreWindow::buildUi()
     tbLay->addStretch(1);
 
     m_filterAllBtn = new QPushButton(QStringLiteral("All"), m_toolbar);
-    m_filterRepoBtn = new QPushButton(QStringLiteral("Manjaro"), m_toolbar);
+    m_filterRepoBtn = new QPushButton(distroRepoName(), m_toolbar);
     m_filterFlatpakBtn = new QPushButton(QStringLiteral("Flatpak"), m_toolbar);
     for (QPushButton* b : {m_filterAllBtn, m_filterRepoBtn, m_filterFlatpakBtn})
     {
@@ -890,7 +1000,7 @@ void AppStoreWindow::buildUi()
     auto* idxLay = new QHBoxLayout(m_indexingBar);
     idxLay->setContentsMargins(12, 8, 12, 8);
     idxLay->setSpacing(10);
-    m_indexingLabel = new QLabel(QStringLiteral("Indexing Manjaro & Flathub AppStream catalogs\u2026"), m_indexingBar);
+    m_indexingLabel = new QLabel(QStringLiteral("Indexing %1 & Flathub AppStream catalogs\u2026").arg(distroRepoName()), m_indexingBar);
     idxLay->addWidget(m_indexingLabel, 1);
     m_indexingProgress = new QProgressBar(m_indexingBar);
     m_indexingProgress->setRange(0, 0);
@@ -1033,7 +1143,7 @@ void AppStoreWindow::wireBackendSignals()
 {
     // Catalog signals
     connect(&m_catalogMgr, &PkgBackend::PkgCatalogManager::catalogLoadStarted, this, [this]() {
-        m_indexingLabel->setText(QStringLiteral("Indexing Manjaro & Flathub AppStream catalogs\u2026"));
+        m_indexingLabel->setText(QStringLiteral("Indexing %1 & Flathub AppStream catalogs\u2026").arg(distroRepoName()));
         m_indexingBar->setVisible(true);
     });
     connect(&m_catalogMgr, &PkgBackend::PkgCatalogManager::catalogLoaded, this,
@@ -1310,6 +1420,20 @@ void AppStoreWindow::resizeEvent(QResizeEvent* event)
 void AppStoreWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    for (auto* lights : findChildren<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedTrafficLights")))
+    {
+        lights->setTheme(spec);
+        if (lights->parentWidget())
+        {
+            lights->parentWidget()->setVisible(spec.unifiedChrome);
+        }
+    }
+    for (auto* df : findChildren<UnifiedChrome::UnifiedTitleDragFilter*>())
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const QString scrollCss = finderScrollBarStylesheet(spec);
     const QString comboCss = finderComboStylesheet(spec);
@@ -1534,7 +1658,7 @@ void AppStoreWindow::updateSidebarBadges()
         }
         else
         {
-            m_sidebarStatus->setText(QStringLiteral("%1 Manjaro \u00B7 %2 Flathub").arg(repoCount).arg(fpCount));
+            m_sidebarStatus->setText(QStringLiteral("%1 %2 \u00B7 %3 Flathub").arg(repoCount).arg(distroRepoName()).arg(fpCount));
         }
     }
 }
@@ -1563,8 +1687,8 @@ void AppStoreWindow::refreshCurrentPage()
         m_toolbarTitle->setText(PkgBackend::categoryDisplayName(st.key));
         m_stack->setCurrentWidget(m_browseScroll);
         rebuildBrowsePage(PkgBackend::categoryDisplayName(st.key),
-            QStringLiteral("Browse %1 applications from Manjaro repositories and Flathub.")
-                .arg(PkgBackend::categoryDisplayName(st.key).toLower()),
+            QStringLiteral("Browse %1 applications from %2 repositories and Flathub.")
+                .arg(PkgBackend::categoryDisplayName(st.key).toLower(), distroRepoName()),
             filteredAppsForCurrentState());
         break;
     case PageKind::Search:
@@ -1572,7 +1696,7 @@ void AppStoreWindow::refreshCurrentPage()
         m_toolbarTitle->setText(QStringLiteral("Search: %1").arg(st.key));
         m_stack->setCurrentWidget(m_browseScroll);
         QString sub = m_aurSearching
-                          ? QStringLiteral("Searching Manjaro, Flathub, and querying AUR\u2026")
+                          ? QStringLiteral("Searching %1, Flathub, and querying AUR\u2026").arg(distroRepoName())
                           : QStringLiteral("Matching results across enabled sources.");
         rebuildBrowsePage(QStringLiteral("Results for \u201C%1\u201D").arg(st.key), sub,
             filteredAppsForCurrentState());
@@ -1582,7 +1706,7 @@ void AppStoreWindow::refreshCurrentPage()
         m_toolbarTitle->setText(QStringLiteral("Installed"));
         m_stack->setCurrentWidget(m_browseScroll);
         rebuildBrowsePage(QStringLiteral("Installed Applications"),
-            QStringLiteral("Desktop apps installed via Manjaro repositories and Flatpak."),
+            QStringLiteral("Desktop apps installed via %1 repositories and Flatpak.").arg(distroRepoName()),
             filteredAppsForCurrentState());
         break;
     case PageKind::Updates:
@@ -1750,8 +1874,8 @@ void AppStoreWindow::rebuildDiscoverPage()
     hLay->addWidget(hTitle);
 
     auto* hSub = new QLabel(
-        QStringLiteral("Install software from official Manjaro repositories or sandboxed Flathub Flatpaks. "
-                       "Enable AUR in the sidebar to search community packages."),
+        QStringLiteral("Install software from official %1 repositories or sandboxed Flathub Flatpaks. "
+                       "Enable AUR in the sidebar to search community packages.").arg(distroRepoName()),
         hero);
     hSub->setWordWrap(true);
     hSub->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.90); font-size: 13px; border: none; background: transparent;"));
@@ -1978,7 +2102,7 @@ QWidget* AppStoreWindow::makeAppCard(const PkgBackend::CatalogApp& app, QWidget*
     pillsRow->setSpacing(4);
     if (app.hasRepo())
     {
-        pillsRow->addWidget(makeSourcePill(QStringLiteral("Manjaro"), QColor(52, 199, 89, 45),
+        pillsRow->addWidget(makeSourcePill(distroRepoName(), QColor(52, 199, 89, 45),
             m_theme.dark ? QColor(0x6e, 0xe7, 0x87) : QColor(0x16, 0x7c, 0x35), card));
     }
     if (app.isArtcraft)
@@ -2077,7 +2201,9 @@ void AppStoreWindow::rebuildDetailPage(const PkgBackend::CatalogApp& app)
     QComboBox* srcCombo = new QComboBox(heroCard);
     if (app.hasRepo())
     {
-        const QString lbl = app.installedRepo ? QStringLiteral("Manjaro Repo (Installed)") : QStringLiteral("Manjaro Repo");
+        const QString lbl = app.installedRepo
+            ? QStringLiteral("%1 Repo (Installed)").arg(distroRepoName())
+            : QStringLiteral("%1 Repo").arg(distroRepoName());
         srcCombo->addItem(lbl, static_cast<int>(PkgBackend::PkgSource::Repo));
     }
     if (app.hasFlatpak())
@@ -2164,8 +2290,8 @@ void AppStoreWindow::rebuildDetailPage(const PkgBackend::CatalogApp& app)
         auto* wl = new QVBoxLayout(warn);
         wl->setContentsMargins(14, 10, 14, 10);
         auto* wt = new QLabel(
-            QStringLiteral("<b>AUR Community Package:</b> Maintained by volunteers, not Manjaro. "
-                           "Builds locally via <code>pamac build</code> and may fail if upstream sources or dependencies change."),
+            QStringLiteral("<b>AUR Community Package:</b> Maintained by volunteers, not %1. "
+                           "Builds locally via <code>pamac build</code> and may fail if upstream sources or dependencies change.").arg(distroRepoName()),
             warn);
         wt->setWordWrap(true);
         wt->setStyleSheet(QStringLiteral("border: none; background: transparent; font-size: 12px;"));
@@ -2228,7 +2354,7 @@ void AppStoreWindow::rebuildDetailPage(const PkgBackend::CatalogApp& app)
         }
         r++;
     };
-    addMetaRow(QStringLiteral("Manjaro Package"), app.repoPkgName);
+    addMetaRow(QStringLiteral("%1 Package").arg(distroRepoName()), app.repoPkgName);
     addMetaRow(QStringLiteral("Repository"), app.repoOrigin);
     addMetaRow(QStringLiteral("Flatpak ID"), app.flatpakId);
     addMetaRow(QStringLiteral("Flatpak Remote"), app.flatpakOrigin);

@@ -67,6 +67,29 @@ def desktop_names():
     return sorted({path.stem for folder in (user_config_dir(), CONFIG_DIR) for path in folder.glob("*.toml")})
 
 
+def resolve_config_base(based_on, beside=None):
+    """Resolve `based_on` (string or fallback list) to `(name, path)`.
+
+    Returns `(None, None)` when there is no base. For a list, returns the
+    first candidate whose config file exists; if none exists, returns the
+    last candidate name with `None` path so callers can report it.
+    """
+    if based_on is None:
+        return None, None
+    if isinstance(based_on, str):
+        return based_on, find_desktop_config(based_on, beside=beside)
+    if isinstance(based_on, list):
+        candidates = [item for item in based_on if isinstance(item, str) and item]
+        if not candidates:
+            return None, None
+        for item in candidates:
+            found = find_desktop_config(item, beside=beside)
+            if found is not None:
+                return item, found
+        return candidates[-1], None
+    return None, None
+
+
 def desktop_available(name):
     """Whether the desktop `name` has a valid config chain and theme."""
     from themes import theme_available
@@ -89,13 +112,13 @@ def desktop_available(name):
         except (OSError, tomllib.TOMLDecodeError):
             return False
         chain.append(data)
-        base_name = data.get("based_on")
+        base_name, base_path = resolve_config_base(data.get("based_on"), beside=current)
         if base_name is None:
             current = None
+        elif base_path is None:
+            return False
         else:
-            current = find_desktop_config(base_name, beside=current)
-            if current is None:
-                return False
+            current = base_path
 
     merged = {}
     for layer in reversed(chain):
@@ -107,10 +130,9 @@ def desktop_available(name):
 
 def base_of(config_path, config):
     """The config file a config is based on, or None."""
-    name = config.get("based_on")
+    name, base = resolve_config_base(config.get("based_on"), beside=config_path)
     if name is None:
         return None
-    base = find_desktop_config(name, beside=config_path)
     if base is None:
         sys.exit(f"user_choices: {config_path} is based on \"{name}\", but there is no desktop of that name")
     return base

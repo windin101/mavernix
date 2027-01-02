@@ -106,6 +106,8 @@ color_inactive = "#00000030"
 # A stock icon theme with one-colour status icons; without it Qt programs,
 # the shell among them, find only the icons each program installs itself.
 theme = "Adwaita"
+squircle_mask = false
+squircle_radius_ratio = 0.2237
 
 [cursors]
 # Named, not left out, so a switch from a desktop with pointers of its own
@@ -152,6 +154,11 @@ duration_ms = 150
 curve = "ease-out"
 show_delay_ms = 100
 hide_delay_ms = 300
+
+[animation.panel_hide]
+duration_ms = 160
+show_delay_ms = 80
+hide_delay_ms = 350
 
 [animation.window_overview]
 duration_ms = 200
@@ -730,3 +737,98 @@ picked = { color = "#ffffff30", radius = 4 }
 picked_reach = 4
 name = { color = "#ffffff", shadow_color = "#000000c0", height = 18, padding = 5, gap = 4, most_width = 96, picked_background = { color = "#3a6ea5", radius = 4 } }
 band = { color = "#3a6ea540", border_color = "#3a6ea5", border_width = 1 }
+
+[desktop.folder_style]
+tint_color = ""
+tint_strength = 0.0
+follow_accent = false
+
+[help_search]
+background = "#ffffff"
+border_color = "#b0b0b0"
+focus_border_color = "#3a6ea5"
+text_color = "#202020"
+placeholder_color = "#808080"
+radius = 4
+
+[apps]
+chrome_style = "separate"
+window_bg = "#efefef"
+content_bg = "#ffffff"
+alt_row_bg = "#f5f5f5"
+sidebar_bg = "#f0f0f0"
+sidebar_text = "#202020"
+sidebar_muted = "#707070"
+toolbar_top = "#e4e4e4"
+toolbar_bottom = "#d8d8d8"
+toolbar_border = "#c0c0c0"
+divider = "#d0d0d0"
+text_color = "#202020"
+muted_text = "#707070"
+button_bg = "#ffffff"
+button_hover = "#f0f0f0"
+button_active = "#e0e0e0"
+button_border = "#b8b8b8"
+search_bg = "#ffffff"
+search_border = "#b8b8b8"
+menu_radius = 0
+sidebar_icon_size = 16
+toolbar_height = 40
+
+[materials.sidebar]
+translucent = false
+opacity = 1.0
+tint = "#00000000"
+
+[materials.toolbar]
+translucent = false
+opacity = 1.0
+tint = "#00000000"
+
+[materials.glass]
+enabled = false
+specular_rim_width = 1
+specular_rim_color = "#ffffff66"
+top_highlight_color = "#ffffff55"
+bottom_rim_color = "#00000022"
+refraction_tint = "#ffffff18"
+refraction_opacity = 0.0
+
+[control_center]
+width = 320
+corner_radius = 12
+card_radius = 8
+background = { color = "#ecececf2", border = { width = 1, color = "#00000026" } }
+card_background = { color = "#ffffffe0", border = { width = 1, color = "#00000018" } }
+text_color = "#202020"
+secondary_text_color = "#555555"
+accent_color = "#3a6ea5"
+focus_color = "#5856d6"
+tile_idle_color = "#00000014"
+slider_track_color = "#00000020"
+
+[notifications.actions]
+button = { color = "#00000014", radius = 4 }
+button_hover = { color = "#00000024", radius = 4 }
+text_color = "#202020"
+
+[search.preview]
+enabled = false
+width = 280
+divider_color = "#0000001a"
+secondary_text_color = "#707070"
+
+[screenshot_toolbar]
+background = { color = "#242426e8", radius = 10, border = { width = 1, color = "#ffffff28" } }
+text_color = "#ffffff"
+active_background = { color = "#ffffff30", radius = 6 }
+button_hover = { color = "#ffffff1c", radius = 6 }
+accent_color = "#3a6ea5"
+bottom_margin = 56
+
+[screensaver]
+background = { color = "#000000" }
+clock_color = "#ffffffeb"
+clock_size = 72
+date_size = 20
+accent_colors = ["#0a84ff", "#bf5af2", "#ff375f", "#ff9f0a", "#30d158"]

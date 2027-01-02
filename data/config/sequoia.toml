@@ -1,7 +1,7 @@
 # The Sequoia desktop: inherits Mojave assets with floating pill Dock,
 # Control Center, Sidebar System Settings, and tall rounded chrome after macOS 15 Sequoia.
 
-based_on = "mojave"
+based_on = ["mojave", "modern"]
 theme = "sequoia"
 
 [desktop]
@@ -19,6 +19,75 @@ icon_style = "default"
 [panel]
 right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
 translucent_menu_bar = true
+logo_menu = [
+    { label = "About This Mac", command = ["mavernix-about"] },
+    { separator = true },
+    { label = "System Settings…", command = ["mavernix-settings"] },
+    { label = "App Store…", command = ["mavernix-app-store"] },
+    { separator = true },
+    { label = "Recent Items", special = "recent_items" },
+    { separator = true },
+    { label = "Force Quit…", action = "force_quit", shortcut = ["Alt", "Super", "⎋"] },
+    { separator = true },
+    { label = "Sleep", command = ["systemctl", "suspend"] },
+    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60, checkbox = { label = "Reopen windows when logging back in", key = "reopen_windows", default = true } } },
+    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60, checkbox = { label = "Reopen windows when logging back in", key = "reopen_windows", default = true } } },
+    { separator = true },
+    { label = "Lock Screen", action = "lock", shortcut = ["Control", "Super", "Q"] },
+    { label = "Log Out {user}…", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60, checkbox = { label = "Reopen windows when logging back in", key = "reopen_windows", default = true } } },
+]
+
+[desktop_menus]
+name = "Finder"
+
+[[desktop_menus.menus]]
+entries = [
+    { label = "About Finder", command = ["mavernix-about"] },
+    { separator = true },
+    { label = "Settings…", command = ["mavernix-settings", "desktop"] },
+    { separator = true },
+    { label = "Empty Trash…", action = "empty_trash" },
+]
+
+[[desktop_menus.menus]]
+title = "File"
+entries = [
+    { label = "New Finder Window", command = ["mavernix-finder"] },
+    { label = "New Folder", command = ["mavernix-file-action", "new-folder", "~/Desktop", "untitled folder"] },
+    { separator = true },
+    { label = "Find", action = "search" },
+]
+
+[[desktop_menus.menus]]
+title = "Edit"
+entries = [
+    { label = "Show Clipboard", command = ["mavernix-finder"] },
+]
+
+[[desktop_menus.menus]]
+title = "View"
+entries = [
+    { label = "Show All Windows", action = "window_overview" },
+]
+
+[[desktop_menus.menus]]
+title = "Go"
+entries = [
+    { label = "Home", command = ["mavernix-finder", "~"] },
+    { label = "Desktop", command = ["mavernix-finder", "~/Desktop"] },
+    { label = "Documents", command = ["mavernix-finder", "~/Documents"] },
+    { label = "Downloads", command = ["mavernix-finder", "~/Downloads"] },
+    { label = "Pictures", command = ["mavernix-finder", "~/Pictures"] },
+    { separator = true },
+    { label = "Applications", action = "app_grid" },
+    { label = "Trash", command = ["mavernix-finder", "trash:///"] },
+]
+
+[[desktop_menus.menus]]
+title = "Window"
+entries = [
+    { label = "Mission Control", action = "window_overview" },
+]
 
 [settings]
 name = "System Settings"
@@ -42,16 +111,27 @@ dock_opacity = 0.70
 menu_bar = true
 dock_shelf = true
 overlays = true
+app_windows = true
 saturation = 1.0
 
 [window]
+quit_closes_app = true
+green_button = "fullscreen"
 tile_margins = true
 tile_margin_px = 8
 
 [shortcuts]
+close_window = "<super> KEY_W"
+quit_app = "<super> KEY_Q"
+hide_app = "<super> KEY_H"
+hide_others = "<alt> <super> KEY_H"
+lock = "<ctrl> <super> KEY_Q"
 center_window = "<ctrl> <alt> KEY_C"
 maximize_window = "<ctrl> <alt> KEY_ENTER"
 restore_window = "<ctrl> <alt> KEY_BACKSPACE"
+
+[commands]
+log_out = { key = "<shift> <super> KEY_Q", run = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""] }
 
 [about]
 footer = ["Mavernix", "A desktop for Linux, after macOS 15 Sequoia"]

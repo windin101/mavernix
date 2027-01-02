@@ -81,3 +81,15 @@ is retained. The Dock and the stored blur strength are unaffected.
 The optional Dock & Menu Bar checkbox **Blur menu bar** (`blur.menu_bar`, off at
 first) blurs the menu bar where `blur.panel` allows it, independently of
 opacity. Changing blur alone does not change the menu bar's background opacity.
+
+## Auto-hide animation
+
+When the config enables `[panel] auto_hide` (`"fullscreen"` or `"always"`), the
+panel slides away and returns using `[animation.panel_hide]`.
+
+```toml
+[animation.panel_hide]
+duration_ms = 160
+show_delay_ms = 80
+hide_delay_ms = 350
+```

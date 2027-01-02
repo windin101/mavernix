@@ -1,6 +1,7 @@
 #include "finder-sidebar.hpp"
 #include "finder-ops.hpp"
 #include "finder-tags.hpp"
+#include "unified-chrome.hpp"
 
 #include <QApplication>
 #include <QDir>
@@ -1520,6 +1521,20 @@ FinderSidebar::FinderSidebar(QWidget* parent)
     layout->setContentsMargins(0, 4, 0, 4);
     layout->setSpacing(0);
 
+    m_trafficRow = new QWidget(this);
+    auto* trLay = new QHBoxLayout(m_trafficRow);
+    trLay->setContentsMargins(10, 6, 8, 2);
+    trLay->setSpacing(0);
+    auto* lights = new UnifiedChrome::TrafficLightsWidget(m_trafficRow);
+    m_trafficLights = lights;
+    trLay->addWidget(lights);
+    trLay->addStretch(1);
+    m_trafficRow->setVisible(false);
+    layout->addWidget(m_trafficRow);
+
+    auto* dragFilter = new UnifiedChrome::UnifiedTitleDragFilter(m_trafficRow, this);
+    dragFilter->setObjectName(QStringLiteral("finderSidebarDragFilter"));
+
     auto* list = new SidebarListWidget(this);
     list->setItemDelegate(new FinderSidebarDelegate(list));
     list->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1606,6 +1621,21 @@ void FinderSidebar::applyTheme(const FinderThemeSpec& spec)
         (m_theme.era != spec.era);
 
     m_theme = spec;
+    const bool showLights = spec.unifiedChrome && spec.fullHeightSidebar && (spec.buttonSide == QLatin1String("left"));
+    if (m_trafficRow)
+    {
+        m_trafficRow->setVisible(showLights);
+    }
+    if (auto* lights = static_cast<UnifiedChrome::TrafficLightsWidget*>(m_trafficLights))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showLights);
+    }
+    if (auto* df = findChild<UnifiedChrome::UnifiedTitleDragFilter*>(QStringLiteral("finderSidebarDragFilter")))
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     if (auto* del = static_cast<FinderSidebarDelegate*>(m_list->itemDelegate()))
     {
         del->setTheme(spec);
@@ -2300,6 +2330,7 @@ void FinderSidebar::paintEvent(QPaintEvent*)
         p.setBrush(m_theme.sidebarBg);
         p.setPen(QPen(m_theme.divider, 1.0));
         p.drawRoundedRect(card, m_theme.sidebarCardRadius, m_theme.sidebarCardRadius);
+        UnifiedChrome::paintGlassRim(p, card, m_theme.sidebarCardRadius, m_theme);
         return;
     }
 

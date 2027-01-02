@@ -51,6 +51,49 @@ QString ActiveWindow::menuPath() const
     return currentMenuPath;
 }
 
+QStringList ActiveWindow::windowRects() const
+{
+    return cachedWindowRects;
+}
+
+void ActiveWindow::refreshWindowRects()
+{
+    if (!compositor.isConnected())
+    {
+        cachedWindowRects.clear();
+        emit windowRectsChanged();
+        return;
+    }
+
+    compositor.request("window-rules/list-views", {}, [this](const QJsonObject& answer) {
+        QStringList rects;
+        const QJsonArray views = answer.value("list").toArray();
+        for (const QJsonValue& val : views)
+        {
+            const QJsonObject view = val.toObject();
+            if (view.value("role").toString() != "toplevel")
+            {
+                continue;
+            }
+            if (!view.value("mapped").toBool() || view.value("minimized").toBool())
+            {
+                continue;
+            }
+            const QJsonObject geo = view.value("geometry").toObject();
+            const int x = qRound(geo.value("x").toDouble());
+            const int y = qRound(geo.value("y").toDouble());
+            const int w = qRound(geo.value("width").toDouble());
+            const int h = qRound(geo.value("height").toDouble());
+            if (w > 0 && h > 0)
+            {
+                rects.append(QStringLiteral("%1,%2 %3x%4").arg(x).arg(y).arg(w).arg(h));
+            }
+        }
+        cachedWindowRects = rects;
+        emit windowRectsChanged();
+    });
+}
+
 void ActiveWindow::tile(const QString& preset, int marginPx)
 {
     if (windowId < 0 || !compositor.isConnected())

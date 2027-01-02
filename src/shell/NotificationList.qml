@@ -33,11 +33,28 @@ PanelWindow {
     property var screenTimeTracker: null
 
     property bool customizingToday: false
+    property var expandedApps: ({})
+
+    function isAppExpanded(name) {
+        return Boolean(expandedApps[name])
+    }
+    function toggleAppExpanded(name) {
+        const next = Object.assign({}, expandedApps)
+        next[name] = !next[name]
+        expandedApps = next
+    }
 
     readonly property var theme: settings.theme
     readonly property var looks: (theme.notifications ?? ({})).list ?? ({})
+    readonly property var actionLooks: (theme.notifications ?? ({})).actions ?? ({})
     readonly property var words: settings.config.notifications ?? ({})
     readonly property string themeDirectory: settings.theme_directory
+    readonly property string presentation: choices?.value("notifications", "presentation")
+        ?? looks.presentation ?? "push_drawer"
+    readonly property bool floatingCards: presentation === "floating_cards"
+    readonly property real cardRadius: (looks.card_background ?? ({})).radius ?? 14
+    readonly property real cardGap: looks.card_gap ?? 10
+    readonly property real stackPeekOffset: looks.stack_peek_offset ?? 6
 
     readonly property color menuBg: ThemeValues.color(theme.menu?.background ?? "#f4f4f6")
     readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
@@ -91,7 +108,7 @@ PanelWindow {
         open = !open
     }
 
-    readonly property bool pushes: motion.kind === "push"
+    readonly property bool pushes: !floatingCards && motion.kind === "push"
     DesktopAside {
         id: desktopAside
         // A press on the desktop beside the list brings it home.
@@ -200,6 +217,7 @@ PanelWindow {
             height: parent.height
 
             Fill {
+                visible: !list.floatingCards
                 anchors.fill: parent
                 fill: list.looks.background ?? ({ color: "#303030" })
                 themeDirectory: list.themeDirectory
@@ -209,15 +227,33 @@ PanelWindow {
                 id: dndBar
                 anchors {
                     top: parent.top
+                    topMargin: list.floatingCards ? 10 : 0
                     left: parent.left
+                    leftMargin: list.floatingCards ? 10 : 0
                     right: parent.right
+                    rightMargin: list.floatingCards ? 10 : 0
                 }
-                height: 30
+                height: 32
+
+                Rectangle {
+                    visible: list.floatingCards
+                    anchors.fill: parent
+                    radius: list.cardRadius
+                    color: ThemeValues.color((list.looks.card_background ?? ({})).color ?? (list.isDark ? "#242428dc" : "#f4f6f9dc"))
+                    border.width: (list.looks.card_background?.border ?? ({})).width ?? 1
+                    border.color: ThemeValues.color((list.looks.card_background?.border ?? ({})).color ?? (list.isDark ? "#ffffff24" : "#00000014"))
+                    GlassRim {
+                        anchors.fill: parent
+                        settings: list.settings
+                        choices: list.choices
+                        radius: list.cardRadius
+                    }
+                }
 
                 ListText {
-                    x: list.looks.text_left ?? 30
+                    x: list.floatingCards ? 12 : (list.looks.text_left ?? 30)
                     anchors.verticalCenter: parent.verticalCenter
-                    text: list.words.dnd_label ?? "Do Not Disturb"
+                    text: list.words.dnd_label ?? "Focus"
                     color: ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
                     font.pixelSize: list.theme.fonts.notification_list_heading.size
                     font.bold: list.theme.fonts.notification_list_heading.bold ?? true
@@ -232,24 +268,24 @@ PanelWindow {
                     height: 18
                     radius: 9
                     color: list.banners.doNotDisturbActive
-                        ? ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                        ? list.accentColor
                         : "transparent"
                     opacity: dndArea.pressed ? 0.6 : (dndArea.containsMouse ? 1.0 : 0.85)
                     border.width: 1
-                    border.color: ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
+                    border.color: list.banners.doNotDisturbActive
+                        ? list.accentColor
+                        : ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
 
                     ListText {
                         id: dndPillText
                         anchors.centerIn: parent
-                        text: list.banners.dndManual
-                            ? (list.words.dnd_on_label ?? "On")
-                            : (list.banners.dndScheduleActive
-                                ? (list.words.dnd_scheduled_label ?? "Scheduled")
-                                : (list.words.dnd_off_label ?? "Off"))
+                        text: list.banners.doNotDisturbActive
+                            ? (list.banners.activeFocusLabel || "On")
+                            : (list.words.dnd_off_label ?? "Off")
                         font.pixelSize: Math.max(10, list.theme.fonts.notification_list_time.size)
                         font.bold: true
                         color: list.banners.doNotDisturbActive
-                            ? ThemeValues.color((list.looks.background ?? ({})).color ?? "#303030")
+                            ? "#ffffff"
                             : ThemeValues.color(list.looks.heading_color ?? list.looks.text_color ?? "#ffffff")
                     }
 
@@ -259,12 +295,18 @@ PanelWindow {
                         anchors.margins: -4
                         hoverEnabled: true
                         onClicked: {
-                            list.choices?.set("notifications", "do_not_disturb", !list.banners.dndManual)
+                            if (list.banners.doNotDisturbActive) {
+                                list.choices?.set("notifications", "focus_mode", "")
+                                list.choices?.set("notifications", "do_not_disturb", false)
+                            } else {
+                                list.choices?.set("notifications", "do_not_disturb", true)
+                            }
                         }
                     }
                 }
 
                 Rectangle {
+                    visible: !list.floatingCards
                     anchors.bottom: parent.bottom
                     width: parent.width
                     height: 1
@@ -338,18 +380,26 @@ PanelWindow {
                         Column {
                             id: section
                             required property var modelData
+                            readonly property bool stacked: modelData.notifications.length > 1
+                            readonly property bool expanded: list.isAppExpanded(modelData.name)
+                            readonly property var visibleNotes: (stacked && !expanded)
+                                ? [modelData.notifications[0]] : modelData.notifications
                             width: column.width
+                            spacing: list.floatingCards ? 6 : 0
+                            topPadding: list.floatingCards ? list.cardGap : 0
 
                             Item {
-                                width: parent.width
+                                width: list.floatingCards ? parent.width - 20 : parent.width
+                                x: list.floatingCards ? 10 : 0
                                 height: list.looks.section_height ?? 24
                                 Fill {
+                                    visible: !list.floatingCards
                                     anchors.fill: parent
                                     fill: list.looks.section_background ?? ({ color: "#00000040" })
                                     themeDirectory: list.themeDirectory
                                 }
                                 Image {
-                                    x: list.looks.icon_left ?? 10
+                                    x: list.floatingCards ? 4 : (list.looks.icon_left ?? 10)
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 16
                                     height: 16
@@ -357,12 +407,37 @@ PanelWindow {
                                     source: section.modelData.icon !== "" ? themeIcons.find(section.modelData.icon) : ""
                                 }
                                 ListText {
-                                    x: list.looks.text_left ?? 30
-                                    width: parent.width - x - 40
+                                    x: list.floatingCards ? 24 : (list.looks.text_left ?? 30)
+                                    width: parent.width - x - (section.stacked ? 108 : 40)
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: section.modelData.name
                                     font.pixelSize: list.theme.fonts.notification_list_heading.size
                                     font.bold: list.theme.fonts.notification_list_heading.bold ?? true
+                                }
+                                Rectangle {
+                                    visible: section.stacked
+                                    anchors.right: closeButton.left
+                                    anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: stackBtnLbl.implicitWidth + 12
+                                    height: 18
+                                    radius: 9
+                                    color: list.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+
+                                    ListText {
+                                        id: stackBtnLbl
+                                        anchors.centerIn: parent
+                                        text: section.expanded
+                                            ? "Show Less"
+                                            : (section.modelData.notifications.length - 1) + " more"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: list.toggleAppExpanded(section.modelData.name)
+                                    }
                                 }
                                 Item {
                                     id: closeButton
@@ -371,7 +446,7 @@ PanelWindow {
                                     height: parent.height
                                     x: parent.width - width - (list.looks.close_right ?? 6)
                                     Image {
-                                        visible: closeButton.picture !== undefined
+                                        visible: !list.floatingCards && closeButton.picture !== undefined
                                         anchors.centerIn: parent
                                         source: closeButton.picture !== undefined
                                             ? "file://" + list.themeDirectory + "/"
@@ -380,7 +455,7 @@ PanelWindow {
                                             : ""
                                     }
                                     ListText {
-                                        visible: closeButton.picture === undefined
+                                        visible: list.floatingCards || closeButton.picture === undefined
                                         anchors.centerIn: parent
                                         text: "×"
                                         opacity: closeArea.pressed ? 0.5 : 1
@@ -394,32 +469,70 @@ PanelWindow {
                             }
 
                             Repeater {
-                                model: section.modelData.notifications
+                                model: section.visibleNotes
 
                                 Item {
                                     id: entry
                                     required property var modelData
-                                    width: section.width
+                                    required property int index
+                                    readonly property var actionList: list.banners.extraActions(entry.modelData)
+                                    readonly property bool showPeek: section.stacked && !section.expanded && index === 0
+                                    width: list.floatingCards ? section.width - 20 : section.width
+                                    x: list.floatingCards ? 10 : 0
                                     height: body.y + (body.text !== "" ? body.height : 0)
-                                            + (list.looks.entry_bottom_padding ?? 6)
+                                            + (actionList.length > 0 ? 30 : 0)
+                                            + (list.looks.entry_bottom_padding ?? 8)
+                                            + (showPeek ? list.stackPeekOffset : 0)
+
+                                    // Peek card layer underneath collapsed notification stack.
+                                    Rectangle {
+                                        visible: entry.showPeek
+                                        x: 8
+                                        y: list.stackPeekOffset
+                                        width: parent.width - 16
+                                        height: parent.height - list.stackPeekOffset
+                                        radius: list.floatingCards ? list.cardRadius : 6
+                                        opacity: 0.72
+                                        color: list.floatingCards
+                                            ? ThemeValues.color((list.looks.card_background ?? ({})).color ?? (list.isDark ? "#242428dc" : "#f4f6f9dc"))
+                                            : (list.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
+                                        border.width: 1
+                                        border.color: list.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+                                    }
 
                                     Rectangle {
-                                        visible: list.looks.divider_color !== undefined
+                                        visible: list.floatingCards
+                                        width: parent.width
+                                        height: parent.height - (entry.showPeek ? list.stackPeekOffset : 0)
+                                        radius: list.cardRadius
+                                        color: ThemeValues.color((list.looks.card_background ?? ({})).color ?? (list.isDark ? "#242428dc" : "#f4f6f9dc"))
+                                        border.width: (list.looks.card_background?.border ?? ({})).width ?? 1
+                                        border.color: ThemeValues.color((list.looks.card_background?.border ?? ({})).color ?? (list.isDark ? "#ffffff24" : "#00000014"))
+                                        GlassRim {
+                                            anchors.fill: parent
+                                            settings: list.settings
+                                            choices: list.choices
+                                            radius: list.cardRadius
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: !list.floatingCards && list.looks.divider_color !== undefined
                                         anchors.bottom: parent.bottom
                                         width: parent.width
                                         height: 1
                                         color: ThemeValues.color(list.looks.divider_color)
                                     }
                                     Image {
-                                        visible: list.looks.unread_image !== undefined
+                                        visible: !list.floatingCards && list.looks.unread_image !== undefined
                                         x: list.looks.unread_left ?? 12
                                         y: list.looks.unread_top ?? 8
                                         source: visible ? "file://" + list.themeDirectory + "/" + list.looks.unread_image : ""
                                     }
                                     ListText {
                                         id: title
-                                        x: list.looks.text_left ?? 30
-                                        y: list.looks.title_top ?? 2
+                                        x: list.floatingCards ? 12 : (list.looks.text_left ?? 30)
+                                        y: list.floatingCards ? 8 : (list.looks.title_top ?? 2)
                                         width: parent.width - x - 60
                                         text: entry.modelData.summary
                                         font.bold: true
@@ -429,7 +542,7 @@ PanelWindow {
                                         visible: !entryHover.hovered
                                         anchors.right: parent.right
                                         anchors.rightMargin: list.looks.time_right ?? 10
-                                        y: (list.looks.title_top ?? 2) + 3
+                                        y: title.y + 2
                                         text: list.ago(list.banners.arrivedAt(entry.modelData), clock.date.getTime())
                                         font.pixelSize: list.theme.fonts.notification_list_time.size
                                         font.bold: list.theme.fonts.notification_list_time.bold ?? true
@@ -450,13 +563,62 @@ PanelWindow {
                                     }
                                     MouseArea {
                                         anchors.fill: parent
-                                        onClicked: list.banners.answerKept(entry.modelData)
+                                        onClicked: {
+                                            if (entry.showPeek) {
+                                                list.toggleAppExpanded(section.modelData.name)
+                                            } else {
+                                                list.banners.answerKept(entry.modelData)
+                                            }
+                                        }
+                                    }
+                                    Row {
+                                        visible: entry.actionList.length > 0
+                                        x: title.x
+                                        y: body.y + (body.text !== "" ? body.height : 0) + 4
+                                        spacing: 6
+                                        z: 2
+
+                                        Repeater {
+                                            model: entry.actionList
+                                            Rectangle {
+                                                required property var modelData
+                                                width: Math.min(115, Math.max(50, nActLbl.implicitWidth + 14))
+                                                height: 22
+                                                radius: (list.actionLooks.button ?? ({})).radius ?? 6
+                                                color: ThemeValues.color(nActHover.hovered
+                                                    ? ((list.actionLooks.button_hover ?? ({})).color ?? "#00000024")
+                                                    : ((list.actionLooks.button ?? ({})).color ?? "#00000014"))
+
+                                                Text {
+                                                    id: nActLbl
+                                                    anchors.centerIn: parent
+                                                    width: parent.width - 8
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    elide: Text.ElideRight
+                                                    textFormat: Text.PlainText
+                                                    text: modelData.text || modelData.identifier
+                                                    color: ThemeValues.color(list.actionLooks.text_color ?? list.looks.text_color ?? "#1d1d1f")
+                                                    font.family: list.theme.fonts.notification_list.family
+                                                    font.pixelSize: Math.max(10, list.theme.fonts.notification_list.size - 1)
+                                                    font.bold: true
+                                                }
+                                                HoverHandler { id: nActHover }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: mouse => {
+                                                        mouse.accepted = true
+                                                        list.banners.invokeAction(entry.modelData, modelData)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                     ListText {
                                         visible: entryHover.hovered
                                         anchors.right: parent.right
                                         anchors.rightMargin: list.looks.time_right ?? 10
-                                        y: list.looks.title_top ?? 2
+                                        y: title.y
                                         text: "×"
                                         font.bold: true
                                         opacity: entryClose.pressed ? 0.5 : 1
@@ -679,6 +841,7 @@ PanelWindow {
         // An optional shadow along the inner edge, colours listed from the
         // edge inwards: the desktop's own, when it slides aside.
         Row {
+            visible: !list.floatingCards
             Repeater {
                 model: list.looks.edge_shadow ?? []
                 Rectangle {

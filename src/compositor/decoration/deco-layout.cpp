@@ -48,10 +48,11 @@ decoration_area_type_t decoration_area_t::get_type() const
 }
 
 decoration_layout_t::decoration_layout_t(const decoration_theme_t& th,
-    std::function<void(wf::geometry_t)> callback) :
+    std::function<void(wf::geometry_t)> callback, bool unified_chrome) :
 
-    titlebar_size(th.get_title_height()),
-    border_size(th.get_border_size()),
+    titlebar_size(unified_chrome ? 0 : th.get_title_height()),
+    border_size(unified_chrome ? 0 : th.get_border_size()),
+    unified_chrome(unified_chrome),
     theme(th),
     damage_callback(callback)
 {}
@@ -174,7 +175,7 @@ void decoration_layout_t::resize(int width, int height)
         create_resize_areas(width, height);
     }
 
-    if (this->titlebar_size > 0)
+    if (!this->unified_chrome && this->titlebar_size > 0)
     {
         auto button_strip = create_buttons(width, height);
 

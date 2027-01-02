@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "app-theme.hpp"
 #include "mailcraft-installer.hpp"
 #include "setup-state.hpp"
 
@@ -47,6 +48,7 @@ class SetupWindow : public QMainWindow
 
     GoogleAccountManager* m_google = nullptr;
     MailcraftInstaller* m_mailInstaller = nullptr;
+    AppThemeEngine* m_themeEngine = nullptr;
 
     QStringList m_availableThemes;
     QString m_selectedThemeBase;

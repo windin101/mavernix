@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "contacts-window.hpp"
 #include "contacts-vcard.hpp"
 #include "google-token.hpp"
@@ -518,6 +520,14 @@ void ContactsWindow::saveUiState()
 void ContactsWindow::setupMenuBar()
 {
     auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("Contacts"),
+        QStringLiteral("Contacts — Manage Google and Microsoft contacts on Mavernix."),
+        m_theme.era,
+        [this]() { promptPreferences(); },
+        {},
+        QString(),
+    });
 
     auto* fileMenu = bar->addMenu(QStringLiteral("File"));
     m_actNewContact = fileMenu->addAction(QStringLiteral("New Contact\u2026"));
@@ -555,11 +565,6 @@ void ContactsWindow::setupMenuBar()
     auto* refreshAct = fileMenu->addAction(QStringLiteral("Refresh"));
     refreshAct->setShortcut(QKeySequence::Refresh);
     connect(refreshAct, &QAction::triggered, &m_client, &ContactsClient::refresh);
-
-    fileMenu->addSeparator();
-    m_actPrefs = fileMenu->addAction(QStringLiteral("Preferences\u2026"));
-    m_actPrefs->setShortcut(QKeySequence::Preferences);
-    connect(m_actPrefs, &QAction::triggered, this, &ContactsWindow::promptPreferences);
 
     fileMenu->addSeparator();
     auto* closeAct = fileMenu->addAction(QStringLiteral("Close Window"));
@@ -684,6 +689,9 @@ void ContactsWindow::setupMenuBar()
     addFieldAct(QStringLiteral("Address"), QStringLiteral("address"));
     addFieldAct(QStringLiteral("Related Name"), QStringLiteral("related"));
     addFieldAct(QStringLiteral("Instant Message"), QStringLiteral("im"));
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("Contacts"),
+                                QStringLiteral("Use Cmd+N to add a contact and Cmd+Shift+N to create a new list."));
 }
 
 void ContactsWindow::setupUi()
@@ -705,6 +713,19 @@ void ContactsWindow::setupUi()
     sideHostOuter->addWidget(sideCard);
     auto* sideLay = new QVBoxLayout(sideCard);
     sideLay->setContentsMargins(8, 10, 8, 8);
+
+    auto* sbTrafficRow = new QWidget(sideCard);
+    sbTrafficRow->setObjectName(QStringLiteral("unifiedSidebarTrafficRow"));
+    auto* sbTrLay = new QHBoxLayout(sbTrafficRow);
+    sbTrLay->setContentsMargins(2, 0, 2, 4);
+    sbTrLay->setSpacing(0);
+    auto* cntSbLights = new UnifiedChrome::TrafficLightsWidget(sbTrafficRow);
+    cntSbLights->setObjectName(QStringLiteral("unifiedSidebarTrafficLights"));
+    sbTrLay->addWidget(cntSbLights);
+    sbTrLay->addStretch(1);
+    sbTrafficRow->setVisible(false);
+    sideLay->addWidget(sbTrafficRow);
+    new UnifiedChrome::UnifiedTitleDragFilter(sbTrafficRow, this);
     sideLay->setSpacing(6);
 
     m_sidebarList = new ContactsSidebarListWidget(sideCard);
@@ -816,6 +837,10 @@ void ContactsWindow::setupUi()
 
     auto* topCtrlRow = new QHBoxLayout();
     topCtrlRow->setSpacing(6);
+    auto* cntLights = new UnifiedChrome::TrafficLightsWidget(m_listHeader);
+    cntLights->setObjectName(QStringLiteral("unifiedToolbarTrafficLights"));
+    topCtrlRow->addWidget(cntLights);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_listHeader, this);
     m_sidebarToggleBtn = new QToolButton(m_listHeader);
     m_sidebarToggleBtn->setText(QStringLiteral("Lists"));
     m_sidebarToggleBtn->setCheckable(true);
@@ -1000,6 +1025,28 @@ void ContactsWindow::setupUi()
 void ContactsWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    const bool showSbLights = spec.unifiedChrome && m_store.showListsSidebar && (spec.buttonSide == QLatin1String("left"));
+    const bool showTbLights = spec.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showTbLights);
+    }
+    for (auto* df : findChildren<UnifiedChrome::UnifiedTitleDragFilter*>())
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     m_accentHex = spec.accent.isValid() ? spec.accent.name(QColor::HexRgb) : resolveMavernixAccentHex();
 
     QPalette pal = palette();
@@ -1164,6 +1211,20 @@ void ContactsWindow::toggleListsSidebar()
 {
     m_store.showListsSidebar = !m_store.showListsSidebar;
     m_sidebar->setVisible(m_store.showListsSidebar);
+    const bool showSbLights = m_theme.unifiedChrome && m_store.showListsSidebar && (m_theme.buttonSide == QLatin1String("left"));
+    const bool showTbLights = m_theme.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setVisible(showTbLights);
+    }
     syncMenuChecks();
     ContactsStoreUtil::saveStore(m_store);
 }
@@ -3182,6 +3243,20 @@ void ContactsWindow::promptPreferences()
         }
         ContactsStoreUtil::saveStore(m_store);
         m_sidebar->setVisible(m_store.showListsSidebar);
+        const bool showSbLights = m_theme.unifiedChrome && m_store.showListsSidebar && (m_theme.buttonSide == QLatin1String("left"));
+        const bool showTbLights = m_theme.unifiedChrome && !showSbLights;
+        if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+        {
+            row->setVisible(showSbLights);
+        }
+        if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+        {
+            lights->setVisible(showSbLights);
+        }
+        if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+        {
+            lights->setVisible(showTbLights);
+        }
         applyRefreshInterval();
         syncMenuChecks();
         rebuildContactList();

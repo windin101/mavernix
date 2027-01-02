@@ -64,6 +64,57 @@ def wanted_window_button_values(config):
     return {} if layout is None else {"button-layout": layout}
 
 
+GNOME_ACCENT_COLORS = {
+    "blue": "blue",
+    "purple": "purple",
+    "pink": "pink",
+    "red": "red",
+    "orange": "orange",
+    "yellow": "yellow",
+    "green": "green",
+    "graphite": "slate",
+}
+
+GNOME_ACCENT_HEX_MAP = {
+    "#007aff": "blue",
+    "#0a84ff": "blue",
+    "#953d96": "purple",
+    "#bf5af2": "purple",
+    "#f74f9e": "pink",
+    "#ff375f": "pink",
+    "#e0383e": "red",
+    "#ff453a": "red",
+    "#f7821b": "orange",
+    "#ff9f0a": "orange",
+    "#d69800": "yellow",
+    "#e0a800": "yellow",
+    "#62ba46": "green",
+    "#30d158": "green",
+    "#8e8e93": "slate",
+    "#98989d": "slate",
+}
+
+
+def gnome_accent_color(theme, config=None):
+    """Maps Mavernix accent name or highlight hex to GNOME's accent-color enum."""
+    raw_name = ""
+    if isinstance(config, dict):
+        appearance = config.get("appearance")
+        if isinstance(appearance, dict):
+            raw_name = str(appearance.get("accent") or "").strip().lower()
+    if raw_name == "default":
+        return None
+    if raw_name in GNOME_ACCENT_COLORS:
+        return GNOME_ACCENT_COLORS[raw_name]
+    if isinstance(theme, dict):
+        controls = theme.get("controls")
+        if isinstance(controls, dict):
+            hex_color = str(controls.get("highlight_color") or "").strip().lower()
+            if hex_color in GNOME_ACCENT_HEX_MAP:
+                return GNOME_ACCENT_HEX_MAP[hex_color]
+    return None
+
+
 def wanted_interface_values(theme, config=None, gtk_theme_name="DesktopTheme"):
     """The org.gnome.desktop.interface values the theme decides."""
     values = {}
@@ -85,12 +136,17 @@ def wanted_interface_values(theme, config=None, gtk_theme_name="DesktopTheme"):
     if font and font.get("family") and font.get("size"):
         points = round(font["size"] * POINTS_PER_PIXEL, 2)
         values["font-name"] = f"{font['family']} {points:g}"
+    accent = gnome_accent_color(theme, config)
+    if accent:
+        values["accent-color"] = accent
+    if isinstance(config, dict) and config.get("input", {}).get("emacs_keybindings", False):
+        values["gtk-key-theme"] = "Emacs"
     return values
 
 
 # Keys a theme may leave out that must not keep the last desktop's value:
 # the session's database outlives a switch.
-RESET_WHEN_UNSET = ["gtk-theme", "cursor-theme", "cursor-size"]
+RESET_WHEN_UNSET = ["gtk-theme", "cursor-theme", "cursor-size", "accent-color", "gtk-key-theme"]
 
 
 def wanted_sound_values(theme):
@@ -104,6 +160,18 @@ def wanted_sound_values(theme):
 # The sound keys belong to the theme too: a theme without a pack resets
 # them, so the last theme's pack does not stay.
 SOUND_KEYS = ["theme-name", "event-sounds"]
+
+
+def schema_keys(schema):
+    """Returns the set of keys supported by a GSettings schema, or None if unavailable."""
+    try:
+        result = subprocess.run(["gsettings", "list-keys", schema], capture_output=True,
+                                text=True, timeout=WRITE_TIME_LIMIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
 
 
 def reset_values(schema, keys):
@@ -202,9 +270,18 @@ def main():
     if not arguments.window_buttons_only:
         wanted = wanted_interface_values(settings["theme"], settings["config"],
                                          gtk_theme_name=arguments.gtk_theme_name)
+        supported_keys = schema_keys(INTERFACE_SCHEMA)
+        if supported_keys is not None:
+            for optional_key in ("accent-color", "gtk-key-theme"):
+                if optional_key not in supported_keys:
+                    wanted.pop(optional_key, None)
         if not write_values(INTERFACE_SCHEMA, wanted):
             return
-        reset_values(INTERFACE_SCHEMA, [key for key in RESET_WHEN_UNSET if key not in wanted])
+        to_reset = [key for key in RESET_WHEN_UNSET if key not in wanted]
+        if supported_keys is not None:
+            to_reset = [key for key in to_reset
+                        if key not in ("accent-color", "gtk-key-theme") or key in supported_keys]
+        reset_values(INTERFACE_SCHEMA, to_reset)
         sounds = wanted_sound_values(settings["theme"])
         if not write_values(SOUND_SCHEMA, sounds):
             return

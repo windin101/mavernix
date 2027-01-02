@@ -25,6 +25,8 @@ class ActiveWindow : public QObject
     // Both empty if the window has no menu.
     Q_PROPERTY(QString menuService READ menuService NOTIFY changed)
     Q_PROPERTY(QString menuPath READ menuPath NOTIFY changed)
+    // "X,Y WxH" rectangles for mapped non-minimized toplevels (for slurp -r).
+    Q_PROPERTY(QStringList windowRects READ windowRects NOTIFY windowRectsChanged)
 
   public:
     explicit ActiveWindow(QObject* parent = nullptr);
@@ -32,11 +34,14 @@ class ActiveWindow : public QObject
     QString appId() const;
     QString menuService() const;
     QString menuPath() const;
+    QStringList windowRects() const;
 
     Q_INVOKABLE void tile(const QString& preset, int marginPx = 0);
+    Q_INVOKABLE void refreshWindowRects();
 
   signals:
     void changed();
+    void windowRectsChanged();
 
   private:
     void startWatching();
@@ -62,4 +67,5 @@ class ActiveWindow : public QObject
 
     // Pre-tile geometry per view ID, for "Return to Previous Size".
     QMap<int, QRect> savedGeometries;
+    QStringList cachedWindowRects;
 };

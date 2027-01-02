@@ -129,5 +129,7 @@ class FinderSidebar : public QWidget
     bool m_tagsCollapsed = false;
     QString m_activeTag;
     QListWidget* m_list = nullptr;
+    QWidget* m_trafficRow = nullptr;
+    QWidget* m_trafficLights = nullptr;
     QTimer m_mountTimer;
 };

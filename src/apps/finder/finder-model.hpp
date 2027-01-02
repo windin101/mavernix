@@ -130,6 +130,7 @@ class FinderDirModel : public QAbstractTableModel
     bool isLoading() const { return m_loading; }
     void notifyIconsChanged();
     static void clearIconCache();
+    static void setFolderTint(const QColor& tint, double strength);
 
   signals:
     void loadFinished(int itemCount, qint64 freeBytes, const QString& errorMessage);

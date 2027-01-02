@@ -211,6 +211,19 @@ WindowsPane::WindowsPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     });
     behavior_card->addRow(strip_colon(word("windows_double_click", "A double click on a title bar:")), double_click);
 
+    auto* green_button = new QComboBox;
+    green_button->setMinimumWidth(190);
+    green_button->addItem(word("windows_green_fullscreen", "Full Screen"), QStringLiteral("fullscreen"));
+    green_button->addItem(word("windows_green_zoom", "Zoom"), QStringLiteral("zoom"));
+    const QString saved_green = choices.value(table, QStringLiteral("green_button")).toString();
+    const QString default_green = choices.defaultConfigValue(table, QStringLiteral("green_button")).toString();
+    const QString chosen_green = !saved_green.isEmpty() ? saved_green : (!default_green.isEmpty() ? default_green : QStringLiteral("zoom"));
+    green_button->setCurrentIndex(qMax(0, green_button->findData(chosen_green)));
+    connect(green_button, &QComboBox::activated, this, [this, table, green_button](int index) {
+        this->choices.set(table, QStringLiteral("green_button"), green_button->itemData(index).toString());
+    });
+    behavior_card->addRow(word("windows_green_button", "Green title bar button"), green_button);
+
     // Which side the close, minimise and enlarge buttons are on: for the
     // window frames and for programs that draw their own title bar alike.
     auto* button_side = new QComboBox;

@@ -5,7 +5,7 @@ backend_install_dir = mavernix_libdir / 'theme-installer'
 install_subdir('backend', install_dir: backend_install_dir, strip_directory: true)
 
 moc_sources = qt.compile_moc(
-    headers: ['import-job.hpp'],
+    headers: ['import-job.hpp', '../common/qml-settings-watcher.hpp'],
     dependencies: qt_quick,
 )
 
@@ -14,7 +14,8 @@ install_subdir('qml', install_dir: qml_install_dir, strip_directory: true)
 
 executable(
     'mavernix-theme-installer',
-    ['main.cpp', 'import-job.cpp', moc_sources],
+    ['main.cpp', 'import-job.cpp', '../common/qml-settings-watcher.cpp', moc_sources],
+    include_directories: include_directories('../common'),
     dependencies: [qt_quick],
     cpp_args: [
         # Where the program finds its QML files and the back end, as installed.

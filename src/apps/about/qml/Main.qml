@@ -19,7 +19,8 @@ import "../../../shell/ThemeValues.js" as ThemeValues
 Window {
     id: window
 
-    // `settings`, `machine` and `launcher` come from main.cpp.
+    // `settingsWatcher`, `machine` and `launcher` come from main.cpp.
+    readonly property var settings: settingsWatcher.settings
     readonly property var theme: settings.theme
     readonly property var looks: theme.about ?? ({})
     readonly property var fonts: theme.fonts
@@ -605,7 +606,7 @@ Window {
                                     height: 38
                                     anchors.verticalCenter: parent.verticalCenter
                                     radius: 4
-                                    color: ThemeValues.color(looks.accent_color ?? "#2478d8")
+                                    color: ThemeValues.color(looks.accent_color ?? theme?.controls?.highlight_color ?? "#2478d8")
                                     border.width: 2
                                     border.color: ThemeValues.color(looks.circle_border ?? "#ffffff")
                                 }
@@ -736,7 +737,7 @@ Window {
                                         height: parent.height - 2
                                         width: Math.max(4, (parent.width - 2) * Math.min(1, Math.max(0, modelData.used_fraction ?? 0)))
                                         radius: 3
-                                        color: ThemeValues.color(looks.accent_color ?? "#2478d8")
+                                        color: ThemeValues.color(looks.accent_color ?? theme?.controls?.highlight_color ?? "#2478d8")
                                     }
                                 }
 

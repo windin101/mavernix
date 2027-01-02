@@ -29,6 +29,11 @@
 			<_long>What pressing a window's title bar twice in quick succession does: maximize (and back), minimize, or none.</_long>
 			<default>maximize</default>
 		</option>
+		<option name="green_button" type="string">
+			<_short>Green button action</_short>
+			<_long>What clicking the green maximize/zoom button does by default: fullscreen or zoom. Holding Option/Alt performs the other action.</_long>
+			<default>zoom</default>
+		</option>
 		<option name="resize_grip" type="int">
 			<_short>Resize strip</_short>
 			<_long>How far outside a window's edge a press still takes hold of the edge to resize it. Below 0 for the theme's own value.</_long>
@@ -47,6 +52,11 @@
 		<option name="forced_views" type="string">
 			<_short>Force decorations for specified window types</_short>
 			<_long>Forces window decoration for windows matching the specified criteria, overriding client decoration preference.</_long>
+			<default>none</default>
+		</option>
+		<option name="unified_views" type="string">
+			<_short>Unified chrome views</_short>
+			<_long>Windows matching these criteria draw their own unified header and traffic lights while keeping compositor shadow, rim, rounded corners, and outer resize grips.</_long>
 			<default>none</default>
 		</option>
 	</plugin>

@@ -10,6 +10,8 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QProcess>
+#include <QPushButton>
 #include <QSlider>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -131,6 +133,80 @@ EnergyPane::EnergyPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     lid_card->setVisible(false);
     root->addWidget(lid_heading);
     root->addWidget(lid_card);
+
+    // --- Section: Screen Saver & Lock Screen --------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(word("energy_screensaver_heading", "Screen Saver & Lock Screen")));
+    auto* ss_card = new SettingsUI::SettingsCard(this);
+
+    auto* ss_after = new QComboBox;
+    const QList<QPair<QString, int>> ss_stops = {
+        {QStringLiteral("Never"), 0},
+        {QStringLiteral("1 minute"), 60},
+        {QStringLiteral("2 minutes"), 120},
+        {QStringLiteral("5 minutes"), 300},
+        {QStringLiteral("10 minutes"), 600},
+        {QStringLiteral("15 minutes"), 900},
+        {QStringLiteral("20 minutes"), 1200},
+        {QStringLiteral("30 minutes"), 1800},
+    };
+    for (const auto& pair : ss_stops)
+    {
+        ss_after->addItem(pair.first, pair.second);
+    }
+    const int cur_ss = choices.value(QStringLiteral("idle"), QStringLiteral("screensaver_after_seconds")).toInt();
+    const int ss_idx = ss_after->findData(cur_ss);
+    ss_after->setCurrentIndex(ss_idx >= 0 ? ss_idx : 0);
+    connect(ss_after, &QComboBox::activated, this, [this, ss_after]() {
+        this->choices.set(QStringLiteral("idle"), QStringLiteral("screensaver_after_seconds"), ss_after->currentData());
+    });
+    ss_card->addRow(word("energy_screensaver_after", "Start Screen Saver after"), ss_after);
+
+    auto* ss_style = new QComboBox;
+    ss_style->addItem(QStringLiteral("Luminous Ribbons"), QStringLiteral("ribbons"));
+    ss_style->addItem(QStringLiteral("Minimal Clock"), QStringLiteral("clock"));
+    ss_style->addItem(QStringLiteral("Photo Slideshow"), QStringLiteral("slideshow"));
+    const QString cur_style = choices.value(QStringLiteral("idle"), QStringLiteral("screensaver_style")).toString();
+    const int style_idx = ss_style->findData(cur_style);
+    ss_style->setCurrentIndex(style_idx >= 0 ? style_idx : 0);
+    connect(ss_style, &QComboBox::activated, this, [this, ss_style]() {
+        this->choices.set(QStringLiteral("idle"), QStringLiteral("screensaver_style"), ss_style->currentData());
+    });
+    auto* ss_preview_btn = new QPushButton(QStringLiteral("Preview"));
+    connect(ss_preview_btn, &QPushButton::clicked, this, []() {
+        QProcess::startDetached(QStringLiteral("qs"),
+            {QStringLiteral("ipc"), QStringLiteral("call"), QStringLiteral("shell"),
+             QStringLiteral("run"), QStringLiteral("screensaver")});
+    });
+    auto* style_host = new QWidget;
+    auto* style_row = new QHBoxLayout(style_host);
+    style_row->setContentsMargins(0, 0, 0, 0);
+    style_row->setSpacing(8);
+    style_row->addWidget(ss_style);
+    style_row->addWidget(ss_preview_btn);
+    ss_card->addRow(word("energy_screensaver_style", "Screen Saver style"), style_host);
+
+    auto* lock_layout = new QComboBox;
+    lock_layout->addItem(QStringLiteral("Theme Default"), QString());
+    lock_layout->addItem(QStringLiteral("Modern Top Clock"), QStringLiteral("top_clock"));
+    lock_layout->addItem(QStringLiteral("Classic Center Card"), QStringLiteral("center_card"));
+    const QVariant cur_lock = choices.current(QStringLiteral("lock"), QStringLiteral("layout"));
+    const int lock_idx = lock_layout->findData(cur_lock.isValid() ? cur_lock.toString() : QString());
+    lock_layout->setCurrentIndex(lock_idx >= 0 ? lock_idx : 0);
+    connect(lock_layout, &QComboBox::activated, this, [this, lock_layout]() {
+        const QString val = lock_layout->currentData().toString();
+        if (val.isEmpty())
+        {
+            const QList<Choices::Key> keys = {{QStringLiteral("lock"), QStringLiteral("layout")}};
+            this->choices.remove(keys);
+        }
+        else
+        {
+            this->choices.set(QStringLiteral("lock"), QStringLiteral("layout"), val);
+        }
+    });
+    ss_card->addRow(word("energy_lock_layout", "Lock Screen layout"), lock_layout);
+
+    root->addWidget(ss_card);
 
     QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.UPower"),
         QStringLiteral("/org/freedesktop/UPower"), QStringLiteral("org.freedesktop.DBus.Properties"),

@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QFont>
 
+#include "app-theme.hpp"
 #include "choices.hpp"
 #include "network-pane.hpp"
 #include "settings-controls.hpp"
@@ -20,17 +21,20 @@ int main(int argc, char** argv)
     // The dock and the panel recognise the windows by their desktop entry.
     QApplication::setDesktopFileName(QStringLiteral("mavernix-settings"));
 
+    AppThemeEngine themeEngine;
     Choices choices;
     application.setStyleSheet(SettingsUI::eraScrollBarStyleSheet(application.palette(), choices.runningDesktop()));
-    // The theme's interface face, as in the shell; else the toolkit's.
-    const QVariantMap face = choices.themeTable(QStringLiteral("fonts")).value(QStringLiteral("interface")).toMap();
-    if (face.contains(QStringLiteral("family")))
-    {
-        QFont font(face.value(QStringLiteral("family")).toString());
-        font.setPixelSize(face.value(QStringLiteral("size"), 13).toInt());
-        QApplication::setFont(font);
-    }
+    applyAppInterfaceFont(application, themeEngine.spec());
     SettingsWindow window(choices);
+    window.applyLiveTheme(themeEngine.spec());
+    QObject::connect(&themeEngine, &AppThemeEngine::themeChanged, &window,
+        [&application, &window](const AppThemeSpec& spec) {
+            applyFinderIconTheme(spec.iconTheme);
+            applyAppInterfaceFont(application, spec);
+            applyAppPalette(application, spec);
+            application.setStyleSheet(SettingsUI::eraScrollBarStyleSheet(application.palette(), spec.desktopName));
+            window.applyLiveTheme(spec);
+        });
     const QStringList arguments = application.arguments();
     if (arguments.size() > 1)
     {

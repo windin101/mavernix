@@ -199,8 +199,11 @@ def main():
     choices_path(arguments.config).parent.mkdir(parents=True, exist_ok=True)
 
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
-    with open(arguments.output, "w") as output:
+    tmp_path = arguments.output.with_suffix(arguments.output.suffix + ".tmp")
+    with open(tmp_path, "w") as output:
         json.dump(settings, output, indent=1)
+        output.flush()
+    os.replace(tmp_path, arguments.output)
     print(f"wrote {arguments.output} (theme: {theme_dir.name})")
 
 

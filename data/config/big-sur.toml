@@ -1,7 +1,7 @@
 # The Big Sur desktop: inherits Mojave assets with floating Dock,
 # Control Center, and rounded translucency after macOS 11 Big Sur.
 
-based_on = "mojave"
+based_on = ["mojave", "modern"]
 theme = "big-sur"
 
 [desktop]

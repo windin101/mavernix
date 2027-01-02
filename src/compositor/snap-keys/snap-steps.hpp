@@ -41,7 +41,19 @@ struct snap_step
     uint32_t edges;
 };
 
+struct tile_rect
+{
+    int x;
+    int y;
+    int width;
+    int height;
+};
+
 // Any `current_edges` that is not a half, a quarter or the whole screen is
 // treated like a floating window.
 snap_step next_snap_step(uint32_t current_edges, snap_direction direction);
+
+// Computes an inset tile rectangle inside `workarea` for `edges` with `margin`
+// px outer padding and `margin` px center gap between adjacent halves/quarters.
+tile_rect inset_tile_geometry(tile_rect workarea, uint32_t edges, int margin);
 } // namespace snap_keys

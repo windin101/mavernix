@@ -35,6 +35,7 @@ PanelWindow {
     property var request: null
     property int secondsLeft: 0
     property int requestToken: 0
+    property bool checkboxChecked: true
 
     function ask(newRequest) {
         const previous = request
@@ -46,6 +47,7 @@ PanelWindow {
         }
         requestToken += 1
         request = newRequest
+        checkboxChecked = newRequest?.checkbox?.default ?? true
         secondsLeft = newRequest?.seconds ?? 0
         return requestToken
     }
@@ -69,9 +71,35 @@ PanelWindow {
         }
         const answered = request
         const typed = field.text
+        const checked = checkboxChecked
         field.text = ""
         request = null
         secondsLeft = 0
+        if (answered.checkbox?.key === "reopen_windows") {
+            const stateHome = Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")
+            const outFile = stateHome + "/mavernix/reopen-apps.json"
+            if (checked) {
+                const seen = []
+                for (const w of ToplevelManager.toplevels.values) {
+                    const id = String(w.appId ?? "").trim()
+                    if (id !== "" && /^[A-Za-z0-9._-]+$/.test(id) && !seen.includes(id)) {
+                        seen.push(id)
+                    }
+                }
+                const payload = JSON.stringify({ apps: seen })
+                Quickshell.execDetached([
+                    "python3", "-c",
+                    "import os, pathlib, sys; p = pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True); t = p.with_suffix('.tmp'); t.write_text(sys.argv[2]); os.replace(t, p)",
+                    outFile, payload
+                ])
+            } else {
+                Quickshell.execDetached([
+                    "python3", "-c",
+                    "import pathlib, sys; pathlib.Path(sys.argv[1]).unlink(missing_ok=True)",
+                    outFile
+                ])
+            }
+        }
         if (answered.agreed !== undefined) {
             answered.agreed(typed)
         } else {
@@ -371,8 +399,55 @@ PanelWindow {
                 }
 
                 Row {
+                    id: checkboxRow
+                    readonly property bool wanted: overlay.request?.checkbox !== undefined
+                    visible: wanted
+                    x: title.x
+                    y: fieldBox.y + fieldBox.height + (fieldBox.wanted ? (overlay.looks.text_gap ?? 8) : 0)
+                    height: wanted ? 22 : 0
+                    spacing: 8
+
+                    Rectangle {
+                        width: 15
+                        height: 15
+                        radius: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: overlay.checkboxChecked
+                            ? ThemeValues.color((overlay.theme.controls ?? ({})).highlight_color ?? "#007aff")
+                            : ThemeValues.color((overlay.theme.controls ?? ({})).base_color ?? "#ffffff")
+                        border.width: 1
+                        border.color: overlay.checkboxChecked
+                            ? color
+                            : ThemeValues.color((overlay.theme.dialog ?? ({})).text_color ?? "#808080")
+                        Text {
+                            anchors.centerIn: parent
+                            visible: overlay.checkboxChecked
+                            text: "✓"
+                            color: "#ffffff"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                    }
+
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: overlay.request?.checkbox?.label ?? ""
+                        color: title.color
+                        font.family: overlay.theme.fonts.dialog_text.family
+                        font.pixelSize: overlay.theme.fonts.dialog_text.size
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: overlay.checkboxChecked = !overlay.checkboxChecked
+                    }
+                }
+
+                Row {
                     id: buttons
-                    y: Math.max(fieldBox.y + fieldBox.height,
+                    y: Math.max(checkboxRow.y + checkboxRow.height,
                                 picture.y + picture.height - (overlay.looks.button_gap_above ?? 8))
                        + (overlay.looks.button_gap_above ?? 8)
                     x: content.width - overlay.buttonInset[0] - width

@@ -1,4 +1,4 @@
-based_on = "mojave"
+based_on = ["mojave", "modern-light"]
 
 [theme]
 name = "Golden Gate"
@@ -81,3 +81,43 @@ corner_radius = 16
 layout = "card"
 width = 300
 height = 446
+
+[icons]
+squircle_mask = true
+squircle_radius_ratio = 0.2237
+
+[apps]
+chrome_style = "unified"
+
+[materials.sidebar]
+translucent = true
+opacity = 0.72
+
+[materials.toolbar]
+translucent = true
+opacity = 0.78
+
+[materials.glass]
+enabled = true
+specular_rim_width = 1
+specular_rim_color = "#ffffffcc"
+top_highlight_color = "#ffffffaa"
+bottom_rim_color = "#00000020"
+refraction_tint = "#e8f3ff"
+refraction_opacity = 0.20
+
+[desktop.folder_style]
+follow_accent = true
+tint_strength = 0.35
+
+[control_center]
+corner_radius = 22
+card_radius = 16
+background = { color = "#eef6ffad", border = { width = 1, color = "#ffffffc0" } }
+card_background = { color = "#ffffffa8", border = { width = 1, color = "#ffffff99" } }
+
+[notifications.list]
+card_background = { color = "#f4f8fcc4", radius = 18, border = { width = 1, color = "#ffffffa8" } }
+
+[screenshot_toolbar]
+background = { color = "#1c2430c8", radius = 18, border = { width = 1, color = "#ffffff48" } }

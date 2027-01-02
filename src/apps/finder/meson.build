@@ -1,7 +1,8 @@
 # Native era-themed macOS Finder clone (Phase 38A).
 
 moc_headers = [
-    'finder-theme.hpp',
+    '../common/app-theme.hpp',
+    '../common/unified-chrome.hpp',
     'finder-model.hpp',
     'finder-ops.hpp',
     'finder-tags.hpp',
@@ -25,7 +26,9 @@ executable(
     [
         'main.cpp',
         '../common/window-state.cpp',
-        'finder-theme.cpp',
+        '../common/app-theme.cpp',
+        '../common/app-menu-builder.cpp',
+        '../common/unified-chrome.cpp',
         'finder-model.cpp',
         'finder-ops.cpp',
         'finder-tags.cpp',
@@ -57,7 +60,8 @@ configure_file(
 
 finder_test_moc = qt.compile_moc(
     headers: [
-        'finder-theme.hpp',
+        '../common/app-theme.hpp',
+        '../common/unified-chrome.hpp',
         'finder-model.hpp',
         'finder-ops.hpp',
         'finder-tags.hpp',
@@ -79,7 +83,9 @@ finder_test_exe = executable(
     [
         'test-finder-logic.cpp',
         '../common/window-state.cpp',
-        'finder-theme.cpp',
+        '../common/app-theme.cpp',
+        '../common/app-menu-builder.cpp',
+        '../common/unified-chrome.cpp',
         'finder-model.cpp',
         'finder-ops.cpp',
         'finder-tags.cpp',

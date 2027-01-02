@@ -4,10 +4,13 @@
 // request, which Wayfire's "grid" plugin places and animates.
 
 #include <wayfire/core.hpp>
+#include <wayfire/option-wrapper.hpp>
+#include <wayfire/output.hpp>
 #include <wayfire/plugin.hpp>
 #include <wayfire/plugins/ipc/ipc-activator.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/window-manager.hpp>
+#include <wayfire/workarea.hpp>
 #include <wlr/util/edges.h>
 
 #include "snap-steps.hpp"
@@ -22,6 +25,7 @@ namespace snap_keys
 {
 class plugin_t : public wf::plugin_interface_t
 {
+    wf::option_wrapper_t<int> tile_margin_px{"snap-keys/tile_margin_px"};
     wf::ipc_activator_t keys[4] = {
         wf::ipc_activator_t{"snap-keys/left"},
         wf::ipc_activator_t{"snap-keys/right"},
@@ -58,8 +62,28 @@ class plugin_t : public wf::plugin_interface_t
             break;
 
         case snap_kind::TILE:
-            wf::get_core().default_wm->tile_request(view, step.edges);
+        {
+            const int margin = tile_margin_px;
+            if (margin > 0 && view->get_output() && view->get_output()->workarea)
+            {
+                const wf::geometry_t wa = view->get_output()->workarea->get_workarea();
+                const tile_rect target = inset_tile_geometry(
+                    {static_cast<int>(wa.x), static_cast<int>(wa.y), static_cast<int>(wa.width), static_cast<int>(wa.height)},
+                    step.edges, margin);
+                view->toplevel()->pending().tiled_edges = step.edges;
+                wf::geometry_t geo{};
+                geo.x = target.x;
+                geo.y = target.y;
+                geo.width = target.width;
+                geo.height = target.height;
+                view->set_geometry(geo);
+            }
+            else
+            {
+                wf::get_core().default_wm->tile_request(view, step.edges);
+            }
             break;
+        }
 
         case snap_kind::RESTORE:
             wf::get_core().default_wm->tile_request(view, 0);

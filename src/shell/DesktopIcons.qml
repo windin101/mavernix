@@ -23,12 +23,53 @@ Item {
         id: themeIcons
     }
 
+    property var sounds: null
+
     // The shell's UserChoices keep the chosen order; the screen is for the menu's window.
     required property var settings
     required property var userChoices
     required property var screen
 
     readonly property var looks: (settings.theme.desktop ?? ({})).icons ?? null
+    readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
+    readonly property bool isDarkDesktop: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
+    readonly property string iconStyle: {
+        const s = String(userChoices.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
+        return (s === "dark" || s === "clear" || s === "tinted") ? s : "default"
+    }
+    readonly property string iconTonePref:
+        String(userChoices.value("appearance", "icon_style_tone") ?? "").trim().toLowerCase()
+    readonly property bool iconStyleDark:
+        ThemeValues.resolveIconToneIsDark(iconStyle, iconTonePref, isDarkDesktop)
+    readonly property color accentColor:
+        ThemeValues.resolveAccentColor(userChoices, settings, iconStyleDark || isDarkDesktop)
+    readonly property bool squircleMask: settings.theme?.icons?.squircle_mask === true
+    readonly property real squircleRadiusRatio: settings.theme?.icons?.squircle_radius_ratio ?? 0.2237
+    readonly property var folderStyle: (settings.theme.desktop ?? ({})).folder_style ?? ({})
+    readonly property string userFolderColor:
+        String(userChoices.value("appearance", "folder_color") ?? "default").trim().toLowerCase()
+    readonly property color folderTintColor: {
+        const named = {
+            blue: isDarkDesktop ? "#0a84ff" : "#007aff",
+            purple: isDarkDesktop ? "#bf5af2" : "#953d96",
+            pink: isDarkDesktop ? "#ff375f" : "#f74f9e",
+            red: isDarkDesktop ? "#ff453a" : "#e0383e",
+            orange: isDarkDesktop ? "#ff9f0a" : "#f7821b",
+            yellow: isDarkDesktop ? "#e0a800" : "#d69800",
+            green: isDarkDesktop ? "#30d158" : "#62ba46",
+            graphite: isDarkDesktop ? "#98989d" : "#8e8e93",
+        }
+        if (userFolderColor === "accent") return accentColor
+        if (named[userFolderColor] !== undefined) return ThemeValues.color(named[userFolderColor])
+        if (userFolderColor.startsWith("#")) return ThemeValues.color(userFolderColor)
+        if (folderStyle.follow_accent === true) return accentColor
+        return folderStyle.tint_color ? ThemeValues.color(folderStyle.tint_color) : "transparent"
+    }
+    readonly property real folderTintStrength: {
+        if (userFolderColor === "accent") return 0.42
+        if (userFolderColor !== "" && userFolderColor !== "default") return 0.45
+        return Number(folderStyle.tint_strength ?? 0.0)
+    }
     readonly property var wishes: settings.config.desktop_files ?? ({})
     readonly property var words: wishes.words ?? ({})
     readonly property var fonts: settings.theme.fonts
@@ -394,6 +435,7 @@ Item {
         const files = pickedPaths.filter(path => !isVolumePath(path))
         if (files.length > 0) {
             run(wishes.trash_command, files)
+            icons.sounds?.play("file-trash")
         }
     }
     function duplicatePicked() {
@@ -575,13 +617,19 @@ Item {
                 source: fileItem.isPicture ? "file://" + encodeURI(fileItem.modelData.path) : ""
                 frame: icons.looks?.preview_frame ?? null
             }
-            Image {
+            StyledIcon {
                 id: picture
                 anchors.fill: parent
                 // Also for a picture in a format that cannot be read.
                 visible: !preview.visible
-                sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                 source: fileItem.iconSource
+                iconStyle: icons.iconStyle
+                iconStyleDark: icons.iconStyleDark
+                accentColor: icons.accentColor
+                squircleMask: icons.squircleMask && !fileItem.modelData.isFolder
+                squircleRadiusRatio: icons.squircleRadiusRatio
+                folderTint: fileItem.modelData.isFolder ? icons.folderTintColor : "transparent"
+                folderTintStrength: fileItem.modelData.isFolder ? icons.folderTintStrength : 0.0
             }
 
             Item {

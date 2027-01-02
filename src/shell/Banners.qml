@@ -24,12 +24,14 @@ Scope {
 
     readonly property var theme: settings.theme
     readonly property var looks: (theme.notifications ?? ({})).banner ?? ({})
+    readonly property var actionLooks: (theme.notifications ?? ({})).actions ?? ({})
     readonly property var wishes: settings.config.notifications ?? ({})
     // The shell's UserChoices, for the banner time and DND settings chosen in Settings.
     property var choices: null
     readonly property string themeDirectory: settings.theme_directory
 
     readonly property bool dndManual: choices?.value("notifications", "do_not_disturb") ?? wishes.do_not_disturb ?? false
+    readonly property string focusMode: String(choices?.value("notifications", "focus_mode") ?? "")
     readonly property bool dndScheduled: choices?.value("notifications", "dnd_schedule") ?? wishes.dnd_schedule ?? false
     readonly property string dndFrom: choices?.value("notifications", "dnd_from") ?? wishes.dnd_from ?? "22:00"
     readonly property string dndUntil: choices?.value("notifications", "dnd_until") ?? wishes.dnd_until ?? "07:00"
@@ -68,7 +70,12 @@ Scope {
     }
 
     readonly property bool dndScheduleActive: dndScheduled && inDndWindow(dndClock.date, dndFrom, dndUntil)
-    readonly property bool doNotDisturbActive: dndManual || dndScheduleActive
+    readonly property bool doNotDisturbActive: dndManual || dndScheduleActive || focusMode !== ""
+    readonly property string activeFocusLabel: {
+        if (!doNotDisturbActive) return ""
+        const map = { dnd: "Do Not Disturb", work: "Work", personal: "Personal", sleep: "Sleep" }
+        return map[focusMode] ?? (dndManual ? "Do Not Disturb" : (dndScheduleActive ? "Scheduled" : "Focus"))
+    }
 
     function isMutedApp(notification) {
         const list = mutedApps ?? []
@@ -149,6 +156,27 @@ Scope {
         } else if (windows.length > 0) {
             minimizedWindowWanted(windows[0])
         }
+    }
+
+    function extraActions(notification) {
+        const list = notification?.actions ?? []
+        const result = []
+        for (const a of list) {
+            if (a && a.identifier !== "default") {
+                result.push(a)
+                if (result.length >= 3) break
+            }
+        }
+        return result
+    }
+
+    function invokeAction(notification, action) {
+        if (!notification || !action) return
+        action.invoke()
+        if (!(notification.fromShell ?? false)) {
+            bringForward(notification)
+        }
+        dismiss(notification)
     }
 
     function answerKept(notification) {
@@ -274,9 +302,11 @@ Scope {
 
                     readonly property int textLines: notification.body === "" ? 0 : Math.min(body.lineCount, 2)
                     readonly property var heights: root.looks.heights ?? [44, 60, 76]
+                    readonly property var actionList: root.extraActions(notification)
+                    readonly property real actionRowH: actionList.length > 0 ? 30 : 0
 
                     width: stack.width
-                    height: heights[textLines]
+                    height: heights[textLines] + actionRowH
 
                     // `come` runs from 0 to 1 as the banner arrives, `gone` as it leaves.
                     property bool present: false
@@ -403,6 +433,15 @@ Scope {
                         themeDirectory: root.themeDirectory
                         fill: (root.looks.backgrounds ?? [])[banner.textLines] ?? ({ color: "#f4f4f4" })
                     }
+                    GlassRim {
+                        x: -stackWindow.margin[3]
+                        y: -stackWindow.margin[0]
+                        width: parent.width + stackWindow.margin[1] + stackWindow.margin[3]
+                        height: parent.height + stackWindow.margin[0] + stackWindow.margin[2]
+                        settings: root.settings
+                        choices: root.choices
+                        radius: ((root.looks.backgrounds ?? [])[banner.textLines] ?? ({})).radius ?? 14
+                    }
 
                     Image {
                         id: icon
@@ -454,6 +493,50 @@ Scope {
                     // is not one.
                     TapHandler {
                         onTapped: banner.leave(true)
+                    }
+                    Row {
+                        visible: banner.actionList.length > 0
+                        x: title.x
+                        y: banner.heights[banner.textLines] - 2
+                        width: title.width
+                        spacing: 6
+                        z: 2
+
+                        Repeater {
+                            model: banner.actionList
+                            Rectangle {
+                                required property var modelData
+                                width: Math.min(120, Math.max(54, actLabel.implicitWidth + 16))
+                                height: 22
+                                radius: (root.actionLooks.button ?? ({})).radius ?? 6
+                                color: ThemeValues.color(actHover.hovered
+                                    ? ((root.actionLooks.button_hover ?? ({})).color ?? "#00000024")
+                                    : ((root.actionLooks.button ?? ({})).color ?? "#00000014"))
+
+                                Text {
+                                    id: actLabel
+                                    anchors.centerIn: parent
+                                    width: parent.width - 8
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    text: modelData.text || modelData.identifier
+                                    color: ThemeValues.color(root.actionLooks.text_color ?? root.looks.title_color ?? "#1d1d1f")
+                                    font.family: root.theme.fonts.banner_text.family
+                                    font.pixelSize: Math.max(10, root.theme.fonts.banner_text.size - 1)
+                                    font.bold: true
+                                }
+                                HoverHandler { id: actHover }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: mouse => {
+                                        mouse.accepted = true
+                                        root.invokeAction(banner.notification, modelData)
+                                    }
+                                }
+                            }
+                        }
                     }
                     DragHandler {
                         id: swipeDrag

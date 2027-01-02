@@ -3,7 +3,7 @@
 # window's buttons; its looks are qml/Main.qml.
 
 moc_sources = qt.compile_moc(
-    headers: ['machine.hpp', 'launcher.hpp'],
+    headers: ['machine.hpp', 'launcher.hpp', '../common/qml-settings-watcher.hpp'],
     dependencies: qt_quick,
 )
 
@@ -12,7 +12,8 @@ install_subdir('qml', install_dir: qml_install_dir, strip_directory: true)
 
 executable(
     'mavernix-about',
-    ['main.cpp', 'machine.cpp', 'launcher.cpp', moc_sources],
+    ['main.cpp', 'machine.cpp', 'launcher.cpp', '../common/qml-settings-watcher.cpp', moc_sources],
+    include_directories: include_directories('../common'),
     dependencies: [qt_quick],
     # Where the program finds its QML files, as installed.
     cpp_args: ['-DQML_DIRECTORY="' + (get_option('prefix') / qml_install_dir) + '"'],

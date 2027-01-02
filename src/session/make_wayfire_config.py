@@ -69,7 +69,30 @@ OVERLAY_BLUR_SURFACES = (
     "desktop-banner",
     "desktop-folder",
     "desktop-program-switcher",
+    "desktop-screenshot",
 )
+
+UNIFIED_CHROME_APPS = (
+    "mavernix-finder",
+    "mavernix-settings",
+    "mavernix-notes",
+    "mavernix-calendar",
+    "mavernix-reminders",
+    "mavernix-contacts",
+    "mavernix-news",
+    "mavernix-app-store",
+)
+
+
+def effective_chrome_style(config, theme):
+    style = str(config.get("window", {}).get("chrome_style", "auto") or "auto").strip().lower()
+    if style not in ("auto", "separate", "unified"):
+        fail(f'window.chrome_style is "{style}"; it must be "auto", "separate" or "unified"')
+    if style == "auto":
+        style = str((theme or {}).get("apps", {}).get("chrome_style", "separate") or "separate").strip().lower()
+        if style not in ("separate", "unified"):
+            style = "separate"
+    return style
 
 
 def blur_section(config, theme):
@@ -87,6 +110,8 @@ def blur_section(config, theme):
                 if looks.get(key, False) and wanted[key]]
     if looks.get("overlays", False):
         surfaces.extend(OVERLAY_BLUR_SURFACES)
+    if looks.get("app_windows", False) and not config.get("appearance", {}).get("reduce_transparency", False):
+        surfaces.extend(UNIFIED_CHROME_APPS)
     if not surfaces:
         return [], []
     matcher = " | ".join(f'app_id is "{name}"' for name in surfaces)
@@ -123,7 +148,7 @@ def load_toml(path):
         fail(f"{path}: {error}")
 
 
-def decoration_section(config, theme_dir):
+def decoration_section(config, theme_dir, theme=None):
     window = config.get("window", {})
     side = window.get("button_side", "left")
     if side not in ("left", "right"):
@@ -133,6 +158,9 @@ def decoration_section(config, theme_dir):
     if double_click not in ("maximize", "minimize", "none"):
         fail(f'window.title_double_click is "{double_click}"; '
              'it must be "maximize", "minimize" or "none"')
+    green_button = window.get("green_button", "zoom")
+    if green_button not in ("fullscreen", "zoom"):
+        fail(f'window.green_button is "{green_button}"; it must be "fullscreen" or "zoom"')
 
     # -1: the theme's own resize strip.
     resize_reach = int(window.get("resize_reach", -1))
@@ -148,14 +176,19 @@ def decoration_section(config, theme_dir):
     if title_font.lower() == "default":
         title_font = ""
 
+    unified_apps = UNIFIED_CHROME_APPS if effective_chrome_style(config, theme) == "unified" else ()
+    unified_views = " | ".join(f'app_id is "{app_id}"' for app_id in unified_apps) or "none"
+
     return [
         "[themed-decoration]",
         f"theme = {theme_dir}",
         f"button_side = {side}",
         f"button_order = {' '.join(order)}",
         f"title_double_click = {double_click}",
+        f"green_button = {green_button}",
         f"resize_grip = {resize_reach}",
         f"joined_views = {joined_views}",
+        f"unified_views = {unified_views}",
         f"title_font_family = {title_font}",
     ]
 
@@ -271,15 +304,33 @@ def resize_animation_section(animations):
 # Actions of the shell's run() (shell.qml).
 SHELL_ACTIONS = ["app_grid", "volume_up", "volume_down", "volume_mute", "brightness_up", "brightness_down",
                  "media_play_pause", "media_next", "media_previous", "lock", "notification_list", "search",
-                 "switch_program", "switch_program_back", "quit_app", "force_quit", "app_expose", "center_window"]
+                 "switch_program", "switch_program_back", "switch_window", "quit_app", "hide_app", "hide_others",
+                 "show_all_apps", "force_quit", "app_expose", "center_window",
+                 "tile_left", "tile_right", "tile_top", "tile_bottom",
+                 "tile_top_left", "tile_top_right", "tile_bottom_left", "tile_bottom_right",
+                 "fill_window", "restore_window",
+                 "screenshot_toolbar", "screenshot_full", "screenshot_selection", "screensaver"]
 # Repeated while the key is held.
 REPEATING_ACTIONS = ["volume_up", "volume_down", "brightness_up", "brightness_down"]
+
+# Tile actions routed through the shell when [window] tile_margins is true.
+TILE_SHELL_ACTIONS = {
+    "tile_left": "tile_left",
+    "tile_right": "tile_right",
+    "tile_top": "tile_top",
+    "tile_bottom": "tile_bottom",
+    "tile_top_left": "tile_top_left",
+    "tile_top_right": "tile_top_right",
+    "tile_bottom_left": "tile_bottom_left",
+    "tile_bottom_right": "tile_bottom_right",
+    "maximize_window": "fill_window",
+    "restore_window": "restore_window",
+}
 
 # [shortcuts] action -> (plugin, option) that takes the key.
 COMPOSITOR_ACTIONS = {
     "window_overview": ("scale", "toggle"),
     "close_window": ("core", "close_top_view"),
-    "switch_window": ("fast-switcher", "activate"),
     "minimize_window": ("wm-actions", "minimize"),
     "fullscreen_window": ("wm-actions", "toggle_fullscreen"),
     "show_desktop": ("wm-actions", "toggle_showdesktop"),
@@ -923,9 +974,12 @@ def compositor_key_sections(config):
     An empty key becomes "none"; left out, a plugin keeps its default key.
     """
     shortcuts = config.get("shortcuts", {})
+    use_margin_tiles = bool(config.get("window", {}).get("tile_margins", False))
     by_section = {}
     for action, (section, option) in COMPOSITOR_ACTIONS.items():
         if action == "window_overview" or action not in shortcuts:
+            continue
+        if use_margin_tiles and action in TILE_SHELL_ACTIONS:
             continue
         key = shortcuts[action] or "none"
         by_section.setdefault(section, []).append(f"{option} = {key}")
@@ -1028,9 +1082,13 @@ def gesture_section(config, theme):
 def shortcut_section(config, theme):
     """The command plugin's bindings: shell [shortcuts] and [commands]."""
     shortcuts = config.get("shortcuts", {})
+    use_margin_tiles = bool(config.get("window", {}).get("tile_margins", False))
     lines = command_lines(config)
     for action, key in shortcuts.items():
-        if action in shell_actions(theme):
+        command_action = action
+        if use_margin_tiles and action in TILE_SHELL_ACTIONS:
+            command_action = TILE_SHELL_ACTIONS[action]
+        elif action in shell_actions(theme):
             pass
         elif action in COMPOSITOR_ACTIONS:
             continue
@@ -1042,8 +1100,8 @@ def shortcut_section(config, theme):
             continue
         binding = "repeatable_binding" if action in REPEATING_ACTIONS else "binding"
         lines += [
-            f"{binding}_{action} = {key}",
-            f"command_{action} = {shell_command(action)}",
+            f"{binding}_{command_action} = {key}",
+            f"command_{command_action} = {shell_command(command_action)}",
         ]
     return ["[command]"] + lines if lines else []
 
@@ -1287,7 +1345,7 @@ def main():
                                config.get("appearance", {}).get("accent", ""))
 
     plugins = list(BASE_PLUGINS)
-    sections = [decoration_section(config, theme_dir)]
+    sections = [decoration_section(config, theme_dir, theme)]
     blur, blur_plugins = blur_section(config, theme)
     if blur:
         sections.append(blur)
@@ -1330,6 +1388,9 @@ def main():
     plugins += desktop_plugins
     grid_section = next(section for section in sections if section[0] == "[grid]")
     sections += window_handling_sections(config, theme, grid_section, compositor_keys.pop("grid", []))
+    margin_px = int(config.get("window", {}).get("tile_margin_px", 8)) if config.get("window", {}).get("tile_margins", False) else 0
+    snap_keys_section = compositor_keys.pop("snap-keys", [])
+    sections.append(["[snap-keys]", *snap_keys_section, f"tile_margin_px = {margin_px}"])
     for section, lines in compositor_keys.items():
         if section != "core":
             sections.append([f"[{section}]"] + lines)

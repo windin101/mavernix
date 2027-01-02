@@ -28,6 +28,8 @@ PanelWindow {
 
     // UserChoices, for user-chosen app icons; may be null.
     property var choices: null
+    property var shell: null
+    property var clipboardHistory: null
 
     required property var settings
 
@@ -101,6 +103,10 @@ PanelWindow {
     readonly property bool showWeb: search.choices?.value("search", "show_web") ?? wishes.show_web ?? true
     readonly property bool showCalculator: search.choices?.value("search", "show_calculator") ?? wishes.show_calculator ?? true
     readonly property bool showSettings: search.choices?.value("search", "show_settings") ?? wishes.show_settings ?? true
+    readonly property bool showActions: search.choices?.value("search", "show_actions") ?? wishes.show_actions ?? true
+    readonly property bool showClipboard: search.choices?.value("search", "show_clipboard") ?? wishes.show_clipboard ?? true
+    readonly property bool showPreview: search.choices?.value("search", "show_preview")
+        ?? (wishes.show_preview !== undefined ? wishes.show_preview : (looks.preview?.enabled ?? false))
     // One letter is in nearly every name, so files wait for this many.
     readonly property int fewestLettersForFiles: 2
 
@@ -261,7 +267,70 @@ PanelWindow {
         Quickshell.execDetached((wishes.open_command ?? ["gio", "open"]).concat([path]))
     }
 
-    // Rows { heading, name, icon, open() }; heading only on a kind's first row.
+    readonly property var quickActions: [
+        { title: "Toggle Dark Mode", keywords: "dark light appearance theme mode", icon: "preferences-desktop-theme",
+          run: () => {
+              const cur = String(search.settings?.desktop ?? "")
+              const all = search.settings?.desktops ?? []
+              const next = cur.endsWith("-dark") ? cur.slice(0, -5) : cur + "-dark"
+              if (all.includes(next)) Quickshell.execDetached(["mavernix-switch", next])
+              else Quickshell.execDetached(["mavernix-settings", "theme"])
+          } },
+        { title: "Lock Screen", keywords: "lock sleep password security", icon: "system-lock-screen",
+          run: () => search.shell?.run("lock") },
+        { title: "Start Screen Saver", keywords: "screensaver screen saver idle", icon: "preferences-desktop-screensaver",
+          run: () => search.shell?.run("screensaver") },
+        { title: "Toggle Do Not Disturb", keywords: "dnd focus silence mute notifications", icon: "notifications-disabled",
+          run: () => search.shell?.toggleDoNotDisturb() },
+        { title: "Take Screenshot", keywords: "capture screenshot record screen", icon: "applets-screenshooter",
+          run: () => search.shell?.run("screenshot_toolbar") },
+        { title: "Empty Trash", keywords: "trash bin empty clean delete", icon: "user-trash",
+          run: () => search.shell?.run("empty_trash") },
+        { title: "Mission Control", keywords: "overview windows spaces desktops", icon: "preferences-desktop-virtual",
+          run: () => search.shell?.run("window_overview") },
+        { title: "Force Quit…", keywords: "kill hang quit force app", icon: "process-stop",
+          run: () => search.shell?.run("force_quit") },
+        { title: "Tile Window Left", keywords: "snap tile left half window", icon: "view-left-new",
+          run: () => search.shell?.run("tile_left") },
+        { title: "Tile Window Right", keywords: "snap tile right half window", icon: "view-right-new",
+          run: () => search.shell?.run("tile_right") },
+        { title: "Fill Window", keywords: "maximize fill window snap", icon: "view-fullscreen",
+          run: () => search.shell?.run("fill_window") },
+        { title: "Center Window", keywords: "center middle window", icon: "view-restore",
+          run: () => search.shell?.run("center_window") },
+        { title: "Sleep", keywords: "suspend sleep power", icon: "system-suspend",
+          run: () => Quickshell.execDetached(["systemctl", "suspend"]) },
+        { title: "Restart…", keywords: "reboot restart power", icon: "system-reboot",
+          run: () => Quickshell.execDetached(["systemctl", "reboot"]) },
+        { title: "Shut Down…", keywords: "shutdown power off halt", icon: "system-shutdown",
+          run: () => Quickshell.execDetached(["systemctl", "poweroff"]) }
+    ]
+
+    readonly property var foundActions: {
+        if (!showActions || wanted === "") return []
+        const matches = quickActions.filter(a =>
+            a.title.toLowerCase().includes(wantedLowerCase) ||
+            a.keywords.toLowerCase().includes(wantedLowerCase))
+        matches.sort((a, b) => closerMatchFirst(a.title, b.title))
+        return matches.slice(0, mostOfAKind)
+    }
+
+    readonly property var foundClipboard: {
+        if (!showClipboard || wanted === "" || clipboardHistory === null) return []
+        const all = clipboardHistory.items ?? []
+        if (all.length === 0) return []
+        let filter = ""
+        if (wantedLowerCase === "clip" || wantedLowerCase === "clipboard") {
+            return all.slice(0, mostOfAKind)
+        } else if (wantedLowerCase.startsWith("clip ")) {
+            filter = wantedLowerCase.slice(5).trim()
+            return all.filter(it => filter === "" || it.text.toLowerCase().includes(filter)).slice(0, mostOfAKind)
+        }
+        if (wanted.length < 3) return []
+        return all.filter(it => it.text.toLowerCase().includes(wantedLowerCase)).slice(0, Math.min(3, mostOfAKind))
+    }
+
+    // Rows { heading, name, icon, open(), kind, ... }; heading only on a kind's first row.
     readonly property var rows: {
         if (wanted === "") {
             return []
@@ -276,7 +345,10 @@ PanelWindow {
             const calc = SearchMath.evaluate(wanted)
             if (calc !== null) {
                 add(wishes.calculator_label ?? "Calculator", [{
+                    kind: "calc",
                     name: calc.display,
+                    subtitle: calc.expression,
+                    detailText: calc.result,
                     icon: themeIcons.path("accessories-calculator", "application-x-executable"),
                     open: () => clipboardHelper.copyText(calc.result)
                 }])
@@ -284,28 +356,60 @@ PanelWindow {
         }
         if (showApplications) {
             add(wishes.applications_label ?? "Applications", foundApplications.map(entry => ({
+                kind: "app",
                 name: ApplicationName.of(entry, search.choices),
+                subtitle: entry.genericName || "Application",
+                detailText: entry.comment || entry.exec || "",
                 icon: themeIcons.forEntry(entry, "application-x-executable"),
                 open: () => StartProgram.start(Quickshell, entry, null)
             })))
         }
         if (showSettings && foundSettingsPanes.length > 0) {
             add(wishes.settings_label ?? "System Preferences", foundSettingsPanes.map(pane => ({
+                kind: "setting",
                 name: pane.title,
+                subtitle: "System Settings Pane",
+                detailText: "Open the " + pane.title + " settings pane.",
                 icon: themeIcons.path(pane.icon, "preferences-system"),
                 open: () => Quickshell.execDetached(["mavernix-settings", pane.id])
             })))
         }
+        if (showActions && foundActions.length > 0) {
+            add(wishes.actions_label ?? "Actions", foundActions.map(act => ({
+                kind: "action",
+                name: act.title,
+                subtitle: "Quick Action",
+                detailText: "Press Return to run " + act.title + ".",
+                icon: themeIcons.path(act.icon, "system-run"),
+                open: () => act.run()
+            })))
+        }
+        if (showClipboard && foundClipboard.length > 0) {
+            add(wishes.clipboard_label ?? "Clipboard", foundClipboard.map(clip => ({
+                kind: "clipboard",
+                name: clip.preview,
+                subtitle: "Copied at " + clip.timestamp,
+                detailText: clip.text,
+                icon: themeIcons.path("edit-paste", "text-x-generic"),
+                open: () => search.clipboardHistory?.copyText(clip.text)
+            })))
+        }
         if (showFiles) {
             add(wishes.files_label ?? "Files", closestPaths(false).map(path => ({
+                kind: "file",
+                path: path,
                 name: lastPart(path),
+                subtitle: path,
                 icon: fileIcon(path),
                 open: () => search.openPath(path)
             })))
         }
         if (showFolders) {
             add(wishes.folders_label ?? "Folders", closestPaths(true).map(path => ({
+                kind: "folder",
+                path: path,
                 name: lastPart(path),
+                subtitle: path,
                 icon: themeIcons.path("folder"),
                 open: () => search.openPath(path)
             })))
@@ -320,13 +424,23 @@ PanelWindow {
         if (showWeb) {
             const typed = wanted
             add(wishes.web_label ?? "Web", (wishes.web ?? []).map(entry => ({
+                kind: "web",
                 name: entry.label.replace("%s", typed),
+                subtitle: "Web Search",
+                detailText: entry.address.replace("%s", encodeURIComponent(typed)),
                 icon: themeIcons.path(entry.icon ?? "applications-internet", "text-html"),
                 open: () => search.openPath(entry.address.replace("%s", encodeURIComponent(typed)))
             })))
         }
         return result
     }
+
+    readonly property var markedRow: rows[marked] ?? null
+    readonly property bool previewVisible: showPreview && rows.length > 0
+    readonly property real previewWidth: looks.preview?.width ?? 280
+    readonly property var markedFilePreview: (previewVisible && markedRow !== null && (markedRow.kind === "file" || markedRow.kind === "folder"))
+        ? fileKinds.filePreview(markedRow.path)
+        : null
 
     property int marked: 0
 
@@ -386,7 +500,8 @@ PanelWindow {
         readonly property int topPad: search.centered ? pad : 0
         readonly property real screenW: Math.max(1, search.screen?.width ?? search.width)
         readonly property real screenH: Math.max(1, search.screen?.height ?? search.height)
-        readonly property real boxW: search.looks.width ?? 420
+        readonly property real baseBoxW: search.looks.width ?? 420
+        readonly property real boxW: baseBoxW + (search.previewVisible ? search.previewWidth : 0)
         readonly property real boxScreenX: search.centered
             ? Math.round((screenW - boxW) / 2)
             : Math.round(screenW - boxW - (search.looks.right_inset ?? 12))
@@ -418,7 +533,7 @@ PanelWindow {
             width: boxWindow.boxW
             x: boxWindow.boxScreenX - boxWindow.margins.left
             y: boxWindow.boxScreenY - boxWindow.margins.top
-            height: header.height + results.height
+            height: header.height + (search.previewVisible ? Math.max(results.height, 260) : results.height)
 
         // Keeps presses on the box from closing it.
         MouseArea {
@@ -428,6 +543,12 @@ PanelWindow {
             looks: Object.assign({}, search.menuLooks, search.looks.box ?? ({}))
             squareTopLeft: !search.centered
             squareTopRight: !search.centered
+        }
+        GlassRim {
+            anchors.fill: parent
+            settings: search.settings
+            choices: search.choices
+            radius: (search.looks.box ?? ({})).corner_radius ?? search.menuLooks.corner_radius ?? 14
         }
 
         Rectangle {
@@ -589,7 +710,7 @@ PanelWindow {
         Column {
             id: results
             y: header.height
-            width: parent.width
+            width: boxWindow.baseBoxW
             topPadding: search.rows.length > 0 ? (search.looks.results_padding ?? 6) : 0
             bottomPadding: topPadding
 
@@ -677,6 +798,182 @@ PanelWindow {
                             onClicked: {
                                 search.marked = row.index
                                 search.openMarked()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Embedded Preview Pane ---
+        Rectangle {
+            visible: search.previewVisible
+            x: boxWindow.baseBoxW
+            y: header.height
+            width: 1
+            height: box.height - header.height
+            color: ThemeValues.color(search.looks.preview?.divider_color ?? "#00000018")
+        }
+
+        Item {
+            id: previewPane
+            visible: search.previewVisible
+            x: boxWindow.baseBoxW + 1
+            y: header.height
+            width: search.previewWidth - 1
+            height: box.height - header.height
+            clip: true
+
+            readonly property var row: search.markedRow
+            readonly property var fp: search.markedFilePreview
+            readonly property color fg: ThemeValues.color(search.menuLooks.text_color)
+            readonly property color subFg: ThemeValues.color(search.looks.preview?.secondary_text_color ?? search.looks.heading_color ?? "#707070")
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 14
+                spacing: 8
+
+                Item {
+                    width: parent.width
+                    height: (previewPane.fp?.isImage ?? false) ? 104 : 56
+
+                    Image {
+                        visible: previewPane.fp?.isImage ?? false
+                        anchors.fill: parent
+                        fillMode: Image.PreserveAspectFit
+                        source: (previewPane.fp?.isImage ?? false) ? ("file://" + previewPane.fp.path) : ""
+                        asynchronous: true
+                    }
+                    Image {
+                        visible: !(previewPane.fp?.isImage ?? false)
+                        anchors.centerIn: parent
+                        width: 48
+                        height: 48
+                        sourceSize: Qt.size(96, 96)
+                        source: previewPane.row?.icon ?? ""
+                    }
+                }
+
+                SearchText {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: previewPane.row?.name ?? ""
+                    font.bold: true
+                    color: previewPane.fg
+                }
+
+                SearchText {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: text !== ""
+                    text: previewPane.fp?.exists ? (previewPane.fp.mimeType + " • " + previewPane.fp.sizeText) : (previewPane.row?.subtitle ?? "")
+                    color: previewPane.subFg
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: ThemeValues.color(search.looks.preview?.divider_color ?? "#00000018")
+                }
+
+                // File metadata
+                Column {
+                    visible: previewPane.fp?.exists ?? false
+                    width: parent.width
+                    spacing: 3
+
+                    SearchText {
+                        width: parent.width
+                        text: "Modified: " + (previewPane.fp?.modifiedText ?? "")
+                        color: previewPane.subFg
+                    }
+                    SearchText {
+                        width: parent.width
+                        text: "Where: " + (previewPane.fp?.parentDir ?? "")
+                        color: previewPane.subFg
+                    }
+                }
+
+                // Text preview / detail text
+                Rectangle {
+                    visible: previewText.text !== ""
+                    width: parent.width
+                    height: Math.min(110, Math.max(40, previewText.implicitHeight + 12))
+                    radius: 6
+                    color: ThemeValues.color("#0000000e")
+                    clip: true
+
+                    Text {
+                        id: previewText
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        font.family: (previewPane.fp?.textSnippet ?? "") !== "" ? "monospace" : search.theme.fonts.menu.family
+                        font.pixelSize: 10
+                        color: previewPane.fg
+                        text: (previewPane.fp?.textSnippet ?? "") !== ""
+                            ? previewPane.fp.textSnippet
+                            : (previewPane.row?.detailText ?? "")
+                    }
+                }
+
+                Row {
+                    visible: previewPane.fp?.exists || previewPane.row?.kind === "calc" || previewPane.row?.kind === "clipboard"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 6
+
+                    Rectangle {
+                        visible: previewPane.fp?.exists ?? false
+                        width: revLbl.implicitWidth + 16
+                        height: 22
+                        radius: 6
+                        color: ThemeValues.color("#00000018")
+                        Text {
+                            id: revLbl
+                            anchors.centerIn: parent
+                            text: "Reveal in Finder"
+                            font.family: search.theme.fonts.menu.family
+                            font.pixelSize: 10
+                            color: previewPane.fg
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                const target = previewPane.fp.isDir ? previewPane.fp.path : previewPane.fp.parentDir
+                                Quickshell.execDetached(["mavernix-finder", target])
+                                search.open = false
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: previewPane.fp?.exists || previewPane.row?.kind === "calc" || previewPane.row?.kind === "clipboard"
+                        width: cpLbl.implicitWidth + 16
+                        height: 22
+                        radius: 6
+                        color: ThemeValues.color("#00000018")
+                        Text {
+                            id: cpLbl
+                            anchors.centerIn: parent
+                            text: previewPane.row?.kind === "calc" ? "Copy Result" : (previewPane.fp?.exists ? "Copy Path" : "Copy")
+                            font.family: search.theme.fonts.menu.family
+                            font.pixelSize: 10
+                            color: previewPane.fg
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                const txt = previewPane.fp?.exists ? previewPane.fp.path : (previewPane.row?.detailText ?? "")
+                                if (txt !== "") {
+                                    if (search.clipboardHistory) search.clipboardHistory.copyText(txt)
+                                    else clipboardHelper.copyText(txt)
+                                }
+                                search.open = false
                             }
                         }
                     }

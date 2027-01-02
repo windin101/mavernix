@@ -1,0 +1,382 @@
+based_on = "plain"
+
+[theme]
+name = "Modern Light"
+description = "Clean-room modern macOS-inspired light base theme with vector traffic lights and neutral surfaces."
+format = 0
+
+[fonts]
+interface    = { family = "Inter", size = 13 }
+theme_installer_heading = { family = "Inter", size = 17, bold = true }
+theme_installer_text    = { family = "Inter", size = 13 }
+about_heading = { family = "Inter", size = 24, bold = true }
+about_version = { family = "Inter", size = 12 }
+about_label   = { family = "Inter", size = 12, bold = true }
+about_value   = { family = "Inter", size = 12 }
+about_button  = { family = "Inter", size = 12 }
+about_footer  = { family = "Inter", size = 11 }
+app_store_tab     = { family = "Inter", size = 12 }
+app_store_heading = { family = "Inter", size = 15 }
+app_store_title   = { family = "Inter", size = 22 }
+app_store_name    = { family = "Inter", size = 13 }
+app_store_text    = { family = "Inter", size = 12 }
+app_store_small   = { family = "Inter", size = 11 }
+app_store_button  = { family = "Inter", size = 10, bold = true }
+window_title = { family = "Inter", size = 13, bold = true }
+menu         = { family = "Inter", size = 13 }
+panel        = { family = "Inter", size = 13 }
+dock_label   = { family = "Inter", size = 12 }
+dock_folder  = { family = "Inter", size = 11 }
+lock_name    = { family = "Inter", size = 14, bold = true }
+dialog_title = { family = "Inter", size = 13, bold = true }
+dialog_text  = { family = "Inter", size = 12 }
+program_switcher = { family = "Inter", size = 12 }
+desktop_icon = { family = "Inter", size = 12 }
+banner_title = { family = "Inter", size = 13, bold = true }
+banner_text  = { family = "Inter", size = 12 }
+notification_list = { family = "Inter", size = 12 }
+notification_list_heading = { family = "Inter", size = 12, bold = true }
+notification_list_time = { family = "Inter", size = 10 }
+app_grid_label = { family = "Inter", size = 12 }
+
+[window.titlebar]
+height = 28
+background          = { color = "#f2f2f7" }
+background_inactive = { color = "#f6f6fa" }
+separator           = ["#00000018"]
+separator_inactive  = ["#0000000e"]
+title_color          = "#1d1d1f"
+title_color_inactive = "#8e8e93"
+title_align = "center"
+title_padding = 12
+
+[window.buttons]
+size = [12, 12]
+spacing = 8
+edge_inset = 10
+hover_together = true
+
+[window.buttons.close]
+normal   = { color = "#ff5f57", radius = 6, border = { color = "#e0443e", width = 1 } }
+hover    = { color = "#ff453a", radius = 6, border = { color = "#c93830", width = 1 } }
+pressed  = { color = "#e0443e", radius = 6, border = { color = "#b02f28", width = 1 } }
+inactive = { color = "#d1d1d6", radius = 6, border = { color = "#c0c0c6", width = 1 } }
+
+[window.buttons.minimize]
+normal   = { color = "#febc2e", radius = 6, border = { color = "#dea123", width = 1 } }
+hover    = { color = "#f5b020", radius = 6, border = { color = "#c98d1a", width = 1 } }
+pressed  = { color = "#dea123", radius = 6, border = { color = "#b07b15", width = 1 } }
+inactive = { color = "#d1d1d6", radius = 6, border = { color = "#c0c0c6", width = 1 } }
+
+[window.buttons.maximize]
+normal   = { color = "#28c840", radius = 6, border = { color = "#1aab29", width = 1 } }
+hover    = { color = "#24b53a", radius = 6, border = { color = "#169424", width = 1 } }
+pressed  = { color = "#1aab29", radius = 6, border = { color = "#127d1d", width = 1 } }
+inactive = { color = "#d1d1d6", radius = 6, border = { color = "#c0c0c6", width = 1 } }
+disabled = { color = "#e5e5ea", radius = 6, border = { color = "#d1d1d6", width = 1 } }
+
+[window.frame]
+border_width = 1
+border_color          = "#00000024"
+border_color_inactive = "#00000016"
+corner_radius = 12
+bottom_corner_radius = 12
+resize_corner = 16
+
+[window.snap_preview]
+color = "#007aff33"
+border_color = "#007affcc"
+border_width = 2
+
+[window.shadow]
+color = "#00000050"
+blur_radius = 40
+offset = [0, 16]
+color_inactive = "#00000028"
+blur_radius_inactive = 22
+offset_inactive = [0, 8]
+
+[controls]
+kvantum_base = "KvFlatLight"
+dark = false
+window_color = "#f2f2f7"
+text_color = "#1d1d1f"
+base_color = "#ffffff"
+highlight_color = "#007aff"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#f5f5f7"]
+bottom_line = "#d1d1d6"
+fill_inactive = ["#f8f8fa"]
+bottom_line_inactive = "#e0e0e5"
+
+[controls.selected_item]
+fill = ["#007aff"]
+text_color = "#ffffff"
+hover_fill = ["#0000000f"]
+
+[panel]
+height = 28
+background = { color = "#f4f6f9d8" }
+separator = ["#00000014"]
+highlight = []
+text_color = "#1d1d1f"
+app_name_bold = true
+item_spacing = 12
+edge_padding = 12
+menu_gap = 4
+title_highlight = { color = "#00000016", radius = 6 }
+title_highlight_text_color = "#1d1d1f"
+title_highlight_inset = [3, 2]
+
+[menu]
+background = "#f6f7fae8"
+corner_radius = 10
+padding = 6
+item_height = 22
+text_baseline_row = 15
+text_inset = 22
+text_color = "#1d1d1f"
+disabled_text_color = "#1d1d1f66"
+separator_height = 9
+separator_line_row = 5
+separator_color = "#0000001a"
+highlight = { color = "#007aff", radius = 6 }
+highlight_inset = [0, 5]
+highlight_text_color = "#ffffff"
+shortcut_end_inset = 12
+shortcut_gap = 20
+shadow = { color = "#0000003d", offset = [0, 12], blur = 24 }
+rim = "#0000001c"
+submenu_arrow = "▸"
+check_mark = "✓"
+
+[menu.key_symbols]
+Control = "⌃"
+Shift = "⇧"
+Alt = "⌥"
+Super = "⌘"
+Left = "←"
+Up = "↑"
+Right = "→"
+Down = "↓"
+Backspace = "⌫"
+Escape = "⎋"
+
+[help_search]
+background = "#ffffff"
+border_color = "#c8c8cd"
+focus_border_color = "#007aff"
+text_color = "#1d1d1f"
+placeholder_color = "#8e8e93"
+radius = 5
+
+[dialog]
+background = "#f5f5f7"
+text_color = "#1d1d1f"
+button = { color = "#ffffff", radius = 6, border = { color = "#c8c8cd", width = 1 } }
+button_pressed = { color = "#e5e5ea", radius = 6, border = { color = "#b0b0b5", width = 1 } }
+button_default = { color = "#007aff", radius = 6 }
+button_default_pressed = { color = "#0062cc", radius = 6 }
+button_default_text_color = "#ffffff"
+
+[dock]
+icon_size = 48
+tile_margin = 4
+headroom = 6
+base = [0.0, 12]
+end_padding = [0.0, 10]
+largest_icon_size = 84
+magnification_reach = 3
+magnification_ramp_ms = [50, 25]
+
+[dock.shelf]
+shape = "box"
+flat_bottom = false
+bottom_gap = 6
+height_above_base = [1.0, 5]
+background = { color = "#f0f3f7b4", radius = 18, border = { color = "#ffffffa8", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#1d1d1fcc", radius = 2 }
+width = 4
+height = 4
+center_height = 9
+
+[dock.separator]
+color = "#00000033"
+line_width = 1
+width = 0.5
+bottom = 12
+top_gap = 8
+
+[dock.label]
+background = "#f6f7fae8"
+text_color = "#1d1d1f"
+height = 22
+corner_radius = 6
+padding = 10
+pointer_width = 10
+pointer_height = 5
+gap = 6
+fade_out_ms = 120
+
+[program_switcher]
+background = { color = "#f2f4f8e0", radius = 16, border = { color = "#ffffffa0", width = 1 } }
+icon_size = 72
+icon_gap = 12
+padding = [20, 20, 44, 20]
+mark = { color = "#00000018", radius = 12 }
+mark_reach = 6
+name = { color = "#1d1d1f", gap = 10, padding = 6 }
+appear_after_ms = 150
+
+[search]
+width = 620
+header_background = { color = "#f4f6f9e6" }
+header_text_color = "#1d1d1f"
+heading_color = "#6e6e73"
+field = { color = "#00000000", radius = 0 }
+field_text_color = "#1d1d1f"
+
+[notifications.list]
+background = { color = "#f4f6f9dc" }
+text_color = "#1d1d1f"
+heading_color = "#1d1d1f80"
+section_background = { color = "#00000008" }
+divider_color = "#00000014"
+presentation = "floating_cards"
+card_background = { color = "#f4f6f9dc", radius = 14, border = { width = 1, color = "#00000014" } }
+card_gap = 10
+stack_peek_offset = 6
+
+[notifications.actions]
+button = { color = "#00000014", radius = 6 }
+button_hover = { color = "#00000024", radius = 6 }
+text_color = "#1d1d1f"
+
+[control_center]
+width = 320
+corner_radius = 18
+card_radius = 14
+background = { color = "#eef0f5cc", border = { width = 1, color = "#0000001a" } }
+card_background = { color = "#ffffffb8", border = { width = 1, color = "#0000000e" } }
+text_color = "#1d1d1f"
+secondary_text_color = "#1d1d1f8a"
+accent_color = "#007aff"
+focus_color = "#5856d6"
+tile_idle_color = "#00000014"
+slider_track_color = "#0000001f"
+
+[notifications.banner]
+backgrounds = [
+    { color = "#f4f6f9e0", radius = 14, border = { color = "#00000016", width = 1 } },
+    { color = "#f4f6f9e0", radius = 14, border = { color = "#00000016", width = 1 } },
+    { color = "#f4f6f9e0", radius = 14, border = { color = "#00000016", width = 1 } },
+]
+title_color = "#1d1d1f"
+text_color = "#3a3a3c"
+
+[lock]
+layout = "top_clock"
+top_clock_size = 76
+top_date_size = 20
+top_clock_color = "#ffffffeb"
+top_clock_top_share = 0.12
+bottom_user_margin = 72
+text_color = "#1d1d1f"
+backdrop_veil = { color = "#00000060" }
+box = { width = 280, height = 210, center_y = 0.45, fill = { color = "#f4f6f9d8", radius = 16, border = { color = "#ffffff80", width = 1 } } }
+field = { top = 148, width = 200, height = 28, fill = { color = "#ffffff", radius = 14, border = { width = 1, color = "#c8c8cd" } }, focus_rings = ["#007aff"], text_inset = 12, placeholder_color = "#8e8e93" }
+
+[about]
+layout = "card"
+width = 300
+height = 446
+background = "#f5f5f7"
+toolbar_bg = "#efeff4"
+separator_color = "#d1d1d6"
+tab_bg = "#e5e5ea"
+tab_active_bg = "#ffffff"
+tab_border = "#c8c8cd"
+tab_text_color = "#636366"
+tab_active_text_color = "#1d1d1f"
+circle_border = "#ffffff"
+card_bg = "#ffffff"
+accent_color = "#007aff"
+text_color = "#1d1d1f"
+version_color = "#6e6e73"
+footer_color = "#8e8e93"
+button = { color = "#ffffff", radius = 6, border = { color = "#c8c8cd", width = 1 } }
+button_pressed = { color = "#e5e5ea", radius = 6, border = { color = "#b0b0b5", width = 1 } }
+
+[app_store]
+background = "#f5f5f7"
+text_color = "#1d1d1f"
+heading_color = "#1d1d1f"
+secondary_text_color = "#6e6e73"
+separator_color = "#d8d8dc"
+toolbar = { color = "#f2f2f7" }
+toolbar_inactive = { color = "#f6f6fa" }
+toolbar_border_color = "#d1d1d6"
+badge = { color = "#007aff", radius = 8 }
+progress_bar = { color = "#007aff", radius = 4 }
+button_confirm = { color = "#007aff", radius = 6 }
+button_confirm_pressed = { color = "#0062cc", radius = 6 }
+
+[theme_installer]
+background = { color = "#f5f5f7" }
+sidebar = { color = "#ebebef" }
+sidebar_line_color = "#d1d1d6"
+text_color = "#1d1d1f"
+secondary_text_color = "#6e6e73"
+step_marker_current = { color = "#007aff", radius = 5 }
+drop_well_ready = { color = "#e8f2ff", radius = 10, border = { color = "#007aff", width = 2 } }
+progress_fill = { color = "#007aff", radius = 4 }
+stage_running_color = "#007aff"
+
+[apps]
+chrome_style = "separate"
+window_bg = "#f2f2f7"
+content_bg = "#ffffff"
+alt_row_bg = "#f5f5f7"
+sidebar_bg = "#f0f1f4"
+sidebar_text = "#1d1d1f"
+sidebar_muted = "#6e6e73"
+toolbar_top = "#f5f5f7"
+toolbar_bottom = "#eaeaef"
+toolbar_border = "#d1d1d6"
+divider = "#dcdce0"
+text_color = "#1d1d1f"
+muted_text = "#6e6e73"
+button_bg = "#ffffff"
+button_hover = "#f2f2f7"
+button_active = "#e5e5ea"
+button_border = "#c8c8cd"
+search_bg = "#e8e8ed"
+search_border = "#d1d1d6"
+menu_radius = 10
+sidebar_icon_size = 16
+toolbar_height = 42
+
+[desktop]
+background = { gradient = ["#5e81ac", "#2e3440"] }
+
+[desktop.icons]
+name = { color = "#ffffff", shadow_color = "#000000b0", height = 18, padding = 6, gap = 4, most_width = 96, picked_background = { color = "#007aff", radius = 4 } }
+band = { color = "#007aff38", border_color = "#007aff", border_width = 1 }
+
+[search.preview]
+enabled = true
+width = 280
+divider_color = "#00000018"
+secondary_text_color = "#6e6e73"
+
+[screenshot_toolbar]
+background = { color = "#242426e6", radius = 14, border = { width = 1, color = "#ffffff26" } }
+text_color = "#ffffff"
+active_background = { color = "#ffffff2e", radius = 8 }
+button_hover = { color = "#ffffff1a", radius = 8 }
+accent_color = "#007aff"
+bottom_margin = 56

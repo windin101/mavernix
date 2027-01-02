@@ -1,7 +1,7 @@
 # Native Contacts app backed by Google People API.
 
 moc_sources = qt.compile_moc(
-    headers: ['../common/google-token.hpp', '../common/microsoft-token.hpp', '../finder/finder-theme.hpp', 'contacts-api.hpp', 'contacts-window.hpp'],
+    headers: ['../common/google-token.hpp', '../common/microsoft-token.hpp', '../common/app-theme.hpp', '../common/unified-chrome.hpp', 'contacts-api.hpp', 'contacts-window.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -14,7 +14,9 @@ executable(
         '../common/microsoft-token.cpp',
         '../common/secret-store.cpp',
         '../common/window-state.cpp',
-        '../finder/finder-theme.cpp',
+        '../common/app-theme.cpp',
+        '../common/app-menu-builder.cpp',
+        '../common/unified-chrome.cpp',
         'contacts-api.cpp',
         'contacts-store.cpp',
         'contacts-vcard.cpp',

@@ -1,4 +1,4 @@
-based_on = "mojave-dark"
+based_on = ["mojave-dark", "modern-dark"]
 
 [theme]
 name = "Yosemite Dark"

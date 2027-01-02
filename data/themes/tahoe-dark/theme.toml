@@ -1,4 +1,4 @@
-based_on = "mojave-dark"
+based_on = ["mojave-dark", "modern-dark"]
 
 [theme]
 name = "Tahoe Dark"
@@ -81,3 +81,72 @@ corner_radius = 18
 layout = "card"
 width = 300
 height = 446
+
+[help_search]
+background = "#262e3acc"
+border_color = "#ffffff28"
+focus_border_color = "#0a84ff"
+text_color = "#f2f2f7"
+placeholder_color = "#98989d"
+radius = 8
+
+[apps]
+chrome_style = "unified"
+window_bg = "#1a1b1f"
+content_bg = "#222328"
+alt_row_bg = "#282a30"
+sidebar_bg = "#2a2c34"
+sidebar_text = "#f2f2f7"
+sidebar_muted = "#9a9ca6"
+toolbar_top = "#222328"
+toolbar_bottom = "#222328"
+toolbar_border = "#ffffff12"
+divider = "#ffffff18"
+text_color = "#f2f2f7"
+muted_text = "#9a9ca6"
+button_bg = "#ffffff16"
+button_hover = "#ffffff24"
+button_active = "#ffffff34"
+button_border = "#ffffff1e"
+search_bg = "#ffffff10"
+search_border = "#ffffff1a"
+menu_radius = 14
+sidebar_icon_size = 16
+toolbar_height = 52
+
+[icons]
+squircle_mask = true
+squircle_radius_ratio = 0.2237
+
+[materials.sidebar]
+translucent = true
+opacity = 0.68
+
+[materials.toolbar]
+translucent = true
+opacity = 0.74
+
+[materials.glass]
+enabled = true
+specular_rim_width = 1
+specular_rim_color = "#ffffff4a"
+top_highlight_color = "#ffffff38"
+bottom_rim_color = "#00000055"
+refraction_tint = "#9ec8ff"
+refraction_opacity = 0.12
+
+[desktop.folder_style]
+follow_accent = true
+tint_strength = 0.35
+
+[control_center]
+corner_radius = 22
+card_radius = 16
+background = { color = "#16202ea8", border = { width = 1, color = "#ffffff4a" } }
+card_background = { color = "#ffffff1c", border = { width = 1, color = "#ffffff28" } }
+
+[notifications.list]
+card_background = { color = "#18202cb8", radius = 18, border = { width = 1, color = "#ffffff3e" } }
+
+[screenshot_toolbar]
+background = { color = "#121a26c4", radius = 18, border = { width = 1, color = "#ffffff42" } }

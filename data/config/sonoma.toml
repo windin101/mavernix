@@ -1,7 +1,7 @@
 # The Sonoma desktop: inherits Mojave assets with floating pill Dock,
 # Control Center, Sidebar System Settings, and tall rounded chrome after macOS 14 Sonoma.
 
-based_on = "mojave"
+based_on = ["mojave", "modern"]
 theme = "sonoma"
 
 [desktop]

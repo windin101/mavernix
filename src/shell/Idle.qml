@@ -17,8 +17,10 @@ Item {
     // The config's [idle] table is read through `choices`.
     required property var choices
     required property var lockScreen
+    property var screenSaver: null
 
     // 0 or less: never.
+    readonly property real screensaverAfterSeconds: choices.value("idle", "screensaver_after_seconds") ?? 0
     readonly property real lockAfterSeconds: choices.value("idle", "lock_after_seconds") ?? 0
     readonly property real sleepAfterSeconds: choices.value("idle", "sleep_after_seconds") ?? 0
     readonly property string lidClosed: choices.value("power", "lid_closed") ?? "sleep"
@@ -26,6 +28,21 @@ Item {
 
     // Remade whenever the time changes: an IdleMonitor whose timeout was changed,
     // or that was disabled and enabled again, stops firing.
+    Instantiator {
+        model: idle.screensaverAfterSeconds > 0 ? [idle.screensaverAfterSeconds] : []
+
+        IdleMonitor {
+            required property real modelData
+            timeout: modelData
+            respectInhibitors: true
+            onIsIdleChanged: {
+                if (isIdle && !idle.lockScreen.locked) {
+                    idle.screenSaver?.start()
+                }
+            }
+        }
+    }
+
     Instantiator {
         model: idle.lockAfterSeconds > 0 ? [idle.lockAfterSeconds] : []
 
@@ -36,6 +53,7 @@ Item {
             respectInhibitors: true
             onIsIdleChanged: {
                 if (isIdle) {
+                    idle.screenSaver?.stop()
                     idle.lockScreen.lock()
                 }
             }

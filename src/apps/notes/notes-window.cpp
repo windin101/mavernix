@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "notes-window.hpp"
 #include "window-state.hpp"
 
@@ -1564,6 +1566,14 @@ QStringList NotesWindow::allDistinctTags() const
 void NotesWindow::setupMenus()
 {
     auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("Notes"),
+        QStringLiteral("Notes — Markdown notes, sketches, tables, checklists, and locked notes on Mavernix."),
+        m_theme.era,
+        [this]() { openPreferencesDialog(); },
+        {},
+        QString(),
+    });
 
     // File
     auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
@@ -1601,8 +1611,6 @@ void NotesWindow::setupMenus()
         QDesktopServices::openUrl(QUrl::fromLocalFile(s ? s->rootDir() : m_primaryStore.rootDir()));
     });
     fileMenu->addSeparator();
-    fileMenu->addAction(QStringLiteral("Preferences…"), QKeySequence(QStringLiteral("Ctrl+,")), this,
-                        &NotesWindow::openPreferencesDialog);
     fileMenu->addAction(QStringLiteral("Close Window"), QKeySequence(QStringLiteral("Ctrl+W")), this,
                         &QWidget::close);
 
@@ -1766,6 +1774,9 @@ void NotesWindow::setupMenus()
             openPopoutFor(m_currentRef);
         }
     });
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("Notes"),
+                                QStringLiteral("Use Cmd+N to create a note, Cmd+Shift+N for a folder, and Cmd+F to search."));
 }
 
 void NotesWindow::setupUi()
@@ -1801,6 +1812,10 @@ void NotesWindow::setupUi()
     auto* sbhLay = new QHBoxLayout(m_sidebarHeader);
     sbhLay->setContentsMargins(4, 0, 2, 0);
     sbhLay->setSpacing(6);
+    auto* lights = new UnifiedChrome::TrafficLightsWidget(m_sidebarHeader);
+    lights->setObjectName(QStringLiteral("unifiedSidebarTrafficLights"));
+    sbhLay->addWidget(lights);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_sidebarHeader, this);
     sbhLay->addStretch(1);
 
     m_sideNewFolderBtn = new QPushButton(m_sidebarHeader);
@@ -2017,6 +2032,11 @@ void NotesWindow::setupUi()
     lhLay->setContentsMargins(12, 4, 10, 4);
     lhLay->setSpacing(8);
 
+    auto* listLights = new UnifiedChrome::TrafficLightsWidget(m_listHeader);
+    listLights->setObjectName(QStringLiteral("unifiedToolbarTrafficLights"));
+    lhLay->addWidget(listLights);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_listHeader, this);
+
     m_listSidebarToggleBtn = new QPushButton(m_listHeader);
     m_listSidebarToggleBtn->setObjectName(QStringLiteral("notesCircleBtn"));
     m_listSidebarToggleBtn->setFixedSize(30, 30);
@@ -2201,6 +2221,7 @@ void NotesWindow::setupUi()
     m_editorToolbar = new QWidget(m_editorPane);
     m_editorToolbar->setObjectName(QStringLiteral("notesEditorToolbar"));
     m_editorToolbar->setFixedHeight(48);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_editorToolbar, this);
     auto* etb = new QHBoxLayout(m_editorToolbar);
     etb->setContentsMargins(14, 0, 14, 0);
     etb->setSpacing(8);
@@ -2683,6 +2704,24 @@ void NotesWindow::setupUi()
 void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    const bool showSbLights = spec.unifiedChrome && m_prefs.sidebarVisible && (spec.buttonSide == QLatin1String("left"));
+    const bool showTbLights = spec.unifiedChrome && !showSbLights;
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showTbLights);
+    }
+    for (auto* df : findChildren<UnifiedChrome::UnifiedTitleDragFilter*>())
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const QString gold = notesGoldHex(spec.dark);
     const QString divCss = finderCssColor(spec.divider);
@@ -4571,6 +4610,16 @@ void NotesWindow::setSidebarVisible(bool visible)
     if (m_listSidebarToggleBtn)
     {
         m_listSidebarToggleBtn->setVisible(!visible);
+    }
+    const bool showSbLights = m_theme.unifiedChrome && visible && (m_theme.buttonSide == QLatin1String("left"));
+    const bool showTbLights = m_theme.unifiedChrome && !showSbLights;
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setVisible(showTbLights);
     }
     m_toggleSidebarAct->setChecked(visible);
     savePrefs();

@@ -1,4 +1,4 @@
-based_on = "mojave-dark"
+based_on = ["mojave-dark", "modern-dark"]
 
 [theme]
 name = "Sequoia Dark"
@@ -81,3 +81,25 @@ corner_radius = 14
 layout = "card"
 width = 300
 height = 446
+
+[icons]
+squircle_mask = true
+
+[apps]
+chrome_style = "unified"
+
+[materials.sidebar]
+translucent = true
+opacity = 0.80
+
+[materials.toolbar]
+translucent = true
+opacity = 0.86
+
+[materials.glass]
+enabled = true
+specular_rim_width = 1
+specular_rim_color = "#ffffff24"
+top_highlight_color = "#ffffff22"
+bottom_rim_color = "#00000044"
+refraction_opacity = 0.04

@@ -144,6 +144,10 @@ Row {
     }
 
     function hideActiveApp() {
+        if (row.panel.shell?.hideActiveApp !== undefined) {
+            row.panel.shell.hideActiveApp()
+            return
+        }
         for (const w of activeAppWindows()) {
             if (!w.minimized) {
                 w.minimized = true
@@ -152,6 +156,10 @@ Row {
     }
 
     function hideOtherApps() {
+        if (row.panel.shell?.hideOtherApps !== undefined) {
+            row.panel.shell.hideOtherApps()
+            return
+        }
         const own = activeAppWindows()
         for (const w of ToplevelManager.toplevels.values) {
             if (!own.includes(w) && !w.minimized) {
@@ -161,11 +169,110 @@ Row {
     }
 
     function showAllApps() {
+        if (row.panel.shell?.showAllApps !== undefined) {
+            row.panel.shell.showAllApps()
+            return
+        }
         for (const w of ToplevelManager.toplevels.values) {
             if (w.minimized) {
                 w.minimized = false
             }
         }
+    }
+
+    function moveAndResizeSubmenu(active) {
+        return {
+            id: -29, label: "Move & Resize",
+            enabled: active !== null,
+            separator: false, checkable: false, checked: false,
+            hasSubmenu: true, shortcut: [],
+            children: [
+                { id: -1, label: "Halves", enabled: false, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -30, label: "Left", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -31, label: "Right", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -32, label: "Top", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -33, label: "Bottom", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -1, label: "Quarters", enabled: false, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -34, label: "Top Left", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -35, label: "Top Right", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -36, label: "Bottom Left", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -37, label: "Bottom Right", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -38, label: "Fill", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -39, label: "Center", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] },
+                { id: -40, label: "Return to Previous Size", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] }
+            ]
+        }
+    }
+
+    function handleSyntheticAction(id, listedWindows) {
+        const active = ToplevelManager.activeToplevel
+        if (id === -10) {
+            row.hideActiveApp()
+            return true
+        }
+        if (id === -11) {
+            row.hideOtherApps()
+            return true
+        }
+        if (id === -12) {
+            row.showAllApps()
+            return true
+        }
+        if (id === 0) {
+            if (row.panel.choices?.value("window", "quit_closes_app") ?? false) {
+                row.panel.shell?.quitActiveApp()
+            } else {
+                active?.close()
+            }
+            return true
+        }
+        const tileMap = {
+            "-30": "left", "-31": "right", "-32": "top", "-33": "bottom",
+            "-34": "top_left", "-35": "top_right", "-36": "bottom_left", "-37": "bottom_right",
+            "-38": "fill", "-39": "center", "-40": "restore"
+        }
+        if (tileMap[String(id)] !== undefined) {
+            row.panel.shell?.tileWindow(tileMap[String(id)])
+            return true
+        }
+        if (id === -20) {
+            if (active !== null) active.minimized = true
+            return true
+        }
+        if (id === -21) {
+            if (active !== null) active.maximized = !active.maximized
+            return true
+        }
+        if (id === -22) {
+            if (active !== null) active.fullscreen = !active.fullscreen
+            return true
+        }
+        if (id === -25) {
+            const wins = listedWindows ?? row.activeAppWindows()
+            for (const w of wins) {
+                if (w !== active) {
+                    w.minimized = false
+                    w.activate()
+                }
+            }
+            if (active !== null) {
+                active.minimized = false
+                active.activate()
+            }
+            return true
+        }
+        if (id <= -1000 && listedWindows !== undefined) {
+            const target = listedWindows[-1000 - id]
+            if (target !== undefined) {
+                target.minimized = false
+                target.activate()
+            }
+            return true
+        }
+        return false
     }
 
     readonly property string clockFormat:
@@ -443,7 +550,7 @@ Row {
                 id: quitId,
                 label: (row.panel.layout.quit_label ?? "Quit %1").arg(row.activeApplicationName),
                 enabled: true, separator: false, checkable: false, checked: false,
-                shortcut: [], children: []
+                shortcut: ["Super", "Q"], children: []
             })
             readonly property var lineEntry: ({
                 id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false,
@@ -451,29 +558,35 @@ Row {
             })
             // The desktop has no window to close, so no "Quit" or Hide entries.
             menuItems: {
-                const own = row.ownMenu !== null ? row.ownMenu.children : []
+                const rawOwn = row.ownMenu !== null ? row.ownMenu.children : []
                 if (row.showsDesktopMenus) {
-                    return own
+                    return rawOwn
                 }
+                // Strip duplicate trailing Quit entry if the app exported one.
+                const own = rawOwn.filter(e => {
+                    const lbl = (e?.label ?? "").trim().toLowerCase()
+                    return !(lbl === "quit" || lbl.startsWith("quit "))
+                })
                 const macItems = [
                     {
                         id: hideAppId,
                         label: (row.panel.layout.hide_label ?? "Hide %1").arg(row.activeApplicationName),
                         enabled: ToplevelManager.activeToplevel !== null,
                         separator: false, checkable: false, checked: false,
-                        shortcut: [], children: []
+                        shortcut: ["Super", "H"], children: []
                     },
                     {
                         id: hideOthersId,
                         label: row.panel.layout.hide_others_label ?? "Hide Others",
                         enabled: ToplevelManager.toplevels.values.length > row.activeAppWindows().length,
                         separator: false, checkable: false, checked: false,
-                        shortcut: [], children: []
+                        shortcut: ["Alt", "Super", "H"], children: []
                     },
                     {
                         id: showAllId,
                         label: row.panel.layout.show_all_label ?? "Show All",
-                        enabled: ToplevelManager.toplevels.values.some(w => w.minimized),
+                        enabled: (row.panel.shell?.hiddenWindows?.length ?? 0) > 0
+                                 || ToplevelManager.toplevels.values.some(w => w.minimized),
                         separator: false, checkable: false, checked: false,
                         shortcut: [], children: []
                     },
@@ -524,12 +637,42 @@ Row {
             readonly property bool appHasWindowMenu:
                 ordinaryMenus.some(m => (m?.label ?? "").trim().toLowerCase() === "window")
 
+            readonly property var syntheticAppSearchMenu: {
+                if (row.showsDesktopMenus || ToplevelManager.activeToplevel === null) return []
+                return [{
+                    id: -1, label: row.activeApplicationName, enabled: true, separator: false,
+                    children: [
+                        { id: -10, label: (row.panel.layout.hide_label ?? "Hide %1").arg(row.activeApplicationName), enabled: true, separator: false, shortcut: ["Super", "H"], children: [] },
+                        { id: -11, label: row.panel.layout.hide_others_label ?? "Hide Others", enabled: true, separator: false, shortcut: ["Alt", "Super", "H"], children: [] },
+                        { id: -12, label: row.panel.layout.show_all_label ?? "Show All", enabled: true, separator: false, shortcut: [], children: [] },
+                        { id: 0, label: (row.panel.layout.quit_label ?? "Quit %1").arg(row.activeApplicationName), enabled: true, separator: false, shortcut: ["Super", "Q"], children: [] }
+                    ]
+                }]
+            }
+            readonly property var syntheticWindowSearchMenu: {
+                if (row.showsDesktopMenus || ToplevelManager.activeToplevel === null) return []
+                const active = ToplevelManager.activeToplevel
+                return [{
+                    id: -1, label: row.panel.layout.window_menu_label ?? "Window", enabled: true, separator: false,
+                    children: [
+                        { id: -20, label: "Minimize", enabled: !active.minimized, separator: false, shortcut: ["Super", "M"], children: [] },
+                        { id: -21, label: "Zoom", enabled: true, separator: false, shortcut: [], children: [] },
+                        { id: -22, label: active.fullscreen ? "Exit Full Screen" : "Enter Full Screen", enabled: true, separator: false, shortcut: ["Control", "Super", "F"], children: [] },
+                        row.moveAndResizeSubmenu(active),
+                        { id: -25, label: "Bring All to Front", enabled: true, separator: false, shortcut: [], children: [] }
+                    ]
+                }]
+            }
+
             Component {
                 id: helpPopoverComponent
                 HelpMenuPopover {
                     panel: row.panel
                     applicationMenus: row.applicationMenus
+                        .concat(menusRoot.syntheticAppSearchMenu)
+                        .concat(menusRoot.syntheticWindowSearchMenu)
                     helpItems: menusRoot.appHelpMenu?.children ?? []
+                    syntheticActionHandler: id => row.handleSyntheticAction(id, undefined)
                 }
             }
 
@@ -547,17 +690,41 @@ Row {
                         required property int index
                         // Briefly undefined while a shorter menu bar replaces a longer one.
                         readonly property var topMenu: menusRoot.visibleOrdinaryMenus[index]
+                        readonly property bool isWindowMenu:
+                            !row.showsDesktopMenus && (topMenu?.label ?? "").trim().toLowerCase() === "window"
 
                         panel: row.panel
                         itemRow: row
                         text: topMenu?.label ?? ""
-                        menuItems: topMenu?.children ?? []
+                        menuItems: {
+                            const base = topMenu?.children ?? []
+                            if (!isWindowMenu || ToplevelManager.activeToplevel === null) {
+                                return base
+                            }
+                            const hasMoveResize = base.some(e => (e?.label ?? "").trim().toLowerCase() === "move & resize")
+                            const hasBringAll = base.some(e => (e?.label ?? "").trim().toLowerCase() === "bring all to front")
+                            const extras = []
+                            if (!hasMoveResize) {
+                                extras.push(row.moveAndResizeSubmenu(ToplevelManager.activeToplevel))
+                            }
+                            if (!hasBringAll) {
+                                extras.push({ id: -25, label: "Bring All to Front", enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] })
+                            }
+                            if (extras.length === 0) return base
+                            const sep = { id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false, shortcut: [], children: [] }
+                            return base.length > 0 ? base.concat([sep]).concat(extras) : extras
+                        }
                         onOpening: {
                             if (topMenu !== undefined) {
                                 row.menuAboutToShow(topMenu.id)
                             }
                         }
-                        onChosen: id => row.chooseMenuEntry(id)
+                        onChosen: id => {
+                            if (id <= -20 && row.handleSyntheticAction(id, row.activeAppWindows())) {
+                                return
+                            }
+                            row.chooseMenuEntry(id)
+                        }
                     }
                 }
 
@@ -659,59 +826,12 @@ Row {
 
                     Component.onCompleted: rebuildWindowMenu()
                     onOpening: rebuildWindowMenu()
-                    onChosen: id => {
-                        const active = ToplevelManager.activeToplevel
-                        const tileMap = {
-                            "-30": "left",
-                            "-31": "right",
-                            "-32": "top",
-                            "-33": "bottom",
-                            "-34": "top_left",
-                            "-35": "top_right",
-                            "-36": "bottom_left",
-                            "-37": "bottom_right",
-                            "-38": "fill",
-                            "-39": "center",
-                            "-40": "restore"
-                        }
-                        if (tileMap[String(id)] !== undefined) {
-                            row.panel.shell?.tileWindow(tileMap[String(id)])
-                        } else if (id === -20) {
-                            if (active !== null) {
-                                active.minimized = true
-                            }
-                        } else if (id === -21) {
-                            if (active !== null) {
-                                active.maximized = !active.maximized
-                            }
-                        } else if (id === -22) {
-                            if (active !== null) {
-                                active.fullscreen = !active.fullscreen
-                            }
-                        } else if (id === -25) {
-                            for (const w of syntheticWindowMenu.listedWindows) {
-                                if (w !== active) {
-                                    w.minimized = false
-                                    w.activate()
-                                }
-                            }
-                            if (active !== null) {
-                                active.minimized = false
-                                active.activate()
-                            }
-                        } else if (id <= -1000) {
-                            const target = syntheticWindowMenu.listedWindows[-1000 - id]
-                            if (target !== undefined) {
-                                target.minimized = false
-                                target.activate()
-                            }
-                        }
-                    }
+                    onChosen: id => row.handleSyntheticAction(id, syntheticWindowMenu.listedWindows)
                 }
 
                 // macOS Help menu with live search across the app's menu tree.
                 PanelTitle {
-                    visible: !row.showsDesktopMenus && row.applicationMenus.length > 0
+                    visible: ToplevelManager.activeToplevel !== null || row.showsDesktopMenus
                     panel: row.panel
                     itemRow: row
                     text: menusRoot.appHelpMenu?.label ?? (row.panel.layout.help_menu_label ?? "Help")
@@ -729,8 +849,15 @@ Row {
     Component {
         id: clockItem
         Item {
+            id: clockHolder
             width: clockTitle.width + row.statusGapAdjustment(parent.itemIndex)
             height: row.height
+
+            readonly property bool clockOpensNotifications:
+                row.panel.choices?.value("panel", "clock_opens_notifications")
+                ?? row.panel.layout.clock_opens_notifications
+                ?? false
+            property bool forcePopover: false
 
             Component {
                 id: clockPopoverComponent
@@ -747,7 +874,24 @@ Row {
                 itemRow: row
                 boxOverhang: row.statusSpacing / 2
                 text: Qt.formatDateTime(clock.date, row.clockFormat)
-                popover: clockPopoverComponent
+                popover: (!clockHolder.clockOpensNotifications || clockHolder.forcePopover)
+                    ? clockPopoverComponent : null
+                onOpenChanged: {
+                    if (!open && clockHolder.forcePopover) {
+                        clockHolder.forcePopover = false
+                    }
+                }
+                onActivated: {
+                    if (clockHolder.clockOpensNotifications) {
+                        row.panel.shell?.run("notification_list")
+                    }
+                }
+                onAltActivated: {
+                    if (clockHolder.clockOpensNotifications) {
+                        clockHolder.forcePopover = true
+                        row.panel.openMenu(clockTitle)
+                    }
+                }
             }
         }
     }

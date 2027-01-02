@@ -56,7 +56,96 @@ var UNIT_DEFS = {
     hr:      { cat: "time", factor: 3600, label: "h" },
     d:       { cat: "time", factor: 86400, label: "d" },
     day:     { cat: "time", factor: 86400, label: "d" },
-    days:    { cat: "time", factor: 86400, label: "d" }
+    days:    { cat: "time", factor: 86400, label: "d" },
+
+    // Speed (base: m/s)
+    "m/s":   { cat: "speed", factor: 1, label: "m/s" },
+    "km/h":  { cat: "speed", factor: 1 / 3.6, label: "km/h" },
+    kph:     { cat: "speed", factor: 1 / 3.6, label: "km/h" },
+    mph:     { cat: "speed", factor: 0.44704, label: "mph" },
+    kn:      { cat: "speed", factor: 0.514444, label: "kn" },
+    knot:    { cat: "speed", factor: 0.514444, label: "kn" },
+    knots:   { cat: "speed", factor: 0.514444, label: "kn" },
+
+    // Area (base: m^2)
+    sqm:     { cat: "area", factor: 1, label: "m²" },
+    m2:      { cat: "area", factor: 1, label: "m²" },
+    km2:     { cat: "area", factor: 1e6, label: "km²" },
+    sqft:    { cat: "area", factor: 0.09290304, label: "ft²" },
+    ft2:     { cat: "area", factor: 0.09290304, label: "ft²" },
+    acre:    { cat: "area", factor: 4046.8564224, label: "acre" },
+    acres:   { cat: "area", factor: 4046.8564224, label: "acres" },
+    ha:      { cat: "area", factor: 10000, label: "ha" },
+    hectare: { cat: "area", factor: 10000, label: "ha" },
+
+    // Energy (base: joule)
+    j:       { cat: "energy", factor: 1, label: "J" },
+    kj:      { cat: "energy", factor: 1000, label: "kJ" },
+    cal:     { cat: "energy", factor: 4.184, label: "cal" },
+    kcal:    { cat: "energy", factor: 4184, label: "kcal" },
+    wh:      { cat: "energy", factor: 3600, label: "Wh" },
+    kwh:     { cat: "energy", factor: 3.6e6, label: "kWh" }
+}
+
+// Offline approximate currency rates relative to 1 USD.
+var CURRENCY_USD = {
+    usd: 1.0, "$": 1.0,
+    eur: 0.92, "€": 0.92,
+    gbp: 0.79, "£": 0.79,
+    nzd: 1.66,
+    aud: 1.52,
+    cad: 1.38,
+    jpy: 152.0,
+    chf: 0.88,
+    cny: 7.22,
+    inr: 84.0
+}
+
+function tryCurrencyConversion(text) {
+    var match = /^\s*([$€£])?\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]{3})?\s+(?:to|in)\s+([a-zA-Z]{3})\s*$/i.exec(text)
+    if (!match) {
+        return null
+    }
+    var fromKey = (match[3] || match[1] || "").toLowerCase()
+    var toKey = match[4].toLowerCase()
+    if (!CURRENCY_USD[fromKey] || !CURRENCY_USD[toKey]) {
+        return null
+    }
+    var labelMap = { "$": "USD", "€": "EUR", "£": "GBP" }
+    var fromLabel = (labelMap[fromKey] || fromKey).toUpperCase()
+    var toLabel = toKey.toUpperCase()
+    var amount = parseFloat(match[2])
+    var converted = amount / CURRENCY_USD[fromKey] * CURRENCY_USD[toKey]
+    var formatted = formatNumber(converted, toLabel === "JPY" ? 0 : 2)
+    if (formatted === null) {
+        return null
+    }
+    return {
+        expression: match[2] + " " + fromLabel + " to " + toLabel,
+        result: formatted,
+        display: match[2] + " " + fromLabel + " ≈ " + formatted + " " + toLabel + " (est.)"
+    }
+}
+
+function tryBaseConversion(text) {
+    var match = /^\s*(0x[0-9a-f]+|0b[01]+|\d+)\s+(?:to|in)\s+(hex|bin|dec)\s*$/i.exec(text)
+    if (!match) {
+        return null
+    }
+    var raw = match[1].toLowerCase()
+    var target = match[2].toLowerCase()
+    var num = raw.indexOf("0x") === 0 ? parseInt(raw.slice(2), 16)
+        : (raw.indexOf("0b") === 0 ? parseInt(raw.slice(2), 2) : parseInt(raw, 10))
+    if (!isFinite(num) || isNaN(num)) {
+        return null
+    }
+    var out = target === "hex" ? ("0x" + num.toString(16).toUpperCase())
+        : (target === "bin" ? ("0b" + num.toString(2)) : String(num))
+    return {
+        expression: match[1] + " to " + target,
+        result: out,
+        display: match[1] + " = " + out
+    }
 }
 
 var TEMP_UNITS = {
@@ -98,7 +187,7 @@ function convertTemp(value, from, to) {
 }
 
 function tryUnitConversion(text) {
-    const match = /^\s*(-?\d+(?:\.\d+)?)\s*([a-zA-Z°]+)\s+(?:to|in)\s+([a-zA-Z°]+)\s*$/i.exec(text)
+    const match = /^\s*(-?\d+(?:\.\d+)?)\s*([a-zA-Z°/0-9]+)\s+(?:to|in)\s+([a-zA-Z°/0-9]+)\s*$/i.exec(text)
     if (!match) {
         return null
     }
@@ -344,5 +433,5 @@ function evaluate(rawQuery) {
     if (text.length < 2) {
         return null
     }
-    return tryUnitConversion(text) || tryPercentOf(text) || evaluateExpression(text)
+    return tryBaseConversion(text) || tryCurrencyConversion(text) || tryUnitConversion(text) || tryPercentOf(text) || evaluateExpression(text)
 }

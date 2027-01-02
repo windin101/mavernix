@@ -140,3 +140,35 @@ header_background = { gradient = ["#4d96f2", "#1e68d6"] }
 
 [lock]
 backdrop_veil = { gradient = ["#08204ecc", "#04102ae0"] }
+
+[help_search]
+background = "#ffffff"
+border_color = "#8a8a8a"
+focus_border_color = "#2b79e8"
+text_color = "#121212"
+placeholder_color = "#6e6e73"
+radius = 4
+
+[apps]
+chrome_style = "separate"
+window_bg = "#d6d8dc"
+content_bg = "#ffffff"
+alt_row_bg = "#f2f6fc"
+sidebar_bg = "#eef2f7"
+sidebar_text = "#181c24"
+sidebar_muted = "#5c6472"
+toolbar_top = "#dcdee0"
+toolbar_bottom = "#c2c4c8"
+toolbar_border = "#888a90"
+divider = "#b8bcc4"
+text_color = "#141416"
+muted_text = "#5c6068"
+button_bg = "#f7f8fa"
+button_hover = "#ffffff"
+button_active = "#c8cdd6"
+button_border = "#8a8e96"
+search_bg = "#ffffff"
+search_border = "#8d929a"
+menu_radius = 4
+sidebar_icon_size = 22
+toolbar_height = 38

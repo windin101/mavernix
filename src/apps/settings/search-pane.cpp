@@ -91,6 +91,9 @@ SearchPane::SearchPane(Choices& choices, QWidget* parent) : QWidget(parent), cho
     addCategory("show_settings", "search_cat_settings", "System Settings");
     addCategory("show_files", "search_cat_files", "Files");
     addCategory("show_folders", "search_cat_folders", "Folders");
+    addCategory("show_actions", "search_cat_actions", "Quick Actions");
+    addCategory("show_clipboard", "search_cat_clipboard", "Clipboard History");
+    addCategory("show_preview", "search_cat_preview", "Preview Pane");
     addCategory("show_web", "search_cat_web", "Web Searches");
     results_layout->addWidget(cat_card);
 

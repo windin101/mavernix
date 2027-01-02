@@ -220,4 +220,45 @@ snap_step next_snap_step(uint32_t current_edges, snap_direction direction)
     }
     return NOTHING;
 }
+
+tile_rect inset_tile_geometry(tile_rect workarea, uint32_t edges, int margin)
+{
+    const int m = margin > 0 ? margin : 0;
+    const bool left = (edges & EDGE_LEFT) != 0;
+    const bool right = (edges & EDGE_RIGHT) != 0;
+    const bool top = (edges & EDGE_TOP) != 0;
+    const bool bottom = (edges & EDGE_BOTTOM) != 0;
+
+    int x = workarea.x + m;
+    int w = workarea.width - 2 * m;
+    if (left && !right)
+    {
+        const int half = workarea.width / 2;
+        w = half - m - (m / 2);
+    }
+    else if (right && !left)
+    {
+        const int half = workarea.width / 2;
+        x = workarea.x + half + (m - m / 2);
+        w = workarea.width - half - m - (m - m / 2);
+    }
+
+    int y = workarea.y + m;
+    int h = workarea.height - 2 * m;
+    if (top && !bottom)
+    {
+        const int half = workarea.height / 2;
+        h = half - m - (m / 2);
+    }
+    else if (bottom && !top)
+    {
+        const int half = workarea.height / 2;
+        y = workarea.y + half + (m - m / 2);
+        h = workarea.height - half - m - (m - m / 2);
+    }
+
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    return {x, y, w, h};
+}
 } // namespace snap_keys

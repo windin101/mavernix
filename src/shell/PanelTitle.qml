@@ -47,6 +47,8 @@ Item {
     readonly property bool open: panel.openTitle === title
     // Set by a title that opened something other than a menu.
     property bool held: false
+    // Whether Option/Alt was held when opening this title's menu.
+    property bool altHeldOnOpen: false
     // Its menu, open or still fading out, or something else it opened.
     readonly property bool lit: (panel.shownTitle === title && panel.menuShowing) || held
 
@@ -127,9 +129,10 @@ Item {
         hoverEnabled: true
 
         onPressed: mouse => {
+            title.altHeldOnOpen = Boolean(mouse.modifiers & Qt.AltModifier)
             if (title.opensMenu) {
                 title.panel.toggleMenu(title)
-            } else if (mouse.modifiers & Qt.AltModifier) {
+            } else if (title.altHeldOnOpen) {
                 title.altActivated()
             } else {
                 title.activated()

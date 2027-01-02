@@ -2,6 +2,7 @@
 #include "finder-ops.hpp"
 #include "finder-tags.hpp"
 #include "finder-thumbs.hpp"
+#include "unified-chrome.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -832,8 +833,46 @@ bool FinderDirModel::dropMimeData(const QMimeData* data,
     return true;
 }
 
+namespace
+{
+
+QColor s_folderTintColor;
+double s_folderTintStrength = 0.0;
+
+QIcon makeTintedFolderIcon(const QIcon& base, const QColor& tint, double strength)
+{
+    if (base.isNull() || !tint.isValid() || strength <= 0.01)
+    {
+        return base;
+    }
+    QIcon out;
+    for (const int sz : {16, 24, 32, 48, 64, 128})
+    {
+        QPixmap pm = base.pixmap(sz, sz);
+        if (!pm.isNull())
+        {
+            out.addPixmap(UnifiedChrome::tintFolderPixmap(pm, tint, strength));
+        }
+    }
+    return out.isNull() ? base : out;
+}
+
+} // namespace
+
 void FinderDirModel::clearIconCache()
 {
+    finderIconCache().clear();
+}
+
+void FinderDirModel::setFolderTint(const QColor& tint, double strength)
+{
+    const double clamped = qBound(0.0, strength, 1.0);
+    if (s_folderTintColor == tint && qAbs(s_folderTintStrength - clamped) < 0.005)
+    {
+        return;
+    }
+    s_folderTintColor = tint;
+    s_folderTintStrength = clamped;
     finderIconCache().clear();
 }
 
@@ -868,6 +907,10 @@ QIcon FinderDirModel::iconForEntry(const FinderEntry& entry)
     if (icon.isNull())
     {
         icon = QIcon::fromTheme(entry.isDir ? QStringLiteral("inode-directory") : QStringLiteral("text-x-generic"));
+    }
+    if (entry.isDir && s_folderTintStrength > 0.01 && s_folderTintColor.isValid())
+    {
+        icon = makeTintedFolderIcon(icon, s_folderTintColor, s_folderTintStrength);
     }
     cache.insert(key, icon);
     return icon;

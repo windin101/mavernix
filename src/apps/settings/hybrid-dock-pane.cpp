@@ -1,6 +1,7 @@
 #include "hybrid-dock-pane.hpp"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFrame>
@@ -182,6 +183,9 @@ class MenuBarPreview : public QWidget
         static const BarSlot slots_order[] = {
             {"tray", "•••", 28},
             {"battery", "▮", 24},
+            {"focus", "☾", 22},
+            {"now_playing", "♫", 22},
+            {"input_sources", "US", 24},
             {"network", "Wi", 26},
             {"bluetooth", "B", 22},
             {"volume", "♪", 22},
@@ -391,6 +395,18 @@ HybridDockPane::HybridDockPane(Choices& choices, QWidget* parent) : QWidget(pare
             QStringLiteral("preferences-system-power-management"), QStringLiteral("Other Modules"),
             QStringLiteral("Show battery charge status in the menu bar."),
             QStringLiteral("energy"), QStringLiteral("Battery Preferences…"), true},
+        {QStringLiteral("focus"), QStringLiteral("Focus"),
+            QStringLiteral("notifications-disabled"), QStringLiteral("Control Center"),
+            QStringLiteral("Show the active Focus mode selector in the menu bar."),
+            QStringLiteral("notifications"), QStringLiteral("Focus Preferences…"), true},
+        {QStringLiteral("now_playing"), QStringLiteral("Now Playing"),
+            QStringLiteral("multimedia-player"), QStringLiteral("Control Center"),
+            QStringLiteral("Show media playback controls in the menu bar while media is active."),
+            QString(), QString(), true},
+        {QStringLiteral("input_sources"), QStringLiteral("Input Sources"),
+            QStringLiteral("input-keyboard"), QStringLiteral("Other Modules"),
+            QStringLiteral("Show keyboard layout switcher in the menu bar."),
+            QStringLiteral("keyboard"), QStringLiteral("Keyboard Preferences…"), true},
         {QStringLiteral("control_center"), QStringLiteral("Control Center"),
             QStringLiteral("preferences-system"), QStringLiteral("Other Modules"),
             QStringLiteral("Show the Control Center toggle in the menu bar for quick access to Wi-Fi, sound, and brightness."),
@@ -551,6 +567,18 @@ void HybridDockPane::buildDockPage(QWidget* page)
         choices.value(QStringLiteral("dock"), QStringLiteral("autohide")).toBool());
     connect(hides, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("autohide"), on); });
+
+    auto* panel_autohide = new QComboBox;
+    panel_autohide->setMinimumWidth(190);
+    panel_autohide->addItem(word("panel_autohide_never", "Never"), QStringLiteral("never"));
+    panel_autohide->addItem(word("panel_autohide_fullscreen", "In Full Screen Only"), QStringLiteral("fullscreen"));
+    panel_autohide->addItem(word("panel_autohide_always", "Always"), QStringLiteral("always"));
+    const QString saved_ah = choices.value(QStringLiteral("panel"), QStringLiteral("auto_hide")).toString();
+    panel_autohide->setCurrentIndex(qMax(0, panel_autohide->findData(saved_ah.isEmpty() ? QStringLiteral("never") : saved_ah)));
+    connect(panel_autohide, &QComboBox::activated, this, [this, panel_autohide](int index) {
+        this->choices.set(QStringLiteral("panel"), QStringLiteral("auto_hide"), panel_autohide->itemData(index).toString());
+    });
+    behavior_card->addRow(word("panel_autohide_label", "Automatically hide and show the menu bar"), panel_autohide);
 
     minimize_into_icon = behavior_card->addToggleRow(
         word("dock_minimize_into_app_icon", "Minimize windows into application icon"),

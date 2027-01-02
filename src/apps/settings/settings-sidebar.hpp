@@ -9,6 +9,8 @@
 #include <QVariantMap>
 #include <QWidget>
 
+#include "app-theme.hpp"
+
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
@@ -34,6 +36,7 @@ class SettingsSidebar : public QWidget
     void focusSearch();
     void setIconStyle(const QString& style, const QString& tone, const QColor& accent);
     void setUpdateCount(int count);
+    void applyUnifiedChrome(const AppThemeSpec& spec);
     QString firstPaneName() const;
     QLineEdit* searchEdit() const { return search_edit; }
 
@@ -64,4 +67,6 @@ class SettingsSidebar : public QWidget
     int update_count = 0;
     QListWidget* list = nullptr;
     QFileSystemWatcher* face_watcher = nullptr;
+    QWidget* traffic_row = nullptr;
+    QWidget* traffic_lights = nullptr;
 };

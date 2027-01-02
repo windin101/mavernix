@@ -38,6 +38,20 @@ PanelWindow {
     readonly property var searchLooks: looks.search ?? ({})
     readonly property var dotLooks: looks.page_dots ?? ({})
     readonly property string themeDirectory: settings.theme_directory
+    readonly property color menuBg: ThemeValues.color(theme.menu?.background ?? "#f4f4f6")
+    readonly property bool isDarkDesktop: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
+    readonly property string iconStyle: {
+        const s = String(choices?.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
+        return (s === "dark" || s === "clear" || s === "tinted") ? s : "default"
+    }
+    readonly property string iconTonePref:
+        String(choices?.value("appearance", "icon_style_tone") ?? "").trim().toLowerCase()
+    readonly property bool iconStyleDark:
+        ThemeValues.resolveIconToneIsDark(iconStyle, iconTonePref, isDarkDesktop)
+    readonly property color accentColor:
+        ThemeValues.resolveAccentColor(choices, settings, iconStyleDark || isDarkDesktop)
+    readonly property bool squircleMask: theme.icons?.squircle_mask === true
+    readonly property real squircleRadiusRatio: theme.icons?.squircle_radius_ratio ?? 0.2237
 
     // { kind: "none" | "fade" | "zoom", duration_ms, close_duration_ms }.
     readonly property var motion: (theme.animation ?? ({})).app_grid ?? ({ kind: "none" })
@@ -451,17 +465,22 @@ PanelWindow {
                                        + Math.round((grid.looks.columns_shift ?? 0) * grid.gridScale)
                                     y: grid.scaledGridTop + row * height
 
-                                    Image {
+                                    StyledIcon {
                                         id: icon
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         width: cell.iconSize
                                         height: cell.iconSize
-                                        sourceSize: Qt.size(width, height)
+                                        drawnSize: cell.iconSize * Screen.devicePixelRatio
                                         // Off the main thread: there is one for every program.
                                         // (Not Quickshell's stand-ins; see FolderGridCell.)
                                         asynchronous: !source.toString().startsWith("image://icon/")
                                         source: grid.iconFor(cell.modelData)
                                         opacity: press.dragging ? 0.3 : (press.pressed ? 0.6 : 1)
+                                        iconStyle: grid.iconStyle
+                                        iconStyleDark: grid.iconStyleDark
+                                        accentColor: grid.accentColor
+                                        squircleMask: grid.squircleMask
+                                        squircleRadiusRatio: grid.squircleRadiusRatio
 
                                         // Counted in grid.iconsWaiting while on the page shown.
                                         readonly property bool waiting: page.distance < 0.5 && status === Image.Loading

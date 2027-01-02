@@ -205,6 +205,18 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
     menu_bar_row->addLayout(move_buttons);
     populateMenuBarList();
     menu_card->addCustomWidget(menu_host, 14, 12);
+
+    auto* panel_autohide = new QComboBox;
+    panel_autohide->setMinimumWidth(190);
+    panel_autohide->addItem(word("panel_autohide_never", "Never"), QStringLiteral("never"));
+    panel_autohide->addItem(word("panel_autohide_fullscreen", "In Full Screen Only"), QStringLiteral("fullscreen"));
+    panel_autohide->addItem(word("panel_autohide_always", "Always"), QStringLiteral("always"));
+    const QString saved_ah = choices.value(QStringLiteral("panel"), QStringLiteral("auto_hide")).toString();
+    panel_autohide->setCurrentIndex(qMax(0, panel_autohide->findData(saved_ah.isEmpty() ? QStringLiteral("never") : saved_ah)));
+    connect(panel_autohide, &QComboBox::activated, this, [this, panel_autohide](int index) {
+        this->choices.set(QStringLiteral("panel"), QStringLiteral("auto_hide"), panel_autohide->itemData(index).toString());
+    });
+    menu_card->addRow(word("panel_autohide_label", "Automatically hide and show the menu bar"), panel_autohide);
     root->addWidget(menu_card);
 
     // The folder is watched too, for a choices file replaced whole or not
@@ -297,6 +309,9 @@ void DockPane::populateMenuBarList()
         QStringLiteral("volume"),
         QStringLiteral("network"),
         QStringLiteral("battery"),
+        QStringLiteral("focus"),
+        QStringLiteral("now_playing"),
+        QStringLiteral("input_sources"),
         QStringLiteral("search"),
         QStringLiteral("clock"),
         QStringLiteral("notifications"),

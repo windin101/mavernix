@@ -20,4 +20,6 @@ class FileKind : public QObject
     // When the file was "added", "modified" or "created" (file-moment.hpp),
     // in milliseconds since 1970; 0 for a path that does not exist.
     Q_INVOKABLE double momentOf(const QString& path, const QString& order) const;
+    // Metadata and optional snippet for Spotlight preview pane.
+    Q_INVOKABLE QVariantMap filePreview(const QString& path) const;
 };

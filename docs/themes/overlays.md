@@ -96,6 +96,34 @@ close_right = 6                          #   its distance from the entry's end,
 unread_image = "images/unread.png"       # and the mark before an unread entry
 unread_left = 12
 unread_top = 9
+presentation = "push_drawer"             # optional: "push_drawer" or "floating_cards"
+card_background = { color = "#ffffffd8", radius = 14, border = { width = 1, color = "#00000014" } }
+card_gap = 10                            # gap between floating notification stacks
+stack_peek_offset = 6                    # offset of peek card beneath a collapsed stack
+
+[notifications.actions]
+button = { color = "#00000014", radius = 6 }
+button_hover = { color = "#00000024", radius = 6 }
+text_color = "#1d1d1f"
+```
+
+## Control Center
+
+The Control Center popover (`src/shell/ControlCenterPopover.qml`) adapts its surfaces, radii, and colors across every era:
+
+```toml
+[control_center]
+width = 320
+corner_radius = 18
+card_radius = 14
+background = { color = "#f0f0f3e0", border = { width = 1, color = "#0000001a" } }
+card_background = { color = "#ffffffb8", border = { width = 1, color = "#00000010" } }
+text_color = "#1d1d1f"
+secondary_text_color = "#1d1d1f8a"
+accent_color = "#007aff"                 # optional: overrides [controls].highlight_color
+focus_color = "#5856d6"
+tile_idle_color = "#00000014"
+slider_track_color = "#0000001f"
 ```
 
 ## Volume display
@@ -150,6 +178,12 @@ times = 3
 
 ```toml
 [lock]
+layout = "center_card"                   # optional: "center_card" or "top_clock"
+top_clock_size = 76                      # optional, top_clock layout
+top_date_size = 20                       # optional, top_clock layout
+top_clock_color = "#ffffffeb"            # optional, top_clock layout
+top_clock_top_share = 0.12               # optional, top_clock layout
+bottom_user_margin = 72                  # optional, top_clock layout
 text_color = "#202020"
 text_shadow_color = "#00000080"        # optional: drop shadow behind the user name
 backdrop_veil = { color = "#00000090" }   # any fill, laid over the background
@@ -372,6 +406,39 @@ cross_thickness = 1.5
 
 [search.box]                             # optional, any key of [menu]: what differs from a menu's box, key by key
 background = "#f6f6f6f7"
+
+[search.preview]
+enabled = false
+width = 280
+divider_color = "#00000018"
+secondary_text_color = "#707070"
+```
+
+## Screenshot toolbar
+
+The floating capture and recording bar opened by `Cmd+Shift+5` (`src/shell/ScreenshotToolbar.qml`):
+
+```toml
+[screenshot_toolbar]
+background = { color = "#242426e6", radius = 14, border = { width = 1, color = "#ffffff26" } }
+text_color = "#ffffff"
+active_background = { color = "#ffffff2e", radius = 8 }
+button_hover = { color = "#ffffff1a", radius = 8 }
+accent_color = "#0a84ff"
+bottom_margin = 56
+```
+
+## Screen saver
+
+Full-screen animated idle screen saver (`src/shell/ScreenSaver.qml`):
+
+```toml
+[screensaver]
+background = { color = "#000000" }
+clock_color = "#ffffffeb"
+clock_size = 72
+date_size = 20
+accent_colors = ["#0a84ff", "#bf5af2", "#ff375f", "#ff9f0a", "#30d158"]
 ```
 
 The panel item that opens the search asks for the icon `edit-find`. While the search is open, the item is drawn like an item with its menu open.

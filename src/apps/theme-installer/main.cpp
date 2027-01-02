@@ -23,28 +23,7 @@
 #include <cstdio>
 
 #include "import-job.hpp"
-
-// Reads the settings file; ends the program with a message if it cannot.
-static QVariantMap read_settings()
-{
-    const QString path = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
-    if (path.isEmpty())
-    {
-        std::fprintf(stderr, "mavernix-theme-installer: DESKTOP_SHELL_SETTINGS is not set. "
-                             "The program is meant to be started inside the desktop session, "
-                             "which sets it (start-desktop).\n");
-        std::exit(1);
-    }
-
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        std::fprintf(stderr, "mavernix-theme-installer: cannot read the settings file %s\n", qPrintable(path));
-        std::exit(1);
-    }
-
-    return QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
-}
+#include "qml-settings-watcher.hpp"
 
 int main(int argc, char** argv)
 {
@@ -52,7 +31,12 @@ int main(int argc, char** argv)
     // The dock and the panel recognise the window by its desktop entry.
     QGuiApplication::setDesktopFileName(QStringLiteral("mavernix-theme-installer"));
 
-    const QVariantMap settings = read_settings();
+    QmlSettingsWatcher settingsWatcher;
+    if (!settingsWatcher.isValid())
+    {
+        std::fprintf(stderr, "mavernix-theme-installer: DESKTOP_SHELL_SETTINGS is not set or cannot be read.\n");
+        return 1;
+    }
     const QString first_argument = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
     const bool has_terminator = first_argument == QLatin1String("--");
     const bool whats_new = !has_terminator && first_argument == QLatin1String("--whats-new");
@@ -66,7 +50,7 @@ int main(int argc, char** argv)
     job.check();
 
     QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty(QStringLiteral("settings"), settings);
+    engine.rootContext()->setContextProperty(QStringLiteral("settingsWatcher"), &settingsWatcher);
     engine.rootContext()->setContextProperty(QStringLiteral("job"), &job);
     engine.rootContext()->setContextProperty(QStringLiteral("givenInstaller"), given);
     engine.load(QUrl::fromLocalFile(

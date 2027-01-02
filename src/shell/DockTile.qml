@@ -24,6 +24,8 @@ Item {
     property string iconStyle: "default"
     property bool iconStyleDark: false
     property color accentColor: "#0a84ff"
+    property bool squircleMask: false
+    property real squircleRadiusRatio: 0.2237
     required property var entry
     // An icon that is not the icon theme's own (0 to 1, 0 for any size) spans
     // at most this share of its square, as the theme's leave a margin.
@@ -231,7 +233,7 @@ Item {
         }
     }
 
-    Image {
+    StyledIcon {
         id: icon
         visible: !tile.hasStackPreview && tile.iconSource !== ""
         x: tile.margin
@@ -245,46 +247,18 @@ Item {
         // With magnification the picture is made once at the largest size
         // and scaled; reloading it at every step stalls the dock.
         readonly property real drawnSide: tile.drawnIconSize > 0 ? tile.drawnIconSize : width
-        sourceSize.width: drawnSide * Screen.devicePixelRatio
-        sourceSize.height: drawnSide * Screen.devicePixelRatio
+        drawnSize: drawnSide * Screen.devicePixelRatio
         // Avoids shimmering when scaled far down.
         mipmap: tile.drawnIconSize > 0
+        asynchronous: false
 
-        // Mixing with black by (1 - pressedDarken) multiplies by pressedDarken.
-        layer.enabled: press.pressed || (tile.minimizedWindow === null && tile.iconStyle !== "default")
-        layer.effect: MultiEffect {
-            colorization: {
-                if (press.pressed) return 1 - tile.pressedDarken
-                if (tile.iconStyle === "tinted") return 1.0
-                return 0.0
-            }
-            colorizationColor: {
-                if (press.pressed) return "black"
-                if (tile.iconStyle === "tinted") return tile.iconStyleDark ? Qt.lighter(tile.accentColor, 1.18) : Qt.lighter(tile.accentColor, 1.08)
-                return "#ffffff"
-            }
-            saturation: {
-                if (press.pressed) return 0
-                if (tile.iconStyle === "tinted") return 0.25
-                if (tile.iconStyle === "clear") return -1.0
-                if (tile.iconStyle === "dark") return 0.10
-                return 0
-            }
-            contrast: {
-                if (press.pressed) return 0
-                if (tile.iconStyle === "tinted") return tile.iconStyleDark ? 0.24 : 0.14
-                if (tile.iconStyle === "clear") return 0.22
-                if (tile.iconStyle === "dark") return 0.18
-                return 0
-            }
-            brightness: {
-                if (press.pressed) return 0
-                if (tile.iconStyle === "tinted") return tile.iconStyleDark ? -0.06 : 0.14
-                if (tile.iconStyle === "clear") return tile.iconStyleDark ? -0.10 : 0.18
-                if (tile.iconStyle === "dark") return -0.22
-                return 0
-            }
-        }
+        pressed: press.pressed
+        pressedDarken: tile.pressedDarken
+        iconStyle: tile.minimizedWindow === null ? tile.iconStyle : "default"
+        iconStyleDark: tile.iconStyleDark
+        accentColor: tile.accentColor
+        squircleMask: tile.minimizedWindow === null && tile.squircleMask
+        squircleRadiusRatio: tile.squircleRadiusRatio
     }
 
     FolderStackIcon {

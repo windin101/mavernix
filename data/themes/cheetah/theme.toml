@@ -299,6 +299,24 @@ button_pressed = { gradient = ["#c6d8f0", "#d8e4f6", "#ebf2fc"], radius = 11, bo
 button_disabled = { color = "#ededed", radius = 11, border = { color = "#c4c4c4", width = 1 } }
 button_disabled_text_color = "#00000058"
 
+[control_center]
+corner_radius = 10
+card_radius = 6
+background = { color = "#f0f0f0f5", border = { width = 1, color = "#00000030" } }
+card_background = { color = "#ffffffff", border = { width = 1, color = "#00000020" } }
+text_color = "#141414"
+secondary_text_color = "#5f5f5f"
+accent_color = "#2470df"
+tile_idle_color = "#00000014"
+slider_track_color = "#0000001f"
+
+[screenshot_toolbar]
+background = { color = "#eaeaeaf0", radius = 10, border = { width = 1, color = "#888888aa" } }
+text_color = "#1d1d1f"
+active_background = { color = "#2470df30", radius = 6 }
+button_hover = { color = "#00000014", radius = 6 }
+accent_color = "#2470df"
+
 [settings.overview]
 stripe = "#f5f5f5"
 stripe_alternate = "#ebebeb"
@@ -315,6 +333,7 @@ header_text_color = "#ffffff"
 field = { color = "#ffffff", radius = 12, border = { width = 1, color = "#648cc4" } }
 
 [notifications.list]
+presentation = "push_drawer"
 background = { color = "#ededed" }
 section_background = { color = "#dcdcdc" }
 
@@ -329,6 +348,39 @@ backgrounds = [
 background = { color = "#00000040", radius = 16 }
 
 [lock]
+layout = "center_card"
 backdrop_veil = { gradient = ["#082c6ccc", "#041638e0"] }
 box = { width = 260, height = 220, center_y = 0.42, fill = { gradient = ["#f8f8f8", "#e6e6e6"], radius = 8, border = { color = "#888888", width = 1 } } }
 field = { top = 166, width = 186, height = 24, fill = { color = "#ffffff", radius = 3, border = { width = 1, color = "#7c8ca4" } }, focus_rings = ["#4a93f5", "#8cc0ff"], text_inset = 7, placeholder_color = "#8c8c8c" }
+
+[help_search]
+background = "#ffffff"
+border_color = "#8a8a8a"
+focus_border_color = "#2b79e8"
+text_color = "#101010"
+placeholder_color = "#707070"
+radius = 4
+
+[apps]
+chrome_style = "separate"
+window_bg = "#e8e8ec"
+content_bg = "#ffffff"
+alt_row_bg = "#f2f6fc"
+sidebar_bg = "#f7f8fa"
+sidebar_text = "#141418"
+sidebar_muted = "#5d626e"
+toolbar_top = "#f4f4f6"
+toolbar_bottom = "#e2e2e6"
+toolbar_border = "#9a9ca2"
+divider = "#b4b6bc"
+text_color = "#101014"
+muted_text = "#5a5d64"
+button_bg = "#fbfbfd"
+button_hover = "#eef2f8"
+button_active = "#d0d9e8"
+button_border = "#8c9098"
+search_bg = "#ffffff"
+search_border = "#92969e"
+menu_radius = 4
+sidebar_icon_size = 16
+toolbar_height = 64

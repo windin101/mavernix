@@ -40,6 +40,7 @@
 #include "settings-controls.hpp"
 
 static const QString switch_command = QStringLiteral("mavernix-switch");
+static const QString reconfigure_command = QStringLiteral("mavernix-reconfigure");
 static const QString installer_command = QStringLiteral("mavernix-theme-installer");
 
 static QString chosen_desktop(const QString& path)
@@ -1222,7 +1223,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         mode_row->addWidget(auto_card);
 
         connect(mode_group, &QButtonGroup::idClicked, this,
-            [light_variant, dark_variant, switch_to_desktop, save_schedule, at_night_switch_ref](int id) {
+            [&choices, light_variant, dark_variant, switch_to_desktop, save_schedule, at_night_switch_ref](int id) {
             SettingsUI::ToggleSwitch* sw = at_night_switch_ref->data();
             if (id == 0)
             {
@@ -1248,6 +1249,10 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
             {
                 save_schedule("day", light_variant);
                 save_schedule("night", dark_variant);
+                const bool has_coords =
+                    choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_latitude")).isValid() &&
+                    choices.current(QStringLiteral("desktop"), QStringLiteral("dynamic_longitude")).isValid();
+                save_schedule("mode", has_coords ? QStringLiteral("solar") : QStringLiteral("custom"));
                 save_schedule("enabled", true);
                 if (sw != nullptr)
                 {
@@ -1261,13 +1266,17 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     }
 
     // Live Liquid Glass preview + slider.
+    const QVariant config_glass = choices.defaultConfigValue(QStringLiteral("appearance"), QStringLiteral("glass_opacity"));
+    const int default_glass = (config_glass.isValid() && !config_glass.isNull())
+                                  ? std::clamp(static_cast<int>(std::lround(config_glass.toDouble() * 100.0)), 0, 100)
+                                  : (current.startsWith(QLatin1String("tahoe"))
+                                         ? 30
+                                         : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70));
     const QVariant saved_glass = choices.current(QStringLiteral("appearance"), QStringLiteral("glass_opacity"));
     const bool has_glass_override = saved_glass.isValid() && !saved_glass.isNull();
     const int initial_glass = has_glass_override
                                   ? std::clamp(static_cast<int>(std::lround(saved_glass.toDouble() * 100.0)), 0, 100)
-                                  : (current.startsWith(QLatin1String("tahoe"))
-                                         ? 25
-                                         : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70));
+                                  : default_glass;
 
     auto* glass_col_host = new QWidget;
     auto* glass_col = new QVBoxLayout(glass_col_host);
@@ -1314,15 +1323,12 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         glass_auto_btn->setEnabled(true);
     });
     connect(glass_auto_btn, &QPushButton::clicked, this,
-        [&choices, glass_preview, glass_slider, glass_value, glass_auto_btn, current, problem]() {
+        [&choices, glass_preview, glass_slider, glass_value, glass_auto_btn, default_glass, problem]() {
         const QString err = choices.remove({{QStringLiteral("appearance"), QStringLiteral("glass_opacity")}});
         problem->setText(err);
-        const int fallback = current.startsWith(QLatin1String("tahoe"))
-                                 ? 25
-                                 : (current.startsWith(QLatin1String("golden-gate")) ? 55 : 70);
         const QSignalBlocker block(glass_slider);
-        glass_slider->setValue(fallback);
-        glass_preview->setGlassOpacity(fallback / 100.0);
+        glass_slider->setValue(default_glass);
+        glass_preview->setGlassOpacity(default_glass / 100.0);
         glass_value->setText(QStringLiteral("Auto"));
         glass_auto_btn->setEnabled(false);
     });
@@ -1402,14 +1408,17 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
             (*notify_accent_change)(chosen_id);
         }
 
-        QString target = current;
-        if (auto* checkedCard = static_cast<ThemePreviewCard*>(card_group->checkedButton()))
+        if (!QProcess::startDetached(reconfigure_command, {QStringLiteral("--appearance")}))
         {
-            target = checkedCard->desktopName();
-        }
-        if (!target.isEmpty())
-        {
-            QProcess::startDetached(switch_command, {target});
+            QString target = current;
+            if (auto* checkedCard = static_cast<ThemePreviewCard*>(card_group->checkedButton()))
+            {
+                target = checkedCard->desktopName();
+            }
+            if (!target.isEmpty())
+            {
+                QProcess::startDetached(switch_command, {target});
+            }
         }
         problem->clear();
     });
@@ -1417,18 +1426,10 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     theme_card->addRow(word("appearance_accent", "Color"), accent_wrap,
         word("appearance_accent_note", "Applies to menus, Control Center, selections, and newly opened apps."));
 
-    // Shared debounce timer for Icons & System font pickers.
+    // Shared debounce timer for live appearance changes.
     constexpr int mix_rest_ms = 700;
-    const auto apply_appearance_switch = [card_group, current, problem]() {
-        QString target = current;
-        if (auto* checkedCard = static_cast<ThemePreviewCard*>(card_group->checkedButton()))
-        {
-            target = checkedCard->desktopName();
-        }
-        if (!target.isEmpty())
-        {
-            QProcess::startDetached(switch_command, {target});
-        }
+    const auto apply_appearance_switch = [problem]() {
+        QProcess::startDetached(reconfigure_command, {QStringLiteral("--appearance")});
         problem->clear();
     };
     auto* mix_rest = new QTimer(this);
@@ -1518,6 +1519,85 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     });
     theme_card->addRow(word("settings_layout", "Settings layout"), layout_combo,
         word("settings_layout_note", "Takes effect the next time System Settings opens."));
+
+    // --- Folder colour picker -----------------------------------------------
+    auto* folder_combo = new QComboBox;
+    folder_combo->setMaximumWidth(230);
+    folder_combo->addItem(word("appearance_folder_default", "Default (Follow Theme)"), QString());
+    folder_combo->addItem(word("appearance_folder_accent", "Match Accent"), QStringLiteral("accent"));
+    for (int i = 1; i < kAccentCount; ++i)
+    {
+        folder_combo->addItem(QLatin1String(kAccents[i].label), QLatin1String(kAccents[i].id));
+    }
+    const QString saved_folder =
+        choices.current(QStringLiteral("appearance"), QStringLiteral("folder_color")).toString().trimmed().toLower();
+    const int folder_idx = folder_combo->findData(saved_folder == QLatin1String("default") ? QString() : saved_folder);
+    folder_combo->setCurrentIndex(folder_idx >= 0 ? folder_idx : 0);
+    connect(folder_combo, &QComboBox::activated, this, [&choices, folder_combo, mix_rest, problem](int index) {
+        const QString val = folder_combo->itemData(index).toString();
+        QString err;
+        if (val.isEmpty())
+        {
+            const QList<Choices::Key> keys = {{QStringLiteral("appearance"), QStringLiteral("folder_color")}};
+            err = choices.remove(keys);
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("appearance"), QStringLiteral("folder_color"), val);
+        }
+        problem->setText(err);
+        if (err.isEmpty())
+        {
+            mix_rest->start();
+        }
+    });
+    theme_card->addRow(word("appearance_folder_color", "Folder color"), folder_combo,
+        word("appearance_folder_color_note", "Tints folders on Desktop and Finder."));
+
+    // --- Window chrome style override ---------------------------------------
+    auto* chrome_combo = new QComboBox;
+    chrome_combo->setMaximumWidth(230);
+    chrome_combo->addItem(word("window_chrome_auto", "Automatic (Follow Theme)"), QStringLiteral("auto"));
+    chrome_combo->addItem(word("window_chrome_unified", "Unified Sidebar"), QStringLiteral("unified"));
+    chrome_combo->addItem(word("window_chrome_separate", "Separate Title Bar"), QStringLiteral("separate"));
+    const QString saved_chrome =
+        choices.current(QStringLiteral("window"), QStringLiteral("chrome_style")).toString().trimmed().toLower();
+    const int chrome_idx = chrome_combo->findData(saved_chrome.isEmpty() ? QStringLiteral("auto") : saved_chrome);
+    chrome_combo->setCurrentIndex(chrome_idx >= 0 ? chrome_idx : 0);
+    connect(chrome_combo, &QComboBox::activated, this, [&choices, chrome_combo, problem](int index) {
+        const QString val = chrome_combo->itemData(index).toString();
+        QString err;
+        if (val == QLatin1String("auto"))
+        {
+            const QList<Choices::Key> keys = {{QStringLiteral("window"), QStringLiteral("chrome_style")}};
+            err = choices.remove(keys);
+        }
+        else
+        {
+            err = choices.set(QStringLiteral("window"), QStringLiteral("chrome_style"), val);
+        }
+        problem->setText(err);
+        if (err.isEmpty())
+        {
+            QProcess::startDetached(reconfigure_command, {QStringLiteral("--appearance")});
+        }
+    });
+    theme_card->addRow(word("window_chrome_style", "Window chrome"), chrome_combo,
+        word("window_chrome_style_note", "Unified sidebars or separate title bars."));
+
+    // --- Translucent app sidebars -------------------------------------------
+    const bool app_blur_on = choices.value(QStringLiteral("blur"), QStringLiteral("app_windows")).toBool();
+    auto* app_blur_sw = theme_card->addToggleRow(
+        word("blur_app_windows", "Translucent app sidebars"), app_blur_on,
+        word("blur_app_windows_note", "Blur behind unified sidebars and toolbars."));
+    connect(app_blur_sw, &QAbstractButton::toggled, this, [&choices, problem](bool checked) {
+        const QString err = choices.set(QStringLiteral("blur"), QStringLiteral("app_windows"), checked);
+        problem->setText(err);
+        if (err.isEmpty())
+        {
+            QProcess::startDetached(reconfigure_command, {QStringLiteral("--appearance")});
+        }
+    });
     root->addWidget(theme_card);
 
     // --- Card 3: Icon & Widget Style + Icon Theme ---------------------------
@@ -1839,6 +1919,14 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     night->setCurrentIndex(std::max(0, night->findData(night_name)));
     auto* night_theme_row = sched_card->addRow(word("theme_night_theme", "Night theme"), night);
 
+    auto* mode_combo = new QComboBox;
+    mode_combo->setMaximumWidth(230);
+    mode_combo->addItem(word("theme_schedule_solar", "Sunset to Sunrise"), QStringLiteral("solar"));
+    mode_combo->addItem(word("theme_schedule_custom", "Custom Schedule"), QStringLiteral("custom"));
+    const QString saved_sched_mode = scheduled("mode", QStringLiteral("custom")).toString().trimmed().toLower();
+    mode_combo->setCurrentIndex(saved_sched_mode == QLatin1String("solar") ? 0 : 1);
+    auto* mode_entry_row = sched_card->addRow(word("theme_schedule_mode", "Schedule"), mode_combo);
+
     const QString time_format = QStringLiteral("HH:mm");
     const auto time_box = [&](const char* key, const char* fallback) {
         auto* box =
@@ -1862,14 +1950,22 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     hours_row->addWidget(day_from);
     auto* hours_entry_row = sched_card->addRow(word("theme_night_hours", "Schedule hours"), hours_host);
 
-    const auto show_on = [night, night_from, day_from, night_theme_row, hours_entry_row](bool enabled) {
+    const auto show_on = [night, mode_combo, mode_entry_row, night_from, day_from, night_theme_row, hours_entry_row](bool enabled) {
+        const bool is_custom = mode_combo->currentData().toString() != QLatin1String("solar");
         night->setEnabled(enabled);
-        night_from->setEnabled(enabled);
-        day_from->setEnabled(enabled);
+        mode_combo->setEnabled(enabled);
+        mode_entry_row->setEnabled(enabled);
         night_theme_row->setEnabled(enabled);
-        hours_entry_row->setEnabled(enabled);
+        night_from->setEnabled(enabled && is_custom);
+        day_from->setEnabled(enabled && is_custom);
+        hours_entry_row->setEnabled(enabled && is_custom);
     };
     show_on(on);
+
+    connect(mode_combo, &QComboBox::currentIndexChanged, this, [=](int index) {
+        save_schedule("mode", mode_combo->itemData(index).toString());
+        show_on(at_night_switch->isChecked());
+    });
 
     connect(at_night_switch, &QAbstractButton::toggled, this, [=](bool enabled) {
         show_on(enabled);

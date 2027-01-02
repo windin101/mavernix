@@ -57,8 +57,10 @@ void main()
 }
 )";
 
-const int BOTTOM_LEFT  = 0;
-const int BOTTOM_RIGHT = 1;
+const int TOP_LEFT     = 0;
+const int TOP_RIGHT    = 1;
+const int BOTTOM_LEFT  = 2;
+const int BOTTOM_RIGHT = 3;
 
 class corner_clip_render_instance_t :
     public wf::scene::transformer_render_instance_t<corner_clip_transformer_t>
@@ -90,7 +92,10 @@ class corner_clip_render_instance_t :
         wf::regionf_t corners;
         for (const wf::geometry_t& square : self->corner_squares())
         {
-            corners |= square;
+            if (square.width > 0 && square.height > 0)
+            {
+                corners |= square;
+            }
         }
 
         wf::regionf_t corner_damage = damage & corners;
@@ -116,9 +121,13 @@ class corner_clip_render_instance_t :
     void render(const wf::scene::render_instruction_t& data) override
     {
         const std::vector<wf::geometry_t> squares = self->corner_squares();
-        for (int corner : {BOTTOM_LEFT, BOTTOM_RIGHT})
+        for (int corner : {TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT})
         {
             const wf::geometry_t& square = squares[corner];
+            if (square.width <= 0 || square.height <= 0)
+            {
+                continue;
+            }
             const wf::regionf_t to_draw  = data.damage & square;
             if (to_draw.empty())
             {
@@ -173,10 +182,12 @@ class corner_clip_render_instance_t :
     void draw_square(wf::auxilliary_buffer_t& buffer, wf::geometry_t square, int corner, bool cut,
         const wf::scene::render_instruction_t& data, const wf::regionf_t& to_draw)
     {
-        // The circle's middle is the square's inner corner: its top right
-        // for the left corner, its top left for the right one.
-        const double middle_x = (corner == BOTTOM_LEFT) ? square.x + square.width : square.x;
-        const double middle_y = square.y;
+        const bool is_left = (corner == TOP_LEFT || corner == BOTTOM_LEFT);
+        const bool is_top  = (corner == TOP_LEFT || corner == TOP_RIGHT);
+        const double corner_radius = is_top ? self->top_radius : self->radius;
+        // The circle's middle is the square's inner corner.
+        const double middle_x = is_left ? square.x + square.width : square.x;
+        const double middle_y = is_top  ? square.y + square.height : square.y;
 
         const double left   = square.x;
         const double top    = square.y;
@@ -206,7 +217,7 @@ class corner_clip_render_instance_t :
             self->program.use(wf::TEXTURE_TYPE_RGBA);
             self->program.uniformMatrix4f("matrix",
                 wf::gles::render_target_orthographic_projection(data.target));
-            self->program.uniform1f("radius", self->radius);
+            self->program.uniform1f("radius", corner_radius);
             self->program.uniform1f("device_pixels_per_point", data.target.scale);
             self->program.uniform1f("cut", cut ? 1.0f : 0.0f);
             self->program.attrib_pointer("position", 2, 0, positions);
@@ -227,8 +238,9 @@ class corner_clip_render_instance_t :
 }
 
 corner_clip_transformer_t::corner_clip_transformer_t(wayfire_toplevel_view view, double radius,
-    std::shared_ptr<wf::scene::node_t> frame) :
-    wf::scene::transformer_base_node_t(false), radius(radius), frame(frame), _view(view->weak_from_this())
+    std::shared_ptr<wf::scene::node_t> frame, double top_radius) :
+    wf::scene::transformer_base_node_t(false), radius(radius), top_radius(top_radius),
+    frame(frame), _view(view->weak_from_this())
 {
     // Only possible with the GLES renderer; otherwise windows keep square
     // corners (see can_draw).
@@ -257,15 +269,18 @@ std::vector<wf::geometry_t> corner_clip_transformer_t::corner_squares() const
     auto view = _view.lock();
     if (!view)
     {
-        return {{0, 0, 0, 0}, {0, 0, 0, 0}};
+        return {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
     }
 
-    // The frame has no border at the bottom, so its bottom edge is the contents'.
+    // The frame has no border at clipped edges, so its corners match the contents'.
     const wf::geometry_t frame = view->get_geometry();
-    const double size = std::ceil(radius);
+    const double tsize = (top_radius > 0.0) ? std::ceil(top_radius) : 0.0;
+    const double bsize = (radius > 0.0) ? std::ceil(radius) : 0.0;
     return {
-        {frame.x, frame.y + frame.height - size, size, size},
-        {frame.x + frame.width - size, frame.y + frame.height - size, size, size},
+        {frame.x, frame.y, tsize, tsize},
+        {frame.x + frame.width - tsize, frame.y, tsize, tsize},
+        {frame.x, frame.y + frame.height - bsize, bsize, bsize},
+        {frame.x + frame.width - bsize, frame.y + frame.height - bsize, bsize, bsize},
     };
 }
 

@@ -116,6 +116,43 @@ class TestSnapKeys : public QObject
             QCOMPARE(describe(next_snap_step(edges_of(place), keys[key])), results[key]);
         }
     }
+
+    void inset_tile_margins()
+    {
+        const tile_rect wa{0, 28, 1000, 800};
+
+        // Zero margin keeps flush geometry.
+        const tile_rect left0 = inset_tile_geometry(wa, EDGE_LEFT | EDGE_TOP | EDGE_BOTTOM, 0);
+        QCOMPARE(left0.x, 0);
+        QCOMPARE(left0.y, 28);
+        QCOMPARE(left0.width, 500);
+        QCOMPARE(left0.height, 800);
+
+        // Full workarea inset by 8px on all sides.
+        const tile_rect full = inset_tile_geometry(wa, EDGES_ALL, 8);
+        QCOMPARE(full.x, 8);
+        QCOMPARE(full.y, 36);
+        QCOMPARE(full.width, 984);
+        QCOMPARE(full.height, 784);
+
+        // Left & right halves have 8px outer margin and 8px center gap.
+        const tile_rect left = inset_tile_geometry(wa, EDGE_LEFT | EDGE_TOP | EDGE_BOTTOM, 8);
+        const tile_rect right = inset_tile_geometry(wa, EDGE_RIGHT | EDGE_TOP | EDGE_BOTTOM, 8);
+        QCOMPARE(left.x, 8);
+        QCOMPARE(right.x - (left.x + left.width), 8);
+        QCOMPARE(right.x + right.width, 992);
+        QCOMPARE(left.y, 36);
+        QCOMPARE(left.height, 784);
+
+        // Upper-left & lower-right quarters.
+        const tile_rect tl = inset_tile_geometry(wa, EDGE_LEFT | EDGE_TOP, 8);
+        const tile_rect br = inset_tile_geometry(wa, EDGE_RIGHT | EDGE_BOTTOM, 8);
+        QCOMPARE(tl.x, 8);
+        QCOMPARE(tl.y, 36);
+        QCOMPARE(br.y - (tl.y + tl.height), 8);
+        QCOMPARE(br.x + br.width, 992);
+        QCOMPARE(br.y + br.height, 820);
+    }
 };
 
 QTEST_APPLESS_MAIN(TestSnapKeys)

@@ -158,6 +158,23 @@ SetupWindow::SetupWindow(QWidget* parent)
     applyAccentThemeStyles();
     goToPage(0);
 
+    m_themeEngine = new AppThemeEngine(this);
+    connect(m_themeEngine, &AppThemeEngine::themeChanged, this, [this](const AppThemeSpec& spec) {
+        if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        {
+            applyFinderIconTheme(spec.iconTheme);
+            applyAppInterfaceFont(*app, spec);
+            applyAppPalette(*app, spec);
+        }
+        if (spec.accent.isValid())
+        {
+            m_accentHex = spec.accent.name(QColor::HexRgb);
+        }
+        m_darkMode = spec.dark;
+        applyAccentThemeStyles();
+        update();
+    });
+
     if (const QScreen* screen = QGuiApplication::primaryScreen())
     {
         const QRect avail = screen->availableGeometry();

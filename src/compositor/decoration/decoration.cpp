@@ -55,12 +55,15 @@ class wayfire_decoration : public wf::plugin_interface_t
     wf::view_matcher_t ignore_views{"themed-decoration/ignore_views"};
     wf::view_matcher_t forced_views{"themed-decoration/forced_views"};
     wf::view_matcher_t joined_views{"themed-decoration/joined_views"};
+    wf::view_matcher_t unified_views{"themed-decoration/unified_views"};
+    wf::option_wrapper_t<std::string> unified_views_raw{"themed-decoration/unified_views"};
     wf::option_wrapper_t<std::string> theme_directory{"themed-decoration/theme"};
     wf::option_wrapper_t<std::string> title_font_family{"themed-decoration/title_font_family"};
     wf::option_wrapper_t<std::string> preferred_mode{"core/preferred_decoration_mode"};
     wf::option_wrapper_t<bool> force_preferred_mode{"workarounds/force_preferred_decoration_mode"};
     std::string theme_in_use;
     std::string title_font_in_use;
+    std::string unified_views_in_use;
 
     // Frames are remade after the whole reload, not on the theme option
     // alone, or they would take the old button side and order.
@@ -68,10 +71,12 @@ class wayfire_decoration : public wf::plugin_interface_t
         [=] (wf::reload_config_signal*)
     {
         if (std::string(theme_directory) != theme_in_use ||
-            std::string(title_font_family) != title_font_in_use)
+            std::string(title_font_family) != title_font_in_use ||
+            std::string(unified_views_raw) != unified_views_in_use)
         {
             theme_in_use = theme_directory;
             title_font_in_use = title_font_family;
+            unified_views_in_use = unified_views_raw;
             redecorate_all_views();
         }
     };
@@ -131,6 +136,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         wf::get_core().connect(&on_view_tiled);
         theme_in_use = theme_directory;
         title_font_in_use = title_font_family;
+        unified_views_in_use = unified_views_raw;
         wf::get_core().connect(&on_config_reloaded);
 
         for (auto& view : wf::get_core().get_all_views())
@@ -232,7 +238,8 @@ class wayfire_decoration : public wf::plugin_interface_t
         auto toplevel = view->toplevel();
 
         toplevel->store_data(std::make_unique<wf::simple_decorator_t>(view,
-            joined_views.matches(view) || app_asks_to_join(view->get_app_id())));
+            joined_views.matches(view) || app_asks_to_join(view->get_app_id()),
+            unified_views.matches(view)));
         auto deco     = toplevel->get_data<wf::simple_decorator_t>();
         auto& pending = toplevel->pending();
         pending.margins = deco->get_margins(pending);

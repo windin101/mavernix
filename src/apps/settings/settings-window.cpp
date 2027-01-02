@@ -1,5 +1,6 @@
 #include "settings-window.hpp"
 
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QCloseEvent>
 #include <QIcon>
@@ -40,6 +41,8 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "about-pane.hpp"
 #include "accessibility-pane.hpp"
 #include "accounts-pane.hpp"
@@ -345,6 +348,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         };
         add_end_room();
 
+        header_traffic_lights = new UnifiedChrome::TrafficLightsWidget(tool_bar);
+        tool_bar->addWidget(header_traffic_lights);
+        header_drag_filters.append(new UnifiedChrome::UnifiedTitleDragFilter(tool_bar, this));
+
         back_button = new QToolButton;
         back_button->setArrowType(Qt::LeftArrow);
         forward_button = new QToolButton;
@@ -614,9 +621,14 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 
         auto* header = new QWidget;
         header->setFixedHeight(50);
+        header_drag_filters.append(new UnifiedChrome::UnifiedTitleDragFilter(header, this));
         auto* header_layout = new QHBoxLayout(header);
         header_layout->setContentsMargins(18, 0, 18, 0);
         header_layout->setSpacing(10);
+
+        header_traffic_lights = new UnifiedChrome::TrafficLightsWidget(header);
+        header_traffic_lights->setVisible(false);
+        header_layout->addWidget(header_traffic_lights);
 
         const bool dark = SettingsUI::isDarkPalette(palette());
         const QColor cap_bg = dark ? QColor(0x2c, 0x2c, 0x2e) : QColor(0xff, 0xff, 0xff);
@@ -756,6 +768,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         auto* hdr_layout = new QHBoxLayout(header);
         hdr_layout->setContentsMargins(14, 0, 14, 0);
         hdr_layout->setSpacing(4);
+
+        header_traffic_lights = new UnifiedChrome::TrafficLightsWidget(header);
+        hdr_layout->addWidget(header_traffic_lights);
+        header_drag_filters.append(new UnifiedChrome::UnifiedTitleDragFilter(header, this));
 
         const QColor glyph_col = palette().color(QPalette::Text);
         const QString hbtn_css = QStringLiteral(
@@ -1154,7 +1170,18 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    QMenu* view = menuBar()->addMenu(word("menu_view", "View"));
+    QMenuBar* bar = menuBar();
+    const QString appLabel = program_name.isEmpty() ? QStringLiteral("System Settings") : program_name;
+    AppMenuBuilder::addAppMenu(bar, this, {
+        appLabel,
+        QStringLiteral("%1 — Configure your Mavernix desktop.").arg(appLabel),
+        sidebar_mode ? FinderEra::BigSur : FinderEra::Yosemite,
+        {},
+        {},
+        QString(),
+    });
+
+    QMenu* view = bar->addMenu(word("menu_view", "View"));
     back_action = view->addAction(
         word("menu_back", "Back"), QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), this, [this]() { stepInHistory(-1); });
     forward_action = view->addAction(word("menu_forward", "Forward"), QKeySequence(Qt::CTRL | Qt::Key_BracketRight),
@@ -1191,6 +1218,9 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
     window->addAction(
         word("menu_minimize", "Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), this, &QWidget::showMinimized);
     window->addAction(word("menu_close", "Close"), QKeySequence::Close, this, &QWidget::close);
+
+    AppMenuBuilder::addHelpMenu(bar, this, appLabel,
+                                QStringLiteral("Use Ctrl+F to search settings, Ctrl+[ / Ctrl+] to go back and forward."));
 }
 
 QWidget* SettingsWindow::makePane(const QString& name)
@@ -1706,4 +1736,45 @@ void SettingsWindow::closeEvent(QCloseEvent* event)
     }
     saveSidebarHeight();
     QMainWindow::closeEvent(event);
+}
+
+void SettingsWindow::applyLiveTheme(const AppThemeSpec& spec)
+{
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    setPalette(QApplication::palette());
+    if (auto* right_col = findChild<QWidget*>(QStringLiteral("settingsRightCanvas")))
+    {
+        QPalette right_pal = right_col->palette();
+        right_pal.setColor(QPalette::Window, SettingsUI::canvasColor(palette()));
+        right_col->setPalette(right_pal);
+        right_col->setStyleSheet(SettingsUI::modernControlStyleSheet(palette()));
+    }
+    if (sidebar)
+    {
+        QPalette side_pal = sidebar->palette();
+        side_pal.setColor(QPalette::Window, SettingsUI::sidebarColor(palette()));
+        sidebar->setPalette(side_pal);
+        sidebar->applyUnifiedChrome(spec);
+        const QString savedStyle =
+            choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
+        const QString savedTone =
+            choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style_tone")).toString().trimmed().toLower();
+        sidebar->setIconStyle(savedStyle, savedTone, spec.accent);
+        sidebar->update();
+    }
+    if (header_traffic_lights)
+    {
+        const bool sidebar_has_lights = sidebar_mode && sidebar && (spec.buttonSide == QLatin1String("left"));
+        header_traffic_lights->setTheme(spec);
+        header_traffic_lights->setVisible(spec.unifiedChrome && !sidebar_has_lights);
+    }
+    for (UnifiedChrome::UnifiedTitleDragFilter* df : header_drag_filters)
+    {
+        if (df)
+        {
+            df->setEnabled(spec.unifiedChrome);
+            df->setDoubleClickAction(spec.titleDoubleClick);
+        }
+    }
+    update();
 }

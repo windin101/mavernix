@@ -139,6 +139,14 @@ def apply_accent_color(theme, accent_name):
             else:
                 panel["title_highlight"] = {"color": hex_color}
 
+    about = out.get("about")
+    if isinstance(about, dict):
+        about["accent_color"] = hex_color
+
+    help_search = out.get("help_search")
+    if isinstance(help_search, dict):
+        help_search["focus_border_color"] = hex_color
+
     return out
 
 
@@ -226,6 +234,24 @@ def read_theme(folder):
         fail(f"{folder / THEME_FILE}: {error}")
 
 
+def resolve_base_name(based_on, _seen=None):
+    """Resolve `based_on` (a theme name string or fallback list of names)
+    to the first available theme name, or the last candidate if none exist."""
+    if based_on is None:
+        return None
+    if isinstance(based_on, str):
+        return based_on
+    if isinstance(based_on, list):
+        candidates = [item for item in based_on if isinstance(item, str) and item]
+        if not candidates:
+            return None
+        for item in candidates:
+            if theme_available(item, _seen=_seen):
+                return item
+        return candidates[-1]
+    return None
+
+
 def theme_chain(name):
     """The folders of the theme and of every theme below it, the theme's own first."""
     chain = []
@@ -238,19 +264,19 @@ def theme_chain(name):
         if folder in chain:
             fail(f"{folder / THEME_FILE} is based on itself, through based_on")
         chain.append(folder)
-        name = read_theme(folder).get("based_on")
+        name = resolve_base_name(read_theme(folder).get("based_on"))
     return chain
 
 
-def theme_available(name):
+def theme_available(name, _seen=None):
     """Whether the theme called `name`, and every theme it is based on, is there."""
-    seen = []
+    seen = set(_seen) if _seen is not None else set()
     while name is not None:
         folder = theme_directory(name)
         if folder is None or folder in seen:
             return False
-        seen.append(folder)
-        name = read_theme(folder).get("based_on")
+        seen.add(folder)
+        name = resolve_base_name(read_theme(folder).get("based_on"), _seen=seen)
     return True
 
 

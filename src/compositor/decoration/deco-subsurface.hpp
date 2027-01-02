@@ -20,6 +20,7 @@ class simple_decorator_t : public wf::custom_data_t
     // For the destructor: a transaction can keep the toplevel (and this)
     // alive after the window is gone, leaving `view` dangling.
     std::weak_ptr<wf::toplevel_view_interface_t> view_while_alive;
+    const bool unified_chrome;
     std::shared_ptr<simple_decoration_node_t> deco;
     // Not used for a fullscreen window, or when it cannot draw.
     std::shared_ptr<corner_clip_transformer_t> corner_clip;
@@ -31,7 +32,7 @@ class simple_decorator_t : public wf::custom_data_t
 
   public:
     /** @param tool_bar_joined  The window matches the plugin's joined_views. */
-    simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined);
+    simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined, bool unified_chrome = false);
     ~simple_decorator_t();
     wf::decoration_margins_t get_margins(const wf::toplevel_state_t& state);
 };

@@ -10,7 +10,7 @@ choices, the desktop for the time of day takes its place (theme_schedule.py).
 import datetime
 import sys
 
-from theme_schedule import wanted_desktop
+from theme_schedule import resolve_coords, wanted_desktop
 from user_choices import (default_desktop_path, desktop_available, desktops_sharing_choices, find_desktop_config,
                           load_desktop_config, user_config_dir, with_user_choices)
 
@@ -43,8 +43,9 @@ def for_time_of_day(name, now=None):
     `name`."""
     config_path = find_desktop_config(name)
     config = with_user_choices(load_desktop_config(config_path), config_path)
-    now = now or datetime.datetime.now()
-    wanted = wanted_desktop(config.get("theme_schedule"), now.hour * 60 + now.minute)
+    now = now or datetime.datetime.now().astimezone()
+    wanted = wanted_desktop(config.get("theme_schedule"), now.hour * 60 + now.minute,
+                            now=now, coords=resolve_coords(config))
     if wanted is None or wanted == name or not can_start(wanted) or wanted not in desktops_sharing_choices(config_path):
         return name
     return wanted

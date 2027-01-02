@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "reminders-window.hpp"
 #include "google-token.hpp"
 #include "window-state.hpp"
@@ -1170,6 +1172,14 @@ void RemindersWindow::saveUiState()
 void RemindersWindow::setupMenuBar()
 {
     auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("Reminders"),
+        QStringLiteral("Reminders — Manage Google Tasks and Microsoft To Do lists on Mavernix."),
+        m_theme.era,
+        [this]() { promptPreferences(); },
+        {},
+        QString(),
+    });
 
     auto* fileMenu = bar->addMenu(QStringLiteral("File"));
     auto* newRemAct = fileMenu->addAction(QStringLiteral("New Reminder"));
@@ -1209,11 +1219,6 @@ void RemindersWindow::setupMenuBar()
     auto* refreshAct = fileMenu->addAction(QStringLiteral("Refresh"));
     refreshAct->setShortcut(QKeySequence::Refresh);
     connect(refreshAct, &QAction::triggered, &m_client, &RemindersClient::refreshAll);
-
-    fileMenu->addSeparator();
-    m_actPrefs = fileMenu->addAction(QStringLiteral("Preferences\u2026"));
-    m_actPrefs->setShortcut(QKeySequence::Preferences);
-    connect(m_actPrefs, &QAction::triggered, this, &RemindersWindow::promptPreferences);
 
     fileMenu->addSeparator();
     auto* closeAct = fileMenu->addAction(QStringLiteral("Close Window"));
@@ -1310,6 +1315,9 @@ void RemindersWindow::setupMenuBar()
     m_actShowCompletedTile = addTileToggle(QStringLiteral("Completed"), &m_store.showCompletedTile);
 
     updateActionStates();
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("Reminders"),
+                                QStringLiteral("Use Cmd+N to add a reminder and Cmd+Shift+N to create a new list."));
 }
 
 void RemindersWindow::setupUi()
@@ -1332,6 +1340,19 @@ void RemindersWindow::setupUi()
     auto* sideOuter = new QVBoxLayout(sideCard);
     sideOuter->setContentsMargins(0, 0, 0, 0);
     sideOuter->setSpacing(0);
+
+    auto* sbTrafficRow = new QWidget(sideCard);
+    sbTrafficRow->setObjectName(QStringLiteral("unifiedSidebarTrafficRow"));
+    auto* sbTrLay = new QHBoxLayout(sbTrafficRow);
+    sbTrLay->setContentsMargins(10, 8, 8, 2);
+    sbTrLay->setSpacing(0);
+    auto* remSbLights = new UnifiedChrome::TrafficLightsWidget(sbTrafficRow);
+    remSbLights->setObjectName(QStringLiteral("unifiedSidebarTrafficLights"));
+    sbTrLay->addWidget(remSbLights);
+    sbTrLay->addStretch(1);
+    sbTrafficRow->setVisible(false);
+    sideOuter->addWidget(sbTrafficRow);
+    new UnifiedChrome::UnifiedTitleDragFilter(sbTrafficRow, this);
 
     m_sidebarScroll = new QScrollArea(sideCard);
     m_sidebarScroll->setWidgetResizable(true);
@@ -1534,6 +1555,7 @@ void RemindersWindow::setupUi()
 
     // --- Right content pane ---
     auto* mainPane = new QWidget(m_splitter);
+    mainPane->setObjectName(QStringLiteral("remMainPane"));
     auto* mainLayout = new QVBoxLayout(mainPane);
     mainLayout->setContentsMargins(0, 0, 0, 6);
     mainLayout->setSpacing(0);
@@ -1543,6 +1565,10 @@ void RemindersWindow::setupUi()
     auto* tb = new QHBoxLayout(m_toolbar);
     tb->setContentsMargins(12, 8, 12, 8);
     tb->setSpacing(6);
+    auto* remLights = new UnifiedChrome::TrafficLightsWidget(m_toolbar);
+    remLights->setObjectName(QStringLiteral("unifiedToolbarTrafficLights"));
+    tb->addWidget(remLights);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_toolbar, this);
 
     m_sidebarToggleBtn = new QToolButton(m_toolbar);
     m_sidebarToggleBtn->setText(QStringLiteral("Sidebar"));
@@ -1650,6 +1676,7 @@ void RemindersWindow::setupUi()
 
     // Quick-add row
     auto* addWrap = new QWidget(mainPane);
+    addWrap->setObjectName(QStringLiteral("remQuickAddBar"));
     auto* addBar = new QHBoxLayout(addWrap);
     addBar->setContentsMargins(18, 6, 18, 6);
     addBar->setSpacing(8);
@@ -1966,6 +1993,28 @@ void RemindersWindow::setupInspectorPanel()
 void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    const bool showSbLights = spec.unifiedChrome && m_store.showSidebar && (spec.buttonSide == QLatin1String("left"));
+    const bool showTbLights = spec.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showTbLights);
+    }
+    for (auto* df : findChildren<UnifiedChrome::UnifiedTitleDragFilter*>())
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     m_accentHex = spec.accent.isValid() ? spec.accent.name(QColor::HexRgb) : resolveMavernixAccentHex();
 
     QPalette pal = palette();
@@ -1986,6 +2035,8 @@ void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
     const QString mainWinBg = isGlass ? finderCssColor(spec.contentBg) : finderCssColor(spec.windowBg);
     setStyleSheet(finderMenuStylesheet(spec) +
                   QStringLiteral("QMainWindow { background-color: %1; }"
+                                 "QWidget#remMainPane, QWidget#remQuickAddBar { background-color: %9; }"
+                                 "QWidget#remMainPane > QLabel { background: transparent; }"
                                  "QMenuBar { background-color: %2; color: %3; border-bottom: %4; }"
                                  "QMenuBar::item:selected { background-color: %5; color: %6; }"
                                  "QSplitter::handle { background-color: %7; width: %8px; }")
@@ -1996,7 +2047,8 @@ void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
                            finderCssColor(spec.menuHighlightBg),
                            finderCssColor(spec.menuHighlightText),
                            isGlass ? QStringLiteral("transparent") : divCss)
-                      .arg(isGlass ? 4 : 1));
+                      .arg(isGlass ? 4 : 1)
+                      .arg(finderCssColor(spec.contentBg)));
 
     if (auto* hostOuter = qobject_cast<QVBoxLayout*>(m_sidebar->layout()))
     {
@@ -2090,7 +2142,7 @@ void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
         QStringLiteral("QPushButton { color: %1; font-size: 12px; font-weight: 600; border: none; background: transparent; padding: 0 4px; }")
             .arg(m_accentHex));
     m_statusLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 12px;").arg(finderCssColor(spec.mutedText)));
+        QStringLiteral("color: %1; font-size: 12px; background: transparent;").arg(finderCssColor(spec.mutedText)));
 
     applyFinderComboPalette(m_sortCombo, spec);
     applyFinderComboPalette(m_quickDueCombo, spec);
@@ -2286,6 +2338,20 @@ void RemindersWindow::toggleSidebar()
 {
     m_store.showSidebar = !m_store.showSidebar;
     m_sidebar->setVisible(m_store.showSidebar);
+    const bool showSbLights = m_theme.unifiedChrome && m_store.showSidebar && (m_theme.buttonSide == QLatin1String("left"));
+    const bool showTbLights = m_theme.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setVisible(showTbLights);
+    }
     syncMenuChecks();
     RemindersStoreUtil::saveStore(m_store);
 }

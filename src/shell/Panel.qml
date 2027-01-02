@@ -92,14 +92,75 @@ PanelWindow {
         target: panel
     }
 
+    readonly property var panelHideLooks: (settings.theme.animation ?? ({})).panel_hide ?? ({})
+    readonly property string autoHideMode: choices?.value("panel", "auto_hide") ?? layout.auto_hide ?? "never"
+    readonly property bool shouldAutoHide:
+        (autoHideMode === "always")
+        || (autoHideMode === "fullscreen" && (ToplevelManager.activeToplevel?.fullscreen ?? false))
+    property bool autoHideRevealed: false
+    readonly property bool reduceMotion: choices?.value("accessibility", "reduce_motion") ?? false
+    readonly property bool panelHidden: shouldAutoHide && !autoHideRevealed && !menuShowing
+
+    exclusiveZone: shouldAutoHide ? 0 : implicitHeight
+
+    Timer {
+        id: showTimer
+        interval: panel.panelHideLooks.show_delay_ms ?? 80
+        onTriggered: panel.autoHideRevealed = true
+    }
+    Timer {
+        id: hideTimer
+        interval: panel.panelHideLooks.hide_delay_ms ?? 350
+        onTriggered: {
+            if (!panel.menuShowing) {
+                panel.autoHideRevealed = false
+            }
+        }
+    }
+    HoverHandler {
+        id: panelHover
+        onHoveredChanged: {
+            if (!panel.shouldAutoHide) return
+            if (hovered) {
+                hideTimer.stop()
+                if (!panel.autoHideRevealed) showTimer.restart()
+            } else {
+                showTimer.stop()
+                if (panel.autoHideRevealed && !panel.menuShowing) hideTimer.restart()
+            }
+        }
+    }
+
     // Hides the panel's contents and input but keeps its reserved strip, so
     // windows do not move (for full-screen overlays such as the app grid).
     property bool concealed: false
-    contentItem.opacity: concealed ? 0 : 1
+    contentItem.y: panelHidden ? (panel.atBottom ? panel.height - 2 : -(panel.height - 2)) : 0
+    Behavior on contentItem.y {
+        enabled: !panel.reduceMotion
+        NumberAnimation {
+            duration: panel.panelHideLooks.duration_ms ?? 160
+            easing.type: Easing.OutCubic
+        }
+    }
+    contentItem.opacity: concealed ? 0 : (panelHidden ? 0.01 : 1)
+    Behavior on contentItem.opacity {
+        enabled: !panel.reduceMotion
+        NumberAnimation {
+            duration: panel.panelHideLooks.duration_ms ?? 160
+            easing.type: Easing.OutCubic
+        }
+    }
     Region {
         id: nothing
     }
-    mask: concealed ? nothing : null
+    Region {
+        id: revealStrip
+        x: 0
+        y: panel.atBottom ? panel.height - 2 : 0
+        width: panel.width
+        height: 2
+    }
+    mask: concealed ? nothing : (panelHidden ? revealStrip : null)
 
     readonly property bool translucentMenuBar:
         choices?.value("panel", "translucent_menu_bar") ?? layout.translucent_menu_bar ?? false

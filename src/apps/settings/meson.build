@@ -9,7 +9,7 @@ moc_sources = qt.compile_moc(
         'shortcut-recorder.hpp', 'compositor-link.hpp', 'input-sources-pane.hpp', 'icon-chooser.hpp', 'startup-pane.hpp', 'display-modes.hpp', 'screen-arrangement.hpp',
         'notifications-pane.hpp', 'datetime-pane.hpp', 'search-pane.hpp', 'users-pane.hpp',
         'avatar-picker.hpp', 'printers-pane.hpp', 'accessibility-pane.hpp', 'google-account.hpp', 'microsoft-account.hpp', 'accounts-pane.hpp',
-        '../common/pkg-backend.hpp', 'updates-pane.hpp'],
+        '../common/app-theme.hpp', '../common/unified-chrome.hpp', '../common/pkg-backend.hpp', 'updates-pane.hpp'],
     dependencies: qt_widgets,
 )
 
@@ -78,6 +78,9 @@ executable(
         'avatar-picker.cpp',
         'printers-pane.cpp',
         'accessibility-pane.cpp',
+        '../common/app-theme.cpp',
+        '../common/app-menu-builder.cpp',
+        '../common/unified-chrome.cpp',
         '../common/oauth-common.cpp',
         '../common/secret-store.cpp',
         '../common/dynamic-wallpaper.cpp',

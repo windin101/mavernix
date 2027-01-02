@@ -14,6 +14,7 @@ StatusItem {
         id: ccPopoverComponent
         ControlCenterPopover {
             panel: ccStatusItem.panel
+            confirmDialog: ccStatusItem.panel?.confirmDialog ?? null
         }
     }
 

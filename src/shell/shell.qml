@@ -18,9 +18,22 @@ ShellRoot {
         path: Quickshell.env("DESKTOP_SHELL_SETTINGS")
         // Every component needs the settings from its first moment.
         blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
+        onTextChanged: {
+            const raw = text()
+            if (!raw) return
+            try {
+                const parsed = JSON.parse(raw)
+                if (parsed && typeof parsed === "object") {
+                    shell.settings = parsed
+                }
+            } catch (e) {
+            }
+        }
     }
 
-    readonly property var settings: JSON.parse(settingsFile.text())
+    property var settings: JSON.parse(settingsFile.text())
 
 
     // The screen for the panel, dock and overlays: [display] main_screen, else
@@ -50,6 +63,7 @@ ShellRoot {
             choices: userChoices
             extensionHost: extensions
             screenTimeTracker: screenTime
+            sounds: sounds
             shellRoot: shell
             hasActiveWindow: activeWindow.appId !== ""
             editWidgetsMode: widgetGallery.open
@@ -238,6 +252,7 @@ ShellRoot {
         screen: shell.mainScreen
         settings: shell.settings
         choices: userChoices
+        shell: shell
         onMinimizedChosen: window => dock.bringBack(window)
     }
 
@@ -246,6 +261,12 @@ ShellRoot {
         screen: shell.mainScreen
         settings: shell.settings
         choices: userChoices
+        shell: shell
+        clipboardHistory: clipboardHistory
+    }
+
+    ClipboardHistory {
+        id: clipboardHistory
     }
 
     NotificationList {
@@ -339,18 +360,47 @@ ShellRoot {
     LockScreen {
         id: lockScreen
         settings: shell.settings
+        choices: userChoices
         desktopFill: shell.desktopFill
+    }
+
+    ScreenSaver {
+        id: screenSaver
+        settings: shell.settings
+        choices: userChoices
+        desktopFill: shell.desktopFill
+    }
+
+    ScreenshotToolbar {
+        id: screenshotToolbar
+        screen: shell.mainScreen
+        settings: shell.settings
+        choices: userChoices
+        sounds: sounds
+        screenFlash: screenFlash
+        activeWindow: activeWindow
+    }
+
+    Variants {
+        model: Quickshell.screens
+        NightShiftOverlay {
+            required property var modelData
+            screen: modelData
+            choices: userChoices
+        }
     }
 
     Idle {
         choices: userChoices
         lockScreen: lockScreen
+        screenSaver: screenSaver
     }
 
     ThemeSchedule {
         settings: shell.settings
         choices: userChoices
         banners: banners
+        coords: shell.dynamicCoords
     }
 
     Authentication {
@@ -372,7 +422,12 @@ ShellRoot {
         : 0
 
     function toggleDoNotDisturb() {
-        userChoices.set("notifications", "do_not_disturb", !banners.dndManual)
+        if (banners.doNotDisturbActive) {
+            userChoices.set("notifications", "focus_mode", "")
+            userChoices.set("notifications", "do_not_disturb", false)
+        } else {
+            userChoices.set("notifications", "do_not_disturb", true)
+        }
     }
 
     function tileWindow(preset) {
@@ -406,7 +461,16 @@ ShellRoot {
         } else if (action === "media_play_pause" || action === "media_next" || action === "media_previous") {
             controlMedia(action)
         } else if (action === "lock") {
+            screenSaver.stop()
             lockScreen.lock()
+        } else if (action === "screensaver") {
+            screenSaver.start()
+        } else if (action === "screenshot_toolbar") {
+            screenshotToolbar.openToolbar()
+        } else if (action === "screenshot_full") {
+            screenshotToolbar.captureFullNow()
+        } else if (action === "screenshot_selection") {
+            screenshotToolbar.captureSelectionNow()
         } else if (action === "notification_list") {
             notificationList.toggle()
         } else if (action === "search") {
@@ -421,14 +485,42 @@ ShellRoot {
             programSwitcher.step(1)
         } else if (action === "switch_program_back") {
             programSwitcher.step(-1)
+        } else if (action === "switch_window") {
+            switchAppWindow()
         } else if (action === "empty_trash") {
             dock.emptyTrash()
         } else if (action === "quit_app") {
             quitActiveApp()
+        } else if (action === "hide_app") {
+            hideActiveApp()
+        } else if (action === "hide_others") {
+            hideOtherApps()
+        } else if (action === "show_all_apps") {
+            showAllApps()
         } else if (action === "force_quit") {
             forceQuitDialog.showDialog()
         } else if (action === "center_window") {
             tileWindow("center")
+        } else if (action === "tile_left") {
+            tileWindow("left")
+        } else if (action === "tile_right") {
+            tileWindow("right")
+        } else if (action === "tile_top") {
+            tileWindow("top")
+        } else if (action === "tile_bottom") {
+            tileWindow("bottom")
+        } else if (action === "tile_top_left") {
+            tileWindow("top_left")
+        } else if (action === "tile_top_right") {
+            tileWindow("top_right")
+        } else if (action === "tile_bottom_left") {
+            tileWindow("bottom_left")
+        } else if (action === "tile_bottom_right") {
+            tileWindow("bottom_right")
+        } else if (action === "fill_window") {
+            tileWindow("fill")
+        } else if (action === "restore_window") {
+            tileWindow("restore")
         } else if (action === "edit_widgets") {
             widgetGallery.open = !widgetGallery.open
         } else {
@@ -459,6 +551,100 @@ ShellRoot {
         } else if (action === "media_previous" && player.canGoPrevious) {
             player.previous()
         }
+    }
+
+    // --- True macOS Hide state & same-app window cycling ------------------------
+
+    property var hiddenWindows: []
+
+    function pruneHiddenWindows() {
+        const live = ToplevelManager.toplevels.values
+        const kept = hiddenWindows.filter(w => live.includes(w) && w.minimized)
+        if (kept.length !== hiddenWindows.length) {
+            hiddenWindows = kept
+        }
+    }
+
+    function isWindowHidden(w) {
+        return hiddenWindows.includes(w)
+    }
+
+    function hasHiddenWindowsForApp(appId) {
+        if (!appId) return false
+        const live = ToplevelManager.toplevels.values
+        return hiddenWindows.some(w => live.includes(w) && w.minimized && w.appId === appId)
+    }
+
+    function hideApp(appId) {
+        const active = ToplevelManager.activeToplevel
+        const next = hiddenWindows.slice()
+        for (const w of ToplevelManager.toplevels.values) {
+            const match = (appId !== "" && w.appId === appId) || (appId === "" && w === active)
+            if (match && !w.minimized) {
+                if (!next.includes(w)) {
+                    next.push(w)
+                }
+                w.minimized = true
+            }
+        }
+        hiddenWindows = next
+    }
+
+    function hideActiveApp() {
+        const active = ToplevelManager.activeToplevel
+        if (active === null) return
+        hideApp(active.appId ?? "")
+    }
+
+    function hideOtherApps() {
+        const active = ToplevelManager.activeToplevel
+        if (active === null) return
+        const keepId = active.appId ?? ""
+        const next = hiddenWindows.slice()
+        for (const w of ToplevelManager.toplevels.values) {
+            const same = (keepId !== "" && w.appId === keepId) || w === active
+            if (!same && !w.minimized) {
+                if (!next.includes(w)) {
+                    next.push(w)
+                }
+                w.minimized = true
+            }
+        }
+        hiddenWindows = next
+    }
+
+    function unhideApp(appId) {
+        if (!appId) return false
+        const live = ToplevelManager.toplevels.values
+        const toRestore = hiddenWindows.filter(w => live.includes(w) && w.appId === appId)
+        if (toRestore.length === 0) return false
+        hiddenWindows = hiddenWindows.filter(w => !toRestore.includes(w))
+        for (const w of toRestore) {
+            w.minimized = false
+        }
+        toRestore[toRestore.length - 1].activate()
+        return true
+    }
+
+    function showAllApps() {
+        hiddenWindows = []
+        for (const w of ToplevelManager.toplevels.values) {
+            if (w.minimized) {
+                w.minimized = false
+            }
+        }
+    }
+
+    function switchAppWindow() {
+        const active = ToplevelManager.activeToplevel
+        if (active === null) return
+        const appId = active.appId ?? ""
+        if (appId === "") return
+        const sameApp = ToplevelManager.toplevels.values.filter(w => w.appId === appId && !w.minimized)
+        if (sameApp.length <= 1) return
+        const idx = sameApp.indexOf(active)
+        const next = sameApp[(idx + 1) % sameApp.length]
+        next.activate()
     }
 
     // Asks every window of the active window's program to close; the

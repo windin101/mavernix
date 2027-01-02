@@ -197,6 +197,11 @@ QVariant Choices::defaultOf(const QString& table, const QString& key) const
     return settings.value(QStringLiteral("shortcut_defaults")).toMap().value(table).toMap().value(key);
 }
 
+QVariant Choices::defaultConfigValue(const QString& table, const QString& key) const
+{
+    return settings.value(QStringLiteral("default_config")).toMap().value(table).toMap().value(key);
+}
+
 QVariantMap Choices::themeTable(const QString& table) const
 {
     return settings.value(QStringLiteral("theme")).toMap().value(table).toMap();

@@ -12,6 +12,8 @@ version brings it something. Does nothing when nested in another desktop.
 
 import json
 import os
+import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -283,6 +285,36 @@ def offer_new_theme_imports():
     start(["mavernix-theme-installer", "--whats-new"])
 
 
+SAFE_APP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def reopen_saved_windows():
+    """Relaunches applications saved when the user agreed to Reopen Windows."""
+    state_home = os.environ.get("XDG_STATE_HOME") or str(pathlib.Path.home() / ".local" / "state")
+    manifest = pathlib.Path(state_home) / "mavernix" / "reopen-apps.json"
+    if not manifest.is_file():
+        return []
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest.unlink(missing_ok=True)
+        return []
+    manifest.unlink(missing_ok=True)
+    apps = data.get("apps", []) if isinstance(data, dict) else []
+    launched = []
+    gtk_launch = shutil.which("gtk-launch")
+    for app_id in apps:
+        if not isinstance(app_id, str) or not SAFE_APP_ID_RE.fullmatch(app_id) or app_id in (".", ".."):
+            continue
+        if gtk_launch:
+            start([gtk_launch, app_id])
+            launched.append(app_id)
+        elif shutil.which(app_id):
+            start([app_id])
+            launched.append(app_id)
+    return launched
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -301,6 +333,7 @@ def main():
     if config.get("session", {}).get("users_autostart", True):
         start_users_programs()
     launch_setup_assistant_if_needed()
+    reopen_saved_windows()
     offer_new_theme_imports()
 
 

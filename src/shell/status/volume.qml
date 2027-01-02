@@ -74,6 +74,15 @@ StatusItem {
         const slider = entry(sliderId, "", false)
         slider.slider = mutedAtOpening ? 0 : loudnessAtOpening
         const items = [slider, separator]
+        if (item.altHeldOnOpen) {
+            if (Pipewire.defaultAudioSink !== null) {
+                items.push(entry(0, "Sink: " + Pipewire.defaultAudioSink.name, false))
+            }
+            if (Pipewire.defaultAudioSource !== null) {
+                items.push(entry(0, "Source: " + Pipewire.defaultAudioSource.name, false))
+            }
+            items.push(separator)
+        }
 
         if (outputs.length > 0) {
             items.push(entry(0, words.output_label ?? "Output Device:", false))

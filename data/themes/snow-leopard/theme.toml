@@ -211,4 +211,58 @@ button_default_pressed = { gradient = ["#4d90e2", "#1e5aba"], radius = 5, border
 background = "#ececec"
 
 [lock]
+layout = "center_card"
 backdrop_veil = { gradient = ["#141038cc", "#080820e4"] }
+
+[help_search]
+background = "#ffffff"
+border_color = "#8c8c8c"
+focus_border_color = "#2874dc"
+text_color = "#14161a"
+placeholder_color = "#6e6e73"
+radius = 4
+
+[apps]
+chrome_style = "separate"
+window_bg = "#d1d3d8"
+content_bg = "#ffffff"
+alt_row_bg = "#f2f5fa"
+sidebar_bg = "#d6dde6"
+sidebar_text = "#1e2430"
+sidebar_muted = "#586474"
+toolbar_top = "#dadce0"
+toolbar_bottom = "#b9bcc2"
+toolbar_border = "#80848c"
+divider = "#aab0b8"
+text_color = "#14161a"
+muted_text = "#5a5f66"
+button_bg = "#f5f6f8"
+button_hover = "#ffffff"
+button_active = "#c2c6d0"
+button_border = "#82868e"
+search_bg = "#ffffff"
+search_border = "#8a8e96"
+menu_radius = 5
+sidebar_icon_size = 16
+toolbar_height = 38
+
+[control_center]
+corner_radius = 10
+card_radius = 6
+background = { color = "#e4e4e4f2", border = { width = 1, color = "#0000002e" } }
+card_background = { color = "#f8f8f8ff", border = { width = 1, color = "#0000001e" } }
+text_color = "#14161a"
+secondary_text_color = "#5a5f66"
+accent_color = "#2874dc"
+tile_idle_color = "#00000014"
+slider_track_color = "#00000020"
+
+[notifications.list]
+presentation = "push_drawer"
+
+[screenshot_toolbar]
+background = { color = "#e4e4e4f0", radius = 10, border = { width = 1, color = "#82868eaa" } }
+text_color = "#14161a"
+active_background = { color = "#2874dc30", radius = 6 }
+button_hover = { color = "#00000014", radius = 6 }
+accent_color = "#2874dc"

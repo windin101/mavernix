@@ -12,6 +12,7 @@
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.SystemTray
 import ".."
@@ -66,6 +67,29 @@ StatusItem {
     // The networks look for others only while the menu is open, as scanning
     // costs power; a scan started by someone else is left alone.
     property bool startedScanning: false
+    property string diagIp: ""
+
+    Process {
+        id: ipLookup
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const line = text.split("\n").map(l => l.trim()).find(l => l !== "") ?? ""
+                item.diagIp = line
+            }
+        }
+    }
+
+    onOpening: {
+        if (item.altHeldOnOpen) {
+            const dev = item.cable ?? item.wireless
+            if (dev !== null && (dev.name ?? "") !== "") {
+                item.diagIp = ""
+                ipLookup.running = false
+                ipLookup.command = ["nmcli", "-t", "-g", "IP4.ADDRESS", "device", "show", dev.name]
+                ipLookup.running = true
+            }
+        }
+    }
     onOpenChanged: {
         if (wireless === null || trayProgram !== null) {
             return
@@ -140,6 +164,22 @@ StatusItem {
 
     readonly property var ownMenu: {
         const items = []
+        if (item.altHeldOnOpen) {
+            const dev = cable ?? wireless
+            if (dev !== null) {
+                items.push(entry(0, "Interface: " + dev.name, false))
+            }
+            if (wireless !== null && wirelessNetwork !== null) {
+                items.push(entry(0, "Signal: " + Math.round(wirelessNetwork.signalStrength * 100) + "%", false))
+                items.push(entry(0, "Security: " + (isOpen(wirelessNetwork) ? "Open" : "Encrypted"), false))
+            }
+            if (item.diagIp !== "") {
+                items.push(entry(0, "IP Address: " + item.diagIp, false))
+            }
+            if (items.length > 0) {
+                items.push(separator)
+            }
+        }
         if (cable !== null) {
             items.push(entry(0, (words.cable_label ?? "Connected by cable: %1").replace("%1", cable.name), false))
         }

@@ -76,14 +76,27 @@ StatusItem {
     }
     readonly property bool hasSettings: (wishes.settings_command ?? []).length > 0
     menuItems: {
-        const items = [
+        const items = []
+        if (item.altHeldOnOpen && present) {
+            if (battery.healthSupported && battery.healthPercentage > 0) {
+                items.push(line(10, "Health: " + Math.round(battery.healthPercentage) + "%"))
+            }
+            if (battery.changeRate > 0) {
+                items.push(line(11, "Rate: " + battery.changeRate.toFixed(1) + " W"))
+            }
+            if (items.length > 0) {
+                items.push({ id: 12, label: "", enabled: false, separator: true,
+                             checkable: false, checked: false, shortcut: [], children: [] })
+            }
+        }
+        items.push(
             line(0, stateLine),
             line(1, sourceLine),
             { id: 2, label: "", enabled: false, separator: true,
               checkable: false, checked: false, shortcut: [], children: [] },
             { id: 3, label: wishes.show_percentage_label ?? "Show percentage", enabled: true,
               separator: false, checkable: true, checked: showsPercentage, shortcut: [], children: [] }
-        ]
+        )
         if (hasSettings) {
             items.push({ id: 4, label: wishes.settings_label ?? "Open Energy Preferences…", enabled: true,
                          separator: false, checkable: false, checked: false, shortcut: [], children: [] })

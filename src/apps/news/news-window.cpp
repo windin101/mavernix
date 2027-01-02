@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "news-window.hpp"
 #include "window-state.hpp"
 
@@ -26,6 +28,8 @@
 #include <QListWidget>
 #include <QMediaPlayer>
 #include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -515,27 +519,11 @@ NewsWindow::NewsWindow(NewsBackend::NewsStore* store, const QString& initialView
     });
 
     buildUi();
+    buildMenuBar();
     wireStoreSignals();
     rebuildSidebar();
     applyTheme(m_theme);
     connect(&m_themeEngine, &FinderThemeEngine::themeChanged, this, &NewsWindow::applyTheme);
-
-    // Keyboard shortcuts
-    auto* toggleSc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+S")), this);
-    connect(toggleSc, &QShortcut::activated, this, &NewsWindow::toggleSidebar);
-    auto* refreshSc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this);
-    connect(refreshSc, &QShortcut::activated, this, [this]() {
-        if (m_store && !m_store->isRefreshing())
-        {
-            m_store->refreshAll();
-        }
-    });
-    auto* findSc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+F")), this);
-    connect(findSc, &QShortcut::activated, this, [this]() {
-        if (!m_sidebarVisible) toggleSidebar();
-        m_searchEdit->setFocus();
-        m_searchEdit->selectAll();
-    });
 
     // Honor optional CLI launch argument.
     const QString viewLower = initialView.trimmed().toLower();
@@ -591,6 +579,61 @@ NewsWindow::NewsWindow(NewsBackend::NewsStore* store, const QString& initialView
     }
 }
 
+void NewsWindow::buildMenuBar()
+{
+    auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("News"),
+        QStringLiteral("News — Open RSS/Atom news aggregator with Reader Mode and Audio briefings on Mavernix."),
+        m_theme.era,
+        [this]() { openRegionsSourcesDialog(); },
+        {},
+        QString(),
+    });
+
+    auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
+    auto* refreshAct = fileMenu->addAction(QStringLiteral("Refresh"));
+    refreshAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
+    connect(refreshAct, &QAction::triggered, this, [this]() {
+        if (m_store && !m_store->isRefreshing())
+        {
+            m_store->refreshAll();
+        }
+    });
+    fileMenu->addAction(QStringLiteral("Regions & Sources…"), this, [this]() { openRegionsSourcesDialog(); });
+    fileMenu->addAction(QStringLiteral("Notifications…"), this, &NewsWindow::openNotificationsDialog);
+    fileMenu->addSeparator();
+    auto* closeAct = fileMenu->addAction(QStringLiteral("Close Window"));
+    closeAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+W")));
+    connect(closeAct, &QAction::triggered, this, &QWidget::close);
+
+    auto* editMenu = bar->addMenu(QStringLiteral("&Edit"));
+    auto* findAct = editMenu->addAction(QStringLiteral("Find…"));
+    findAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+F")));
+    connect(findAct, &QAction::triggered, this, [this]() {
+        if (!m_sidebarVisible) toggleSidebar();
+        if (m_searchEdit)
+        {
+            m_searchEdit->setFocus();
+            m_searchEdit->selectAll();
+        }
+    });
+
+    auto* viewMenu = bar->addMenu(QStringLiteral("&View"));
+    auto* toggleAct = viewMenu->addAction(QStringLiteral("Toggle Sidebar"));
+    toggleAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+S")));
+    connect(toggleAct, &QAction::triggered, this, &NewsWindow::toggleSidebar);
+    viewMenu->addSeparator();
+    viewMenu->addAction(QStringLiteral("Back"), this, [this]() { stepHistory(-1); });
+    viewMenu->addAction(QStringLiteral("Forward"), this, [this]() { stepHistory(1); });
+
+    auto* winMenu = bar->addMenu(QStringLiteral("&Window"));
+    winMenu->addAction(QStringLiteral("Minimize"), QKeySequence(QStringLiteral("Ctrl+M")), this, &QWidget::showMinimized);
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("News"),
+                                QStringLiteral("Use Cmd+R to refresh stories, Cmd+F to search, and Opt+Cmd+S to toggle the sidebar."));
+}
+
 void NewsWindow::buildUi()
 {
     auto* central = new QWidget(this);
@@ -606,6 +649,18 @@ void NewsWindow::buildUi()
     auto* sbLay = new QVBoxLayout(m_sidebarCard);
     sbLay->setContentsMargins(10, 12, 10, 10);
     sbLay->setSpacing(8);
+
+    auto* trafficRow = new QWidget(m_sidebarCard);
+    trafficRow->setObjectName(QStringLiteral("unifiedSidebarTrafficRow"));
+    auto* trLay = new QHBoxLayout(trafficRow);
+    trLay->setContentsMargins(0, 0, 0, 0);
+    auto* newsLights = new UnifiedChrome::TrafficLightsWidget(trafficRow);
+    newsLights->setObjectName(QStringLiteral("unifiedSidebarTrafficLights"));
+    trLay->addWidget(newsLights);
+    trLay->addStretch(1);
+    trafficRow->setVisible(false);
+    sbLay->addWidget(trafficRow);
+    new UnifiedChrome::UnifiedTitleDragFilter(trafficRow, this);
 
     // Editorial masthead header inside sidebar
     auto* brandRow = new QHBoxLayout();
@@ -685,9 +740,14 @@ void NewsWindow::buildUi()
     m_toolbar = new QWidget(rightCol);
     m_toolbar->setObjectName(QStringLiteral("newsToolbar"));
     m_toolbar->setFixedHeight(48);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_toolbar, this);
     auto* tbLay = new QHBoxLayout(m_toolbar);
     tbLay->setContentsMargins(14, 6, 16, 6);
     tbLay->setSpacing(8);
+
+    auto* newsTbLights = new UnifiedChrome::TrafficLightsWidget(m_toolbar);
+    newsTbLights->setObjectName(QStringLiteral("unifiedToolbarTrafficLights"));
+    tbLay->addWidget(newsTbLights);
 
     m_sidebarToggleBtn = new QPushButton(m_toolbar);
     m_sidebarToggleBtn->setFixedSize(30, 28);
@@ -1219,6 +1279,28 @@ void NewsWindow::resizeEvent(QResizeEvent* event)
 void NewsWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    const bool showSbLights = spec.unifiedChrome && m_sidebarVisible && (spec.buttonSide == QLatin1String("left"));
+    const bool showTbLights = spec.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showTbLights);
+    }
+    for (auto* df : findChildren<UnifiedChrome::UnifiedTitleDragFilter*>())
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const bool isModernPill = (spec.era == FinderEra::LiquidGlass || spec.era == FinderEra::BigSur);
     const QColor newsAccent = newsAccentForTheme(spec);
@@ -1503,6 +1585,20 @@ void NewsWindow::toggleSidebar()
 {
     m_sidebarVisible = !m_sidebarVisible;
     m_sidebarCard->setVisible(m_sidebarVisible);
+    const bool showSbLights = m_theme.unifiedChrome && m_sidebarVisible && (m_theme.buttonSide == QLatin1String("left"));
+    const bool showTbLights = m_theme.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setVisible(showTbLights);
+    }
 }
 
 void NewsWindow::refreshCurrentView()

@@ -12,6 +12,7 @@
 #include "active-window.hpp"
 #include "application-menu.hpp"
 #include "bluetooth-agent.hpp"
+#include "clipboard-history.hpp"
 #include "desktop-aside.hpp"
 #include "desktop-volumes.hpp"
 #include "desktops.hpp"
@@ -24,6 +25,7 @@
 #include "google-workspace.hpp"
 #include "held-keys.hpp"
 #include "icon-files.hpp"
+#include "keyboard-backlight.hpp"
 #include "launcher-badges.hpp"
 #include "lid-watch.hpp"
 #include "live-calendar-icon.hpp"
@@ -73,6 +75,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<ActiveWindow>(uri, major_version, minor_version, "ActiveWindow");
     qmlRegisterType<ApplicationMenu>(uri, major_version, minor_version, "ApplicationMenu");
     qmlRegisterType<BluetoothAgent>(uri, major_version, minor_version, "BluetoothAgent");
+    qmlRegisterType<ClipboardHistory>(uri, major_version, minor_version, "ClipboardHistory");
     qmlRegisterType<DesktopAside>(uri, major_version, minor_version, "DesktopAside");
     qmlRegisterType<DesktopVolumes>(uri, major_version, minor_version, "DesktopVolumes");
     qmlRegisterType<Desktops>(uri, major_version, minor_version, "Desktops");
@@ -85,6 +88,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<GoogleWorkspace>(uri, major_version, minor_version, "GoogleWorkspace");
     qmlRegisterType<HeldKeys>(uri, major_version, minor_version, "HeldKeys");
     qmlRegisterType<IconFiles>(uri, major_version, minor_version, "IconFiles");
+    qmlRegisterType<KeyboardBacklight>(uri, major_version, minor_version, "KeyboardBacklight");
     qmlRegisterType<LauncherBadges>(uri, major_version, minor_version, "LauncherBadges");
     qmlRegisterType<LidWatch>(uri, major_version, minor_version, "LidWatch");
     qmlRegisterType<MainScreen>(uri, major_version, minor_version, "MainScreen");

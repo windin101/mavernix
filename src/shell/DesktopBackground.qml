@@ -18,6 +18,7 @@ PanelWindow {
     property var choices: null
     property var extensionHost: null
     property var screenTimeTracker: null
+    property var sounds: null
     property var shellRoot: null
     property bool hasActiveWindow: false
     property bool editWidgetsMode: false
@@ -152,6 +153,7 @@ PanelWindow {
             settings: background.settings
             userChoices: background.choices
             screen: background.screen
+            sounds: background.sounds
             onEditWidgetsRequested: background.editWidgetsRequested()
         }
     }

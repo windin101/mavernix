@@ -10,8 +10,22 @@ Item {
     required property var panel
     required property var applicationMenus
     property var helpItems: []
+    property var syntheticActionHandler: null
 
     readonly property var looks: panel.settings.theme.menu
+    readonly property var controlsLooks: panel.settings.theme.controls ?? ({})
+    readonly property var searchLooks: panel.settings.theme.help_search ?? ({})
+    readonly property bool isDarkMenu: {
+        if (controlsLooks.dark === true) return true
+        const bg = ThemeValues.color(looks.background ?? "#f4f4f6")
+        return (0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b) < 0.5
+    }
+    readonly property color searchBg: ThemeValues.color(searchLooks.background ?? (isDarkMenu ? "#323236" : "#ffffff"))
+    readonly property color searchBorder: ThemeValues.color(searchLooks.border_color ?? (looks.separator_color ?? (isDarkMenu ? "#48484e" : "#c8c8cd")))
+    readonly property color searchFocusBorder: ThemeValues.color(searchLooks.focus_border_color ?? (controlsLooks.highlight_color ?? "#007aff"))
+    readonly property color searchText: ThemeValues.color(searchLooks.text_color ?? (looks.text_color ?? (isDarkMenu ? "#f2f2f7" : "#1d1d1f")))
+    readonly property color searchPlaceholder: ThemeValues.color(searchLooks.placeholder_color ?? (looks.disabled_text_color ?? (isDarkMenu ? "#8e8e93" : "#808080")))
+    readonly property real searchRadius: searchLooks.radius ?? 4
     readonly property var menuFont: panel.settings.theme.fonts.menu
     readonly property real rowHeight: looks.item_height ?? 22
     readonly property real pad: looks.padding ?? 4
@@ -109,6 +123,11 @@ Item {
         }
         const id = row.id
         panel.closeMenu()
+        if (id <= 0 && root.syntheticActionHandler !== null) {
+            if (root.syntheticActionHandler(id)) {
+                return
+            }
+        }
         panel.applicationMenu?.activate(id)
     }
 
@@ -163,10 +182,10 @@ Item {
                 verticalCenter: parent.verticalCenter
             }
             height: 20
-            radius: 4
-            color: "#ffffff"
+            radius: root.searchRadius
+            color: root.searchBg
             border.width: 1
-            border.color: searchInput.activeFocus ? "#007aff" : ThemeValues.color(root.looks.separator_color)
+            border.color: searchInput.activeFocus ? root.searchFocusBorder : root.searchBorder
 
             Text {
                 anchors {
@@ -177,7 +196,7 @@ Item {
                 verticalAlignment: Text.AlignVCenter
                 text: "Search menus…"
                 visible: searchInput.text === ""
-                color: "#808080"
+                color: root.searchPlaceholder
                 font.family: root.menuFont.family
                 font.pixelSize: Math.max(10, root.menuFont.size - 1)
                 elide: Text.ElideRight
@@ -193,8 +212,8 @@ Item {
                 verticalAlignment: Text.AlignVCenter
                 clip: true
                 selectByMouse: true
-                color: "#1d1d1f"
-                selectionColor: "#007aff"
+                color: root.searchText
+                selectionColor: root.searchFocusBorder
                 selectedTextColor: "#ffffff"
                 font.family: root.menuFont.family
                 font.pixelSize: Math.max(10, root.menuFont.size - 1)

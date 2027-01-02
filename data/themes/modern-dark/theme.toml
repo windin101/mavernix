@@ -1,0 +1,247 @@
+based_on = "modern-light"
+
+[theme]
+name = "Modern Dark"
+description = "Clean-room modern macOS-inspired dark base theme with vector traffic lights and smoked surfaces."
+format = 0
+
+[window.titlebar]
+background          = { color = "#2a2a2e" }
+background_inactive = { color = "#232326" }
+separator           = ["#ffffff14"]
+separator_inactive  = ["#ffffff0a"]
+title_color          = "#f2f2f7"
+title_color_inactive = "#8e8e93"
+
+[window.buttons.close]
+inactive = { color = "#48484a", radius = 6, border = { color = "#3a3a3c", width = 1 } }
+
+[window.buttons.minimize]
+inactive = { color = "#48484a", radius = 6, border = { color = "#3a3a3c", width = 1 } }
+
+[window.buttons.maximize]
+inactive = { color = "#48484a", radius = 6, border = { color = "#3a3a3c", width = 1 } }
+disabled = { color = "#3a3a3c", radius = 6, border = { color = "#2c2c2e", width = 1 } }
+
+[window.frame]
+border_color          = "#ffffff22"
+border_color_inactive = "#ffffff14"
+
+[window.snap_preview]
+color = "#0a84ff33"
+border_color = "#0a84ffcc"
+
+[window.shadow]
+color = "#000000a8"
+color_inactive = "#00000060"
+
+[controls]
+kvantum_base = "KvFlatDark"
+dark = true
+window_color = "#1e1e22"
+text_color = "#f2f2f7"
+base_color = "#28282c"
+highlight_color = "#0a84ff"
+highlight_text_color = "#ffffff"
+
+[controls.tool_bar]
+fill = ["#2a2a2e"]
+bottom_line = "#3a3a3f"
+fill_inactive = ["#232326"]
+bottom_line_inactive = "#323236"
+
+[controls.selected_item]
+fill = ["#0a84ff"]
+text_color = "#ffffff"
+hover_fill = ["#ffffff14"]
+
+[panel]
+background = { color = "#1c1c20d8" }
+separator = ["#ffffff14"]
+highlight = ["#ffffff1a"]
+text_color = "#f2f2f7"
+title_highlight = { color = "#ffffff24", radius = 6 }
+title_highlight_text_color = "#ffffff"
+
+[menu]
+background = "#242428e4"
+text_color = "#f2f2f7"
+disabled_text_color = "#f2f2f766"
+separator_color = "#ffffff1c"
+highlight = { color = "#0a84ff", radius = 6 }
+highlight_inset = [0, 5]
+highlight_text_color = "#ffffff"
+shadow = { color = "#00000072", offset = [0, 12], blur = 24 }
+rim = "#ffffff24"
+
+[help_search]
+background = "#323236"
+border_color = "#48484e"
+focus_border_color = "#0a84ff"
+text_color = "#f2f2f7"
+placeholder_color = "#8e8e93"
+radius = 5
+
+[dialog]
+background = "#26262a"
+text_color = "#f2f2f7"
+button = { color = "#3a3a3e", radius = 6, border = { color = "#505056", width = 1 } }
+button_pressed = { color = "#48484e", radius = 6, border = { color = "#5c5c64", width = 1 } }
+button_default = { color = "#0a84ff", radius = 6 }
+button_default_pressed = { color = "#0069d9", radius = 6 }
+
+[dock.shelf]
+background = { color = "#1e1e24a8", radius = 18, border = { color = "#ffffff40", width = 1 } }
+
+[dock.indicator]
+fill = { color = "#ffffffdd", radius = 2 }
+
+[dock.separator]
+color = "#ffffff33"
+
+[dock.label]
+background = "#242428e8"
+text_color = "#f2f2f7"
+
+[program_switcher]
+background = { color = "#222226e0", radius = 16, border = { color = "#ffffff36", width = 1 } }
+mark = { color = "#ffffff22", radius = 12 }
+name = { color = "#f2f2f7", gap = 10, padding = 6 }
+
+[search]
+header_background = { color = "#222226e6" }
+header_text_color = "#f2f2f7"
+heading_color = "#98989d"
+field_text_color = "#f2f2f7"
+
+[notifications.list]
+background = { color = "#202024dc" }
+text_color = "#f2f2f7"
+heading_color = "#f2f2f780"
+section_background = { color = "#ffffff0c" }
+divider_color = "#ffffff18"
+presentation = "floating_cards"
+card_background = { color = "#242428dc", radius = 14, border = { width = 1, color = "#ffffff24" } }
+card_gap = 10
+stack_peek_offset = 6
+
+[notifications.actions]
+button = { color = "#ffffff20", radius = 6 }
+button_hover = { color = "#ffffff32", radius = 6 }
+text_color = "#f2f2f7"
+
+[control_center]
+width = 320
+corner_radius = 18
+card_radius = 14
+background = { color = "#242428d6", border = { width = 1, color = "#ffffff28" } }
+card_background = { color = "#ffffff18", border = { width = 1, color = "#ffffff1e" } }
+text_color = "#f2f2f7"
+secondary_text_color = "#f2f2f79e"
+accent_color = "#0a84ff"
+focus_color = "#5e5ce6"
+tile_idle_color = "#ffffff24"
+slider_track_color = "#ffffff28"
+
+[notifications.banner]
+backgrounds = [
+    { color = "#242428e0", radius = 14, border = { color = "#ffffff28", width = 1 } },
+    { color = "#242428e0", radius = 14, border = { color = "#ffffff28", width = 1 } },
+    { color = "#242428e0", radius = 14, border = { color = "#ffffff28", width = 1 } },
+]
+title_color = "#f2f2f7"
+text_color = "#d1d1d6"
+
+[lock]
+text_color = "#f2f2f7"
+backdrop_veil = { color = "#00000080" }
+box = { width = 280, height = 210, center_y = 0.45, fill = { color = "#222226d8", radius = 16, border = { color = "#ffffff28", width = 1 } } }
+field = { top = 148, width = 200, height = 28, fill = { color = "#323236", radius = 14, border = { width = 1, color = "#505056" } }, focus_rings = ["#0a84ff"], text_inset = 12, placeholder_color = "#8e8e93" }
+
+[about]
+background = "#26262a"
+toolbar_bg = "#2e2e32"
+separator_color = "#3d3d42"
+tab_bg = "#36363b"
+tab_active_bg = "#48484e"
+tab_border = "#4a4a52"
+tab_text_color = "#a1a1a6"
+tab_active_text_color = "#f2f2f7"
+circle_border = "#3d3d42"
+card_bg = "#303036"
+accent_color = "#0a84ff"
+text_color = "#f2f2f7"
+version_color = "#a1a1a6"
+footer_color = "#8e8e93"
+button = { color = "#3a3a3e", radius = 6, border = { color = "#505056", width = 1 } }
+button_pressed = { color = "#48484e", radius = 6, border = { color = "#5c5c64", width = 1 } }
+
+[app_store]
+background = "#1e1e22"
+text_color = "#f2f2f7"
+heading_color = "#f2f2f7"
+secondary_text_color = "#98989d"
+separator_color = "#38383d"
+toolbar = { color = "#2a2a2e" }
+toolbar_inactive = { color = "#232326" }
+toolbar_border_color = "#3a3a3f"
+badge = { color = "#0a84ff", radius = 8 }
+progress_bar = { color = "#0a84ff", radius = 4 }
+button_confirm = { color = "#0a84ff", radius = 6 }
+button_confirm_pressed = { color = "#0069d9", radius = 6 }
+
+[theme_installer]
+background = { color = "#26262a" }
+sidebar = { color = "#202024" }
+sidebar_line_color = "#38383d"
+text_color = "#f2f2f7"
+secondary_text_color = "#98989d"
+step_marker_current = { color = "#0a84ff", radius = 5 }
+drop_well_ready = { color = "#142c47", radius = 10, border = { color = "#0a84ff", width = 2 } }
+progress_fill = { color = "#0a84ff", radius = 4 }
+stage_running_color = "#0a84ff"
+
+[apps]
+chrome_style = "separate"
+window_bg = "#1e1e22"
+content_bg = "#19191d"
+alt_row_bg = "#232328"
+sidebar_bg = "#25252b"
+sidebar_text = "#f2f2f7"
+sidebar_muted = "#98989d"
+toolbar_top = "#2c2c32"
+toolbar_bottom = "#26262b"
+toolbar_border = "#3a3a42"
+divider = "#383840"
+text_color = "#f2f2f7"
+muted_text = "#98989d"
+button_bg = "#36363c"
+button_hover = "#404048"
+button_active = "#4a4a52"
+button_border = "#4a4a52"
+search_bg = "#323238"
+search_border = "#484850"
+menu_radius = 10
+sidebar_icon_size = 16
+toolbar_height = 42
+
+[desktop]
+background = { gradient = ["#1f2430", "#0e1117"] }
+
+[desktop.icons]
+name = { color = "#f2f2f7", shadow_color = "#000000c0", height = 18, padding = 6, gap = 4, most_width = 96, picked_background = { color = "#0a84ff", radius = 4 } }
+band = { color = "#0a84ff38", border_color = "#0a84ff", border_width = 1 }
+
+[search.preview]
+enabled = true
+width = 280
+divider_color = "#ffffff1f"
+secondary_text_color = "#98989d"
+
+[screenshot_toolbar]
+background = { color = "#1c1c20e8", radius = 14, border = { width = 1, color = "#ffffff2a" } }
+text_color = "#f2f2f7"
+active_background = { color = "#ffffff2e", radius = 8 }
+button_hover = { color = "#ffffff1c", radius = 8 }
+accent_color = "#0a84ff"
+bottom_margin = 56

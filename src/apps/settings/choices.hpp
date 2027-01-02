@@ -45,6 +45,8 @@ class Choices
     QStringList names(const QString& table) const;
     // A [shortcuts] or [commands] key as the config has it, before the user's changes.
     QVariant defaultOf(const QString& table, const QString& key) const;
+    // A [table] key from default_config, before the user's changes.
+    QVariant defaultConfigValue(const QString& table, const QString& key) const;
 
     QVariantMap themeTable(const QString& table) const;
     QVariantMap configTable(const QString& table) const;

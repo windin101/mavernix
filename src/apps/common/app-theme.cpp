@@ -1,12 +1,14 @@
-#include "finder-theme.hpp"
+#include "app-theme.hpp"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPalette>
@@ -168,6 +170,61 @@ void applyFinderIconTheme(const QString& iconThemeName)
     QPixmapCache::clear();
 }
 
+void applyAppInterfaceFont(QApplication& app, const AppThemeSpec& spec)
+{
+    if (spec.fontFamily.isEmpty())
+    {
+        return;
+    }
+    QFont font(spec.fontFamily);
+    font.setPixelSize(spec.fontPixelSize);
+    app.setFont(font);
+}
+
+void applyAppPalette(QApplication& app, const AppThemeSpec& spec)
+{
+    QPalette pal = app.palette();
+    if (spec.windowBg.isValid())
+    {
+        pal.setColor(QPalette::Window, spec.windowBg);
+    }
+    if (spec.contentBg.isValid())
+    {
+        pal.setColor(QPalette::Base, spec.contentBg);
+    }
+    if (spec.altRowBg.isValid())
+    {
+        pal.setColor(QPalette::AlternateBase, spec.altRowBg);
+    }
+    if (spec.textColor.isValid())
+    {
+        pal.setColor(QPalette::WindowText, spec.textColor);
+        pal.setColor(QPalette::Text, spec.textColor);
+        pal.setColor(QPalette::ButtonText, spec.textColor);
+    }
+    if (spec.mutedText.isValid())
+    {
+        pal.setColor(QPalette::PlaceholderText, spec.mutedText);
+        pal.setColor(QPalette::Disabled, QPalette::Text, spec.mutedText);
+        pal.setColor(QPalette::Disabled, QPalette::WindowText, spec.mutedText);
+        pal.setColor(QPalette::Disabled, QPalette::ButtonText, spec.mutedText);
+    }
+    if (spec.buttonBg.isValid())
+    {
+        pal.setColor(QPalette::Button, spec.buttonBg);
+    }
+    if (spec.accent.isValid())
+    {
+        pal.setColor(QPalette::Highlight, spec.accent);
+        pal.setColor(QPalette::Link, spec.accent);
+    }
+    if (spec.highlightText.isValid())
+    {
+        pal.setColor(QPalette::HighlightedText, spec.highlightText);
+    }
+    app.setPalette(pal);
+}
+
 FinderThemeEngine::FinderThemeEngine(QObject* parent)
     : QObject(parent),
       m_settingsPath(resolveShellSettingsPath())
@@ -244,6 +301,12 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
     QJsonObject menu;
     QJsonObject fonts;
     QJsonObject appearance;
+    QJsonObject apps;
+    QJsonObject materials;
+    QJsonObject windowCfg;
+    QJsonObject blurCfg;
+    QJsonObject windowButtonsTheme;
+    QJsonObject desktopFolderStyle;
 
     if (!m_settingsPath.isEmpty())
     {
@@ -257,6 +320,10 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
             controls = theme.value(QStringLiteral("controls")).toObject();
             menu = theme.value(QStringLiteral("menu")).toObject();
             fonts = theme.value(QStringLiteral("fonts")).toObject();
+            apps = theme.value(QStringLiteral("apps")).toObject();
+            materials = theme.value(QStringLiteral("materials")).toObject();
+            windowButtonsTheme = theme.value(QStringLiteral("window")).toObject().value(QStringLiteral("buttons")).toObject();
+            desktopFolderStyle = theme.value(QStringLiteral("desktop")).toObject().value(QStringLiteral("folder_style")).toObject();
             const QJsonObject icons = theme.value(QStringLiteral("icons")).toObject();
             spec.iconTheme = icons.value(QStringLiteral("theme")).toString();
             if (spec.iconTheme.isEmpty())
@@ -269,6 +336,8 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
             }
             const QJsonObject config = root.value(QStringLiteral("config")).toObject();
             appearance = config.value(QStringLiteral("appearance")).toObject();
+            windowCfg = config.value(QStringLiteral("window")).toObject();
+            blurCfg = config.value(QStringLiteral("blur")).toObject();
         }
     }
 
@@ -641,6 +710,197 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
     spec.menuHighlightBg = spec.accent;
     spec.menuHighlightText = parseCssHexColor(menu.value(QStringLiteral("highlight_text_color")).toString(), spec.highlightText);
     spec.menuRadius = qBound(3, menu.value(QStringLiteral("corner_radius")).toInt(spec.era == FinderEra::LiquidGlass ? 10 : 6), 12);
+
+    // Apply shared cross-era [apps] overrides from theme.toml / shell.json.
+    auto overrideColor = [&apps](const char* key, QColor& dst) {
+        const QString raw = apps.value(QLatin1String(key)).toString();
+        if (!raw.isEmpty())
+        {
+            dst = parseCssHexColor(raw, dst);
+        }
+    };
+    const QString chromeStyle = apps.value(QStringLiteral("chrome_style")).toString().trimmed().toLower();
+    if (chromeStyle == QLatin1String("separate") || chromeStyle == QLatin1String("unified"))
+    {
+        spec.chromeStyle = chromeStyle;
+    }
+    overrideColor("window_bg", spec.windowBg);
+    overrideColor("content_bg", spec.contentBg);
+    overrideColor("alt_row_bg", spec.altRowBg);
+    overrideColor("sidebar_bg", spec.sidebarBg);
+    overrideColor("sidebar_text", spec.sidebarText);
+    overrideColor("sidebar_muted", spec.sidebarMuted);
+    overrideColor("toolbar_top", spec.toolbarTop);
+    overrideColor("toolbar_bottom", spec.toolbarBottom);
+    overrideColor("toolbar_border", spec.toolbarBorder);
+    overrideColor("divider", spec.divider);
+    overrideColor("text_color", spec.textColor);
+    overrideColor("muted_text", spec.mutedText);
+    overrideColor("button_bg", spec.buttonBg);
+    overrideColor("button_hover", spec.buttonHover);
+    overrideColor("button_active", spec.buttonActive);
+    overrideColor("button_border", spec.buttonBorder);
+    overrideColor("search_bg", spec.searchBg);
+    overrideColor("search_border", spec.searchBorder);
+    if (apps.contains(QStringLiteral("menu_radius")))
+    {
+        spec.menuRadius = qBound(0, apps.value(QStringLiteral("menu_radius")).toInt(spec.menuRadius), 16);
+    }
+    if (apps.contains(QStringLiteral("sidebar_icon_size")))
+    {
+        spec.sidebarIconSize = qBound(12, apps.value(QStringLiteral("sidebar_icon_size")).toInt(spec.sidebarIconSize), 32);
+    }
+    if (apps.contains(QStringLiteral("toolbar_height")))
+    {
+        spec.toolbarHeight = qBound(28, apps.value(QStringLiteral("toolbar_height")).toInt(spec.toolbarHeight), 80);
+    }
+
+    // Resolve unified chrome override (config.window.chrome_style wins over theme.apps.chrome_style).
+    const QString cfgChrome = windowCfg.value(QStringLiteral("chrome_style")).toString().trimmed().toLower();
+    if (cfgChrome == QLatin1String("unified"))
+    {
+        spec.unifiedChrome = true;
+    }
+    else if (cfgChrome == QLatin1String("separate"))
+    {
+        spec.unifiedChrome = false;
+    }
+    else
+    {
+        spec.unifiedChrome = (spec.chromeStyle == QLatin1String("unified"));
+    }
+
+    const QString btnSide = windowCfg.value(QStringLiteral("button_side")).toString().trimmed().toLower();
+    if (btnSide == QLatin1String("left") || btnSide == QLatin1String("right"))
+    {
+        spec.buttonSide = btnSide;
+    }
+    const QJsonArray btnOrder = windowCfg.value(QStringLiteral("button_order")).toArray();
+    if (!btnOrder.isEmpty())
+    {
+        QStringList order;
+        for (const QJsonValue& v : btnOrder)
+        {
+            const QString name = v.toString().trimmed().toLower();
+            if (name == QLatin1String("close") || name == QLatin1String("minimize") || name == QLatin1String("maximize"))
+            {
+                order.append(name);
+            }
+        }
+        if (!order.isEmpty())
+        {
+            spec.buttonOrder = order;
+        }
+    }
+    const QString greenMode = windowCfg.value(QStringLiteral("green_button")).toString().trimmed().toLower();
+    if (greenMode == QLatin1String("fullscreen") || greenMode == QLatin1String("zoom"))
+    {
+        spec.greenButtonMode = greenMode;
+    }
+    const QString dblClick = windowCfg.value(QStringLiteral("title_double_click")).toString().trimmed().toLower();
+    if (dblClick == QLatin1String("maximize") || dblClick == QLatin1String("minimize") || dblClick == QLatin1String("none"))
+    {
+        spec.titleDoubleClick = dblClick;
+    }
+
+    auto readBtnFillColor = [&windowButtonsTheme](const char* btnName, const char* stateName, const QColor& fallback) {
+        const QString raw = windowButtonsTheme.value(QLatin1String(btnName)).toObject()
+                                .value(QLatin1String(stateName)).toObject()
+                                .value(QStringLiteral("color")).toString();
+        return raw.isEmpty() ? fallback : parseCssHexColor(raw, fallback);
+    };
+    spec.closeBtnColor = readBtnFillColor("close", "normal", spec.closeBtnColor);
+    spec.minBtnColor = readBtnFillColor("minimize", "normal", spec.minBtnColor);
+    spec.maxBtnColor = readBtnFillColor("maximize", "normal", spec.maxBtnColor);
+    spec.inactiveBtnColor = readBtnFillColor("close", "inactive", spec.dark ? QColor(0x52, 0x52, 0x58) : QColor(0xc8, 0xc8, 0xcd));
+
+    // Resolve [materials] translucency & Liquid Glass rim hints.
+    const bool reduceTransparency = appearance.value(QStringLiteral("reduce_transparency")).toBool(false);
+    const bool appWindowsBlur = blurCfg.value(QStringLiteral("app_windows")).toBool(false);
+    const bool hasGlassOpacity = appearance.contains(QStringLiteral("glass_opacity")) &&
+                                 appearance.value(QStringLiteral("glass_opacity")).isDouble();
+    const double glassOpacityPref = hasGlassOpacity
+                                        ? qBound(0.15, appearance.value(QStringLiteral("glass_opacity")).toDouble(1.0), 1.0)
+                                        : 1.0;
+
+    const QJsonObject sidebarMat = materials.value(QStringLiteral("sidebar")).toObject();
+    spec.sidebarOpacity = qBound(0.25, sidebarMat.value(QStringLiteral("opacity")).toDouble(1.0), 1.0);
+    spec.sidebarTranslucent = sidebarMat.value(QStringLiteral("translucent")).toBool(false) &&
+                              appWindowsBlur && !reduceTransparency;
+    Q_UNUSED(hasGlassOpacity);
+    Q_UNUSED(glassOpacityPref);
+    if (spec.sidebarBg.isValid())
+    {
+        spec.sidebarBg.setAlpha(255);
+    }
+
+    const QJsonObject toolbarMat = materials.value(QStringLiteral("toolbar")).toObject();
+    spec.toolbarOpacity = qBound(0.25, toolbarMat.value(QStringLiteral("opacity")).toDouble(1.0), 1.0);
+    spec.toolbarTranslucent = toolbarMat.value(QStringLiteral("translucent")).toBool(false) &&
+                              appWindowsBlur && !reduceTransparency;
+    if (spec.toolbarTop.isValid()) spec.toolbarTop.setAlpha(255);
+    if (spec.toolbarBottom.isValid()) spec.toolbarBottom.setAlpha(255);
+
+    const QJsonObject glassMat = materials.value(QStringLiteral("glass")).toObject();
+    spec.glassRimEnabled = glassMat.value(QStringLiteral("enabled")).toBool(false) && !reduceTransparency;
+    spec.glassRimWidth = qBound(1, glassMat.value(QStringLiteral("specular_rim_width")).toInt(1), 3);
+    spec.glassRimColor = parseCssHexColor(glassMat.value(QStringLiteral("specular_rim_color")).toString(),
+                                          spec.dark ? QColor(255, 255, 255, 56) : QColor(255, 255, 255, 110));
+    spec.glassTopHighlight = parseCssHexColor(glassMat.value(QStringLiteral("top_highlight_color")).toString(),
+                                              spec.dark ? QColor(255, 255, 255, 42) : QColor(255, 255, 255, 128));
+    spec.glassBottomRim = parseCssHexColor(glassMat.value(QStringLiteral("bottom_rim_color")).toString(),
+                                           spec.dark ? QColor(0, 0, 0, 80) : QColor(0, 0, 0, 32));
+    spec.glassRefractionTint = parseCssHexColor(glassMat.value(QStringLiteral("refraction_tint")).toString(),
+                                                QColor(255, 255, 255, 24));
+    spec.glassRefractionOpacity = qBound(0.0, glassMat.value(QStringLiteral("refraction_opacity")).toDouble(0.0), 0.6);
+
+    // Resolve folder tint from user appearance.folder_color or theme.desktop.folder_style.
+    const QString userFolderColor = appearance.value(QStringLiteral("folder_color")).toString().trimmed().toLower();
+    if (userFolderColor == QLatin1String("accent"))
+    {
+        spec.folderTintColor = spec.accent;
+        spec.folderTintStrength = 0.42;
+    }
+    else if (!userFolderColor.isEmpty() && userFolderColor != QLatin1String("default"))
+    {
+        const QColor named = accentColorForName(userFolderColor, spec.dark);
+        if (named.isValid())
+        {
+            spec.folderTintColor = named;
+            spec.folderTintStrength = 0.45;
+        }
+        else if (userFolderColor.startsWith(QLatin1Char('#')))
+        {
+            const QColor parsed = parseCssHexColor(userFolderColor, QColor());
+            if (parsed.isValid())
+            {
+                spec.folderTintColor = parsed;
+                spec.folderTintStrength = 0.45;
+            }
+        }
+    }
+    else
+    {
+        const double themeStrength = qBound(0.0, desktopFolderStyle.value(QStringLiteral("tint_strength")).toDouble(0.0), 1.0);
+        if (themeStrength > 0.01)
+        {
+            if (desktopFolderStyle.value(QStringLiteral("follow_accent")).toBool(false))
+            {
+                spec.folderTintColor = spec.accent;
+                spec.folderTintStrength = themeStrength;
+            }
+            else
+            {
+                const QString rawTint = desktopFolderStyle.value(QStringLiteral("tint_color")).toString();
+                const QColor parsed = parseCssHexColor(rawTint, QColor());
+                if (parsed.isValid())
+                {
+                    spec.folderTintColor = parsed;
+                    spec.folderTintStrength = themeStrength;
+                }
+            }
+        }
+    }
 
     return spec;
 }

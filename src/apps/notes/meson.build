@@ -3,7 +3,8 @@
 moc_sources = qt.compile_moc(
     headers: [
         '../common/google-token.hpp',
-        '../finder/finder-theme.hpp',
+        '../common/app-theme.hpp',
+        '../common/unified-chrome.hpp',
         'notes-store.hpp',
         'notes-editor.hpp',
         'notes-media-dialogs.hpp',
@@ -20,7 +21,9 @@ executable(
         '../common/google-token.cpp',
         '../common/secret-store.cpp',
         '../common/window-state.cpp',
-        '../finder/finder-theme.cpp',
+        '../common/app-theme.cpp',
+        '../common/app-menu-builder.cpp',
+        '../common/unified-chrome.cpp',
         'notes-store.cpp',
         'notes-keep-import.cpp',
         'notes-crypto.cpp',

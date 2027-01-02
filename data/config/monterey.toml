@@ -1,7 +1,7 @@
 # The Monterey desktop: inherits Mojave assets with floating Dock,
 # Control Center, and purple highlights after macOS 12 Monterey.
 
-based_on = "mojave"
+based_on = ["mojave", "modern"]
 theme = "monterey"
 
 [desktop]

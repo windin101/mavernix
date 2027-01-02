@@ -1,0 +1,159 @@
+# Clean-room modern macOS-inspired desktop base used when the Mojave look has
+# not been imported from a user-owned installer.
+
+based_on = "plain"
+theme = "modern-light"
+
+[window]
+button_side = "left"
+button_order = ["close", "minimize", "maximize"]
+quit_closes_app = true
+green_button = "fullscreen"
+joined_tool_bar_apps = ["mavernix-settings", "mavernix-app-store", "bandstand", "mavernix-finder", "org.kde.dolphin", "org.kde.konsole"]
+
+[gtk]
+button_side = "left"
+button_order = ["close", "minimize", "maximize"]
+
+[panel]
+left = ["logo", "app_name", "menus"]
+right = ["tray", "battery", "network", "search", "control_center", "clock", "notifications"]
+clock_opens_notifications = true
+quit_label = "Quit %1"
+logo_menu = [
+    { label = "About This Mac", command = ["mavernix-about"] },
+    { separator = true },
+    { label = "System Settings…", command = ["mavernix-settings"] },
+    { label = "App Store…", command = ["mavernix-app-store"] },
+    { separator = true },
+    { label = "Recent Items", special = "recent_items" },
+    { separator = true },
+    { label = "Force Quit…", action = "force_quit", shortcut = ["Alt", "Super", "⎋"] },
+    { separator = true },
+    { label = "Sleep", command = ["systemctl", "suspend"] },
+    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60, checkbox = { label = "Reopen windows when logging back in", key = "reopen_windows", default = true } } },
+    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60, checkbox = { label = "Reopen windows when logging back in", key = "reopen_windows", default = true } } },
+    { separator = true },
+    { label = "Lock Screen", action = "lock", shortcut = ["Control", "Super", "Q"] },
+    { label = "Log Out {user}…", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60, checkbox = { label = "Reopen windows when logging back in", key = "reopen_windows", default = true } } },
+]
+clock_format = "ddd d MMM h:mm AP"
+clock_menu_date_format = "dddd, d MMMM yyyy"
+
+[desktop_menus]
+name = "Finder"
+
+[[desktop_menus.menus]]
+entries = [
+    { label = "About Finder", command = ["mavernix-about"] },
+    { separator = true },
+    { label = "Settings…", command = ["mavernix-settings", "desktop"] },
+    { separator = true },
+    { label = "Empty Trash…", action = "empty_trash" },
+]
+
+[[desktop_menus.menus]]
+title = "File"
+entries = [
+    { label = "New Finder Window", command = ["mavernix-finder"] },
+    { label = "New Folder", command = ["mavernix-file-action", "new-folder", "~/Desktop", "untitled folder"] },
+    { separator = true },
+    { label = "Find", action = "search" },
+]
+
+[[desktop_menus.menus]]
+title = "Edit"
+entries = [
+    { label = "Show Clipboard", command = ["mavernix-finder"] },
+]
+
+[[desktop_menus.menus]]
+title = "View"
+entries = [
+    { label = "Show All Windows", action = "window_overview" },
+]
+
+[[desktop_menus.menus]]
+title = "Go"
+entries = [
+    { label = "Home", command = ["mavernix-finder", "~"] },
+    { label = "Desktop", command = ["mavernix-finder", "~/Desktop"] },
+    { label = "Documents", command = ["mavernix-finder", "~/Documents"] },
+    { label = "Downloads", command = ["mavernix-finder", "~/Downloads"] },
+    { label = "Pictures", command = ["mavernix-finder", "~/Pictures"] },
+    { separator = true },
+    { label = "Applications", action = "app_grid" },
+    { label = "Trash", command = ["mavernix-finder", "trash:///"] },
+]
+
+[[desktop_menus.menus]]
+title = "Window"
+entries = [
+    { label = "Mission Control", action = "window_overview" },
+]
+
+[shortcuts]
+app_grid = "KEY_F4 | KEY_ALL_APPLICATIONS"
+window_overview = "KEY_F3 | KEY_SCALE | <ctrl> KEY_UP"
+app_expose = "<ctrl> KEY_DOWN"
+show_desktop = "KEY_F11 | <super> KEY_SCALE"
+close_window = "<super> KEY_W"
+quit_app = "<super> KEY_Q"
+hide_app = "<super> KEY_H"
+hide_others = "<alt> <super> KEY_H"
+switch_window = "<super> KEY_GRAVE"
+minimize_window = "<super> KEY_M"
+fullscreen_window = "<ctrl> <super> KEY_F"
+force_quit = "<alt> <super> KEY_ESC"
+lock = "<ctrl> <super> KEY_Q"
+screenshot_full = "<shift> <super> KEY_3"
+screenshot_selection = "<shift> <super> KEY_4"
+screenshot_toolbar = "<shift> <super> KEY_5"
+tile_top_left = "<ctrl> <alt> KEY_U"
+tile_top_right = "<ctrl> <alt> KEY_I"
+tile_bottom_left = "<ctrl> <alt> KEY_J"
+tile_bottom_right = "<ctrl> <alt> KEY_K"
+previous_desktop = "<ctrl> <alt> KEY_LEFT"
+next_desktop = "<ctrl> <alt> KEY_RIGHT"
+
+[commands]
+log_out = { key = "<shift> <super> KEY_Q", run = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""] }
+
+[desktops]
+count = 1
+still = ["dock"]
+slides_as_two = ["panel"]
+
+[gestures]
+swipe_up_4 = "window_overview"
+pinch_out_4 = "show_desktop"
+
+[window_overview]
+show_group_icons = false
+desktop_name = "Desktop"
+desktop_numbered_name = "Desktop %1"
+
+[screenshot]
+flash = false
+
+[search]
+placeholder = "Spotlight Search"
+top_hit_label = "Top Hit"
+web_label = "Web Searches"
+web = [
+    { label = "Search Web for “%s”", address = "https://www.google.com/search?q=%s", icon = "web-browser" },
+    { label = "Search Wikipedia for “%s”", address = "https://en.wikipedia.org/wiki/Special:Search?search=%s", icon = "web-browser" },
+]
+
+[settings]
+name = "System Settings"
+layout = "sidebar"
+
+[settings.words]
+theme_title = "Appearance"
+desktop_title = "Wallpaper"
+dock_title = "Desktop & Dock"
+search_title = "Spotlight"
+trackpad_title = "Trackpad"
+display_title = "Displays"
+startup_title = "Login Items"

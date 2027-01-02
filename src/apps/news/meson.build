@@ -4,7 +4,8 @@ moc_sources = qt.compile_moc(
     headers: [
         'news-store.hpp',
         'news-window.hpp',
-        '../finder/finder-theme.hpp',
+        '../common/app-theme.hpp',
+        '../common/unified-chrome.hpp',
     ],
     dependencies: qt_widgets,
 )
@@ -16,7 +17,9 @@ executable(
         'news-store.cpp',
         'news-window.cpp',
         '../common/window-state.cpp',
-        '../finder/finder-theme.cpp',
+        '../common/app-theme.cpp',
+        '../common/app-menu-builder.cpp',
+        '../common/unified-chrome.cpp',
         moc_sources,
         mavernix_controls_res,
     ],

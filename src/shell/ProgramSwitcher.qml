@@ -26,12 +26,27 @@ PanelWindow {
 
     // UserChoices, for chosen icons and a rebound switcher key; may be null.
     property var choices: null
+    property var shell: null
 
     required property var settings
 
     readonly property var looks: settings.theme.program_switcher ?? null
     readonly property var fonts: settings.theme.fonts
     readonly property string themeDirectory: settings.theme_directory
+    readonly property color menuBg: ThemeValues.color(settings.theme?.menu?.background ?? "#f4f4f6")
+    readonly property bool isDarkDesktop: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
+    readonly property string iconStyle: {
+        const s = String(choices?.value("appearance", "icon_style") ?? "default").trim().toLowerCase()
+        return (s === "dark" || s === "clear" || s === "tinted") ? s : "default"
+    }
+    readonly property string iconTonePref:
+        String(choices?.value("appearance", "icon_style_tone") ?? "").trim().toLowerCase()
+    readonly property bool iconStyleDark:
+        ThemeValues.resolveIconToneIsDark(iconStyle, iconTonePref, isDarkDesktop)
+    readonly property color accentColor:
+        ThemeValues.resolveAccentColor(choices, settings, iconStyleDark || isDarkDesktop)
+    readonly property bool squircleMask: settings.theme?.icons?.squircle_mask === true
+    readonly property real squircleRadiusRatio: settings.theme?.icons?.squircle_radius_ratio ?? 0.2237
 
     // --- Which programs, in which order ----------------------------------------
 
@@ -251,12 +266,16 @@ PanelWindow {
                 windowPictures.focusWindow(choice.id)
             }
         } else if (program !== undefined && program.windows.length > 0) {
-            const window = program.windows[0]
-            if (window.minimized) {
-                // The receiver restores it, since it may be on another desktop.
-                minimizedChosen(window)
+            if (switcher.shell?.hasHiddenWindowsForApp(program.appId)) {
+                switcher.shell.unhideApp(program.appId)
             } else {
-                window.activate()
+                const window = program.windows[0]
+                if (window.minimized) {
+                    // The receiver restores it, since it may be on another desktop.
+                    minimizedChosen(window)
+                } else {
+                    window.activate()
+                }
             }
         }
         open = false
@@ -337,6 +356,38 @@ PanelWindow {
         // While the compositor's shortcuts are paused, Tab comes here.
         Keys.onTabPressed: switcher.step(1)
         Keys.onBacktabPressed: switcher.step(-1)
+        Keys.onPressed: event => {
+            if (switcher.programs.length === 0 || switcher.choosingWindow) {
+                return
+            }
+            const current = switcher.programs[switcher.marked]
+            if (current === undefined) {
+                return
+            }
+            if (event.key === Qt.Key_Q) {
+                for (const w of current.windows) {
+                    w.close()
+                }
+                const remaining = switcher.programs.filter((_, i) => i !== switcher.marked)
+                switcher.programs = remaining
+                if (remaining.length === 0) {
+                    switcher.cancel()
+                } else {
+                    switcher.marked = Math.min(switcher.marked, remaining.length - 1)
+                }
+                event.accepted = true
+            } else if (event.key === Qt.Key_H) {
+                if (switcher.shell !== null) {
+                    switcher.shell.hideApp(current.appId)
+                } else {
+                    for (const w of current.windows) {
+                        w.minimized = true
+                    }
+                }
+                switcher.step(1)
+                event.accepted = true
+            }
+        }
         Keys.onReleased: event => {
             if (switcher.isHeldModifier(event.key)) {
                 switcher.go()
@@ -386,6 +437,12 @@ PanelWindow {
             fill: switcher.looks?.background ?? ({ color: "#000000a0", radius: 12 })
             themeDirectory: switcher.themeDirectory
         }
+        GlassRim {
+            anchors.fill: parent
+            settings: switcher.settings
+            choices: switcher.choices
+            radius: (switcher.looks?.background ?? ({})).radius ?? 12
+        }
 
         Repeater {
             model: shownPrograms
@@ -411,12 +468,16 @@ PanelWindow {
                     fill: switcher.looks?.mark ?? ({ color: "#ffffff30", radius: 8 })
                     themeDirectory: switcher.themeDirectory
                 }
-                Image {
+                StyledIcon {
                     anchors.fill: parent
-                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                     // Loaded once per program, as the icons are kept.
                     asynchronous: true
                     source: switcher.iconFor(programItem.entry)
+                    iconStyle: switcher.iconStyle
+                    iconStyleDark: switcher.iconStyleDark
+                    accentColor: switcher.accentColor
+                    squircleMask: switcher.squircleMask
+                    squircleRadiusRatio: switcher.squircleRadiusRatio
                 }
                 // The marked program's name, on a plate of its own if the theme gives one.
                 Item {

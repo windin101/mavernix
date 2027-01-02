@@ -74,6 +74,7 @@ class AppStoreWindow : public QMainWindow
     };
 
     void buildUi();
+    void buildMenuBar();
     void wireBackendSignals();
     void applyTheme(const FinderThemeSpec& spec);
     void refreshSidebarIcons();

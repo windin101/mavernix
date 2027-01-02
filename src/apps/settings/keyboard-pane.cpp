@@ -38,6 +38,8 @@ static const QList<Category>& categories()
             {
                 {"close_window", "Close Window"},
                 {"quit_app", "Quit the Program"},
+                {"hide_app", "Hide Application"},
+                {"hide_others", "Hide Others"},
                 {"minimize_window", "Minimize Window"},
                 {"fullscreen_window", "Full Screen"},
                 {"switch_window", "Next Window of the Program"},
@@ -60,6 +62,7 @@ static const QList<Category>& categories()
         {"desktops", "Desktops",
             {
                 {"window_overview", "Show All Windows"},
+                {"app_expose", "Application Windows (App Exposé)"},
                 {"show_desktop", "Show Desktop"},
                 {"previous_desktop", "Go to the Previous Desktop"},
                 {"next_desktop", "Go to the Next Desktop"},
@@ -207,6 +210,12 @@ KeyboardPane::KeyboardPane(Choices& choices, QWidget* parent) : QWidget(parent),
         choices.value(QStringLiteral("game_keys"), QStringLiteral("all_x11")).toBool());
     connect(all_x11, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("game_keys"), QStringLiteral("all_x11"), on); });
+    auto* emacs_keys = game_card->addToggleRow(
+        word(words, QStringLiteral("keyboard_emacs_keybindings"),
+            QStringLiteral("Emacs text-editing shortcuts (Ctrl+A/E/K)")),
+        choices.value(QStringLiteral("input"), QStringLiteral("emacs_keybindings")).toBool());
+    connect(emacs_keys, &QAbstractButton::toggled, this,
+        [this](bool on) { this->choices.set(QStringLiteral("input"), QStringLiteral("emacs_keybindings"), on); });
     root->addWidget(game_card);
 
     connect(category_list, &QListWidget::currentRowChanged, this, &KeyboardPane::showCategory);

@@ -82,6 +82,57 @@ def load_json(path):
         return {}
 
 
+def _is_within(path, root):
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _pick_dynamic_pack_frame(pack_dir, dark):
+    """Selects a valid image file inside a dynamic wallpaper pack directory."""
+    pack_root = pack_dir.resolve()
+    metadata_path = pack_root / "metadata.json"
+    if metadata_path.is_file():
+        meta = load_json(metadata_path)
+        preferred = []
+        if dark:
+            preferred += [meta.get("night"), meta.get("dark")]
+        else:
+            preferred += [meta.get("day"), meta.get("light")]
+        frames = meta.get("frames")
+        if isinstance(frames, list) and frames:
+            mid = frames[len(frames) // 2]
+            for entry in (mid, frames[0]):
+                if isinstance(entry, dict):
+                    preferred.append(entry.get("file") or entry.get("image") or entry.get("path"))
+                elif isinstance(entry, str):
+                    preferred.append(entry)
+        for rel in preferred:
+            if not isinstance(rel, str) or not rel:
+                continue
+            cand = (pack_root / rel).resolve()
+            try:
+                if (_is_within(cand, pack_root) and cand.is_file()
+                        and cand.suffix.lower() in ALLOWED_WALLPAPER_EXTS
+                        and cand.stat().st_size <= MAX_ASSET_BYTES):
+                    return cand
+            except OSError:
+                continue
+
+    try:
+        for entry in sorted(pack_root.iterdir()):
+            cand = entry.resolve()
+            if (_is_within(cand, pack_root) and cand.is_file()
+                    and cand.suffix.lower() in ALLOWED_WALLPAPER_EXTS
+                    and cand.stat().st_size <= MAX_ASSET_BYTES):
+                return cand
+    except OSError:
+        pass
+    return None
+
+
 def resolve_wallpaper(settings, choices):
     theme_dir = str(settings.get("theme_directory", ""))
     theme_bg = settings.get("theme", {}).get("desktop", {}).get("background", {})
@@ -94,17 +145,46 @@ def resolve_wallpaper(settings, choices):
     else:
         chosen = str(settings.get("config", {}).get("desktop", {}).get("picture") or "")
 
+    desktop = str(settings.get("desktop") or "")
+    controls = settings.get("theme", {}).get("controls")
+    dark = (isinstance(controls, dict) and bool(controls.get("dark", False))) or desktop.endswith("-dark")
+
+    data_home = os.environ.get("XDG_DATA_HOME")
+    trusted_roots = []
+    for root in (
+        Path(theme_dir) if theme_dir else None,
+        (Path(data_home) / "mavernix") if data_home else None,
+        Path.home() / ".local" / "share" / "mavernix",
+        Path("/usr/share/mavernix"),
+        Path("/usr/local/share/mavernix"),
+    ):
+        if root is None:
+            continue
+        try:
+            trusted_roots.append(root.resolve())
+        except OSError:
+            continue
+
     raw_path = chosen or str(theme_bg.get("image") or "")
     resolved = None
     if raw_path:
         candidate = Path(raw_path)
         if not candidate.is_absolute() and theme_dir:
             candidate = Path(theme_dir) / candidate
+        elif chosen and candidate.is_absolute():
+            try:
+                trusted_roots.append(candidate.parent.resolve())
+            except OSError:
+                pass
         try:
-            if (not candidate.is_symlink() and candidate.is_file()
-                    and candidate.suffix.lower() in ALLOWED_WALLPAPER_EXTS
-                    and candidate.stat().st_size <= MAX_ASSET_BYTES):
-                resolved = candidate
+            target = candidate.resolve(strict=True)
+            if any(_is_within(target, root) for root in trusted_roots):
+                if target.is_dir():
+                    resolved = _pick_dynamic_pack_frame(target, dark)
+                elif (target.is_file()
+                      and target.suffix.lower() in ALLOWED_WALLPAPER_EXTS
+                      and target.stat().st_size <= MAX_ASSET_BYTES):
+                    resolved = target
         except OSError:
             resolved = None
 

@@ -19,17 +19,18 @@ class corner_clip_transformer_t : public wf::scene::transformer_base_node_t
 {
   public:
     /**
-     * @param radius  In logical pixels.
-     * @param frame   The window's decoration node, drawn uncut outside the rounding.
+     * @param radius      Bottom corner radius, in logical pixels.
+     * @param frame       The window's decoration node, drawn uncut outside the rounding.
+     * @param top_radius  Top corner radius, in logical pixels (0 for SSD titlebar frames).
      */
     corner_clip_transformer_t(wayfire_toplevel_view view, double radius,
-        std::shared_ptr<wf::scene::node_t> frame);
+        std::shared_ptr<wf::scene::node_t> frame, double top_radius = 0.0);
     ~corner_clip_transformer_t() override;
 
     /** Whether the shader could be prepared: only with the GLES renderer. */
     bool can_draw() const;
 
-    /** In the same coordinates as the window. */
+    /** In the same coordinates as the window (TL, TR, BL, BR). */
     std::vector<wf::geometry_t> corner_squares() const;
 
     void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
@@ -38,10 +39,11 @@ class corner_clip_transformer_t : public wf::scene::transformer_base_node_t
     std::string stringify() const override;
 
     double radius;
+    double top_radius;
     OpenGL::program_t program;
-    // Per corner: the whole window, and the frame alone.
-    wf::auxilliary_buffer_t window_buffers[2];
-    wf::auxilliary_buffer_t frame_buffers[2];
+    // Per corner (TL, TR, BL, BR): the whole window, and the frame alone.
+    wf::auxilliary_buffer_t window_buffers[4];
+    wf::auxilliary_buffer_t frame_buffers[4];
     std::weak_ptr<wf::scene::node_t> frame;
 
   private:

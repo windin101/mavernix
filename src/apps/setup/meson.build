@@ -2,6 +2,7 @@
 
 moc_sources = qt.compile_moc(
     headers: [
+        '../common/app-theme.hpp',
         '../common/google-token.hpp',
         '../settings/google-account.hpp',
         'mailcraft-installer.hpp',
@@ -14,6 +15,7 @@ executable(
     'mavernix-setup',
     [
         'main.cpp',
+        '../common/app-theme.cpp',
         '../common/oauth-common.cpp',
         '../common/google-token.cpp',
         '../common/secret-store.cpp',

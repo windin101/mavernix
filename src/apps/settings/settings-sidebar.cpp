@@ -1,5 +1,6 @@
 #include "settings-sidebar.hpp"
 #include "settings-controls.hpp"
+#include "unified-chrome.hpp"
 
 #include <grp.h>
 #include <pwd.h>
@@ -388,6 +389,20 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     layout->setContentsMargins(10, 12, 10, 10);
     layout->setSpacing(10);
 
+    traffic_row = new QWidget(this);
+    auto* tr_lay = new QHBoxLayout(traffic_row);
+    tr_lay->setContentsMargins(2, 0, 2, 0);
+    tr_lay->setSpacing(0);
+    auto* lights = new UnifiedChrome::TrafficLightsWidget(traffic_row);
+    traffic_lights = lights;
+    tr_lay->addWidget(lights);
+    tr_lay->addStretch(1);
+    traffic_row->setVisible(false);
+    layout->addWidget(traffic_row);
+
+    auto* drag_filter = new UnifiedChrome::UnifiedTitleDragFilter(traffic_row, this);
+    drag_filter->setObjectName(QStringLiteral("settingsSidebarDragFilter"));
+
     // Search field.
     search_edit = new QLineEdit;
     search_edit->setPlaceholderText(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
@@ -580,6 +595,25 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
         "QPushButton:hover { background: rgba(128, 128, 128, 28); }"));
     connect(reset_btn, &QPushButton::clicked, this, &SettingsSidebar::resetAllRequested);
     layout->addWidget(reset_btn);
+}
+
+void SettingsSidebar::applyUnifiedChrome(const AppThemeSpec& spec)
+{
+    const bool show_lights = spec.unifiedChrome && (spec.buttonSide == QLatin1String("left"));
+    if (traffic_row)
+    {
+        traffic_row->setVisible(show_lights);
+    }
+    if (auto* lights = static_cast<UnifiedChrome::TrafficLightsWidget*>(traffic_lights))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(show_lights);
+    }
+    if (auto* df = findChild<UnifiedChrome::UnifiedTitleDragFilter*>(QStringLiteral("settingsSidebarDragFilter")))
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
 }
 
 void SettingsSidebar::loadUserInfo()

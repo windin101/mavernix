@@ -50,4 +50,9 @@ name = { color = "#ffffff", shadow_color = "#000000c0", height = 18, padding = 5
 preview_frame = { color = "#ffffff", width = 3, share = 0.86, shadow_color = "#00000080", shadow_blur = 4, shadow_drop = 1 }
 # The band you drag over the empty desktop to pick files.
 band = { color = "#3a6ea540", border_color = "#3a6ea5", border_width = 1 }
+
+[desktop.folder_style]
+tint_color = ""                # optional "#rrggbb" tint for folders on desktop & Finder
+tint_strength = 0.0            # 0.0 (unmodified) to 1.0
+follow_accent = false          # tint folders with the active accent colour
 ```

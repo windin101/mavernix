@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "finder-window.hpp"
 
 #include "finder-actions.hpp"
@@ -276,6 +278,8 @@ class FinderToolbar : public QWidget
     QToolButton* sortBtn = nullptr;
     QToolButton* actionsBtn = nullptr;
     QLineEdit* searchEdit = nullptr;
+    UnifiedChrome::TrafficLightsWidget* trafficLights = nullptr;
+    UnifiedChrome::UnifiedTitleDragFilter* dragFilter = nullptr;
     std::function<void(const QString& path)> onQuickJump;
 
     explicit FinderToolbar(QWidget* parent = nullptr)
@@ -285,6 +289,10 @@ class FinderToolbar : public QWidget
         auto* row = new QHBoxLayout(this);
         row->setContentsMargins(10, 5, 10, 5);
         row->setSpacing(6);
+
+        trafficLights = new UnifiedChrome::TrafficLightsWidget(this);
+        row->addWidget(trafficLights);
+        dragFilter = new UnifiedChrome::UnifiedTitleDragFilter(this, this);
 
         // Back / Forward pair
         navWrap = new QWidget(this);
@@ -778,7 +786,17 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine,
 
 void FinderWindow::buildMenuBar()
 {
-    auto* fileMenu = menuBar()->addMenu(QStringLiteral("&File"));
+    auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("Finder"),
+        QStringLiteral("Finder — Browse files, folders, volumes, and tags on Mavernix."),
+        m_theme.era,
+        [this]() { showPreferences(); },
+        {},
+        QString(),
+    });
+
+    auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
     auto* newWinAct = fileMenu->addAction(QStringLiteral("New Finder Window"));
     newWinAct->setShortcut(QKeySequence::New);
     connect(newWinAct, &QAction::triggered, this, [this]() {
@@ -808,9 +826,6 @@ void FinderWindow::buildMenuBar()
     connect(infoAct, &QAction::triggered, this, &FinderWindow::showGetInfo);
     auto* qlAct = fileMenu->addAction(QStringLiteral("Quick Look"));
     connect(qlAct, &QAction::triggered, this, &FinderWindow::toggleQuickLook);
-    auto* prefsAct = fileMenu->addAction(QStringLiteral("Preferences…"));
-    prefsAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
-    connect(prefsAct, &QAction::triggered, this, &FinderWindow::showPreferences);
     fileMenu->addSeparator();
     auto* renameAct = fileMenu->addAction(QStringLiteral("Rename..."));
     renameAct->setShortcut(QKeySequence(Qt::Key_F2));
@@ -925,6 +940,13 @@ void FinderWindow::buildMenuBar()
     connect(m_actSidebar, &QAction::toggled, this, [this](bool on) {
         m_showSidebar = on;
         m_sidebar->setVisible(on);
+        if (m_toolbar->trafficLights)
+        {
+            const bool sidebarHasLights =
+                m_theme.fullHeightSidebar && m_theme.hasSidebar && m_showSidebar &&
+                (m_theme.buttonSide == QLatin1String("left"));
+            m_toolbar->trafficLights->setVisible(m_theme.unifiedChrome && !sidebarHasLights);
+        }
         saveWindowPrefs();
     });
 
@@ -983,6 +1005,9 @@ void FinderWindow::buildMenuBar()
             m_tabBar->setCurrentIndex((m_currentTabIndex + 1) % m_tabs.size());
         }
     });
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("Finder"),
+                                QStringLiteral("Use Cmd+N for a new window, Cmd+T for a new tab, Space for Quick Look, and Cmd+I for Get Info."));
 }
 
 void FinderWindow::buildUi()
@@ -1349,6 +1374,8 @@ void FinderWindow::rebuildEraLayout(bool fullHeightSidebar)
 void FinderWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    FinderDirModel::setFolderTint(spec.folderTintColor, spec.folderTintStrength);
 
     // Apply era icon theme and font BEFORE repainting views/sidebar/window icon.
     applyFinderIconTheme(spec.iconTheme);
@@ -1375,8 +1402,21 @@ void FinderWindow::applyTheme(const FinderThemeSpec& spec)
     static_cast<FinderFrameWidget*>(m_frameWidget)->setTheme(spec);
     static_cast<FinderContentFrame*>(m_contentFrame)->setTheme(spec);
     m_toolbar->applyTheme(spec);
+    if (m_toolbar->trafficLights)
+    {
+        const bool sidebarHasLights = spec.fullHeightSidebar && spec.hasSidebar && m_showSidebar && (spec.buttonSide == QLatin1String("left"));
+        m_toolbar->trafficLights->setTheme(spec);
+        m_toolbar->trafficLights->setVisible(spec.unifiedChrome && !sidebarHasLights);
+    }
+    if (m_toolbar->dragFilter)
+    {
+        m_toolbar->dragFilter->setEnabled(spec.unifiedChrome);
+        m_toolbar->dragFilter->setDoubleClickAction(spec.titleDoubleClick);
+    }
     m_toolbar->setActiveViewMode(currentTab() ? currentTab()->viewMode : m_defaultViewMode);
     m_sidebar->applyTheme(spec);
+    m_model->notifyIconsChanged();
+    m_columnView->notifyIconsChanged();
     m_iconView->applyTheme(spec);
     m_listView->applyTheme(spec);
     m_columnView->applyTheme(spec);
@@ -2459,7 +2499,11 @@ void FinderWindow::handleMoveToTrash(const QStringList& sourcePaths)
 void FinderWindow::runFileOp(FinderOpKind kind, const QStringList& sources, const QString& destDir)
 {
     auto* runner = new FinderOpRunner(kind, sources, destDir, this);
-    connect(runner, &FinderOpRunner::finished, this, [this](bool ok, const QString& errorMessage) {
+    connect(runner, &FinderOpRunner::finished, this, [this, kind](bool ok, const QString& errorMessage) {
+        if (ok && kind == FinderOpKind::MoveToTrash)
+        {
+            QProcess::startDetached(QStringLiteral("mavernix-sound"), {QStringLiteral("file-trash")});
+        }
         if (!ok && !errorMessage.isEmpty() &&
             !errorMessage.contains(QLatin1String("cancelled"), Qt::CaseInsensitive) &&
             !errorMessage.contains(QLatin1String("stopped"), Qt::CaseInsensitive))

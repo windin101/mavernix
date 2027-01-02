@@ -9,20 +9,26 @@ import Quickshell.Networking
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
+import Shell.Native
 import "ThemeValues.js" as ThemeValues
 
 Item {
     id: root
 
     property var panel: null
+    property var confirmDialog: null
 
     // Self-framed floating tray rendered outside MenuOverlay's sharp BoxFrame.
     readonly property bool ownFrame: true
     readonly property real floatingGap: Math.max(4, 8 - (panel?.menuGap ?? 0))
     readonly property real edgeMargin: 8
 
-    // Active view: "main", "wifi", "bluetooth", "sound", "focus".
+    // Active view: "main", "wifi", "bluetooth", "network", "sound", "focus", "customize".
     property string activePage: "main"
+
+    KeyboardBacklight {
+        id: kbdBacklight
+    }
 
     function handleEscape() {
         if (activePage !== "main") {
@@ -35,17 +41,24 @@ Item {
     // --- Theme & Material Palette ---
     readonly property var menuLooks: panel?.settings?.theme?.menu ?? ({})
     readonly property var controlsLooks: panel?.settings?.theme?.controls ?? ({})
+    readonly property var ccLooks: panel?.settings?.theme?.control_center ?? ({})
     readonly property var uiFont: panel?.settings?.theme?.fonts?.menu ?? ({ family: "Sans", size: 13 })
 
-    readonly property color menuBg: ThemeValues.color(menuLooks.background ?? "#f4f4f6")
+    readonly property color menuBg: ThemeValues.color(ccLooks.background?.color ?? menuLooks.background ?? "#f4f4f6")
     readonly property bool isDark: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
     readonly property var glassOverride: panel?.choices?.value("appearance", "glass_opacity")
     readonly property bool hasGlassOverride: typeof glassOverride === "number" && !isNaN(glassOverride)
     readonly property string activeDesktop: String(panel?.settings?.desktop ?? "")
     readonly property bool isLiquidGlassDesktop: activeDesktop.startsWith("tahoe") || activeDesktop.startsWith("golden-gate")
+    readonly property color rawShellBg: ccLooks.background?.color !== undefined
+        ? ThemeValues.color(ccLooks.background.color)
+        : (isDark ? Qt.rgba(0.14, 0.15, 0.17, 0.84) : Qt.rgba(0.93, 0.94, 0.97, 0.80))
     readonly property real glassAlpha: {
         if (hasGlassOverride) {
             return 0.50 + Math.max(0, Math.min(1, glassOverride)) * 0.46
+        }
+        if (ccLooks.background?.color !== undefined) {
+            return rawShellBg.a
         }
         if (activeDesktop.startsWith("tahoe")) {
             return isDark ? 0.66 : 0.60
@@ -55,24 +68,73 @@ Item {
         }
         return isDark ? 0.84 : 0.80
     }
-    readonly property color accentColor: ThemeValues.color(controlsLooks.highlight_color ?? "#007aff")
-    readonly property color focusColor: "#5856d6"
-    readonly property color textPrimary: ThemeValues.color(menuLooks.text_color ?? (isDark ? "#ffffff" : "#1d1d1f"))
-    readonly property color textSecondary: isDark ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(0, 0, 0, 0.54)
-    readonly property color shellBg: isDark
-        ? Qt.rgba(0.14, 0.15, 0.17, glassAlpha)
-        : Qt.rgba(0.93, 0.94, 0.97, glassAlpha)
-    readonly property color shellBorder: isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10)
+    readonly property color accentColor: {
+        const userAccent = panel?.choices?.value("theme", "accent")
+        if (typeof userAccent === "string" && userAccent.startsWith("#")) {
+            return userAccent
+        }
+        return ThemeValues.color(ccLooks.accent_color ?? controlsLooks.highlight_color ?? "#007aff")
+    }
+    readonly property color focusColor: ThemeValues.color(ccLooks.focus_color ?? "#5856d6")
+    readonly property color textPrimary: ThemeValues.color(ccLooks.text_color ?? menuLooks.text_color ?? (isDark ? "#ffffff" : "#1d1d1f"))
+    readonly property color textSecondary: ThemeValues.color(ccLooks.secondary_text_color ?? (isDark ? "#ffffff9e" : "#0000008a"))
+    readonly property color shellBg: Qt.rgba(rawShellBg.r, rawShellBg.g, rawShellBg.b, glassAlpha)
+    readonly property color shellBorder: ThemeValues.color(ccLooks.background?.border?.color ?? (isDark ? "#ffffff28" : "#0000001a"))
+    readonly property real shellRadius: ccLooks.corner_radius ?? 18
+    readonly property real cardRadius: ccLooks.card_radius ?? 14
     readonly property color shellRim: (isLiquidGlassDesktop || (hasGlassOverride && glassOverride < 0.45))
         ? (isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.72))
         : (isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.55))
-    readonly property color cardBg: isDark ? Qt.rgba(1, 1, 1, 0.095) : Qt.rgba(1, 1, 1, 0.72)
-    readonly property color cardBorder: isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.055)
+    readonly property color cardBg: ThemeValues.color(ccLooks.card_background?.color ?? (isDark ? "#ffffff18" : "#ffffffb8"))
+    readonly property color cardBorder: ThemeValues.color(ccLooks.card_background?.border?.color ?? (isDark ? "#ffffff1e" : "#0000000e"))
     readonly property color cardShadow: Qt.rgba(0, 0, 0, isDark ? 0.20 : 0.07)
-    readonly property color chipIdleBg: isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.08)
-    readonly property color chipHoverBg: isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.13)
-    readonly property color trackBg: isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+    readonly property color chipIdleBg: ThemeValues.color(ccLooks.tile_idle_color ?? (isDark ? "#ffffff24" : "#00000014"))
+    readonly property color chipHoverBg: isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.13)
+    readonly property color trackBg: ThemeValues.color(ccLooks.slider_track_color ?? (isDark ? "#ffffff28" : "#0000001f"))
     readonly property color hoverOverlay: isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05)
+
+    // --- Module visibility & Focus profiles ---
+    readonly property var defaultModules: ["connectivity", "focus", "appearance", "display", "keyboard_brightness", "sound", "now_playing", "quick_pills"]
+    readonly property var hiddenModules: {
+        const raw = panel?.choices?.value("control_center", "hidden_modules")
+        return Array.isArray(raw) ? raw : []
+    }
+    function isModuleShown(id) {
+        return !hiddenModules.includes(id)
+    }
+    function toggleModuleShown(id) {
+        if (!panel?.choices) return
+        const next = hiddenModules.slice()
+        const idx = next.indexOf(id)
+        if (idx >= 0) next.splice(idx, 1)
+        else next.push(id)
+        panel.choices.set("control_center", "hidden_modules", next)
+    }
+
+    readonly property var focusProfiles: [
+        { id: "dnd", label: "Do Not Disturb", icon: "moon", color: "#5856d6" },
+        { id: "work", label: "Work", icon: "briefcase", color: "#0a84ff" },
+        { id: "personal", label: "Personal", icon: "person", color: "#34c759" },
+        { id: "sleep", label: "Sleep", icon: "bed", color: "#32ade6" }
+    ]
+    readonly property string activeFocusId: {
+        const stored = String(panel?.choices?.value("notifications", "focus_mode") ?? "")
+        if (stored !== "" && root.dndActive) return stored
+        return root.dndActive ? "dnd" : ""
+    }
+    readonly property var activeFocusProfile: focusProfiles.find(p => p.id === activeFocusId) ?? null
+    function setFocusProfile(id) {
+        if (!panel?.choices) return
+        if (id === "" || activeFocusId === id) {
+            panel.choices.set("notifications", "focus_mode", "")
+            panel.choices.set("notifications", "do_not_disturb", false)
+        } else {
+            panel.choices.set("notifications", "focus_mode", id)
+            panel.choices.set("notifications", "do_not_disturb", true)
+        }
+    }
+
+    readonly property bool nightShiftActive: panel?.choices?.value("display", "night_shift") ?? false
 
     // --- Connectivity state ---
     readonly property var netDevices: Networking.backend !== NetworkBackendType.None
@@ -107,6 +169,101 @@ Item {
 
     function isOpenWifi(network) {
         return network.security === WifiSecurityType.Open || network.security === WifiSecurityType.Owe
+    }
+
+    function needsWifiSetup(network) {
+        return network.security === WifiSecurityType.WpaEap
+            || network.security === WifiSecurityType.Wpa2Eap
+            || network.security === WifiSecurityType.Wpa3Eap
+            || network.security === WifiSecurityType.DynamicWep
+            || network.security === WifiSecurityType.Leap
+    }
+
+    property var joiningWifi: null
+    property var pairingBtDevice: null
+
+    function tellWifi(text) {
+        const dlg = root.confirmDialog ?? root.panel?.confirmDialog ?? null
+        if (dlg !== null) {
+            dlg.ask({ title: text, text: "", icon: "network-wireless", button: "OK", cancel: "" })
+        }
+    }
+
+    function askWifiPassword(network, again) {
+        const dlg = root.confirmDialog ?? root.panel?.confirmDialog ?? null
+        if (dlg === null) {
+            root.joiningWifi = null
+            return
+        }
+        const question = again
+            ? "The password for “%1” was not accepted. Try again."
+            : "The Wi-Fi network “%1” requires a password."
+        dlg.ask({
+            title: question.replace("%1", network.name),
+            text: "",
+            icon: "network-wireless",
+            button: "Join",
+            cancel: "Cancel",
+            field: { placeholder: "Password", secret: true },
+            agreed: typed => network.connectWithPsk(typed),
+            cancelled: () => { root.joiningWifi = null }
+        })
+    }
+
+    function joinWifi(network) {
+        if (network === undefined || network === null || network.connected) {
+            return
+        }
+        if (needsWifiSetup(network)) {
+            tellWifi(("“%1” signs in with a user name or a certificate. Set it up with NetworkManager's connection editor (nm-connection-editor).")
+                .replace("%1", network.name))
+            return
+        }
+        root.joiningWifi = network
+        if (network.known || isOpenWifi(network)) {
+            network.connect()
+        } else {
+            askWifiPassword(network, false)
+        }
+    }
+
+    Connections {
+        target: root.joiningWifi
+        function onConnectedChanged() {
+            if (root.joiningWifi !== null && root.joiningWifi.connected) {
+                root.joiningWifi = null
+            }
+        }
+        function onConnectionFailed(reason) {
+            const network = root.joiningWifi
+            if (network !== null && reason === ConnectionFailReason.NoSecrets && !root.isOpenWifi(network)) {
+                root.askWifiPassword(network, true)
+            } else {
+                root.joiningWifi = null
+                if (network !== null) {
+                    root.tellWifi(("Could not join “%1”. Move closer to it, or try again in a moment.")
+                        .replace("%1", network.name))
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: root.pairingBtDevice
+        function onPairedChanged() {
+            const device = root.pairingBtDevice
+            if (device !== null && device.paired) {
+                device.trusted = true
+                device.connect()
+                root.pairingBtDevice = null
+            }
+        }
+        function onPairingChanged() {
+            const device = root.pairingBtDevice
+            if (device !== null && !device.pairing && !device.paired) {
+                root.pairingBtDevice = null
+            }
+        }
     }
 
     property bool startedWifiScan: false
@@ -168,11 +325,16 @@ Item {
 
     // --- Sound / PipeWire state ---
     readonly property var rawSinkNodes: (Pipewire.nodes?.values ?? []).filter(n => !n.isStream && n.isSink)
+    readonly property var rawSourceNodes: (Pipewire.nodes?.values ?? []).filter(n => !n.isStream && !n.isSink)
     PwObjectTracker {
-        objects: root.rawSinkNodes
+        objects: root.rawSinkNodes.concat(root.rawSourceNodes)
     }
     readonly property var outputSinks: rawSinkNodes.filter(n => n.ready && n.audio !== null)
+    readonly property var inputSources: rawSourceNodes.filter(n => n.ready && n.audio !== null)
     readonly property var defaultSink: Pipewire.defaultAudioSink
+    readonly property var defaultSource: Pipewire.defaultAudioSource
+    readonly property var inputAudio: (defaultSource !== null && defaultSource.ready && defaultSource.audio !== null)
+        ? defaultSource.audio : null
     readonly property var soundAudio: (panel?.outputVolume?.available ?? false)
         ? panel.outputVolume.sound
         : ((defaultSink !== null && defaultSink.ready && defaultSink.audio !== null) ? defaultSink.audio : null)
@@ -266,7 +428,7 @@ Item {
     // --- Layout metrics ---
     readonly property real pad: 12
     readonly property real gap: 10
-    readonly property real cardWidth: 296
+    readonly property real cardWidth: Math.max(268, (ccLooks.width ?? 320) - pad * 2)
     readonly property real halfWidth: (cardWidth - gap) / 2
     readonly property real quarterWidth: (halfWidth - gap) / 2
 
@@ -283,7 +445,7 @@ Item {
     // --- Reusable Components ---
     component Card: Rectangle {
         id: cardItem
-        radius: 14
+        radius: root.cardRadius
         color: root.cardBg
         border.width: 1
         border.color: root.cardBorder
@@ -295,6 +457,12 @@ Item {
             blur: 8
             offset: Qt.vector2d(0, 2)
             color: root.cardShadow
+        }
+        GlassRim {
+            anchors.fill: parent
+            settings: root.panel?.settings ?? ({})
+            choices: root.panel?.choices ?? null
+            radius: cardItem.radius
         }
     }
 
@@ -533,7 +701,7 @@ Item {
     Rectangle {
         id: shellBgRect
         anchors.fill: parent
-        radius: 18
+        radius: root.shellRadius
         color: root.shellBg
         border.width: 1
         border.color: root.shellBorder
@@ -542,7 +710,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             anchors.margins: 1
-            radius: 17
+            radius: Math.max(0, root.shellRadius - 1)
             color: "transparent"
             border.width: 1
             border.color: root.shellRim
@@ -567,6 +735,7 @@ Item {
             if (root.activePage === "network") return networkPage.implicitHeight
             if (root.activePage === "sound") return soundPage.implicitHeight
             if (root.activePage === "focus") return focusPage.implicitHeight
+            if (root.activePage === "customize") return customizePage.implicitHeight
             return mainPage.implicitHeight
         }
 
@@ -864,13 +1033,13 @@ Item {
                                 width: 30
                                 height: 30
                                 radius: 15
-                                color: root.dndActive ? root.focusColor : root.chipIdleBg
+                                color: root.activeFocusProfile !== null ? root.activeFocusProfile.color : root.chipIdleBg
 
                                 ControlCenterGlyph {
                                     anchors.centerIn: parent
-                                    name: "moon"
+                                    name: root.activeFocusProfile !== null ? root.activeFocusProfile.icon : "moon"
                                     size: 15
-                                    color: root.dndActive ? "#ffffff" : root.textPrimary
+                                    color: root.activeFocusProfile !== null ? "#ffffff" : root.textPrimary
                                 }
 
                                 MouseArea {
@@ -895,9 +1064,9 @@ Item {
                                     color: root.textPrimary
                                 }
                                 Text {
-                                    visible: root.dndActive
+                                    visible: root.activeFocusProfile !== null
                                     width: parent.width
-                                    text: "Do Not Disturb"
+                                    text: root.activeFocusProfile?.label ?? ""
                                     elide: Text.ElideRight
                                     font.family: root.uiFont.family
                                     font.pixelSize: 10
@@ -980,7 +1149,7 @@ Item {
                             }
                         }
 
-                        // Right half-tile: Screen Settings
+                        // Right half-tile: Night Shift
                         Card {
                             width: root.quarterWidth
                             height: 70
@@ -997,15 +1166,15 @@ Item {
 
                                 ControlCenterGlyph {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    name: "displays"
+                                    name: "night-shift"
                                     size: 18
                                     strokeWidth: 1.7
-                                    color: root.textPrimary
+                                    color: root.nightShiftActive ? "#ff9f0a" : root.textPrimary
                                 }
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     horizontalAlignment: Text.AlignHCenter
-                                    text: "Screen\nSettings"
+                                    text: root.nightShiftActive ? "Night Shift\nOn" : "Night\nShift"
                                     font.family: root.uiFont.family
                                     font.pixelSize: 10
                                     font.bold: true
@@ -1020,8 +1189,7 @@ Item {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    root.panel?.closeMenu()
-                                    Quickshell.execDetached(["mavernix-settings", "display"])
+                                    root.panel?.choices?.set("display", "night_shift", !root.nightShiftActive)
                                 }
                             }
                         }
@@ -1031,7 +1199,7 @@ Item {
 
             // --- Display Brightness Card (only when backlight exists) ---
             Card {
-                visible: root.hasDisplaySlider
+                visible: root.hasDisplaySlider && root.isModuleShown("display")
                 width: root.cardWidth
                 height: 66
 
@@ -1092,9 +1260,40 @@ Item {
                 }
             }
 
+            // --- Keyboard Brightness Card (only when UPower KbdBacklight exists) ---
+            Card {
+                visible: kbdBacklight.available && root.isModuleShown("keyboard_brightness")
+                width: root.cardWidth
+                height: 62
+
+                Column {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    anchors.topMargin: 9
+                    spacing: 6
+
+                    Text {
+                        text: "Keyboard Brightness"
+                        font.family: root.uiFont.family
+                        font.pixelSize: 12
+                        font.bold: true
+                        color: root.textPrimary
+                    }
+
+                    PillSlider {
+                        width: parent.width
+                        glyph: "keyboard"
+                        value: kbdBacklight.level
+                        enabledSlider: kbdBacklight.available
+                        onMoved: v => kbdBacklight.setTo(v)
+                    }
+                }
+            }
+
             // --- Sound Card ---
             Card {
-                visible: root.hasSoundSlider
+                visible: root.hasSoundSlider && root.isModuleShown("sound")
                 width: root.cardWidth
                 height: 66
 
@@ -1180,6 +1379,7 @@ Item {
 
             // --- Now Playing Card ---
             Card {
+                visible: root.isModuleShown("now_playing")
                 width: root.cardWidth
                 height: 64
 
@@ -1352,7 +1552,8 @@ Item {
 
             // --- Bottom Compact Status Pills Row ---
             Row {
-                readonly property real pillWidth: root.batteryPresent ? 46 : (root.cardWidth - 3 * 8) / 4
+                visible: root.isModuleShown("quick_pills")
+                readonly property real pillWidth: root.batteryPresent ? 46 : (root.cardWidth - 4 * 8) / 5
                 width: root.cardWidth
                 spacing: 8
 
@@ -1513,6 +1714,39 @@ Item {
                     }
                 }
 
+                // Screenshot pill
+                Card {
+                    visible: !root.batteryPresent
+                    width: parent.pillWidth
+                    height: 36
+                    radius: 12
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        color: shotPillArea.containsMouse ? root.hoverOverlay : "transparent"
+                    }
+
+                    ControlCenterGlyph {
+                        anchors.centerIn: parent
+                        name: "screenshot"
+                        size: 16
+                        strokeWidth: 1.8
+                        color: root.textPrimary
+                    }
+
+                    MouseArea {
+                        id: shotPillArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.panel?.closeMenu()
+                            root.panel?.shell?.run("screenshot_toolbar")
+                        }
+                    }
+                }
+
                 // System Settings pill
                 Card {
                     width: parent.pillWidth
@@ -1543,6 +1777,40 @@ Item {
                             Quickshell.execDetached(["mavernix-settings"])
                         }
                     }
+                }
+            }
+
+            // --- Edit Controls Footer ---
+            Rectangle {
+                width: root.cardWidth
+                height: 24
+                radius: 8
+                color: editCcArea.containsMouse ? root.hoverOverlay : "transparent"
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 5
+                    ControlCenterGlyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "edit"
+                        size: 11
+                        color: root.textSecondary
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Edit Controls…"
+                        font.family: root.uiFont.family
+                        font.pixelSize: 11
+                        color: root.textSecondary
+                    }
+                }
+
+                MouseArea {
+                    id: editCcArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.activePage = "customize"
                 }
             }
         }
@@ -1879,7 +2147,10 @@ Item {
                                     hoverEnabled: true
                                     enabled: !modelData.pairing
                                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: modelData.pair()
+                                    onClicked: {
+                                        root.pairingBtDevice = modelData
+                                        modelData.pair()
+                                    }
                                 }
                             }
                         }
@@ -2026,6 +2297,106 @@ Item {
                 }
             }
 
+            Text {
+                leftPadding: 8
+                text: "Input"
+                font.family: root.uiFont.family
+                font.pixelSize: 11
+                font.bold: true
+                color: root.textSecondary
+            }
+
+            Card {
+                width: root.cardWidth
+                height: Math.min(130, Math.max(46, srcListCol.implicitHeight + 12))
+
+                Text {
+                    visible: root.inputSources.length === 0
+                    anchors.centerIn: parent
+                    text: "No input devices"
+                    font.family: root.uiFont.family
+                    font.pixelSize: 12
+                    color: root.textSecondary
+                }
+
+                Flickable {
+                    visible: root.inputSources.length > 0
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    contentHeight: srcListCol.implicitHeight
+                    clip: true
+
+                    Column {
+                        id: srcListCol
+                        width: parent.width
+                        spacing: 2
+
+                        Repeater {
+                            model: root.inputSources
+
+                            Rectangle {
+                                required property var modelData
+                                readonly property bool isDefault: modelData === root.defaultSource
+                                width: srcListCol.width
+                                height: 34
+                                radius: 8
+                                color: srcItemArea.containsMouse ? root.hoverOverlay : "transparent"
+
+                                Row {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 24
+                                        height: 24
+                                        radius: 12
+                                        color: isDefault ? root.accentColor : root.chipIdleBg
+
+                                        ControlCenterGlyph {
+                                            anchors.centerIn: parent
+                                            name: "mic"
+                                            size: 13
+                                            color: isDefault ? "#ffffff" : root.textPrimary
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width - 56
+                                        text: root.sinkName(modelData)
+                                        elide: Text.ElideRight
+                                        font.family: root.uiFont.family
+                                        font.pixelSize: 12
+                                        font.bold: isDefault
+                                        color: root.textPrimary
+                                    }
+
+                                    ControlCenterGlyph {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: isDefault
+                                        name: "check"
+                                        size: 12
+                                        strokeWidth: 2.3
+                                        color: root.accentColor
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: srcItemArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Pipewire.preferredDefaultAudioSource = modelData
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             SubPageFooter {
                 label: "Sound Settings…"
                 onClicked: {
@@ -2048,76 +2419,92 @@ Item {
                 title: "Focus"
                 showToggle: true
                 toggleChecked: root.dndActive
-                onToggleClicked: root.panel?.shell?.toggleDoNotDisturb()
+                onToggleClicked: root.setFocusProfile("")
             }
 
             Card {
                 width: root.cardWidth
-                height: 88
+                height: focusCol.implicitHeight + 12
 
                 Column {
+                    id: focusCol
                     anchors.fill: parent
                     anchors.margins: 6
-                    spacing: 4
+                    spacing: 3
 
-                    Rectangle {
-                        width: parent.width
-                        height: 40
-                        radius: 9
-                        color: dndToggleRow.containsMouse ? root.hoverOverlay : "transparent"
+                    Repeater {
+                        model: root.focusProfiles
 
-                        Row {
-                            anchors.fill: parent
-                            anchors.leftMargin: 6
-                            anchors.rightMargin: 8
-                            spacing: 9
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool isActive: root.activeFocusId === modelData.id
+                            width: focusCol.width
+                            height: 40
+                            radius: 9
+                            color: profileArea.containsMouse ? root.hoverOverlay : "transparent"
 
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 28
-                                height: 28
-                                radius: 14
-                                color: root.dndActive ? root.focusColor : root.chipIdleBg
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 8
+                                spacing: 9
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 28
+                                    height: 28
+                                    radius: 14
+                                    color: isActive ? modelData.color : root.chipIdleBg
+
+                                    ControlCenterGlyph {
+                                        anchors.centerIn: parent
+                                        name: modelData.icon
+                                        size: 14
+                                        color: isActive ? "#ffffff" : root.textPrimary
+                                    }
+                                }
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 54
+
+                                    Text {
+                                        text: modelData.label
+                                        font.family: root.uiFont.family
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        color: root.textPrimary
+                                    }
+                                    Text {
+                                        text: isActive ? "On — silencing notifications" : "Off"
+                                        font.family: root.uiFont.family
+                                        font.pixelSize: 10
+                                        color: root.textSecondary
+                                    }
+                                }
 
                                 ControlCenterGlyph {
-                                    anchors.centerIn: parent
-                                    name: "moon"
-                                    size: 14
-                                    color: root.dndActive ? "#ffffff" : root.textPrimary
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: isActive
+                                    name: "check"
+                                    size: 12
+                                    strokeWidth: 2.3
+                                    color: modelData.color
                                 }
                             }
 
-                            Column {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 50
-
-                                Text {
-                                    text: "Do Not Disturb"
-                                    font.family: root.uiFont.family
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    color: root.textPrimary
-                                }
-                                Text {
-                                    text: root.dndActive ? "Silencing notifications" : "Allowing notifications"
-                                    font.family: root.uiFont.family
-                                    font.pixelSize: 10
-                                    color: root.textSecondary
-                                }
+                            MouseArea {
+                                id: profileArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.setFocusProfile(modelData.id)
                             }
-                        }
-
-                        MouseArea {
-                            id: dndToggleRow
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.panel?.shell?.toggleDoNotDisturb()
                         }
                     }
 
                     Rectangle {
-                        width: parent.width
+                        width: focusCol.width
                         height: 32
                         radius: 8
                         color: notifOpenRow.containsMouse ? root.hoverOverlay : "transparent"
@@ -2164,6 +2551,89 @@ Item {
                 onClicked: {
                     root.panel?.closeMenu()
                     Quickshell.execDetached(["mavernix-settings", "notifications"])
+                }
+            }
+        }
+
+        // =====================================================================
+        // CUSTOMIZE CONTROL CENTER SUB-VIEW
+        // =====================================================================
+        Column {
+            id: customizePage
+            visible: root.activePage === "customize"
+            width: root.cardWidth
+            spacing: 8
+
+            SubPageHeader {
+                title: "Edit Controls"
+            }
+
+            Card {
+                width: root.cardWidth
+                height: custCol.implicitHeight + 12
+
+                Column {
+                    id: custCol
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    spacing: 2
+
+                    Repeater {
+                        model: [
+                            { id: "display", label: "Display Brightness" },
+                            { id: "keyboard_brightness", label: "Keyboard Brightness" },
+                            { id: "sound", label: "Sound" },
+                            { id: "now_playing", label: "Now Playing" },
+                            { id: "quick_pills", label: "Bottom Quick Pills" }
+                        ]
+
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool shown: root.isModuleShown(modelData.id)
+                            width: custCol.width
+                            height: 34
+                            radius: 8
+                            color: custModArea.containsMouse ? root.hoverOverlay : "transparent"
+
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 8
+
+                                ControlCenterGlyph {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: shown ? "eye" : "eye-off"
+                                    size: 14
+                                    color: shown ? root.accentColor : root.textSecondary
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 30
+                                    text: modelData.label
+                                    font.family: root.uiFont.family
+                                    font.pixelSize: 12
+                                    color: shown ? root.textPrimary : root.textSecondary
+                                }
+                            }
+
+                            MouseArea {
+                                id: custModArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.toggleModuleShown(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
+
+            SubPageFooter {
+                label: "Menu Bar Settings…"
+                onClicked: {
+                    root.panel?.closeMenu()
+                    Quickshell.execDetached(["mavernix-settings", "dock"])
                 }
             }
         }

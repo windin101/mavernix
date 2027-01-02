@@ -127,10 +127,10 @@ def unknown_keys(theme, format_keys):
 
 def read_theme_with_base(theme_dir, format_keys):
     """The theme in `theme_dir`, with the theme it is based on laid under it."""
-    from themes import find_theme, joined
+    from themes import find_theme, joined, resolve_base_name
 
     theme = tomllib.loads((theme_dir / "theme.toml").read_text())
-    base = theme.pop("based_on", None)
+    base = resolve_base_name(theme.pop("based_on", None))
     if base is None:
         return theme
     base_theme = tomllib.loads((find_theme(base) / "theme.toml").read_text())

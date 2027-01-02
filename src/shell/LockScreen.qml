@@ -22,6 +22,7 @@ Item {
     }
 
     required property var settings
+    property var choices: null
     // What the desktop shows behind its windows.
     property var desktopFill: settings.theme.desktop.background
 
@@ -30,6 +31,30 @@ Item {
     readonly property var wishes: settings.config.lock ?? ({})
     readonly property var user: settings.user ?? ({})
     readonly property string themeDirectory: settings.theme_directory
+    readonly property string layoutMode: choices?.value("lock", "layout") ?? looks.layout ?? "center_card"
+    readonly property bool topClockLayout: layoutMode === "top_clock"
+    property string pendingPowerAction: ""
+
+    Timer {
+        id: powerConfirmReset
+        interval: 4000
+        onTriggered: lockScreen.pendingPowerAction = ""
+    }
+
+    function requestPower(action, cmd) {
+        if (action === "sleep") {
+            Quickshell.execDetached(cmd)
+            return
+        }
+        if (pendingPowerAction === action) {
+            pendingPowerAction = ""
+            powerConfirmReset.stop()
+            Quickshell.execDetached(cmd)
+        } else {
+            pendingPowerAction = action
+            powerConfirmReset.restart()
+        }
+    }
 
     property bool locked: false
     // True once the compositor shows nothing but the lock screen.
@@ -132,9 +157,14 @@ Item {
                 themeDirectory: lockScreen.themeDirectory
             }
 
+            SystemClock {
+                id: clock
+                precision: SystemClock.Minutes
+            }
+
             Text {
                 readonly property var clockLooks: lockScreen.looks.clock ?? ({})
-                visible: lockScreen.looks.clock !== undefined
+                visible: !lockScreen.topClockLayout && lockScreen.looks.clock !== undefined
                 anchors.right: parent.right
                 anchors.rightMargin: clockLooks.right ?? 24
                 y: (clockLooks.baseline ?? 18) - baselineOffset
@@ -142,10 +172,85 @@ Item {
                 font.family: lockScreen.theme.fonts.interface.family
                 font.pixelSize: lockScreen.theme.fonts.interface.size
                 text: Qt.formatDateTime(clock.date, lockScreen.settings.config.panel?.clock_format ?? "hh:mm")
-                SystemClock {
-                    id: clock
-                    precision: SystemClock.Minutes
+            }
+
+            // Modern Top Clock header (macOS Sonoma/Sequoia/Tahoe)
+            Column {
+                visible: lockScreen.topClockLayout
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(surface.height * (lockScreen.looks.top_clock_top_share ?? 0.12))
+                spacing: 2
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Qt.formatDateTime(clock.date, "dddd, MMMM d")
+                    color: ThemeValues.color(lockScreen.looks.top_clock_color ?? "#ffffffeb")
+                    opacity: 0.90
+                    font.family: lockScreen.theme.fonts.interface.family
+                    font.pixelSize: lockScreen.looks.top_date_size ?? 20
+                    font.bold: true
                 }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Qt.formatDateTime(clock.date, lockScreen.settings.config.panel?.clock_format ?? "HH:mm")
+                    color: ThemeValues.color(lockScreen.looks.top_clock_color ?? "#ffffffeb")
+                    font.family: lockScreen.theme.fonts.interface.family
+                    font.pixelSize: lockScreen.looks.top_clock_size ?? 76
+                    font.bold: true
+                }
+            }
+
+            // Power row for modern top_clock layout
+            Row {
+                visible: lockScreen.topClockLayout
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 24
+                spacing: 24
+
+                component PowerBtn: Column {
+                    property string actionId: ""
+                    property string label: ""
+                    property var cmd: []
+                    property string symbol: ""
+                    readonly property bool armed: lockScreen.pendingPowerAction === actionId
+                    spacing: 4
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 36
+                        height: 36
+                        radius: 18
+                        color: armed ? Qt.rgba(1, 0.27, 0.23, 0.85) : Qt.rgba(1, 1, 1, pArea.containsMouse ? 0.28 : 0.16)
+                        border.width: 1
+                        border.color: Qt.rgba(1, 1, 1, 0.25)
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: parent.parent.symbol
+                            font.pixelSize: 15
+                            color: "#ffffff"
+                        }
+                        MouseArea {
+                            id: pArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: lockScreen.requestPower(actionId, cmd)
+                        }
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: armed ? "Click again" : parent.label
+                        font.family: lockScreen.theme.fonts.interface.family
+                        font.pixelSize: 10
+                        color: Qt.rgba(1, 1, 1, 0.88)
+                    }
+                }
+
+                PowerBtn { actionId: "sleep"; label: "Sleep"; symbol: "☾"; cmd: ["systemctl", "suspend"] }
+                PowerBtn { actionId: "restart"; label: "Restart"; symbol: "↻"; cmd: ["systemctl", "reboot"] }
+                PowerBtn { actionId: "shutdown"; label: "Shut Down"; symbol: "⏻"; cmd: ["systemctl", "poweroff"] }
             }
 
             Item {
@@ -153,14 +258,16 @@ Item {
                 readonly property var boxLooks: lockScreen.looks.box ?? ({})
                 width: boxLooks.width ?? 260
                 height: boxLooks.height ?? 240
-                // Its centre is a share of the screen's height down.
+                // Its centre is a share of the screen's height down, or bottom-docked in top_clock layout.
                 readonly property real restX: Math.round((surface.width - width) / 2)
                 property real shakeOffset: 0
                 x: restX + shakeOffset
-                y: Math.round(surface.height * (boxLooks.center_y ?? 0.5) - height / 2)
+                y: lockScreen.topClockLayout
+                    ? Math.round(surface.height - height - (lockScreen.looks.bottom_user_margin ?? 72))
+                    : Math.round(surface.height * (boxLooks.center_y ?? 0.5) - height / 2)
 
                 RectangularShadow {
-                    visible: box.boxLooks.shadow !== undefined
+                    visible: !lockScreen.topClockLayout && box.boxLooks.shadow !== undefined
                         && (box.boxLooks.fill?.color ?? "") !== "#00000000"
                     anchors.fill: parent
                     radius: box.boxLooks.fill?.radius ?? 0
@@ -169,6 +276,7 @@ Item {
                     offset: Qt.vector2d(box.boxLooks.shadow?.offset[0] ?? 0, box.boxLooks.shadow?.offset[1] ?? 0)
                 }
                 Fill {
+                    visible: !lockScreen.topClockLayout
                     anchors.fill: parent
                     fill: box.boxLooks.fill ?? ({ color: "#f0f0f0", radius: 6 })
                     themeDirectory: lockScreen.themeDirectory
@@ -220,7 +328,9 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: (lockScreen.looks.name_baseline ?? 140) - baselineOffset
                     text: lockScreen.user.full_name || lockScreen.user.name || ""
-                    color: ThemeValues.color(lockScreen.looks.text_color ?? "#000000")
+                    color: lockScreen.topClockLayout
+                        ? "#ffffff"
+                        : ThemeValues.color(lockScreen.looks.text_color ?? "#000000")
                     font.family: lockScreen.theme.fonts.lock_name.family
                     font.pixelSize: lockScreen.theme.fonts.lock_name.size
                     font.bold: lockScreen.theme.fonts.lock_name.bold ?? false

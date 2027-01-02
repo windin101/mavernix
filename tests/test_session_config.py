@@ -455,16 +455,23 @@ class TestThemes(SessionTestCase):
         era_desktops = ("yosemite", "yosemite-dark", "big-sur", "big-sur-dark",
                         "monterey", "monterey-dark", "sonoma", "sonoma-dark",
                         "sequoia", "sequoia-dark")
+        # Broken based_on chains remain hidden.
+        broken_dir = self.home / ".local" / "share" / "mavernix" / "config"
+        broken_dir.mkdir(parents=True, exist_ok=True)
+        (broken_dir / "broken-demo.toml").write_text('based_on = "missing-base"\n')
         written_without = self.home / "plain-without.json"
         self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written_without)
         desktops_without = json.loads(written_without.read_text())["desktops"]
+        self.assertNotIn("broken-demo", desktops_without)
+        # Modern eras remain available via the clean-room modern/modern-light/modern-dark fallback.
         for desktop in era_desktops:
-            self.assertNotIn(desktop, desktops_without)
+            self.assertIn(desktop, desktops_without)
 
         self.import_mojave()
         written_with = self.home / "plain-with.json"
         self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written_with)
         desktops_with = json.loads(written_with.read_text())["desktops"]
+        self.assertNotIn("broken-demo", desktops_with)
         for desktop in era_desktops:
             self.assertIn(desktop, desktops_with)
 
@@ -2210,7 +2217,7 @@ class TestGreeterSync(SessionTestCase):
         wp.parent.mkdir(parents=True, exist_ok=True)
         wp.write_text("<svg/>")
         greeter = self.home / "greeter"
-        greeter.mkdir()
+        greeter.mkdir(parents=True, exist_ok=True)
         shell_file, _ = self._write_shell_fixture(desktop="sequoia-dark", chosen_pic=wp)
 
         self.run_script("sync_greeter.py", shell_file, "--greeter-dir", greeter)
@@ -3002,6 +3009,307 @@ class TestRetroOsxThemes(SessionTestCase):
         self.assertEqual(ml_cfg["%General"]["transient_scrollbar"], "true")
         ml_gtk = (ml_out / "share" / "themes" / "DesktopTheme" / "gtk-3.0" / "gtk.css").read_text()
         self.assertIn("rgba(0, 0, 0, 0.34)", ml_gtk)
+
+
+class Phase0ThemeFoundationTest(SessionTestCase):
+    def test_based_on_fallback_without_and_with_mojave(self):
+        # Without mojave imported, sequoia and tahoe still resolve via modern / modern-light.
+        out = self.home / "tahoe-shell.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "tahoe.toml", out)
+        data = json.loads(out.read_text())
+        self.assertEqual(data["theme"]["theme"]["name"], "Tahoe")
+        self.assertEqual(data["config"]["desktop_menus"]["name"], "Finder")
+        labels = [e.get("label") for e in data["config"]["panel"]["logo_menu"] if "label" in e]
+        self.assertIn("About This Mac", labels)
+        self.assertIn("System Settings…", labels)
+        self.assertNotIn("Dock", labels)
+        lock_entry = next(e for e in data["config"]["panel"]["logo_menu"] if e.get("label") == "Lock Screen")
+        self.assertEqual(lock_entry["shortcut"], ["Control", "Super", "Q"])
+        self.assertEqual(data["config"]["shortcuts"]["lock"], "<ctrl> <super> KEY_Q")
+        self.assertEqual(data["config"]["commands"]["log_out"]["key"], "<shift> <super> KEY_Q")
+        # User choices still share plain.json.
+        self.assertEqual(Path(data["user_choices_file"]).name, "plain.json")
+
+        # When mojave IS imported, sequoia's explicit overrides still fix Mojave drift.
+        self.import_mojave()
+        out2 = self.home / "sequoia-shell.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia.toml", out2)
+        data2 = json.loads(out2.read_text())
+        self.assertEqual(data2["config"]["desktop_menus"]["name"], "Finder")
+        labels2 = [e.get("label") for e in data2["config"]["panel"]["logo_menu"] if "label" in e]
+        self.assertIn("About This Mac", labels2)
+        self.assertIn("System Settings…", labels2)
+        self.assertNotIn("Dock", labels2)
+        self.assertEqual(data2["config"]["shortcuts"]["lock"], "<ctrl> <super> KEY_Q")
+
+    def import_mojave(self):
+        for theme in ("mojave", "mojave-dark"):
+            dst = self.home / ".local" / "share" / "mavernix" / "themes" / theme
+            dst.mkdir(parents=True, exist_ok=True)
+            (dst / "theme.toml").write_text(f'based_on = "plain"\n\n[theme]\nname = "{theme}"\nformat = 0\n')
+        cfg_dst = self.home / ".local" / "share" / "mavernix" / "config"
+        cfg_dst.mkdir(parents=True, exist_ok=True)
+        for desktop in ("mojave", "mojave-dark"):
+            shutil.copyfile(LOOKS_DIR / "mojave" / f"{desktop}.toml", cfg_dst / f"{desktop}.toml")
+
+    def test_shipped_themes_pass_check_theme(self):
+        for name in ("plain", "cheetah", "tiger", "snow-leopard", "modern-light", "modern-dark",
+                     "sequoia", "sequoia-dark", "tahoe", "tahoe-dark"):
+            with self.subTest(theme=name):
+                self.run_script("check_theme.py", THEMES_DIR / name)
+
+    def test_apply_accent_color_updates_about_and_help_search(self):
+        sys.path.insert(0, str(Path(self.folder.name)))
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import themes
+        raw = {
+            "theme": {"name": "Tahoe"},
+            "controls": {"dark": False, "highlight_color": "#007aff"},
+            "about": {"accent_color": "#007aff"},
+            "help_search": {"focus_border_color": "#007aff"},
+        }
+        updated = themes.apply_accent_color(raw, "purple")
+        self.assertEqual(updated["about"]["accent_color"], "#953d96")
+        self.assertEqual(updated["help_search"]["focus_border_color"], "#953d96")
+
+    def test_write_interface_settings_gnome_accent(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import write_interface_settings
+        theme = {"controls": {"dark": False, "highlight_color": "#953d96"}}
+        vals = write_interface_settings.wanted_interface_values(theme, {"appearance": {"accent": "graphite"}})
+        self.assertEqual(vals["accent-color"], "slate")
+        vals_default = write_interface_settings.wanted_interface_values(theme, {"appearance": {"accent": "default"}})
+        self.assertNotIn("accent-color", vals_default)
+
+    def test_sync_greeter_symlinks_dynamic_pack_and_escape_rejection(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import sync_greeter
+
+        greeter = self.home / "greeter"
+        greeter.mkdir(parents=True, exist_ok=True)
+        theme_root = self.home / ".local" / "share" / "mavernix" / "themes" / "demo"
+        (theme_root / "images").mkdir(parents=True)
+        real_wp = theme_root / "images" / "bg.png"
+        real_wp.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        joined_dir = self.home / "joined"
+        (joined_dir / "images").mkdir(parents=True)
+        (joined_dir / "images" / "bg.png").symlink_to(real_wp)
+
+        env_patch = {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / ".local" / "share")}
+        with unittest.mock.patch.dict(os.environ, env_patch):
+            settings_file = self.home / "shell.json"
+            settings_file.write_text(json.dumps({
+                "theme_directory": str(joined_dir),
+                "theme": {"desktop": {"background": {"image": "images/bg.png"}}},
+                "config": {"desktop": {}},
+                "desktop": "tahoe",
+            }))
+            sync_greeter.sync(settings_file, greeter)
+            self.assertTrue((greeter / "wallpaper.png").is_file())
+
+            # Dynamic wallpaper pack directory picks a frame safely.
+            pack = theme_root / "pack"
+            pack.mkdir()
+            (pack / "day.jpg").write_bytes(b"\xff\xd8\xff" + b"1" * 32)
+            (pack / "night.jpg").write_bytes(b"\xff\xd8\xff" + b"2" * 32)
+            (pack / "metadata.json").write_text(json.dumps({"day": "day.jpg", "night": "night.jpg"}))
+            settings_file.write_text(json.dumps({
+                "theme_directory": str(theme_root),
+                "theme": {"controls": {"dark": True}, "desktop": {"background": {}}},
+                "config": {"desktop": {"picture": str(pack)}},
+                "desktop": "tahoe-dark",
+            }))
+            sync_greeter.sync(settings_file, greeter)
+            self.assertEqual((greeter / "wallpaper.jpg").read_bytes(), b"\xff\xd8\xff" + b"2" * 32)
+
+            # Symlink escape outside trusted roots is rejected.
+            outside = self.home / "secret.png"
+            outside.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 16)
+            escape_link = joined_dir / "images" / "escape.png"
+            escape_link.symlink_to(outside)
+            settings_file.write_text(json.dumps({
+                "theme_directory": str(joined_dir),
+                "theme": {"desktop": {"background": {"image": "images/escape.png"}}},
+                "config": {"desktop": {}},
+                "desktop": "tahoe",
+            }))
+            sync_greeter.sync(settings_file, greeter)
+            self.assertFalse((greeter / "wallpaper.png").exists())
+
+
+class Phase1WindowAndMenuTest(SessionTestCase):
+    def test_sequoia_routes_lifecycle_and_margins_through_shell_and_snap_keys(self):
+        ini = self.home / "sequoia.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", ini)
+        text = ini.read_text()
+        self.assertIn("green_button = fullscreen", text)
+        self.assertIn("tile_margin_px = 8", text)
+        self.assertIn("binding_hide_app = <super> KEY_H", text)
+        self.assertIn("binding_hide_others = <alt> <super> KEY_H", text)
+        self.assertIn("binding_switch_window = <super> KEY_GRAVE", text)
+        self.assertIn("binding_quit_app = <super> KEY_Q", text)
+        self.assertIn("close_top_view = <super> KEY_W", text)
+        self.assertIn("binding_tile_top_left = <ctrl> <alt> KEY_U", text)
+        self.assertIn("binding_fill_window = <ctrl> <alt> KEY_ENTER", text)
+        self.assertIn("binding_restore_window = <ctrl> <alt> KEY_BACKSPACE", text)
+        self.assertNotIn("activate = <super> KEY_GRAVE", text)
+
+    def test_write_interface_settings_emacs_keybindings(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import write_interface_settings
+        theme = {"controls": {"dark": False}}
+        on = write_interface_settings.wanted_interface_values(theme, {"input": {"emacs_keybindings": True}})
+        off = write_interface_settings.wanted_interface_values(theme, {"input": {"emacs_keybindings": False}})
+        self.assertEqual(on["gtk-key-theme"], "Emacs")
+        self.assertNotIn("gtk-key-theme", off)
+
+    def test_at_login_reopen_saved_windows_validates_and_consumes_manifest(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import at_login
+        state_dir = self.home / ".local" / "state" / "mavernix"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        manifest = state_dir / "reopen-apps.json"
+        manifest.write_text(json.dumps({"apps": ["mavernix-finder", "../bad", "a;rm -rf /", "org.kde.kate"]}))
+        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.home / ".local" / "state")}), \
+             unittest.mock.patch.object(at_login.shutil, "which", return_value="/usr/bin/gtk-launch"), \
+             unittest.mock.patch.object(at_login, "start") as mock_start:
+            launched = at_login.reopen_saved_windows()
+        self.assertEqual(launched, ["mavernix-finder", "org.kde.kate"])
+        self.assertFalse(manifest.exists())
+        self.assertEqual(mock_start.call_count, 2)
+
+    def test_panel_hide_theme_key_valid(self):
+        for name in ("plain", "cheetah", "snow-leopard", "modern-light", "tahoe"):
+            with self.subTest(theme=name):
+                self.run_script("check_theme.py", THEMES_DIR / name)
+
+
+class Phase2ChromeMaterialsAndSolarTest(SessionTestCase):
+    def test_phase2_themes_pass_schema_check(self):
+        for name in (
+            "plain", "snow-leopard", "modern-light", "modern-dark",
+            "big-sur", "big-sur-dark", "monterey", "monterey-dark",
+            "sonoma", "sonoma-dark", "sequoia", "sequoia-dark",
+            "tahoe", "tahoe-dark", "golden-gate", "golden-gate-dark",
+        ):
+            with self.subTest(theme=name):
+                self.run_script("check_theme.py", THEMES_DIR / name)
+
+    def test_unified_views_and_app_blur_follow_era_and_user_override(self):
+        seq_ini = self.home / "sequoia.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", seq_ini)
+        seq_text = seq_ini.read_text()
+        self.assertIn('unified_views = app_id is "mavernix-finder"', seq_text)
+        seq_blur = [ln for ln in seq_text.splitlines() if ln.startswith("blur_by_default = ")]
+        self.assertTrue(seq_blur and 'app_id is "mavernix-finder"' in seq_blur[0])
+
+        tahoe_ini = self.home / "tahoe.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "tahoe.toml", tahoe_ini)
+        tahoe_text = tahoe_ini.read_text()
+        self.assertIn('unified_views = app_id is "mavernix-finder"', tahoe_text)
+        tahoe_blur = [ln for ln in tahoe_text.splitlines() if ln.startswith("blur_by_default = ")]
+        self.assertTrue(tahoe_blur and 'app_id is "mavernix-finder"' in tahoe_blur[0])
+
+        sl_ini = self.home / "snow-leopard.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "snow-leopard.toml", sl_ini)
+        sl_text = sl_ini.read_text()
+        self.assertIn("unified_views = none", sl_text)
+        sl_blur = [ln for ln in sl_text.splitlines() if ln.startswith("blur_by_default = ")]
+        self.assertTrue(all('app_id is "mavernix-finder"' not in ln for ln in sl_blur))
+
+        # Cross-era override: enabling unified chrome in Snow Leopard via UserChoices works.
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import user_choices
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config")}):
+            choices_file = user_choices.choices_path(CONFIG_DIR / "snow-leopard.toml")
+        choices_file.parent.mkdir(parents=True, exist_ok=True)
+        choices_file.write_text(json.dumps({"window": {"chrome_style": "unified"}}))
+        sl_override = self.home / "snow-leopard-override.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "snow-leopard.toml", sl_override)
+        self.assertIn('unified_views = app_id is "mavernix-finder"', sl_override.read_text())
+
+    def test_solar_theme_schedule_day_and_night(self):
+        import datetime
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import theme_schedule
+        sched = {"enabled": True, "mode": "solar", "day": "sequoia", "night": "sequoia-dark",
+                 "night_from": "19:00", "day_from": "07:00"}
+        # Auckland (UTC+13 in Jan)
+        nz = datetime.timezone(datetime.timedelta(hours=13))
+        dt_nz_noon = datetime.datetime(2027, 1, 15, 12, 0, tzinfo=nz)
+        dt_nz_mid = datetime.datetime(2027, 1, 15, 0, 30, tzinfo=nz)
+        self.assertEqual(theme_schedule.wanted_desktop(sched, 12 * 60, now=dt_nz_noon, coords=(-36.85, 174.76)), "sequoia")
+        self.assertEqual(theme_schedule.wanted_desktop(sched, 30, now=dt_nz_mid, coords=(-36.85, 174.76)), "sequoia-dark")
+
+        # London (UTC in Jan)
+        uk = datetime.timezone.utc
+        dt_uk_noon = datetime.datetime(2027, 1, 15, 12, 0, tzinfo=uk)
+        dt_uk_mid = datetime.datetime(2027, 1, 15, 0, 30, tzinfo=uk)
+        self.assertEqual(theme_schedule.wanted_desktop(sched, 12 * 60, now=dt_uk_noon, coords=(51.51, -0.13)), "sequoia")
+        self.assertEqual(theme_schedule.wanted_desktop(sched, 30, now=dt_uk_mid, coords=(51.51, -0.13)), "sequoia-dark")
+
+        # Without coordinates, falls back cleanly to custom night_from/day_from.
+        self.assertEqual(theme_schedule.wanted_desktop(sched, 20 * 60, now=dt_uk_noon, coords=None), "sequoia-dark")
+        self.assertEqual(theme_schedule.wanted_desktop(sched, 10 * 60, now=dt_uk_noon, coords=None), "sequoia")
+
+    def test_make_shell_config_writes_atomically_without_tmp_leftover(self):
+        out = self.home / "shell.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia.toml", out)
+        self.assertTrue(out.is_file())
+        self.assertFalse(out.with_suffix(".json.tmp").exists())
+        data = json.loads(out.read_text())
+        self.assertEqual(data["theme"]["apps"]["chrome_style"], "unified")
+        self.assertTrue(data["theme"]["materials"]["glass"]["enabled"])
+
+
+class Phase3ShellOverlaysTest(SessionTestCase):
+    def test_theme_keys_valid_and_phase3_tokens_present(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import check_theme
+        keys = check_theme.collect(THEME_DOCS_DIR)
+        for theme_dir in sorted(THEMES_DIR.iterdir()):
+            toml_file = theme_dir / "theme.toml"
+            if not toml_file.is_file():
+                continue
+            raw = tomllib.loads(toml_file.read_text())
+            raw.pop("based_on", None)
+            self.assertEqual(check_theme.unknown_keys(raw, keys), [], theme_dir.name)
+
+        def load_shell_json(name):
+            out = self.home / f"{name}.json"
+            self.run_script("make_shell_config.py", CONFIG_DIR / f"{name}.toml", out)
+            return json.loads(out.read_text())
+
+        plain = load_shell_json("plain")
+        self.assertIn("control_center", plain["theme"])
+        self.assertIn("screenshot_toolbar", plain["theme"])
+        self.assertIn("screensaver", plain["theme"])
+        self.assertEqual(plain["theme"]["lock"].get("layout", "center_card"), "center_card")
+        self.assertFalse(plain["config"]["panel"]["clock_opens_notifications"])
+
+        sl = load_shell_json("snow-leopard")
+        self.assertEqual(sl["theme"]["notifications"]["list"]["presentation"], "push_drawer")
+        self.assertEqual(sl["theme"]["lock"]["layout"], "center_card")
+
+        seq = load_shell_json("sequoia")
+        self.assertEqual(seq["theme"]["notifications"]["list"]["presentation"], "floating_cards")
+        self.assertEqual(seq["theme"]["lock"]["layout"], "top_clock")
+        self.assertTrue(seq["theme"]["search"]["preview"]["enabled"])
+        self.assertTrue(seq["config"]["panel"]["clock_opens_notifications"])
+        self.assertEqual(seq["config"]["shortcuts"]["screenshot_toolbar"], "<shift> <super> KEY_5")
+
+        tahoe = load_shell_json("tahoe")
+        self.assertEqual(tahoe["theme"]["control_center"]["corner_radius"], 22)
+        self.assertEqual(tahoe["theme"]["screenshot_toolbar"]["background"]["radius"], 18)
+
+    def test_wayfire_config_includes_phase3_actions_and_screenshot_blur(self):
+        out = self.home / "sequoia-p3.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", out)
+        text = out.read_text()
+        self.assertIn("desktop-screenshot", text)
+        self.assertIn("screenshot_toolbar", text)
+        self.assertIn("screenshot_full", text)
+        self.assertIn("screenshot_selection", text)
 
 
 if __name__ == "__main__":

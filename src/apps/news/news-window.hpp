@@ -63,6 +63,7 @@ class NewsWindow : public QMainWindow
     };
 
     void buildUi();
+    void buildMenuBar();
     void wireStoreSignals();
     void applyTheme(const FinderThemeSpec& spec);
     void rebuildSidebar();

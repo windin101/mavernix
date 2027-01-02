@@ -26,6 +26,7 @@ dock_opacity = 0.52
 menu_bar = false
 dock_shelf = true
 overlays = true
+app_windows = true
 saturation = 1.35
 
 [window]

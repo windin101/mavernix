@@ -18,6 +18,8 @@
 #include <wayfire/view-transform.hpp>
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
+#include <wayfire/option-wrapper.hpp>
+#include <wayfire/seat.hpp>
 #include "deco-subsurface.hpp"
 #include "deco-layout.hpp"
 #include "deco-theme.hpp"
@@ -35,6 +37,8 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
     public wf::touch_interaction_t
 {
     std::weak_ptr<wf::toplevel_view_interface_t> _view;
+    wf::option_wrapper_t<std::string> green_button_mode{"themed-decoration/green_button"};
+
     wf::signal::connection_t<wf::view_title_changed_signal> title_set =
         [=] (wf::view_title_changed_signal*)
     {
@@ -361,19 +365,21 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
     wf::decor::decoration_theme_t theme;
     wf::decor::decoration_layout_t layout;
     wf::regionf_t cached_region;
+    const bool unified_chrome;
 
     wf::dimensions_t size;
 
     int current_thickness;
     int current_titlebar;
 
-    simple_decoration_node_t(wayfire_toplevel_view view) :
+    simple_decoration_node_t(wayfire_toplevel_view view, bool unified_chrome = false) :
         node_t(false),
         theme{},
         layout{theme, [=] (wf::geometry_t box)
         {
             wf::scene::damage_node(shared_from_this(), box + get_offset());
-        }}
+        }, unified_chrome},
+        unified_chrome(unified_chrome)
     {
         this->_view = view->weak_from_this();
         view->connect(&title_set);
@@ -402,13 +408,17 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         const double scale = data.target.scale;
 
         bool activated = false;
+        bool fullscreen = false;
         if (auto view = _view.lock())
         {
             activated = view->activated;
+            fullscreen = view->toplevel()->current().fullscreen;
         }
 
+        const bool show_frame_fx = !fullscreen && (current_titlebar > 0 || unified_chrome);
+
         /* The shadow first: everything else lies on top of it. */
-        if ((current_titlebar > 0) && theme.has_shadow())
+        if (show_frame_fx && theme.has_shadow())
         {
             render_shadow(data, origin, activated);
         }
@@ -442,7 +452,7 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
             }
         }
 
-        if ((current_titlebar > 0) && theme.has_rim(activated))
+        if (show_frame_fx && theme.has_rim(activated))
         {
             render_rim(data, origin, activated);
         }
@@ -620,7 +630,18 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
                 return view->close();
 
               case wf::decor::DECORATION_ACTION_TOGGLE_MAXIMIZE:
+              {
+                const bool alt_held =
+                    (wf::get_core().seat->get_keyboard_modifiers() & WLR_MODIFIER_ALT) != 0;
+                const bool want_fullscreen =
+                    (std::string(green_button_mode) == "fullscreen") != alt_held;
+                if (want_fullscreen && view->get_output())
+                {
+                    return wf::get_core().default_wm->fullscreen_request(
+                        view, view->get_output(), !view->pending_fullscreen());
+                }
                 return toogle_maximize_all_edges(view, wf::TILED_EDGES_ALL);
+              }
 
               case wf::decor::DECORATION_ACTION_TOGGLE_MAXIMIZE_VERTICAL:
                 return toogle_maximize_edges(view, WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
@@ -690,6 +711,11 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
             current_thickness = 0;
             current_titlebar  = 0;
             this->cached_region.clear();
+        } else if (unified_chrome)
+        {
+            current_thickness = 0;
+            current_titlebar  = 0;
+            this->cached_region = layout.calculate_region();
         } else
         {
             current_thickness = theme.get_border_size();
@@ -699,19 +725,22 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
     }
 };
 
-wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined)
+wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined,
+    bool unified_chrome) : unified_chrome(unified_chrome)
 {
     this->view = view;
     view_while_alive = view->weak_from_this();
-    deco = std::make_shared<simple_decoration_node_t>(view);
+    deco = std::make_shared<simple_decoration_node_t>(view, unified_chrome);
     deco->theme.set_tool_bar_joined(tool_bar_joined);
     deco->resize(wf::dimensions(view->get_pending_geometry()));
     wf::scene::add_back(view->get_surface_root_node(), deco);
 
-    if (deco->theme.get_bottom_corner_radius() > 0)
+    const double top_r = unified_chrome ? deco->theme.values().corner_radius : 0.0;
+    const double bot_r = deco->theme.get_bottom_corner_radius();
+    if (bot_r > 0 || top_r > 0)
     {
         corner_clip = std::make_shared<corner_clip_transformer_t>(view,
-            deco->theme.get_bottom_corner_radius(), deco);
+            bot_r, deco, top_r);
     }
 
     update_corner_clip();
@@ -784,7 +813,7 @@ void wf::simple_decorator_t::update_corner_clip()
 
 wf::decoration_margins_t wf::simple_decorator_t::get_margins(const wf::toplevel_state_t& state)
 {
-    if (state.fullscreen)
+    if (state.fullscreen || unified_chrome)
     {
         return {0, 0, 0, 0};
     }

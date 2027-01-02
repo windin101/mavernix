@@ -1,3 +1,5 @@
+#include "app-menu-builder.hpp"
+#include "unified-chrome.hpp"
 #include "calendar-window.hpp"
 #include "google-token.hpp"
 #include "window-state.hpp"
@@ -1707,6 +1709,14 @@ void CalendarWindow::applyRefreshTimer()
 void CalendarWindow::setupMenuBar()
 {
     auto* bar = menuBar();
+    AppMenuBuilder::addAppMenu(bar, this, {
+        QStringLiteral("Calendar"),
+        QStringLiteral("Calendar — Manage Google and Microsoft calendars on Mavernix."),
+        m_theme.era,
+        [this]() { showPreferences(); },
+        {},
+        QString(),
+    });
 
     auto* fileMenu = bar->addMenu(QStringLiteral("File"));
     auto* newAct = fileMenu->addAction(QStringLiteral("New Event\u2026"));
@@ -1723,11 +1733,6 @@ void CalendarWindow::setupMenuBar()
 
     auto* exportAct = fileMenu->addAction(QStringLiteral("Export Visible Events as .ics\u2026"));
     connect(exportAct, &QAction::triggered, this, &CalendarWindow::exportVisibleEventsToIcs);
-
-    fileMenu->addSeparator();
-    auto* prefsAct = fileMenu->addAction(QStringLiteral("Preferences\u2026"));
-    prefsAct->setShortcut(QKeySequence::Preferences);
-    connect(prefsAct, &QAction::triggered, this, &CalendarWindow::showPreferences);
 
     fileMenu->addSeparator();
     auto* closeAct = fileMenu->addAction(QStringLiteral("Close Window"));
@@ -1844,6 +1849,9 @@ void CalendarWindow::setupMenuBar()
     m_actEditSelected->setEnabled(false);
     m_actDuplicateSelected->setEnabled(false);
     m_actDeleteSelected->setEnabled(false);
+
+    AppMenuBuilder::addHelpMenu(bar, this, QStringLiteral("Calendar"),
+                                QStringLiteral("Use Cmd+N for a new event, Cmd+R to refresh, and view shortcuts to switch Day/Week/Month/Year."));
 }
 
 void CalendarWindow::setupUi()
@@ -1866,6 +1874,19 @@ void CalendarWindow::setupUi()
     auto* sideLayout = new QVBoxLayout(sideCard);
     sideLayout->setContentsMargins(10, 10, 10, 10);
     sideLayout->setSpacing(6);
+
+    auto* sbTrafficRow = new QWidget(sideCard);
+    sbTrafficRow->setObjectName(QStringLiteral("unifiedSidebarTrafficRow"));
+    auto* sbTrLay = new QHBoxLayout(sbTrafficRow);
+    sbTrLay->setContentsMargins(0, 0, 0, 4);
+    sbTrLay->setSpacing(0);
+    auto* calSbLights = new UnifiedChrome::TrafficLightsWidget(sbTrafficRow);
+    calSbLights->setObjectName(QStringLiteral("unifiedSidebarTrafficLights"));
+    sbTrLay->addWidget(calSbLights);
+    sbTrLay->addStretch(1);
+    sbTrafficRow->setVisible(false);
+    sideLayout->addWidget(sbTrafficRow);
+    new UnifiedChrome::UnifiedTitleDragFilter(sbTrafficRow, this);
 
     m_googleGroupBtn = new QToolButton(sideCard);
     m_googleGroupBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -2031,6 +2052,7 @@ void CalendarWindow::setupUi()
 
     // --- Right main area ---
     auto* mainPane = new QWidget(m_splitter);
+    mainPane->setObjectName(QStringLiteral("calMainPane"));
     auto* mainLayout = new QVBoxLayout(mainPane);
     mainLayout->setContentsMargins(0, 0, 0, 6);
     mainLayout->setSpacing(0);
@@ -2040,6 +2062,10 @@ void CalendarWindow::setupUi()
     auto* topBar = new QHBoxLayout(m_toolbar);
     topBar->setContentsMargins(12, 8, 12, 8);
     topBar->setSpacing(6);
+    auto* calLights = new UnifiedChrome::TrafficLightsWidget(m_toolbar);
+    calLights->setObjectName(QStringLiteral("unifiedToolbarTrafficLights"));
+    topBar->addWidget(calLights);
+    new UnifiedChrome::UnifiedTitleDragFilter(m_toolbar, this);
 
     m_sidebarToggleBtn = new QToolButton(m_toolbar);
     m_sidebarToggleBtn->setText(QStringLiteral("Calendars"));
@@ -2227,6 +2253,28 @@ void CalendarWindow::populateTimeZoneCombo()
 void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    UnifiedChrome::configureUnifiedSurface(this, spec);
+    const bool showSbLights = spec.unifiedChrome && m_prefs.showSidebar && (spec.buttonSide == QLatin1String("left"));
+    const bool showTbLights = spec.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setTheme(spec);
+        lights->setVisible(showTbLights);
+    }
+    for (auto* df : findChildren<UnifiedChrome::UnifiedTitleDragFilter*>())
+    {
+        df->setEnabled(spec.unifiedChrome);
+        df->setDoubleClickAction(spec.titleDoubleClick);
+    }
     m_accentHex = spec.accent.isValid() ? spec.accent.name(QColor::HexRgb) : resolveMavernixAccentHex();
 
     QPalette pal = palette();
@@ -2249,6 +2297,8 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
 
     setStyleSheet(menuQss +
                   QStringLiteral("QMainWindow { background-color: %1; }"
+                                 "QWidget#calMainPane { background-color: %9; }"
+                                 "QWidget#calMainPane > QLabel { background: transparent; }"
                                  "QMenuBar { background-color: %2; color: %3; border-bottom: %4; }"
                                  "QMenuBar::item:selected { background-color: %5; color: %6; }"
                                  "QSplitter::handle { background-color: %7; width: %8px; }")
@@ -2259,7 +2309,8 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
                            finderCssColor(spec.menuHighlightBg),
                            finderCssColor(spec.menuHighlightText),
                            isGlass ? QStringLiteral("transparent") : divCss)
-                      .arg(isGlass ? 4 : 1));
+                      .arg(isGlass ? 4 : 1)
+                      .arg(finderCssColor(spec.contentBg)));
 
     if (auto* sideOuter = qobject_cast<QVBoxLayout*>(m_sidebar->layout()))
     {
@@ -2402,6 +2453,20 @@ void CalendarWindow::toggleSidebar()
 {
     m_prefs.showSidebar = !m_prefs.showSidebar;
     m_sidebar->setVisible(m_prefs.showSidebar);
+    const bool showSbLights = m_theme.unifiedChrome && m_prefs.showSidebar && (m_theme.buttonSide == QLatin1String("left"));
+    const bool showTbLights = m_theme.unifiedChrome && !showSbLights;
+    if (auto* row = findChild<QWidget*>(QStringLiteral("unifiedSidebarTrafficRow")))
+    {
+        row->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedSidebarTrafficLights")))
+    {
+        lights->setVisible(showSbLights);
+    }
+    if (auto* lights = findChild<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedToolbarTrafficLights")))
+    {
+        lights->setVisible(showTbLights);
+    }
     syncViewMenuChecks();
     CalendarPrefsUtil::saveCalendarPrefs(m_prefs);
 }

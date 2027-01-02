@@ -16,7 +16,7 @@ set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/paths.sh"
 
 usage() {
-    echo "usage: configure-desktop all STATE_DIR | switch STATE_DIR NAME | choices STATE_DIR" >&2
+    echo "usage: configure-desktop all STATE_DIR | switch STATE_DIR NAME | appearance STATE_DIR | choices STATE_DIR" >&2
     exit 2
 }
 
@@ -128,6 +128,7 @@ print(button_layout(json.load(open(sys.argv[2]))['config']) or '')" "$session_di
         return 0
     fi
     link_kvantum_theme
+    link_gtk4_theme
 }
 
 reload_xsettingsd() {
@@ -377,6 +378,30 @@ link_kvantum_theme() {
     ln -sfn "$kvantum_theme" "$link"
 }
 
+# Libadwaita / GTK4 reads user CSS from $XDG_CONFIG_HOME/gtk-4.0/gtk.css rather
+# than GTK_THEME. Manage it as a symlink only when absent or already pointing
+# into this session's runtime state dir so user-authored CSS is never clobbered.
+link_gtk4_theme() {
+    local gtk4_css="$app_theme/share/themes/DesktopTheme/gtk-4.0/gtk.css"
+    local config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0"
+    local link="$config_dir/gtk.css"
+    local runtime_root="${XDG_RUNTIME_DIR:-}/mavernix/"
+    if [[ $(config_flag gtk use_theme yes) != yes || ! -f "$gtk4_css" || -n "${DESKTOP_NESTED:-}" ]]; then
+        return 0
+    fi
+    if [[ -L "$link" ]]; then
+        local current_target
+        current_target=$(readlink "$link" 2>/dev/null || true)
+        if [[ -z "$runtime_root" || "$current_target" != "$runtime_root"* ]]; then
+            return 0
+        fi
+    elif [[ -e "$link" ]]; then
+        return 0
+    fi
+    mkdir -p "$config_dir"
+    ln -sfn "$gtk4_css" "$link"
+}
+
 # After a switch: services started on demand from now on (a file manager
 # opened from the dock, the portal) get the new desktop's look. Programs
 # already running keep theirs. Not when nested in another desktop, whose
@@ -466,6 +491,15 @@ switch)
     # On a scaled screen the compositor sizes the pointer for the new theme
     # only once the theme is in place; a second reload a moment later does.
     ( sleep 1; write_compositor_settings > /dev/null 2>&1 ) &
+    ;;
+appearance)
+    [[ $# -eq 2 ]] || usage
+    read_current
+    write_shell_settings
+    write_compositor_settings > /dev/null
+    write_application_themes
+    write_interface_settings
+    tell_services
     ;;
 choices)
     [[ $# -eq 2 ]] || usage

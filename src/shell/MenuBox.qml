@@ -370,6 +370,11 @@ Item {
         squareTopRight: menu.squareTopRight
         pointerX: menu.pointerX
     }
+    GlassRim {
+        anchors.fill: parent
+        settings: menu.settings
+        radius: menu.looks.corner_radius ?? 10
+    }
 
     // The rows, cut off where they leave the menu's room and where an arrow
     // strip is, so the strip shows the menu's own background. The rows keep

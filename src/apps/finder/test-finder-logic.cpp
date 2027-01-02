@@ -16,6 +16,7 @@
 #include "finder-thumbs.hpp"
 #include "finder-views.hpp"
 #include "finder-window.hpp"
+#include "unified-chrome.hpp"
 #include <QAction>
 #include <QCheckBox>
 #include <QCryptographicHash>
@@ -1524,6 +1525,158 @@ class TestFinderLogic : public QObject
         QCOMPARE(df.value(QStringLiteral("show_external_disks")).toBool(), false);
         QCOMPARE(df.value(QStringLiteral("show_optical_disks")).toBool(), false);
         QCOMPARE(df.value(QStringLiteral("show_connected_servers")).toBool(), true);
+    }
+
+    void appThemeEngineReadsAppsOverridesFromShellJson()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString settingsPath = dir.filePath(QStringLiteral("shell.json"));
+        QFile f(settingsPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        const QJsonObject apps{
+            {QStringLiteral("chrome_style"), QStringLiteral("unified")},
+            {QStringLiteral("sidebar_bg"), QStringLiteral("#112233")},
+            {QStringLiteral("toolbar_height"), 56},
+            {QStringLiteral("sidebar_icon_size"), 20},
+            {QStringLiteral("menu_radius"), 14},
+        };
+        const QJsonObject controls{
+            {QStringLiteral("dark"), false},
+            {QStringLiteral("highlight_color"), QStringLiteral("#007aff")},
+        };
+        const QJsonObject theme{
+            {QStringLiteral("controls"), controls},
+            {QStringLiteral("apps"), apps},
+        };
+        const QJsonObject root{
+            {QStringLiteral("desktop"), QStringLiteral("tahoe")},
+            {QStringLiteral("theme"), theme},
+        };
+        f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        f.close();
+
+        const QByteArray oldEnv = qgetenv("DESKTOP_SHELL_SETTINGS");
+        qputenv("DESKTOP_SHELL_SETTINGS", settingsPath.toUtf8());
+        AppThemeEngine engine;
+        if (oldEnv.isNull()) qunsetenv("DESKTOP_SHELL_SETTINGS");
+        else qputenv("DESKTOP_SHELL_SETTINGS", oldEnv);
+
+        const AppThemeSpec& spec = engine.spec();
+        QCOMPARE(spec.chromeStyle, QStringLiteral("unified"));
+        QCOMPARE(spec.sidebarBg, QColor(0x11, 0x22, 0x33));
+        QCOMPARE(spec.toolbarHeight, 56);
+        QCOMPARE(spec.sidebarIconSize, 20);
+        QCOMPARE(spec.menuRadius, 14);
+    }
+
+    void finderHasAppMenuAndHelpMenu()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgPath = dir.filePath(QStringLiteral("finder.json"));
+        FinderWindow win(nullptr, dir.path(), nullptr, cfgPath);
+        const QList<QAction*> menus = win.menuBar()->actions();
+        QVERIFY(menus.size() >= 6);
+        QCOMPARE(menus.first()->text(), QStringLiteral("Finder"));
+        bool hasPrefs = false;
+        for (QAction* a : menus.first()->menu()->actions())
+        {
+            if (a->text() == QStringLiteral("Settings…") || a->text() == QStringLiteral("Preferences…"))
+            {
+                hasPrefs = true;
+            }
+        }
+        QVERIFY(hasPrefs);
+        QCOMPARE(menus.last()->text(), QStringLiteral("&Help"));
+    }
+
+    void appThemeEngineParsesPhase2ChromeMaterialsAndFolderTint()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString settingsPath = dir.filePath(QStringLiteral("shell.json"));
+        QFile f(settingsPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        const QJsonObject apps{{QStringLiteral("chrome_style"), QStringLiteral("separate")}};
+        const QJsonObject sidebarMat{{QStringLiteral("translucent"), true}, {QStringLiteral("opacity"), 0.72}};
+        const QJsonObject glassMat{{QStringLiteral("enabled"), true}, {QStringLiteral("specular_rim_width"), 2}};
+        const QJsonObject materials{{QStringLiteral("sidebar"), sidebarMat}, {QStringLiteral("glass"), glassMat}};
+        const QJsonObject controls{{QStringLiteral("dark"), false}, {QStringLiteral("highlight_color"), QStringLiteral("#007aff")}};
+        const QJsonObject theme{
+            {QStringLiteral("controls"), controls},
+            {QStringLiteral("apps"), apps},
+            {QStringLiteral("materials"), materials},
+        };
+        const QJsonObject config{
+            {QStringLiteral("window"), QJsonObject{{QStringLiteral("chrome_style"), QStringLiteral("unified")}}},
+            {QStringLiteral("blur"), QJsonObject{{QStringLiteral("app_windows"), true}}},
+            {QStringLiteral("appearance"), QJsonObject{
+                {QStringLiteral("reduce_transparency"), false},
+                {QStringLiteral("folder_color"), QStringLiteral("purple")},
+            }},
+        };
+        const QJsonObject root{
+            {QStringLiteral("desktop"), QStringLiteral("snow-leopard")},
+            {QStringLiteral("theme"), theme},
+            {QStringLiteral("config"), config},
+        };
+        f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        f.close();
+
+        const QByteArray oldEnv = qgetenv("DESKTOP_SHELL_SETTINGS");
+        qputenv("DESKTOP_SHELL_SETTINGS", settingsPath.toUtf8());
+        AppThemeEngine engine;
+        const AppThemeSpec& spec = engine.spec();
+        QVERIFY(spec.unifiedChrome);
+        QVERIFY(spec.sidebarTranslucent);
+        QVERIFY(spec.glassRimEnabled);
+        QCOMPARE(spec.glassRimWidth, 2);
+        QCOMPARE(spec.folderTintColor, QColor(0x95, 0x3d, 0x96));
+        QVERIFY(spec.folderTintStrength > 0.3);
+
+        // Verify reduce_transparency disables translucency and glass rim.
+        QJsonObject cfg2 = config;
+        QJsonObject app2 = cfg2.value(QStringLiteral("appearance")).toObject();
+        app2.insert(QStringLiteral("reduce_transparency"), true);
+        cfg2.insert(QStringLiteral("appearance"), app2);
+        QJsonObject root2 = root;
+        root2.insert(QStringLiteral("config"), cfg2);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(root2).toJson(QJsonDocument::Compact));
+        f.close();
+        engine.reload();
+        QVERIFY(!engine.spec().sidebarTranslucent);
+        QVERIFY(!engine.spec().glassRimEnabled);
+
+        if (oldEnv.isNull()) qunsetenv("DESKTOP_SHELL_SETTINGS");
+        else qputenv("DESKTOP_SHELL_SETTINGS", oldEnv);
+    }
+
+    void unifiedTrafficLightsAndFolderTintHelpers()
+    {
+        AppThemeSpec spec;
+        spec.unifiedChrome = false;
+        UnifiedChrome::TrafficLightsWidget lights;
+        lights.setTheme(spec);
+        QVERIFY(!lights.isUnifiedVisible());
+        spec.unifiedChrome = true;
+        lights.setTheme(spec);
+        QVERIFY(lights.isUnifiedVisible());
+
+        QImage src(8, 8, QImage::Format_ARGB32_Premultiplied);
+        src.fill(Qt::transparent);
+        for (int y = 2; y < 6; ++y)
+        {
+            for (int x = 2; x < 6; ++x)
+            {
+                src.setPixelColor(x, y, QColor(120, 180, 240, 255));
+            }
+        }
+        const QPixmap tinted = UnifiedChrome::tintFolderPixmap(QPixmap::fromImage(src), QColor(220, 50, 50), 0.6);
+        const QImage out = tinted.toImage();
+        QCOMPARE(qAlpha(out.pixel(0, 0)), 0);
+        QVERIFY(qRed(out.pixel(3, 3)) > qBlue(out.pixel(3, 3)));
     }
 };
 

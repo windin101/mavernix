@@ -81,10 +81,16 @@ StatusItem {
                                         checkable: false, checked: false, shortcut: [], children: [] })
 
     menuItems: {
-        const items = [
-            entry(0, on ? (words.on_label ?? "Bluetooth is on") : (words.off_label ?? "Bluetooth is off"), false),
-            entry(switchId, on ? (words.turn_off_label ?? "Turn off") : (words.turn_on_label ?? "Turn on"), true)
-        ]
+        const items = []
+        if (item.altHeldOnOpen && adapter !== null) {
+            if ((adapter.address ?? "") !== "") {
+                items.push(entry(0, "Address: " + adapter.address, false))
+            }
+            items.push(entry(0, "Discoverable: " + (adapter.discoverable ? "Yes" : "No"), false))
+            items.push(separator)
+        }
+        items.push(entry(0, on ? (words.on_label ?? "Bluetooth is on") : (words.off_label ?? "Bluetooth is off"), false))
+        items.push(entry(switchId, on ? (words.turn_off_label ?? "Turn off") : (words.turn_on_label ?? "Turn on"), true))
         if (on) {
             if (devices.length > 0) {
                 items.push(separator)
@@ -94,6 +100,9 @@ StatusItem {
                 for (let index = 0; index < devices.length; index++) {
                     const device = devices[index]
                     let label = device.name
+                    if (item.altHeldOnOpen && (device.address ?? "") !== "") {
+                        label += "  [" + device.address + "]"
+                    }
                     if (device.batteryAvailable) {
                         label += "  " + (words.battery_label ?? "Battery: %1%").replace("%1", Math.round(device.battery * 100))
                     }

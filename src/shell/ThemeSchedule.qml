@@ -17,6 +17,7 @@ Scope {
     required property var settings
     required property var choices
     property var banners: null
+    property var coords: ({ lat: NaN, lon: NaN })
 
     function wish(key, fallback) {
         return choices.value("theme_schedule", key) ?? fallback
@@ -24,10 +25,58 @@ Scope {
     readonly property var words: (settings.config.theme_schedule ?? ({})).words ?? ({})
 
     readonly property bool enabled: wish("enabled", false) === true
+    readonly property string mode: String(wish("mode", "custom") ?? "custom").trim().toLowerCase()
     readonly property string day: wish("day", "")
     readonly property string night: wish("night", "")
-    readonly property int nightFrom: minutesOf(wish("night_from", "19:00"))
-    readonly property int dayFrom: minutesOf(wish("day_from", "07:00"))
+    readonly property var solarTimes: {
+        const now = new Date()
+        const _dayKey = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate()
+        if (mode !== "solar" || !coords || !isFinite(coords.lat) || !isFinite(coords.lon)) {
+            return null
+        }
+        return solarRiseSetMinutes(now, coords.lat, coords.lon)
+    }
+    readonly property int nightFrom: solarTimes !== null ? solarTimes.sunset : minutesOf(wish("night_from", "19:00"))
+    readonly property int dayFrom: solarTimes !== null ? solarTimes.sunrise : minutesOf(wish("day_from", "07:00"))
+
+    function norm360(deg) {
+        const r = deg % 360
+        return r < 0 ? r + 360 : r
+    }
+    function norm180(deg) {
+        const r = norm360(deg)
+        return r > 180 ? r - 360 : r
+    }
+    function solarAltitudeDeg(dateObj, lat, lon) {
+        const jd = dateObj.getTime() / 86400000.0 + 2440587.5
+        const n = jd - 2451545.0
+        const meanLon = norm360(280.460 + 0.9856474 * n)
+        const meanAnom = norm360(357.528 + 0.9856003 * n) * Math.PI / 180
+        const eclLon = norm360(meanLon + 1.915 * Math.sin(meanAnom) + 0.020 * Math.sin(2 * meanAnom)) * Math.PI / 180
+        const obliq = (23.439 - 0.0000004 * n) * Math.PI / 180
+        const ra = Math.atan2(Math.cos(obliq) * Math.sin(eclLon), Math.cos(eclLon))
+        const dec = Math.asin(Math.max(-1, Math.min(1, Math.sin(obliq) * Math.sin(eclLon))))
+        let gmst = (18.697374558 + 24.06570982441908 * n) % 24
+        if (gmst < 0) gmst += 24
+        const ha = norm180(gmst * 15 + lon - ra * 180 / Math.PI) * Math.PI / 180
+        const latR = lat * Math.PI / 180
+        const sinAlt = Math.max(-1, Math.min(1, Math.sin(latR) * Math.sin(dec) + Math.cos(latR) * Math.cos(dec) * Math.cos(ha)))
+        return Math.asin(sinAlt) * 180 / Math.PI
+    }
+    function solarRiseSetMinutes(dateLocal, lat, lon) {
+        const start = new Date(dateLocal.getFullYear(), dateLocal.getMonth(), dateLocal.getDate(), 0, 0, 0, 0)
+        const horizon = -0.833
+        let sunrise = -1
+        let sunset = -1
+        let prevAlt = solarAltitudeDeg(start, lat, lon) - horizon
+        for (let m = 1; m <= 1440; m++) {
+            const alt = solarAltitudeDeg(new Date(start.getTime() + m * 60000), lat, lon) - horizon
+            if (sunrise < 0 && prevAlt < 0 && alt >= 0) sunrise = m % 1440
+            else if (sunset < 0 && prevAlt >= 0 && alt < 0) sunset = m % 1440
+            prevAlt = alt
+        }
+        return (sunrise >= 0 && sunset >= 0 && sunrise !== sunset) ? { sunrise: sunrise, sunset: sunset } : null
+    }
     readonly property int warnMinutes: Math.max(0, wish("warn_minutes", 5))
     // The schedule is kept in the running desktop's choices; a desktop that
     // keeps its own elsewhere would not know it and never switch back.
@@ -173,7 +222,7 @@ Scope {
         onTriggered: schedule.look()
     }
     // Changed in Settings: what was announced may no longer hold.
-    readonly property string plan: [works, day, night, nightFrom, dayFrom, warnMinutes].join(" ")
+    readonly property string plan: [works, mode, day, night, nightFrom, dayFrom, warnMinutes].join(" ")
     onPlanChanged: {
         lastWanted = ""
         forget()

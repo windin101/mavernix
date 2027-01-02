@@ -79,6 +79,8 @@ PanelWindow {
         ThemeValues.resolveIconToneIsDark(iconStyle, iconTonePref, isDarkDesktop)
     readonly property color accentColor:
         ThemeValues.resolveAccentColor(choices, settings, iconStyleDark || isDarkDesktop)
+    readonly property bool squircleMask: settings.theme?.icons?.squircle_mask === true
+    readonly property real squircleRadiusRatio: settings.theme?.icons?.squircle_radius_ratio ?? 0.2237
     readonly property bool isLiquidGlassDesktop: {
         const d = String(settings.desktop ?? "")
         return d.startsWith("tahoe") || d.startsWith("golden-gate") || (hasGlassOverride && glassOverride < 0.55)
@@ -444,7 +446,8 @@ PanelWindow {
     // comes last, before the trash, where the minimise effect takes it. Those
     // already minimised when the shell starts keep the window list's order.
     readonly property var minimizedWindows: {
-        const now = ToplevelManager.toplevels.values.filter(window => window.minimized)
+        const now = ToplevelManager.toplevels.values.filter(window =>
+            window.minimized && !(dock.shell?.isWindowHidden(window) ?? false))
         return minimizeOrder.filter(window => now.includes(window))
             .concat(now.filter(window => !minimizeOrder.includes(window)))
     }
@@ -493,6 +496,10 @@ PanelWindow {
     // Brings a minimised window back. The native module switches to its
     // desktop first if needed and restores it when the slide is over.
     function bringBack(window) {
+        if (dock.shell?.isWindowHidden(window)) {
+            dock.shell.unhideApp(window.appId)
+            return
+        }
         const slideMs = ((settings.theme.animation ?? ({})).desktop_switch ?? ({})).duration_ms ?? 0
         // false: the compositor does not know the window.
         const taken = windowPictures.bringBack(window.appId, window.title, sameNamedBefore(window), slideMs)
@@ -1277,9 +1284,16 @@ PanelWindow {
                 fill: dock.looks.shelf.background
                 themeDirectory: dock.themeDirectory
             }
-            // Liquid Glass specular top sheen and inner rim highlight.
+            GlassRim {
+                visible: !flatBottom && (dock.settings.theme?.materials?.glass?.enabled === true)
+                anchors.fill: parent
+                settings: dock.settings
+                choices: dock.choices
+                radius: shelfRadius
+            }
+            // Liquid Glass specular top sheen and inner rim highlight (fallback when theme omits [materials.glass]).
             Rectangle {
-                visible: !flatBottom
+                visible: !flatBottom && (dock.settings.theme?.materials?.glass?.enabled !== true)
                 anchors.fill: parent
                 anchors.margins: 1
                 radius: Math.max(0, shelfRadius - 1)
@@ -1295,7 +1309,7 @@ PanelWindow {
                 }
             }
             Rectangle {
-                visible: !flatBottom
+                visible: !flatBottom && (dock.settings.theme?.materials?.glass?.enabled !== true)
                 anchors.fill: parent
                 anchors.margins: 1
                 radius: Math.max(0, shelfRadius - 1)
@@ -1496,6 +1510,8 @@ PanelWindow {
             iconStyle: dock.iconStyle
             iconStyleDark: dock.iconStyleDark
             accentColor: dock.accentColor
+            squircleMask: dock.squircleMask
+            squircleRadiusRatio: dock.squircleRadiusRatio
             minimizedWindow: place.window
             custom: place.custom ?? null
             dockFolders: folders

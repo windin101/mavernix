@@ -1,5 +1,6 @@
 #include "notifications-pane.hpp"
 
+#include <QComboBox>
 #include <QCheckBox>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -258,6 +259,34 @@ NotificationsPane::NotificationsPane(Choices& choices, QWidget* parent) : QWidge
         boolChoice(choices, table, QStringLiteral("sound"), true));
     connect(play_sound, &QAbstractButton::toggled, this,
         [this, table](bool on) { this->choices.set(table, QStringLiteral("sound"), on); });
+
+    auto* pres_combo = new QComboBox;
+    pres_combo->addItem(QStringLiteral("Theme Default"), QString());
+    pres_combo->addItem(QStringLiteral("Floating Cards"), QStringLiteral("floating_cards"));
+    pres_combo->addItem(QStringLiteral("Push Drawer"), QStringLiteral("push_drawer"));
+    const QVariant cur_pres = choices.current(table, QStringLiteral("presentation"));
+    const int pres_idx = pres_combo->findData(cur_pres.isValid() ? cur_pres.toString() : QString());
+    pres_combo->setCurrentIndex(pres_idx >= 0 ? pres_idx : 0);
+    connect(pres_combo, &QComboBox::activated, this, [this, table, pres_combo]() {
+        const QString val = pres_combo->currentData().toString();
+        if (val.isEmpty())
+        {
+            const QList<Choices::Key> keys = {{table, QStringLiteral("presentation")}};
+            this->choices.remove(keys);
+        }
+        else
+        {
+            this->choices.set(table, QStringLiteral("presentation"), val);
+        }
+    });
+    dnd_card->addRow(word("notifications_presentation", "Notification Center style"), pres_combo);
+
+    auto* clock_opens = dnd_card->addToggleRow(
+        word("notifications_clock_opens", "Click menu bar clock to open Notification Center"),
+        boolChoice(choices, QStringLiteral("panel"), QStringLiteral("clock_opens_notifications"), false));
+    connect(clock_opens, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("panel"), QStringLiteral("clock_opens_notifications"), on);
+    });
     root->addWidget(dnd_card);
 
     // --- Section: Application Notifications ---------------------------------
