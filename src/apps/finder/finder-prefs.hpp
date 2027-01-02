@@ -24,7 +24,8 @@ class FinderPrefsDialog : public QDialog
   public:
     explicit FinderPrefsDialog(QWidget* parent = nullptr,
                                const QString& configPath = QString(),
-                               const QString& tagsPath = QString());
+                               const QString& tagsPath = QString(),
+                               const QString& choicesPath = QString());
 
     void applyTheme(const FinderThemeSpec& spec);
 
@@ -39,6 +40,7 @@ class FinderPrefsDialog : public QDialog
 
     void loadValues();
     void savePrefs();
+    void saveDesktopVolumePref(const QString& key, bool on);
     void refreshTagList();
     void refreshFavoriteWell();
     void addTag();
@@ -52,6 +54,7 @@ class FinderPrefsDialog : public QDialog
 
     QString m_configPath;
     QString m_tagsPath;
+    QString m_choicesPath;
     FinderThemeSpec m_theme;
     FinderWindowPrefs m_prefs;
     QVector<FinderTagDef> m_tagDefs;
@@ -63,6 +66,10 @@ class FinderPrefsDialog : public QDialog
     QStackedWidget* m_stack = nullptr;
 
     // General
+    QCheckBox* m_deskHardDisksCheck = nullptr;
+    QCheckBox* m_deskExternalDisksCheck = nullptr;
+    QCheckBox* m_deskOpticalDisksCheck = nullptr;
+    QCheckBox* m_deskServersCheck = nullptr;
     QComboBox* m_newWinCombo = nullptr;
     QComboBox* m_defaultViewCombo = nullptr;
     QCheckBox* m_genOpenNewWinCheck = nullptr;

@@ -453,6 +453,10 @@ home_folder = "Home"
 [desktop_files]
 # Files of a folder shown as icons on the desktop.
 show = true
+show_hard_disks = false
+show_external_disks = true
+show_optical_disks = true
+show_connected_servers = false
 folder = "~/Desktop"
 # Launchers placed on the desktop once, at a user's first login.
 place_once = ["mavernix-theme-installer"]
@@ -471,6 +475,7 @@ new_folder = "New Folder"
 new_folder_name = "New folder"
 change_background = "Change Background…"
 open = "Open"
+eject = "Eject"
 quick_look = "Quick Look"
 duplicate = "Duplicate"
 rename = "Rename"

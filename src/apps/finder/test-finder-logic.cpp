@@ -17,8 +17,11 @@
 #include "finder-views.hpp"
 #include "finder-window.hpp"
 #include <QAction>
+#include <QCheckBox>
 #include <QCryptographicHash>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMenuBar>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1083,7 +1086,8 @@ class TestFinderLogic : public QObject
         QVERIFY(dir.isValid());
         FinderPrefsDialog dlg(nullptr,
                               dir.filePath(QStringLiteral("finder.json")),
-                              dir.filePath(QStringLiteral("finder-tags.json")));
+                              dir.filePath(QStringLiteral("finder-tags.json")),
+                              dir.filePath(QStringLiteral("plain.json")));
         FinderThemeSpec light;
         light.dark = false;
         light.era = FinderEra::SnowLeopard;
@@ -1474,6 +1478,52 @@ class TestFinderLogic : public QObject
         QVERIFY(saveDevicesOrder(cfg, {}));
         QCOMPARE(loadDevicesOrder(cfg), QStringList{});
         QCOMPARE(buildOrderedLocations(items, loadDevicesOrder(cfg)), defaultOrder);
+    }
+
+    void prefsDialogDesktopVolumeCheckboxesPersistWithoutClobbering()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString choicesPath = dir.filePath(QStringLiteral("plain.json"));
+        {
+            QFile f(choicesPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({"panel":{"clock_format":"HH:mm"},"desktop_files":{"show":true}})");
+        }
+
+        FinderPrefsDialog dlg(nullptr,
+                              dir.filePath(QStringLiteral("finder.json")),
+                              dir.filePath(QStringLiteral("finder-tags.json")),
+                              choicesPath);
+
+        auto* hard = dlg.findChild<QCheckBox*>(QStringLiteral("desktop_show_hard_disks"));
+        auto* ext = dlg.findChild<QCheckBox*>(QStringLiteral("desktop_show_external_disks"));
+        auto* opt = dlg.findChild<QCheckBox*>(QStringLiteral("desktop_show_optical_disks"));
+        auto* srv = dlg.findChild<QCheckBox*>(QStringLiteral("desktop_show_connected_servers"));
+        QVERIFY(hard && ext && opt && srv);
+
+        // Defaults match plain.toml.
+        QCOMPARE(hard->isChecked(), false);
+        QCOMPARE(ext->isChecked(), true);
+        QCOMPARE(opt->isChecked(), true);
+        QCOMPARE(srv->isChecked(), false);
+
+        hard->setChecked(true);
+        ext->setChecked(false);
+        opt->setChecked(false);
+        srv->setChecked(true);
+
+        QFile rf(choicesPath);
+        QVERIFY(rf.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(rf.readAll()).object();
+        QCOMPARE(root.value(QStringLiteral("panel")).toObject().value(QStringLiteral("clock_format")).toString(),
+                 QStringLiteral("HH:mm"));
+        const QJsonObject df = root.value(QStringLiteral("desktop_files")).toObject();
+        QCOMPARE(df.value(QStringLiteral("show")).toBool(), true);
+        QCOMPARE(df.value(QStringLiteral("show_hard_disks")).toBool(), true);
+        QCOMPARE(df.value(QStringLiteral("show_external_disks")).toBool(), false);
+        QCOMPARE(df.value(QStringLiteral("show_optical_disks")).toBool(), false);
+        QCOMPARE(df.value(QStringLiteral("show_connected_servers")).toBool(), true);
     }
 };
 

@@ -8,10 +8,14 @@
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -21,17 +25,80 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <cmath>
 #include <functional>
+#include <sys/stat.h>
 
 namespace
 {
 
 constexpr const char* kTagDragMime = "application/x-mavernix-finder-tag-def";
+
+QString resolveShellChoicesPath()
+{
+    const QString settingsPath = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
+    if (!settingsPath.isEmpty())
+    {
+        QFile f(settingsPath);
+        if (f.open(QIODevice::ReadOnly))
+        {
+            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+            if (doc.isObject())
+            {
+                const QString choices = doc.object().value(QStringLiteral("user_choices_file")).toString().trimmed();
+                if (!choices.isEmpty())
+                {
+                    return choices;
+                }
+            }
+        }
+    }
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/mavernix/plain.json");
+}
+
+QJsonObject readChoicesJson(const QString& path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+    {
+        return {};
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    return doc.isObject() ? doc.object() : QJsonObject{};
+}
+
+bool writeChoicesJsonAtomic(const QString& path, const QJsonObject& root)
+{
+    const QString parentDir = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(parentDir))
+    {
+        return false;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        return false;
+    }
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size())
+    {
+        file.cancelWriting();
+        return false;
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!file.commit())
+    {
+        return false;
+    }
+    ::chmod(QFile::encodeName(path).constData(), 0600);
+    return true;
+}
 
 QIcon makeTagDotIcon(const QColor& color, bool hasColor)
 {
@@ -408,14 +475,16 @@ class FinderFavoriteTagsWell : public QWidget
 
 FinderPrefsDialog::FinderPrefsDialog(QWidget* parent,
                                      const QString& configPath,
-                                     const QString& tagsPath)
+                                     const QString& tagsPath,
+                                     const QString& choicesPath)
     : QDialog(parent, Qt::Dialog),
       m_configPath(configPath.isEmpty() ? finderConfigJsonPath() : configPath),
-      m_tagsPath(tagsPath.isEmpty() ? finderTagsJsonPath() : tagsPath)
+      m_tagsPath(tagsPath.isEmpty() ? finderTagsJsonPath() : tagsPath),
+      m_choicesPath(choicesPath.isEmpty() ? resolveShellChoicesPath() : choicesPath)
 {
     setAttribute(Qt::WA_DeleteOnClose, true);
-    resize(420, 480);
-    setMinimumSize(390, 430);
+    resize(430, 560);
+    setMinimumSize(400, 510);
     setWindowTitle(QStringLiteral("Finder Preferences"));
 
     auto* root = new QVBoxLayout(this);
@@ -487,6 +556,46 @@ QWidget* FinderPrefsDialog::buildGeneralTab()
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(28, 20, 28, 20);
     lay->setSpacing(12);
+
+    auto* desktopLabel = new QLabel(QStringLiteral("Show these items on the desktop:"), page);
+    lay->addWidget(desktopLabel);
+
+    auto* desktopBoxLay = new QVBoxLayout;
+    desktopBoxLay->setContentsMargins(14, 0, 0, 0);
+    desktopBoxLay->setSpacing(6);
+
+    m_deskHardDisksCheck = new QCheckBox(QStringLiteral("Hard disks"), page);
+    m_deskHardDisksCheck->setObjectName(QStringLiteral("desktop_show_hard_disks"));
+    m_deskExternalDisksCheck = new QCheckBox(QStringLiteral("External disks"), page);
+    m_deskExternalDisksCheck->setObjectName(QStringLiteral("desktop_show_external_disks"));
+    m_deskOpticalDisksCheck = new QCheckBox(QStringLiteral("CDs, DVDs, and iPods"), page);
+    m_deskOpticalDisksCheck->setObjectName(QStringLiteral("desktop_show_optical_disks"));
+    m_deskServersCheck = new QCheckBox(QStringLiteral("Connected servers"), page);
+    m_deskServersCheck->setObjectName(QStringLiteral("desktop_show_connected_servers"));
+
+    connect(m_deskHardDisksCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) return;
+        saveDesktopVolumePref(QStringLiteral("show_hard_disks"), on);
+    });
+    connect(m_deskExternalDisksCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) return;
+        saveDesktopVolumePref(QStringLiteral("show_external_disks"), on);
+    });
+    connect(m_deskOpticalDisksCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) return;
+        saveDesktopVolumePref(QStringLiteral("show_optical_disks"), on);
+    });
+    connect(m_deskServersCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) return;
+        saveDesktopVolumePref(QStringLiteral("show_connected_servers"), on);
+    });
+
+    desktopBoxLay->addWidget(m_deskHardDisksCheck);
+    desktopBoxLay->addWidget(m_deskExternalDisksCheck);
+    desktopBoxLay->addWidget(m_deskOpticalDisksCheck);
+    desktopBoxLay->addWidget(m_deskServersCheck);
+    lay->addLayout(desktopBoxLay);
+    lay->addSpacing(8);
 
     auto* newWinLabel = new QLabel(QStringLiteral("New Finder windows show:"), page);
     lay->addWidget(newWinLabel);
@@ -826,6 +935,13 @@ void FinderPrefsDialog::loadValues()
     m_favoriteTags = loadFavoriteTagNames(m_tagsPath);
 
     // General
+    const QJsonObject choicesRoot = readChoicesJson(m_choicesPath);
+    const QJsonObject desktopFiles = choicesRoot.value(QStringLiteral("desktop_files")).toObject();
+    m_deskHardDisksCheck->setChecked(desktopFiles.value(QStringLiteral("show_hard_disks")).toBool(false));
+    m_deskExternalDisksCheck->setChecked(desktopFiles.value(QStringLiteral("show_external_disks")).toBool(true));
+    m_deskOpticalDisksCheck->setChecked(desktopFiles.value(QStringLiteral("show_optical_disks")).toBool(true));
+    m_deskServersCheck->setChecked(desktopFiles.value(QStringLiteral("show_connected_servers")).toBool(false));
+
     const QString targetPath = m_prefs.newWindowPath.isEmpty()
         ? QDir::cleanPath(QDir::homePath())
         : QDir::cleanPath(m_prefs.newWindowPath);
@@ -879,6 +995,15 @@ void FinderPrefsDialog::savePrefs()
 {
     saveFinderWindowPrefs(m_configPath, m_prefs);
     emit preferencesChanged();
+}
+
+void FinderPrefsDialog::saveDesktopVolumePref(const QString& key, bool on)
+{
+    QJsonObject root = readChoicesJson(m_choicesPath);
+    QJsonObject desktopFiles = root.value(QStringLiteral("desktop_files")).toObject();
+    desktopFiles.insert(key, on);
+    root.insert(QStringLiteral("desktop_files"), desktopFiles);
+    writeChoicesJsonAtomic(m_choicesPath, root);
 }
 
 void FinderPrefsDialog::refreshTagList()

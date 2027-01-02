@@ -250,6 +250,39 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
     connect(files, &QAbstractButton::toggled, this,
         [&choices](bool on) { choices.set(QStringLiteral("desktop_files"), QStringLiteral("show"), on); });
 
+    const auto add_desktop_volume_toggle = [&choices, desktop_card](const QString& key, const QString& label,
+                                                                     bool fallback) {
+        const QVariant cur = choices.value(QStringLiteral("desktop_files"), key);
+        auto* toggle = desktop_card->addToggleRow(label, cur.isValid() ? cur.toBool() : fallback);
+        toggle->setObjectName(key);
+        QObject::connect(toggle, &QAbstractButton::toggled, desktop_card,
+                         [&choices, key](bool on) { choices.set(QStringLiteral("desktop_files"), key, on); });
+    };
+    add_desktop_volume_toggle(
+        QStringLiteral("show_hard_disks"),
+        words.value(QStringLiteral("desktop_show_hard_disks"), QStringLiteral("Show hard disks on the desktop"))
+            .toString(),
+        false);
+    add_desktop_volume_toggle(
+        QStringLiteral("show_external_disks"),
+        words.value(QStringLiteral("desktop_show_external_disks"), QStringLiteral("Show external disks on the desktop"))
+            .toString(),
+        true);
+    add_desktop_volume_toggle(
+        QStringLiteral("show_optical_disks"),
+        words
+            .value(QStringLiteral("desktop_show_optical_disks"),
+                   QStringLiteral("Show CDs, DVDs, and iPods on the desktop"))
+            .toString(),
+        true);
+    add_desktop_volume_toggle(
+        QStringLiteral("show_connected_servers"),
+        words
+            .value(QStringLiteral("desktop_show_connected_servers"),
+                   QStringLiteral("Show connected servers on the desktop"))
+            .toString(),
+        false);
+
     const QVariant widgets_on = choices.value(QStringLiteral("desktop_widgets"), QStringLiteral("enabled"));
     auto* widgets_enabled = desktop_card->addToggleRow(
         words.value(QStringLiteral("desktop_show_widgets"), QStringLiteral("Show desktop widgets")).toString(),

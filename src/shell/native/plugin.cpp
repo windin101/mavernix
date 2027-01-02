@@ -13,6 +13,7 @@
 #include "application-menu.hpp"
 #include "bluetooth-agent.hpp"
 #include "desktop-aside.hpp"
+#include "desktop-volumes.hpp"
 #include "desktops.hpp"
 #include "dynamic-wallpaper-controller.hpp"
 #include "feed-reader.hpp"
@@ -73,6 +74,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<ApplicationMenu>(uri, major_version, minor_version, "ApplicationMenu");
     qmlRegisterType<BluetoothAgent>(uri, major_version, minor_version, "BluetoothAgent");
     qmlRegisterType<DesktopAside>(uri, major_version, minor_version, "DesktopAside");
+    qmlRegisterType<DesktopVolumes>(uri, major_version, minor_version, "DesktopVolumes");
     qmlRegisterType<Desktops>(uri, major_version, minor_version, "Desktops");
     qmlRegisterType<DynamicWallpaperController>(uri, major_version, minor_version, "DynamicWallpaper");
     qmlRegisterType<FeedReader>(uri, major_version, minor_version, "FeedReader");

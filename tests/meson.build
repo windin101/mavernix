@@ -195,6 +195,14 @@ tests = {
         'include': test_sources / 'shell/native',
         'dependencies': [qt_widgets],
     },
+    'desktop-volumes': {
+        'sources': [
+            test_sources / 'shell/native/desktop-volumes.cpp',
+            qt.compile_moc(headers: test_sources / 'shell/native/desktop-volumes.hpp', dependencies: qt_widgets),
+        ],
+        'include': test_sources / 'shell/native',
+        'dependencies': [qt_widgets],
+    },
     'reminders-api': {
         'sources': [
             test_sources / 'apps/common/oauth-common.cpp',

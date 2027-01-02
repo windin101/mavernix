@@ -14,6 +14,7 @@ import Quickshell.Wayland
 import Shell.Native
 import "DroppedFiles.js" as DroppedFiles
 import "ThemeValues.js" as ThemeValues
+import "widgets/WidgetLayout.js" as WidgetLayout
 
 Item {
     id: icons
@@ -33,8 +34,14 @@ Item {
     readonly property var fonts: settings.theme.fonts
     readonly property string themeDirectory: settings.theme_directory
 
-    // The settings' Desktop pane can turn the icons off without a new login.
-    readonly property bool shown: looks !== null && (userChoices.value("desktop_files", "show") ?? false)
+    // The settings' Desktop / Finder panes can toggle files and volume kinds live.
+    readonly property bool showFiles: userChoices.value("desktop_files", "show") ?? false
+    readonly property bool showHardDisks: userChoices.value("desktop_files", "show_hard_disks") ?? false
+    readonly property bool showExternalDisks: userChoices.value("desktop_files", "show_external_disks") ?? true
+    readonly property bool showOpticalDisks: userChoices.value("desktop_files", "show_optical_disks") ?? true
+    readonly property bool showConnectedServers: userChoices.value("desktop_files", "show_connected_servers") ?? false
+    readonly property bool showAnyVolume: showHardDisks || showExternalDisks || showOpticalDisks || showConnectedServers
+    readonly property bool shown: looks !== null && (showFiles || showAnyVolume)
     visible: shown
 
     // The config's folder, "~" standing for the home folder.
@@ -46,10 +53,31 @@ Item {
 
     FolderContents {
         id: contents
-        path: icons.shown ? icons.folder : ""
+        path: (icons.looks !== null && icons.showFiles) ? icons.folder : ""
         order: icons.order
     }
-    readonly property var entries: contents.entries
+    DesktopVolumes {
+        id: desktopVolumes
+        active: icons.looks !== null && icons.showAnyVolume
+    }
+    readonly property var visibleVolumes: desktopVolumes.volumes.filter(v => {
+        if (v.volumeKind === "hard_disk") return icons.showHardDisks
+        if (v.volumeKind === "external_disk") return icons.showExternalDisks
+        if (v.volumeKind === "optical_disk") return icons.showOpticalDisks
+        if (v.volumeKind === "connected_server") return icons.showConnectedServers
+        return false
+    })
+    readonly property var entries: visibleVolumes.concat(showFiles ? contents.entries : [])
+
+    function entryKey(entry) {
+        return entry.isVolume ? ("vol:" + entry.path) : entry.name
+    }
+    function entryForPath(path) {
+        return entries.find(entry => entry.path === path) ?? null
+    }
+    function isVolumePath(path) {
+        return entryForPath(path)?.isVolume === true
+    }
 
     // --- Where the icons go ---------------------------------------------------------
 
@@ -61,6 +89,34 @@ Item {
     // The rows that fit between the panel and the room kept free at the bottom.
     readonly property int rows: Math.max(1, Math.floor(
         (height - topRoom - (looks?.top ?? 8) - (looks?.bottom_room ?? 100)) / rowPitch))
+    readonly property int columns: Math.max(1, Math.floor(
+        (width - (looks?.edge_to_icon_middle ?? 60) + columnPitch / 2) / columnPitch))
+
+    readonly property bool widgetsEnabled: (userChoices.value("desktop_widgets", "enabled") ?? true) !== false
+    readonly property var widgetRects: {
+        if (!widgetsEnabled) {
+            return []
+        }
+        const raw = userChoices.value("desktop_widgets", "items")
+        if (!Array.isArray(raw)) {
+            return []
+        }
+        const pad = 8
+        const out = []
+        for (const w of raw) {
+            if (w.screen && w.screen !== icons.screen.name) {
+                continue
+            }
+            const dims = WidgetLayout.widgetDimensions(w.size)
+            out.push({
+                x: (w.x ?? 0) - pad,
+                y: (w.y ?? 0) - pad,
+                w: dims.width + 2 * pad,
+                h: dims.height + 2 * pad
+            })
+        }
+        return out
+    }
 
     // The top left corner of the icon in a slot. Slots are counted down the
     // columns, the first column at the screen's far side.
@@ -93,25 +149,87 @@ Item {
             && y < slotY(slot) + rowPitch && slotY(slot) < y + rowPitch
     }
 
+    function boxOverlapsWidget(x, y) {
+        if (widgetRects.length === 0) {
+            return false
+        }
+        const halfGap = (columnPitch - iconSize) / 2
+        const left = x - halfGap
+        const right = left + columnPitch
+        const top = y
+        const bottom = y + rowPitch
+        for (const wr of widgetRects) {
+            if (left < wr.x + wr.w && wr.x < right && top < wr.y + wr.h && wr.y < bottom) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function slotOverlapsWidget(slot) {
+        return boxOverlapsWidget(slotX(slot), slotY(slot))
+    }
+
+    function findNearestFreeSlot(x, y, taken) {
+        const maxSlots = Math.max(columns * rows, entries.length + 32)
+        const preferred = slotAt(x, y)
+        if (preferred >= 0 && preferred < maxSlots && !taken[preferred] && !slotOverlapsWidget(preferred)) {
+            return preferred
+        }
+        let best = -1
+        let bestDist = Infinity
+        for (let s = 0; s < maxSlots; s++) {
+            if (taken[s] || slotOverlapsWidget(s)) {
+                continue
+            }
+            const dx = slotX(s) - x
+            const dy = slotY(s) - y
+            const d2 = dx * dx + dy * dy
+            if (d2 < bestDist) {
+                bestDist = d2
+                best = s
+            }
+        }
+        if (best >= 0) {
+            return best
+        }
+        let s = 0
+        while (taken[s]) {
+            s++
+        }
+        return s
+    }
+
     // Where every file's icon is, in the order of `entries`: where it was put
-    // by hand, else the next slot no hand-placed icon covers (one placed
-    // between slots can cover up to four).
+    // by hand (unless a widget now covers it), else the next slot no
+    // hand-placed icon or widget covers.
     readonly property var places: {
         const result = []
         const putPlaces = []
-        for (const entry of entries) {
-            const put = putByHand[entry.name]
+        const displaced = {}
+        for (let index = 0; index < entries.length; index++) {
+            const entry = entries[index]
+            const put = putByHand[entryKey(entry)]
             if (put !== undefined) {
                 const place = Qt.point(width - put[0], put[1])
-                putPlaces.push(place)
-                result.push(place)
+                if (!boxOverlapsWidget(place.x, place.y)) {
+                    putPlaces.push(place)
+                    result.push(place)
+                } else {
+                    displaced[index] = place
+                    result.push(null)
+                }
             } else {
                 result.push(null)
             }
         }
         const taken = {}
-        const slotsToCheck = entries.length + 4 * putPlaces.length
-        for (let slot = 0; slot < slotsToCheck; slot++) {
+        const maxSlots = Math.max(columns * rows, entries.length + 4 * putPlaces.length + 32)
+        for (let slot = 0; slot < maxSlots; slot++) {
+            if (slotOverlapsWidget(slot)) {
+                taken[slot] = true
+                continue
+            }
             for (const place of putPlaces) {
                 if (coversSlot(place.x, place.y, slot)) {
                     taken[slot] = true
@@ -119,14 +237,24 @@ Item {
                 }
             }
         }
+        // Reflow hand-placed icons that a widget was moved onto to the nearest free slot.
+        for (let index = 0; index < result.length; index++) {
+            if (displaced[index] === undefined) {
+                continue
+            }
+            const s = findNearestFreeSlot(displaced[index].x, displaced[index].y, taken)
+            taken[s] = true
+            result[index] = Qt.point(slotX(s), slotY(s))
+        }
         let slot = 0
         for (let index = 0; index < result.length; index++) {
             if (result[index] !== null) {
                 continue
             }
-            while (taken[slot]) {
+            while (taken[slot] || (slot < maxSlots + 64 && slotOverlapsWidget(slot))) {
                 slot++
             }
+            taken[slot] = true
             result[index] = Qt.point(slotX(slot), slotY(slot))
             slot++
         }
@@ -139,23 +267,24 @@ Item {
         return places[index]?.y ?? 0
     }
 
-    // Remembers places put by hand ({ name: Qt.point(left, top) }) and drops
-    // files that are gone.
+    // Remembers places put by hand ({ key: Qt.point(left, top) }) and drops
+    // entries that are gone.
     function rememberPlaces(moved) {
         const next = {}
         for (const entry of entries) {
-            const place = moved[entry.name]
+            const key = entryKey(entry)
+            const place = moved[key]
             if (place !== undefined) {
-                next[entry.name] = [Math.round(width - place.x), Math.round(place.y)]
-            } else if (putByHand[entry.name] !== undefined) {
-                next[entry.name] = putByHand[entry.name]
+                next[key] = [Math.round(width - place.x), Math.round(place.y)]
+            } else if (putByHand[key] !== undefined) {
+                next[key] = putByHand[key]
             }
         }
         userChoices.set("desktop_files", "places", next)
     }
 
     // Moves the picked icons so the dragged one has its middle at a place,
-    // keeping them on the screen and under the panel.
+    // keeping them on the screen, under the panel, and clear of widgets.
     function movePicked(draggedPath, middleX, middleY) {
         const draggedIndex = entries.findIndex(entry => entry.path === draggedPath)
         if (draggedIndex < 0) {
@@ -163,31 +292,55 @@ Item {
         }
         const byX = middleX - iconSize / 2 - iconX(draggedIndex)
         const byY = middleY - iconSize / 2 - iconY(draggedIndex)
-        const moved = {}
+        const usedSlots = {}
+        const maxSlots = Math.max(columns * rows, entries.length + 32)
         for (let index = 0; index < entries.length; index++) {
             if (isPicked(entries[index].path)) {
-                moved[entries[index].name] = Qt.point(
-                    Math.max(0, Math.min(width - iconSize, iconX(index) + byX)),
-                    Math.max(topRoom, Math.min(height - iconSize, iconY(index) + byY)))
+                continue
             }
+            const key = entryKey(entries[index])
+            if (putByHand[key] === undefined) {
+                continue
+            }
+            const px = iconX(index)
+            const py = iconY(index)
+            for (let s = 0; s < maxSlots; s++) {
+                if (coversSlot(px, py, s)) {
+                    usedSlots[s] = true
+                }
+            }
+        }
+        const moved = {}
+        for (let index = 0; index < entries.length; index++) {
+            if (!isPicked(entries[index].path)) {
+                continue
+            }
+            const key = entryKey(entries[index])
+            let nx = Math.max(0, Math.min(width - iconSize, iconX(index) + byX))
+            let ny = Math.max(topRoom, Math.min(height - iconSize, iconY(index) + byY))
+            if (boxOverlapsWidget(nx, ny)) {
+                const s = findNearestFreeSlot(nx, ny, usedSlots)
+                usedSlots[s] = true
+                nx = slotX(s)
+                ny = slotY(s)
+            }
+            moved[key] = Qt.point(nx, ny)
         }
         rememberPlaces(moved)
     }
 
-    // Snaps every hand-placed icon to its nearest free slot.
+    // Snaps every hand-placed icon to its nearest free non-widget slot.
     function cleanUp() {
         const moved = {}
         const taken = {}
         for (let index = 0; index < entries.length; index++) {
-            if (putByHand[entries[index].name] === undefined) {
+            const key = entryKey(entries[index])
+            if (putByHand[key] === undefined) {
                 continue
             }
-            let slot = slotAt(iconX(index), iconY(index))
-            while (taken[slot]) {
-                slot++
-            }
-            taken[slot] = true
-            moved[entries[index].name] = Qt.point(slotX(slot), slotY(slot))
+            const s = findNearestFreeSlot(iconX(index), iconY(index), taken)
+            taken[s] = true
+            moved[key] = Qt.point(slotX(s), slotY(s))
         }
         rememberPlaces(moved)
     }
@@ -238,27 +391,37 @@ Item {
         }
     }
     function trashPicked() {
-        if (pickedPaths.length > 0) {
-            run(wishes.trash_command, pickedPaths)
+        const files = pickedPaths.filter(path => !isVolumePath(path))
+        if (files.length > 0) {
+            run(wishes.trash_command, files)
         }
     }
     function duplicatePicked() {
-        if (pickedPaths.length > 0) {
-            run(wishes.duplicate_command, pickedPaths)
+        const files = pickedPaths.filter(path => !isVolumePath(path))
+        if (files.length > 0) {
+            run(wishes.duplicate_command, files)
+        }
+    }
+    function ejectPicked() {
+        for (const path of pickedPaths) {
+            const e = entryForPath(path)
+            if (e && e.isVolume && e.ejectable) {
+                desktopVolumes.eject(e.path, e.device ?? "")
+            }
         }
     }
 
     function quickLook() {
         if (quickLookPreview.open) {
             quickLookPreview.close()
-        } else if (pickedPaths.length >= 1) {
+        } else if (pickedPaths.length >= 1 && !isVolumePath(pickedPaths[0])) {
             quickLookPreview.showPath(pickedPaths[0], entries)
         }
     }
 
     property string renamingPath: ""
     function startRenaming() {
-        if (pickedPaths.length === 1 && (wishes.rename_command ?? []).length > 0) {
+        if (pickedPaths.length === 1 && !isVolumePath(pickedPaths[0]) && (wishes.rename_command ?? []).length > 0) {
             renamingPath = pickedPaths[0]
         }
     }
@@ -360,8 +523,11 @@ Item {
             // The desktop's own icon dropped here is placed; other files are moved in.
             if (icons.carriedPath !== "" && paths.includes(icons.carriedPath)) {
                 icons.movePicked(icons.carriedPath, drop.x, drop.y)
-            } else {
+            } else if (icons.showFiles) {
                 icons.takeIn(paths)
+            } else {
+                drop.accepted = false
+                return
             }
             drop.accept(Qt.MoveAction)
         }
@@ -493,8 +659,10 @@ Item {
                 enabled: fileItem.modelData.isLauncher || fileItem.modelData.isFolder
                 anchors.fill: parent
                 // An icon dragged over itself is left to the desktop, which places it.
+                // Never drop a mounted volume icon into a desktop folder.
                 onEntered: drag => {
-                    if ((icons.carriedPath !== "" && fileItem.picked) || !DroppedFiles.canDrop(drag)) {
+                    if ((icons.carriedPath !== "" && (fileItem.picked || icons.isVolumePath(icons.carriedPath)))
+                        || !DroppedFiles.canDrop(drag)) {
                         drag.accepted = false
                     }
                 }
@@ -681,6 +849,7 @@ Item {
     readonly property int idRename: 7
     readonly property int idQuickLook: 8
     readonly property int idEditWidgets: 9
+    readonly property int idEject: 10
     readonly property int orderBase: 100
 
     signal editWidgetsRequested()
@@ -693,6 +862,21 @@ Item {
             ({ id: id, label: label, separator: false, enabled: true,
                checkable: checked !== undefined, checked: checked ?? false, shortcut: [], children: [] })
         if (menuKind === "file") {
+            const anyVolume = pickedPaths.some(p => isVolumePath(p))
+            if (anyVolume) {
+                const items = [entry(idOpen, words.open ?? "Open")]
+                const ejectable = pickedPaths
+                    .map(p => entryForPath(p))
+                    .filter(e => e && e.isVolume && e.ejectable)
+                if (ejectable.length > 0) {
+                    items.push(separator)
+                    const label = ejectable.length === 1
+                        ? ((words.eject ?? "Eject") + " “" + ejectable[0].name + "”")
+                        : (words.eject ?? "Eject")
+                    items.push(entry(idEject, label))
+                }
+                return items
+            }
             const items = [entry(idOpen, words.open ?? "Open")]
             if (pickedPaths.length === 1) {
                 items.push(entry(idQuickLook, words.quick_look ?? "Quick Look"))
@@ -708,9 +892,14 @@ Item {
             }
             return items
         }
-        const items = [entry(idNewFolder, words.new_folder ?? "New Folder")]
+        const items = []
+        if (icons.showFiles) {
+            items.push(entry(idNewFolder, words.new_folder ?? "New Folder"))
+        }
         if ((wishes.background_command ?? []).length > 0) {
-            items.push(separator)
+            if (items.length > 0) {
+                items.push(separator)
+            }
             items.push(entry(idBackground, words.change_background ?? "Change Background…"))
         }
         items.push(entry(idEditWidgets, words.edit_widgets ?? "Edit Widgets…"))
@@ -737,6 +926,8 @@ Item {
             editWidgetsRequested()
         } else if (id === idOpen) {
             openPicked()
+        } else if (id === idEject) {
+            ejectPicked()
         } else if (id === idQuickLook) {
             quickLook()
         } else if (id === idTrash) {
