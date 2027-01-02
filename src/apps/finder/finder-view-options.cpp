@@ -42,7 +42,11 @@ bool loadFolderViewOptions(const QString& jsonPath, const QString& folderPath, F
                         ? Qt::DescendingOrder
                         : Qt::AscendingOrder;
     out.iconSize = qBound(32, o.value(QStringLiteral("iconSize")).toInt(out.iconSize), 128);
-    out.gridSpacing = qBound(8, o.value(QStringLiteral("gridSpacing")).toInt(out.gridSpacing), 48);
+    out.gridSpacing = qBound(8, o.value(QStringLiteral("gridSpacing")).toInt(out.gridSpacing), 80);
+    out.textSize = qBound(10, o.value(QStringLiteral("textSize")).toInt(out.textSize), 16);
+    const QString lp = o.value(QStringLiteral("labelPosition")).toString().trimmed().toLower();
+    out.labelPosition = (lp == QLatin1String("right")) ? QStringLiteral("right") : QStringLiteral("bottom");
+    out.showItemInfo = o.value(QStringLiteral("showItemInfo")).toBool(out.showItemInfo);
     out.showExtensions = o.value(QStringLiteral("showExtensions")).toBool(out.showExtensions);
     out.useRelativeDates = o.value(QStringLiteral("useRelativeDates")).toBool(out.useRelativeDates);
     out.showThumbnails = o.value(QStringLiteral("showThumbnails")).toBool(out.showThumbnails);
@@ -66,6 +70,9 @@ bool saveFolderViewOptions(const QString& jsonPath, const QString& folderPath, c
                                               : QStringLiteral("asc"));
     o.insert(QStringLiteral("iconSize"), opts.iconSize);
     o.insert(QStringLiteral("gridSpacing"), opts.gridSpacing);
+    o.insert(QStringLiteral("textSize"), opts.textSize);
+    o.insert(QStringLiteral("labelPosition"), opts.labelPosition);
+    o.insert(QStringLiteral("showItemInfo"), opts.showItemInfo);
     o.insert(QStringLiteral("showExtensions"), opts.showExtensions);
     o.insert(QStringLiteral("useRelativeDates"), opts.useRelativeDates);
     o.insert(QStringLiteral("showThumbnails"), opts.showThumbnails);
@@ -132,19 +139,33 @@ FinderViewOptionsDialog::FinderViewOptionsDialog(const FinderThemeSpec& spec, QW
 
     auto* spaceRow = new QHBoxLayout();
     m_spacingSlider = new QSlider(Qt::Horizontal, this);
-    m_spacingSlider->setRange(8, 48);
+    m_spacingSlider->setRange(8, 80);
     m_spacingVal = new QLabel(QStringLiteral("24 px"), this);
     m_spacingVal->setFixedWidth(42);
     spaceRow->addWidget(m_spacingSlider, 1);
     spaceRow->addWidget(m_spacingVal);
     form->addRow(QStringLiteral("Grid Spacing:"), spaceRow);
 
+    m_textSizeCombo = new QComboBox(this);
+    for (int sz = 10; sz <= 16; ++sz)
+    {
+        m_textSizeCombo->addItem(QString::number(sz), sz);
+    }
+    form->addRow(QStringLiteral("Text Size:"), m_textSizeCombo);
+
+    m_labelPosCombo = new QComboBox(this);
+    m_labelPosCombo->addItem(QStringLiteral("Bottom"), QStringLiteral("bottom"));
+    m_labelPosCombo->addItem(QStringLiteral("Right"), QStringLiteral("right"));
+    form->addRow(QStringLiteral("Label Position:"), m_labelPosCombo);
+
     root->addLayout(form);
 
+    m_itemInfoCheck = new QCheckBox(QStringLiteral("Show item info"), this);
     m_extCheck = new QCheckBox(QStringLiteral("Show filename extensions"), this);
     m_relDateCheck = new QCheckBox(QStringLiteral("Use relative dates"), this);
     m_thumbCheck = new QCheckBox(QStringLiteral("Show icon preview"), this);
     m_foldersFirstCheck = new QCheckBox(QStringLiteral("Keep folders on top"), this);
+    root->addWidget(m_itemInfoCheck);
     root->addWidget(m_extCheck);
     root->addWidget(m_relDateCheck);
     root->addWidget(m_thumbCheck);
@@ -164,6 +185,9 @@ FinderViewOptionsDialog::FinderViewOptionsDialog(const FinderThemeSpec& spec, QW
         m_spacingVal->setText(QStringLiteral("%1 px").arg(v));
         emitChanged();
     });
+    connect(m_textSizeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &FinderViewOptionsDialog::emitChanged);
+    connect(m_labelPosCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &FinderViewOptionsDialog::emitChanged);
+    connect(m_itemInfoCheck, &QCheckBox::toggled, this, &FinderViewOptionsDialog::emitChanged);
     connect(m_extCheck, &QCheckBox::toggled, this, &FinderViewOptionsDialog::emitChanged);
     connect(m_relDateCheck, &QCheckBox::toggled, this, &FinderViewOptionsDialog::emitChanged);
     connect(m_thumbCheck, &QCheckBox::toggled, this, &FinderViewOptionsDialog::emitChanged);
@@ -186,7 +210,7 @@ void FinderViewOptionsDialog::applyTheme(const FinderThemeSpec& spec)
                       .arg(bg.name(QColor::HexRgb), border.name(QColor::HexRgb))
                       .arg(spec.viewOptionsRadius));
     m_titleLabel->setStyleSheet(QStringLiteral("color: %1;").arg(secText.name(QColor::HexRgb)));
-    for (QComboBox* c : {m_viewCombo, m_sortCombo, m_orderCombo})
+    for (QComboBox* c : {m_viewCombo, m_sortCombo, m_orderCombo, m_textSizeCombo, m_labelPosCombo})
     {
         applyFinderComboPalette(c, spec);
     }
@@ -204,8 +228,11 @@ void FinderViewOptionsDialog::setFolder(const QString& folderPath, const FinderF
     m_orderCombo->setCurrentIndex(qMax(0, m_orderCombo->findData(static_cast<int>(opts.sortOrder))));
     m_iconSizeSlider->setValue(qBound(32, opts.iconSize, 128));
     m_iconSizeVal->setText(QStringLiteral("%1 px").arg(m_iconSizeSlider->value()));
-    m_spacingSlider->setValue(qBound(8, opts.gridSpacing, 48));
+    m_spacingSlider->setValue(qBound(8, opts.gridSpacing, 80));
     m_spacingVal->setText(QStringLiteral("%1 px").arg(m_spacingSlider->value()));
+    m_textSizeCombo->setCurrentIndex(qMax(0, m_textSizeCombo->findData(qBound(10, opts.textSize, 16))));
+    m_labelPosCombo->setCurrentIndex(qMax(0, m_labelPosCombo->findData(opts.labelPosition == QLatin1String("right") ? QStringLiteral("right") : QStringLiteral("bottom"))));
+    m_itemInfoCheck->setChecked(opts.showItemInfo);
     m_extCheck->setChecked(opts.showExtensions);
     m_relDateCheck->setChecked(opts.useRelativeDates);
     m_thumbCheck->setChecked(opts.showThumbnails);
@@ -221,6 +248,9 @@ FinderFolderViewOptions FinderViewOptionsDialog::options() const
     o.sortOrder = static_cast<Qt::SortOrder>(m_orderCombo->currentData().toInt());
     o.iconSize = m_iconSizeSlider->value();
     o.gridSpacing = m_spacingSlider->value();
+    o.textSize = m_textSizeCombo->currentData().toInt();
+    o.labelPosition = m_labelPosCombo->currentData().toString();
+    o.showItemInfo = m_itemInfoCheck->isChecked();
     o.showExtensions = m_extCheck->isChecked();
     o.useRelativeDates = m_relDateCheck->isChecked();
     o.showThumbnails = m_thumbCheck->isChecked();

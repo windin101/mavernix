@@ -732,7 +732,7 @@ AppStoreWindow::AppStoreWindow(Store* mavernixStore, const QString& initialPage,
 
 void AppStoreWindow::buildMenuBar()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("App Store"),
         QStringLiteral("App Store — Install system packages, Flatpaks, ArtCraft Suite, and Mavernix extensions."),
@@ -1420,6 +1420,10 @@ void AppStoreWindow::resizeEvent(QResizeEvent* event)
 void AppStoreWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     for (auto* lights : findChildren<UnifiedChrome::TrafficLightsWidget*>(QStringLiteral("unifiedTrafficLights")))
     {

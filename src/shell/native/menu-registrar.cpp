@@ -12,6 +12,8 @@ const QString REGISTRAR_NAME = QStringLiteral("com.canonical.AppMenu.Registrar")
 const QString REGISTRAR_PATH = QStringLiteral("/com/canonical/AppMenu/Registrar");
 constexpr int kMaxTotalWindows = 512;
 constexpr int kMaxPerService = 64;
+constexpr int kRegistrarRetryIntervalMs = 100;
+constexpr int kRegistrarMaxRetries = 30;
 } // namespace
 
 X11Menus& X11Menus::instance()
@@ -141,24 +143,64 @@ QString RegistrarObject::GetMenuForWindow(uint windowId, QDBusObjectPath& menuOb
     return menu.service;
 }
 
-MenuRegistrar::MenuRegistrar(QObject* parent) : QObject(parent)
+MenuRegistrar::MenuRegistrar(QObject* parent)
+    : QObject(parent),
+      registrarWatcher(REGISTRAR_NAME, QDBusConnection::sessionBus(),
+                       QDBusServiceWatcher::WatchForUnregistration, this)
 {
+    connect(&registrarWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString&) {
+        if (!registered)
+        {
+            tryRegister();
+        }
+    });
+
+    retryTimer.setInterval(kRegistrarRetryIntervalMs);
+    retryTimer.setSingleShot(false);
+    connect(&retryTimer, &QTimer::timeout, this, &MenuRegistrar::tryRegister);
+
+    tryRegister();
+}
+
+void MenuRegistrar::tryRegister()
+{
+    if (registered)
+    {
+        retryTimer.stop();
+        return;
+    }
+
     QDBusConnection bus = QDBusConnection::sessionBus();
     // The object first: an application may call it as soon as the name is ours.
     bus.registerObject(REGISTRAR_PATH, &object, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals);
-    registered = bus.registerService(REGISTRAR_NAME);
-    if (!registered)
+    if (bus.registerService(REGISTRAR_NAME))
     {
-        bus.unregisterObject(REGISTRAR_PATH);
+        registered = true;
+        retryTimer.stop();
+        emit registeredChanged();
+        return;
+    }
+
+    bus.unregisterObject(REGISTRAR_PATH);
+    ++retryCount;
+    if (retryCount >= kRegistrarMaxRetries)
+    {
+        retryTimer.stop();
         qWarning().noquote() << "Shell.Native: could not take the bus name" << REGISTRAR_NAME << "-"
                              << bus.lastError().message()
                              << "(applications started now will keep their menus in their windows;"
                              << "check that no other menu bar is running)";
+        return;
+    }
+    if (!retryTimer.isActive())
+    {
+        retryTimer.start();
     }
 }
 
 MenuRegistrar::~MenuRegistrar()
 {
+    retryTimer.stop();
     if (registered)
     {
         QDBusConnection::sessionBus().unregisterService(REGISTRAR_NAME);

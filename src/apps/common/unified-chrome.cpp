@@ -502,7 +502,8 @@ void paintGlassRim(QPainter& p, const QRectF& rect, qreal radius, const AppTheme
     if (spec.glassRefractionOpacity > 0.005)
     {
         QColor top = spec.glassRefractionTint;
-        top.setAlphaF(qBound(0.0, spec.glassRefractionOpacity, 0.5));
+        const double maxOpacity = spec.dark ? qMin(0.03, spec.glassRefractionOpacity * 0.25) : spec.glassRefractionOpacity;
+        top.setAlphaF(qBound(0.0, maxOpacity, 0.5));
         QColor mid = top;
         mid.setAlphaF(0.0);
         QLinearGradient sheen(rect.topLeft(), QPointF(rect.left(), rect.top() + rect.height() * 0.42));
@@ -515,13 +516,20 @@ void paintGlassRim(QPainter& p, const QRectF& rect, qreal radius, const AppTheme
 
     const qreal penW = qMax(1, spec.glassRimWidth);
     const QRectF inset = rect.adjusted(penW * 0.5, penW * 0.5, -penW * 0.5, -penW * 0.5);
+    QColor rimCol = spec.glassRimColor;
+    QColor topHi = spec.glassTopHighlight;
+    if (spec.dark)
+    {
+        rimCol.setAlpha(qMin(rimCol.alpha(), 30));
+        topHi.setAlpha(qMin(topHi.alpha(), 30));
+    }
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(spec.glassRimColor, penW));
+    p.setPen(QPen(rimCol, penW));
     p.drawRoundedRect(inset, radius, radius);
 
     if (radius > 2.0)
     {
-        p.setPen(QPen(spec.glassTopHighlight, 1.0));
+        p.setPen(QPen(topHi, 1.0));
         p.drawLine(QPointF(inset.left() + radius, inset.top()),
                    QPointF(inset.right() - radius, inset.top()));
         p.setPen(QPen(spec.glassBottomRim, 1.0));

@@ -518,9 +518,11 @@ bool GoogleAccountManager::importClientJsonFile(const QString& path, QString& er
         return false;
     }
 
+    const auto previousCreds = m_state.creds;
     m_state.creds = parsed;
     if (!saveState(error))
     {
+        m_state.creds = previousCreds;
         return false;
     }
     emit stateChanged();

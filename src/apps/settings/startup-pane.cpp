@@ -71,8 +71,8 @@ StartupPane::StartupPane(Choices& choices, QWidget* parent) : QWidget(parent)
     list = new QListWidget;
     list->setFrameShape(QFrame::NoFrame);
     list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
-    list->setMinimumHeight(210);
-    list->setMaximumHeight(280);
+    list->setMinimumHeight(240);
+    list->setMaximumHeight(360);
     list->setIconSize(QSize(icon_size_px, icon_size_px));
     list_card->addCustomWidget(list, 8, 8);
 
@@ -108,14 +108,6 @@ StartupPane::StartupPane(Choices& choices, QWidget* parent) : QWidget(parent)
     if (switched_off)
     {
         note = word("startup_switched_off", "Starting these programs at login is turned off.");
-    }
-    else if (QStandardPaths::findExecutable(QStringLiteral("dex")).isEmpty()
-             // Fedora's name for it.
-             && QStandardPaths::findExecutable(QStringLiteral("dex-autostart")).isEmpty())
-    {
-        note = word("startup_no_dex",
-            "These programs don't open yet: the helper program “dex” is missing. Install the package dex, "
-            "and they open from the next login.");
     }
     if (!note.isEmpty())
     {

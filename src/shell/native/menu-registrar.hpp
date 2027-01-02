@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 
 // Where an X11 application's menu can be fetched.
 struct X11Menu
@@ -83,7 +84,7 @@ class MenuRegistrar : public QObject
 {
     Q_OBJECT
     // False if another program already owns the name, or there is no bus.
-    Q_PROPERTY(bool registered READ isRegistered CONSTANT)
+    Q_PROPERTY(bool registered READ isRegistered NOTIFY registeredChanged)
 
   public:
     explicit MenuRegistrar(QObject* parent = nullptr);
@@ -91,7 +92,15 @@ class MenuRegistrar : public QObject
 
     bool isRegistered() const;
 
+  signals:
+    void registeredChanged();
+
   private:
+    void tryRegister();
+
     bool registered = false;
     RegistrarObject object;
+    QDBusServiceWatcher registrarWatcher;
+    QTimer retryTimer;
+    int retryCount = 0;
 };

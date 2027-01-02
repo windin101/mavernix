@@ -2,7 +2,11 @@
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QElapsedTimer>
 #include <QJsonValue>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QThread>
 
 // GLib defines `signals` as a struct member name; undefine Qt's macro before
 // including libsecret (same idiom as settings/installed-applications.cpp).
@@ -59,6 +63,59 @@ void setError(QString* errorOut, GError* err)
 namespace SecretStore
 {
 
+bool tryActivateSecretService(QDBusConnectionInterface* iface)
+{
+    if (isDisabledByEnv() ||
+        qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen") ||
+        iface == nullptr)
+    {
+        return false;
+    }
+
+    static QElapsedTimer lastAttempt;
+    if (lastAttempt.isValid() && lastAttempt.elapsed() < 10000)
+    {
+        return false;
+    }
+    lastAttempt.restart();
+
+    const QString secretService = QStringLiteral("org.freedesktop.secrets");
+    const QString kdeCompat = QStringLiteral("org.kde.secretservicecompat");
+    const QStringList activatable = iface->activatableServiceNames().value();
+    if (activatable.contains(secretService))
+    {
+        iface->startService(secretService);
+    }
+    else if (activatable.contains(kdeCompat))
+    {
+        iface->startService(kdeCompat);
+    }
+    else if (const QString ksecretd = QStandardPaths::findExecutable(QStringLiteral("ksecretd")); !ksecretd.isEmpty())
+    {
+        QProcess::startDetached(ksecretd, {});
+    }
+    else if (const QString gkd = QStandardPaths::findExecutable(QStringLiteral("gnome-keyring-daemon")); !gkd.isEmpty())
+    {
+        QProcess::startDetached(gkd, {QStringLiteral("--start"), QStringLiteral("--components=secrets")});
+    }
+    else
+    {
+        return false;
+    }
+
+    QElapsedTimer waitTimer;
+    waitTimer.start();
+    while (waitTimer.elapsed() < 1500)
+    {
+        if (iface->isServiceRegistered(secretService))
+        {
+            return true;
+        }
+        QThread::msleep(50);
+    }
+    return iface->isServiceRegistered(secretService);
+}
+
 bool isAvailable()
 {
     if (isDisabledByEnv())
@@ -71,7 +128,15 @@ bool isAvailable()
         return false;
     }
     QDBusConnectionInterface* iface = bus.interface();
-    return iface != nullptr && iface->isServiceRegistered(QStringLiteral("org.freedesktop.secrets"));
+    if (iface == nullptr)
+    {
+        return false;
+    }
+    if (iface->isServiceRegistered(QStringLiteral("org.freedesktop.secrets")))
+    {
+        return true;
+    }
+    return tryActivateSecretService(iface);
 }
 
 bool storeSecret(const QString& service, const QString& account, const QString& label, const QString& secret,

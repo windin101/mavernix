@@ -14,6 +14,7 @@
 #include "bluetooth-agent.hpp"
 #include "clipboard-history.hpp"
 #include "desktop-aside.hpp"
+#include "desktop-file-ops.hpp"
 #include "desktop-volumes.hpp"
 #include "desktops.hpp"
 #include "dynamic-wallpaper-controller.hpp"
@@ -77,6 +78,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<BluetoothAgent>(uri, major_version, minor_version, "BluetoothAgent");
     qmlRegisterType<ClipboardHistory>(uri, major_version, minor_version, "ClipboardHistory");
     qmlRegisterType<DesktopAside>(uri, major_version, minor_version, "DesktopAside");
+    qmlRegisterType<DesktopFileOps>(uri, major_version, minor_version, "DesktopFileOps");
     qmlRegisterType<DesktopVolumes>(uri, major_version, minor_version, "DesktopVolumes");
     qmlRegisterType<Desktops>(uri, major_version, minor_version, "Desktops");
     qmlRegisterType<DynamicWallpaperController>(uri, major_version, minor_version, "DynamicWallpaper");

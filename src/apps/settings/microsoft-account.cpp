@@ -497,10 +497,12 @@ bool MicrosoftAccountManager::configureApp(const QString& clientId, const QStrin
         return false;
     }
 
+    const auto previousCreds = m_state.creds;
     m_state.creds.clientId = cid;
     m_state.creds.tenant = ten;
     if (!saveState(error))
     {
+        m_state.creds = previousCreds;
         return false;
     }
     emit stateChanged();

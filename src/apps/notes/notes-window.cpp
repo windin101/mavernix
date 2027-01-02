@@ -892,6 +892,11 @@ NotePopoutWindow::NotePopoutWindow(NotesStore* store, const NoteRef& ref, int fo
     tb->setContentsMargins(12, 7, 12, 7);
     tb->setSpacing(8);
 
+    m_trafficLights = new UnifiedChrome::TrafficLightsWidget(m_toolbar);
+    m_trafficLights->setVisible(false);
+    tb->addWidget(m_trafficLights, 0, Qt::AlignVCenter);
+    m_dragFilter = new UnifiedChrome::UnifiedTitleDragFilter(m_toolbar, this);
+
     m_titleLabel = new QLabel(quickNoteMode ? QStringLiteral("Quick Note") : QStringLiteral("Note"), m_toolbar);
     m_titleLabel->setTextFormat(Qt::PlainText);
     m_titleLabel->setStyleSheet(QStringLiteral("font-weight: 600; font-size: 13px; background: transparent;"));
@@ -1090,6 +1095,22 @@ void NotePopoutWindow::setNoteLinkCandidates(const QList<NoteLinkCandidate>& can
 void NotePopoutWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    const bool standalone = (parentWidget() == nullptr);
+    if (standalone && qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
+    const bool showUnified = spec.unifiedChrome && standalone;
+    if (m_trafficLights)
+    {
+        m_trafficLights->setTheme(spec);
+        m_trafficLights->setVisible(showUnified);
+    }
+    if (m_dragFilter)
+    {
+        m_dragFilter->setEnabled(showUnified);
+        m_dragFilter->setDoubleClickAction(spec.titleDoubleClick);
+    }
     const bool isGlass = (spec.era == FinderEra::LiquidGlass);
     const QString tbGrad = isGlass
                                ? QStringLiteral("QWidget#notesToolbar { background: %1; border-bottom: none; color: %2; }")
@@ -1565,7 +1586,7 @@ QStringList NotesWindow::allDistinctTags() const
 
 void NotesWindow::setupMenus()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("Notes"),
         QStringLiteral("Notes — Markdown notes, sketches, tables, checklists, and locked notes on Mavernix."),
@@ -2704,6 +2725,10 @@ void NotesWindow::setupUi()
 void NotesWindow::applyEraTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     const bool showSbLights = spec.unifiedChrome && m_prefs.sidebarVisible && (spec.buttonSide == QLatin1String("left"));
     const bool showTbLights = spec.unifiedChrome && !showSbLights;

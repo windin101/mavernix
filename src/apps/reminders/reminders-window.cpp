@@ -1173,7 +1173,7 @@ void RemindersWindow::saveUiState()
 
 void RemindersWindow::setupMenuBar()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("Reminders"),
         QStringLiteral("Reminders — Manage Google Tasks and Microsoft To Do lists on Mavernix."),
@@ -1989,6 +1989,10 @@ void RemindersWindow::setupInspectorPanel()
 void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     const bool showSbLights = spec.unifiedChrome && m_store.showSidebar && (spec.buttonSide == QLatin1String("left"));
     const bool showTbLights = spec.unifiedChrome && !showSbLights;
@@ -2109,6 +2113,18 @@ void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
             .arg(finderCssColor(spec.searchBg), finderCssColor(spec.textColor),
                  finderCssColor(spec.searchBorder))
             .arg(spec.controlRadius));
+    m_quickAddEdit->setStyleSheet(
+        QStringLiteral("QLineEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 4px 10px; }")
+            .arg(finderCssColor(spec.searchBg), finderCssColor(spec.textColor),
+                 finderCssColor(spec.searchBorder))
+            .arg(spec.controlRadius));
+    m_quickAddBtn->setStyleSheet(
+        QStringLiteral("QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 4px 12px; }"
+                       "QPushButton:hover { background-color: %5; }")
+            .arg(finderCssColor(spec.buttonBg), finderCssColor(spec.textColor),
+                 finderCssColor(spec.buttonBorder))
+            .arg(spec.controlRadius)
+            .arg(finderCssColor(spec.buttonHover)));
 
     m_headerFrame->setStyleSheet(
         QStringLiteral("QFrame { background-color: %1; border-bottom: %2; }")
@@ -2192,6 +2208,7 @@ void RemindersWindow::applyTheme(const FinderThemeSpec& spec)
     rebuildSidebarLists();
     rebuildTagsSection();
     rebuildTasks();
+    syncMenuChecks();
     update();
 }
 

@@ -1,5 +1,7 @@
 #include "preview-window.hpp"
 
+#include "app-menu-builder.hpp"
+
 #include <QAction>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -43,7 +45,7 @@ PreviewWindow::PreviewWindow(AppThemeEngine* themeEngine, const QString& initial
 
 void PreviewWindow::buildMenus()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
     fileMenu->addAction(QStringLiteral("Open…"), QKeySequence::Open, this, [this]() {
         const QString p = QFileDialog::getOpenFileName(

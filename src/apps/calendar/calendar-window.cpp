@@ -1709,7 +1709,7 @@ void CalendarWindow::applyRefreshTimer()
 
 void CalendarWindow::setupMenuBar()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("Calendar"),
         QStringLiteral("Calendar — Manage Google and Microsoft calendars on Mavernix."),
@@ -2361,6 +2361,10 @@ void CalendarWindow::populateTimeZoneCombo()
 void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     const bool showSbLights = spec.unifiedChrome && m_prefs.showSidebar && (spec.buttonSide == QLatin1String("left"));
     const bool showTbLights = spec.unifiedChrome && !showSbLights;

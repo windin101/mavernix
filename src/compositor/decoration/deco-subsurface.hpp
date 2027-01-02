@@ -35,6 +35,7 @@ class simple_decorator_t : public wf::custom_data_t
     simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined, bool unified_chrome = false);
     ~simple_decorator_t();
     wf::decoration_margins_t get_margins(const wf::toplevel_state_t& state);
+    bool is_unified_chrome() const { return unified_chrome; }
 };
 }
 

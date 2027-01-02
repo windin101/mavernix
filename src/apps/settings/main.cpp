@@ -23,6 +23,8 @@ int main(int argc, char** argv)
 
     AppThemeEngine themeEngine;
     Choices choices;
+    applyFinderIconTheme(themeEngine.spec().iconTheme);
+    applyAppPalette(application, themeEngine.spec());
     application.setStyleSheet(SettingsUI::eraScrollBarStyleSheet(application.palette(), choices.runningDesktop()));
     applyAppInterfaceFont(application, themeEngine.spec());
     SettingsWindow window(choices);

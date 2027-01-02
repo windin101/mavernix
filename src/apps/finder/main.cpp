@@ -5,6 +5,7 @@
 #include <QFont>
 #include <QThreadPool>
 
+#include "finder-info.hpp"
 #include "finder-ops.hpp"
 #include "finder-theme.hpp"
 #include "finder-window.hpp"
@@ -26,13 +27,20 @@ int main(int argc, char** argv)
     }
 
     QStringList paths;
+    QString getInfoPath;
     bool afterDoubleDash = false;
     const QStringList args = app.arguments().mid(1);
-    for (const QString& arg : args)
+    for (int i = 0; i < args.size(); ++i)
     {
+        const QString& arg = args[i];
         if (!afterDoubleDash && arg == QLatin1String("--"))
         {
             afterDoubleDash = true;
+            continue;
+        }
+        if (!afterDoubleDash && arg == QLatin1String("--get-info") && i + 1 < args.size())
+        {
+            getInfoPath = resolveFinderLaunchPath(args[++i]);
             continue;
         }
         const QString resolved = resolveFinderLaunchPath(arg);
@@ -40,6 +48,23 @@ int main(int argc, char** argv)
         {
             paths.append(resolved);
         }
+    }
+
+    if (!getInfoPath.isEmpty())
+    {
+        applyAppPalette(app, spec);
+        FinderInfoDialog info(getInfoPath, nullptr);
+        info.applyTheme(spec);
+        QObject::connect(&themeEngine, &FinderThemeEngine::themeChanged, &info,
+                         [&app, &info](const FinderThemeSpec& next) {
+                             applyAppPalette(app, next);
+                             info.applyTheme(next);
+                         });
+        info.setAttribute(Qt::WA_DeleteOnClose, false);
+        info.show();
+        const int rc = app.exec();
+        QThreadPool::globalInstance()->waitForDone();
+        return rc;
     }
 
     const QString initialPath = paths.isEmpty() ? QString() : paths.first();

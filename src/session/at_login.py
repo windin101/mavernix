@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,41 @@ PORTAL_HELPERS = ["xdg-desktop-portal-gtk.service", "xdg-desktop-portal-wlr.serv
 
 def say(message):
     print(f"at_login: {message}", file=sys.stderr)
+
+
+def ensure_secret_service():
+    """Starts a Secret Service provider (org.freedesktop.secrets) if none is running.
+
+    KDE Frameworks 6 provides org.freedesktop.secrets via ksecretd, whose D-Bus
+    activation file is org.kde.secretservicecompat.service rather than
+    org.freedesktop.secrets.service.
+    """
+    busctl = shutil.which("busctl")
+    if busctl:
+        status = subprocess.run([busctl, "--user", "status", "org.freedesktop.secrets"],
+                                capture_output=True, text=True)
+        if status.returncode == 0:
+            return "already-running"
+        for service in ("org.freedesktop.secrets", "org.kde.secretservicecompat"):
+            res = subprocess.run(
+                [busctl, "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                 "org.freedesktop.DBus", "StartServiceByName", "su", service, "0"],
+                capture_output=True, text=True)
+            if res.returncode == 0:
+                return service
+
+    if shutil.which("ksecretd"):
+        start(["ksecretd"])
+        return "ksecretd"
+    if shutil.which("gnome-keyring-daemon"):
+        start(["gnome-keyring-daemon", "--start", "--components=secrets"])
+        return "gnome-keyring-daemon"
+    if shutil.which("kwalletd6"):
+        start(["kwalletd6"])
+        return "kwalletd6"
+
+    say("no Secret Service provider (ksecretd, gnome-keyring-daemon, or kwalletd6) is installed")
+    return None
 
 
 def hand_login_to_wallet():
@@ -181,15 +217,172 @@ def start_listed_programs(config):
         start(command)
 
 
+_DROPPED_EXEC_CODES = {"%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%v", "%m"}
+
+
+def _parse_desktop_entry(path):
+    """Parse [Desktop Entry] key/value pairs from a .desktop file."""
+    entry = {}
+    in_section = False
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    if in_section:
+                        break
+                    in_section = (line == "[Desktop Entry]")
+                    continue
+                if not in_section or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                if key and key not in entry:
+                    entry[key] = value.strip()
+    except OSError:
+        return {}
+    return entry
+
+
+def _expand_desktop_exec(exec_value, entry, path):
+    """Split an Exec line and expand/drop XDG Desktop Entry field codes."""
+    if not exec_value:
+        return []
+    try:
+        tokens = shlex.split(exec_value)
+    except ValueError:
+        return []
+    out = []
+    for tok in tokens:
+        if tok in _DROPPED_EXEC_CODES:
+            continue
+        if tok == "%c":
+            name = entry.get("Name", "")
+            if name:
+                out.append(name)
+            continue
+        if tok == "%k":
+            out.append(str(path))
+            continue
+        if tok == "%i":
+            icon = entry.get("Icon", "")
+            if icon:
+                out.extend(["--icon", icon])
+            continue
+        if "%%" in tok or any(code in tok for code in ("%c", "%k", "%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%v", "%m")):
+            tok = tok.replace("%%", "\x00")
+            tok = tok.replace("%c", entry.get("Name", ""))
+            tok = tok.replace("%k", str(path))
+            for code in _DROPPED_EXEC_CODES:
+                tok = tok.replace(code, "")
+            tok = tok.replace("\x00", "%")
+            if tok:
+                out.append(tok)
+            continue
+        out.append(tok)
+    return out
+
+
+def discover_xdg_autostart_entries(desktop=None, config_home=None, config_dirs=None):
+    """Return list of (argv, cwd, filename) for XDG autostart entries matching desktop."""
+    if desktop is None:
+        desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    desktop_tokens = [t for t in desktop.split(":") if t]
+
+    if config_home is None:
+        config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    if config_dirs is None:
+        raw_dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+        config_dirs = [d for d in raw_dirs.split(":") if d]
+
+    folders = [pathlib.Path(config_home) / "autostart"]
+    folders.extend(pathlib.Path(d) / "autostart" for d in config_dirs)
+
+    seen = set()
+    selected = []
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        try:
+            items = sorted(folder.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for file_path in items:
+            if not file_path.is_file() or not file_path.name.endswith(".desktop"):
+                continue
+            if file_path.name in seen:
+                continue
+            seen.add(file_path.name)
+
+            if file_path.name == "pam_kwallet_init.desktop":
+                continue
+
+            entry = _parse_desktop_entry(file_path)
+            if not entry:
+                continue
+            entry_type = entry.get("Type", "")
+            if entry_type and entry_type != "Application":
+                continue
+            if entry.get("Hidden", "").lower() == "true":
+                continue
+            if entry.get("X-GNOME-Autostart-enabled", "").lower() == "false":
+                continue
+
+            only_in = [x.strip() for x in entry.get("OnlyShowIn", "").split(";") if x.strip()]
+            if only_in and not any(t in only_in for t in desktop_tokens):
+                continue
+            not_in = [x.strip() for x in entry.get("NotShowIn", "").split(";") if x.strip()]
+            if any(t in not_in for t in desktop_tokens):
+                continue
+
+            try_exec = entry.get("TryExec", "")
+            if try_exec:
+                if os.path.isabs(try_exec):
+                    if not os.access(try_exec, os.X_OK):
+                        continue
+                elif shutil.which(try_exec) is None:
+                    continue
+
+            argv = _expand_desktop_exec(entry.get("Exec", ""), entry, file_path)
+            if not argv:
+                continue
+            prog = argv[0]
+            if os.path.isabs(prog):
+                if not os.access(prog, os.X_OK):
+                    continue
+            elif shutil.which(prog) is None:
+                continue
+
+            work_dir = entry.get("Path", "")
+            cwd = work_dir if work_dir and os.path.isdir(work_dir) else None
+            selected.append((argv, cwd, file_path.name))
+
+    selected.sort(key=lambda item: item[2])
+    return selected
+
+
+def run_xdg_autostart(desktop=None):
+    """Launch discovered XDG autostart entries without requiring external dex."""
+    started = []
+    for argv, cwd, name in discover_xdg_autostart_entries(desktop=desktop):
+        try:
+            subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, start_new_session=True)
+            started.append(name)
+        except OSError as exc:
+            say(f"could not start autostart entry {name}: {exc}")
+    return started
+
+
 def start_users_programs():
-    dex = next((name for name in DEX_NAMES if shutil.which(name)), None)
-    if dex is None:
-        say("dex is not installed, so the programs in ~/.config/autostart are not started "
-            "(install dex; on Arch: sudo pacman -S --needed dex)")
-        return
-    # Honours OnlyShowIn/NotShowIn.
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
-    start([dex, "--autostart", "--environment", desktop])
+    dex = next((name for name in DEX_NAMES if shutil.which(name)), None)
+    if dex is not None:
+        # Honours OnlyShowIn/NotShowIn.
+        start([dex, "--autostart", "--environment", desktop])
+        return
+    run_xdg_autostart(desktop)
 
 
 def placed_launchers_path():
@@ -329,6 +522,7 @@ def main():
 
     hand_login_to_wallet()
     tell_services(config, os.path.dirname(os.path.abspath(sys.argv[1])))
+    ensure_secret_service()
     start_listed_programs(config)
     if config.get("session", {}).get("users_autostart", True):
         start_users_programs()

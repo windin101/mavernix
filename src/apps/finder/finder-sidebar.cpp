@@ -27,6 +27,7 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QSaveFile>
+#include <QScrollBar>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QUrl>
@@ -647,9 +648,31 @@ class SidebarListWidget : public QListWidget
         setAcceptDrops(true);
         viewport()->setAcceptDrops(true);
         viewport()->setAutoFillBackground(false);
+        if (QScrollBar* sb = verticalScrollBar())
+        {
+            connect(sb, &QScrollBar::rangeChanged, this, [this](int, int) { updateScrollbarGutter(); });
+        }
+    }
+
+    void updateScrollbarGutter()
+    {
+        const QScrollBar* sb = verticalScrollBar();
+        const int gutter = (sb && sb->maximum() > sb->minimum()) ? 10 : 0;
+        setViewportMargins(0, 0, gutter, 0);
     }
 
   protected:
+    void resizeEvent(QResizeEvent* e) override
+    {
+        QListWidget::resizeEvent(e);
+        updateScrollbarGutter();
+    }
+
+    void showEvent(QShowEvent* e) override
+    {
+        QListWidget::showEvent(e);
+        updateScrollbarGutter();
+    }
     QPoint m_dragStartPos;
     int m_dragRow = -1;
     void clearDropIndicators()
@@ -1514,7 +1537,7 @@ QString displayLabelForPath(const QString& path,
 FinderSidebar::FinderSidebar(QWidget* parent)
     : QWidget(parent)
 {
-    setFixedWidth(216);
+    setFixedWidth(228);
     setAttribute(Qt::WA_StyledBackground, false);
 
     auto* layout = new QVBoxLayout(this);
@@ -1645,7 +1668,7 @@ void FinderSidebar::applyTheme(const FinderThemeSpec& spec)
         if (spec.era == FinderEra::LiquidGlass)
         {
             const int i = spec.sidebarCardInset;
-            lay->setContentsMargins(i, i + 4, i, i + 4);
+            lay->setContentsMargins(i + 2, i + 6, i + 3, i + 8);
         }
         else if (spec.recessedBoxes)
         {
@@ -1660,6 +1683,16 @@ void FinderSidebar::applyTheme(const FinderThemeSpec& spec)
             lay->setContentsMargins(0, 4, 0, 4);
         }
     }
+    m_list->setStyleSheet(
+        QStringLiteral("QListWidget { background: transparent; border: none; outline: none; } "
+                       "QScrollBar:vertical { background: transparent; border: none; width: 6px; margin: 4px 1px; } "
+                       "QScrollBar::handle:vertical { background: %1; border-radius: 3px; min-height: 24px; } "
+                       "QScrollBar::handle:vertical:hover { background: %2; } "
+                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
+                       "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }")
+            .arg(spec.dark ? QStringLiteral("rgba(255,255,255,0.24)") : QStringLiteral("rgba(0,0,0,0.22)"),
+                 spec.dark ? QStringLiteral("rgba(255,255,255,0.42)") : QStringLiteral("rgba(0,0,0,0.38)")));
+    static_cast<SidebarListWidget*>(m_list)->updateScrollbarGutter();
     if (layoutChanged)
     {
         rebuildItems();

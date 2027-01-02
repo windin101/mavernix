@@ -25,6 +25,7 @@ class Overview;
 class SettingsSidebar;
 class QAction;
 class QCloseEvent;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QPixmap;
@@ -67,6 +68,7 @@ class SettingsWindow : public QMainWindow
     QWidget* makePane(const QString& name);
     QWidget* makeKeyboardPane();
     void makeMenus(const QVariantMap& words);
+    void restyleChrome();
 
     // Restore Defaults… on a pane, and Reset All Settings… under the
     // overview: each asks first (pane-resets.hpp lists what a pane takes
@@ -106,6 +108,18 @@ class SettingsWindow : public QMainWindow
     QToolButton* show_all_button = nullptr;
     QLabel* hybrid_profile_avatar = nullptr;
     QLabel* hybrid_profile_name = nullptr;
+    QLabel* hybrid_profile_subtitle = nullptr;
+    QFrame* sidebar_divider = nullptr;
+    QFrame* nav_capsule = nullptr;
+    QFrame* nav_capsule_divider = nullptr;
+    QFrame* sidebar_header_line = nullptr;
+    QWidget* hybrid_header = nullptr;
+    QFrame* hybrid_header_line = nullptr;
+    QAction* hybrid_search_icon = nullptr;
+    QFrame* hybrid_banner_line = nullptr;
+    QString last_live_desktop;
+    bool last_live_dark = false;
+    bool live_theme_initialized = false;
     bool sidebar_mode = false;
     bool hybrid_mode = false;
     QTimer* sidebar_save_timer = nullptr;

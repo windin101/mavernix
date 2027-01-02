@@ -1278,25 +1278,24 @@ QString finderScrollBarStylesheet(const FinderThemeSpec& spec)
         spec.era != FinderEra::TigerMetal &&
         spec.era != FinderEra::SnowLeopard)
     {
-        const QString track = spec.dark ? QStringLiteral("rgba(255,255,255,0.08)") : QStringLiteral("rgba(0,0,0,0.06)");
-        const QString trackBorder = spec.dark ? QStringLiteral("rgba(255,255,255,0.12)") : QStringLiteral("rgba(0,0,0,0.10)");
-        const QString thumb = spec.dark ? QStringLiteral("rgba(255,255,255,0.40)") : QStringLiteral("rgba(0,0,0,0.34)");
-        const QString hover = spec.dark ? QStringLiteral("rgba(255,255,255,0.56)") : QStringLiteral("rgba(0,0,0,0.50)");
-        const QString press = spec.dark ? QStringLiteral("rgba(255,255,255,0.70)") : QStringLiteral("rgba(0,0,0,0.66)");
+        const QString track = spec.dark ? QStringLiteral("rgba(255,255,255,0.04)") : QStringLiteral("rgba(0,0,0,0.05)");
+        const QString thumb = spec.dark ? QStringLiteral("rgba(255,255,255,0.30)") : QStringLiteral("rgba(0,0,0,0.30)");
+        const QString hover = spec.dark ? QStringLiteral("rgba(255,255,255,0.48)") : QStringLiteral("rgba(0,0,0,0.46)");
+        const QString press = spec.dark ? QStringLiteral("rgba(255,255,255,0.62)") : QStringLiteral("rgba(0,0,0,0.60)");
         return QStringLiteral(
-                   "QScrollBar:vertical { background: %1; border-left: 1px solid %2; width: 13px; margin: 0px; } "
-                   "QScrollBar::handle:vertical { background: %3; border-radius: 5px; min-height: 30px; margin: 2px; } "
-                   "QScrollBar::handle:vertical:hover { background: %4; } "
-                   "QScrollBar::handle:vertical:pressed { background: %5; } "
+                   "QScrollBar:vertical { background: %1; border: none; width: 10px; margin: 0px; } "
+                   "QScrollBar::handle:vertical { background: %2; border-radius: 4px; min-height: 28px; margin: 2px; } "
+                   "QScrollBar::handle:vertical:hover { background: %3; } "
+                   "QScrollBar::handle:vertical:pressed { background: %4; } "
                    "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
                    "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
-                   "QScrollBar:horizontal { background: %1; border-top: 1px solid %2; height: 13px; margin: 0px; } "
-                   "QScrollBar::handle:horizontal { background: %3; border-radius: 5px; min-width: 30px; margin: 2px; } "
-                   "QScrollBar::handle:horizontal:hover { background: %4; } "
-                   "QScrollBar::handle:horizontal:pressed { background: %5; } "
+                   "QScrollBar:horizontal { background: %1; border: none; height: 10px; margin: 0px; } "
+                   "QScrollBar::handle:horizontal { background: %2; border-radius: 4px; min-width: 28px; margin: 2px; } "
+                   "QScrollBar::handle:horizontal:hover { background: %3; } "
+                   "QScrollBar::handle:horizontal:pressed { background: %4; } "
                    "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; height: 0px; border: none; background: none; } "
                    "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ")
-                   .arg(track, trackBorder, thumb, hover, press) +
+                   .arg(track, thumb, hover, press) +
                corner;
     }
     switch (spec.era)
@@ -1507,6 +1506,14 @@ QString finderMenuStylesheet(const FinderThemeSpec& spec)
     const QString hiBgCss = themeRgbaCss(spec.menuHighlightBg);
     const QString hiTextCss = themeRgbaCss(spec.menuHighlightText);
 
+    const QColor barBg = spec.toolbarTop.isValid()
+                             ? QColor(spec.toolbarTop.red(), spec.toolbarTop.green(), spec.toolbarTop.blue())
+                             : (spec.dark ? QColor(0x24, 0x24, 0x26) : QColor(0xf6, 0xf6, 0xf8));
+    const QString barBgCss = QStringLiteral("rgb(%1,%2,%3)").arg(barBg.red()).arg(barBg.green()).arg(barBg.blue());
+    const QString barBorderCss = (spec.era == FinderEra::LiquidGlass)
+                                     ? QStringLiteral("none")
+                                     : QStringLiteral("1px solid %1").arg(themeRgbaCss(spec.divider));
+
     const QString menuCss = QStringLiteral(
                                 "QMenu { background-color: %1; color: %2; border: 1px solid %3; "
                                 "border-radius: %4px; padding: 4px 0px; } "
@@ -1516,12 +1523,12 @@ QString finderMenuStylesheet(const FinderThemeSpec& spec)
                                 "QMenu::item:disabled { color: %7; background-color: transparent; } "
                                 "QMenu::separator { height: 1px; background-color: %8; margin: 4px 10px; } "
                                 "QMenu::right-arrow { margin-right: 6px; } "
-                                "QMenuBar { background-color: transparent; color: %2; border: none; } "
+                                "QMenuBar { background-color: %9; color: %2; border: none; border-bottom: %10; } "
                                 "QMenuBar::item { background: transparent; color: %2; padding: 3px 8px; border-radius: 4px; } "
                                 "QMenuBar::item:selected { background-color: %5; color: %6; } ")
                                 .arg(bgCss, textCss, borderCss)
                                 .arg(spec.menuRadius)
-                                .arg(hiBgCss, hiTextCss, disCss, sepCss);
+                                .arg(hiBgCss, hiTextCss, disCss, sepCss, barBgCss, barBorderCss);
 
     return menuCss + finderComboStylesheet(spec) + finderScrollBarStylesheet(spec);
 }

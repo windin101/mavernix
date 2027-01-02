@@ -139,6 +139,29 @@ class FinderRenameDelegate : public QStyledItemDelegate
             }
         }
         p->restore();
+        if (auto* iv = qobject_cast<const FinderIconView*>(option.widget))
+        {
+            if (iv->showItemInfo())
+            {
+                if (const auto* m = qobject_cast<const FinderDirModel*>(index.model()))
+                {
+                    const FinderEntry e = m->entryAt(index.row());
+                    const QString info = e.isDir
+                        ? QStringLiteral("%1 items").arg(QDir(e.fullPath).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size())
+                        : formatByteSize(e.size);
+                    p->save();
+                    QFont sf = option.font;
+                    sf.setPixelSize(qMax(9, iv->textSize() - 2));
+                    p->setFont(sf);
+                    p->setPen(option.palette.color(QPalette::PlaceholderText));
+                    const QRect r = iv->isLabelRight()
+                        ? option.rect.adjusted(iv->gridIconSize() + 8, iv->textSize() + 6, -4, -2)
+                        : option.rect.adjusted(2, option.rect.height() - (iv->textSize() + 4), -2, -1);
+                    p->drawText(r, iv->isLabelRight() ? (Qt::AlignLeft | Qt::AlignVCenter) : (Qt::AlignHCenter | Qt::AlignBottom), info);
+                    p->restore();
+                }
+            }
+        }
     }
 };
 
@@ -342,6 +365,12 @@ FinderIconView::FinderIconView(QWidget* parent)
     setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
     setItemDelegate(new FinderRenameDelegate(this));
     setGridIconSize(64);
+    if (QScrollBar* sb = verticalScrollBar())
+    {
+        connect(sb, &QScrollBar::rangeChanged, this, [this](int min, int max) {
+            setViewportMargins(0, 0, max > min ? 10 : 0, 0);
+        });
+    }
 
     connect(this, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& idx) {
         if (auto* m = qobject_cast<FinderDirModel*>(model()))
@@ -390,16 +419,62 @@ void FinderIconView::keyPressEvent(QKeyEvent* event)
     QListView::keyPressEvent(event);
 }
 
+void FinderIconView::updateGridMetrics()
+{
+    setIconSize(QSize(m_iconPx, m_iconPx));
+    setViewMode(m_labelRight ? QListView::ListMode : QListView::IconMode);
+    setWrapping(true);
+    setFlow(m_labelRight ? QListView::TopToBottom : QListView::LeftToRight);
+    setResizeMode(QListView::Adjust);
+    setSpacing(qMax(2, m_gridSpacingPx / 4));
+    const int infoExtra = m_showItemInfo ? (m_textPx + 4) : 0;
+    if (m_labelRight)
+    {
+        setGridSize(QSize(m_iconPx + 140 + m_gridSpacingPx, qMax(m_iconPx, m_textPx + 8 + infoExtra) + qMax(8, m_gridSpacingPx / 2)));
+    }
+    else
+    {
+        setGridSize(QSize(m_iconPx + 24 + m_gridSpacingPx, m_iconPx + 20 + m_textPx + infoExtra + qMax(8, m_gridSpacingPx / 2)));
+    }
+    QFont f = font();
+    f.setPixelSize(m_textPx);
+    setFont(f);
+    viewport()->update();
+}
+
 void FinderIconView::setGridIconSize(int px)
 {
     m_iconPx = qBound(32, px, 128);
-    setIconSize(QSize(m_iconPx, m_iconPx));
-    setGridSize(QSize(m_iconPx + 48, m_iconPx + 46));
+    updateGridMetrics();
+}
+
+void FinderIconView::setGridSpacing(int px)
+{
+    m_gridSpacingPx = qBound(8, px, 80);
+    updateGridMetrics();
+}
+
+void FinderIconView::setTextSize(int px)
+{
+    m_textPx = qBound(10, px, 16);
+    updateGridMetrics();
+}
+
+void FinderIconView::setLabelPosition(bool right)
+{
+    m_labelRight = right;
+    updateGridMetrics();
+}
+
+void FinderIconView::setShowItemInfo(bool on)
+{
+    m_showItemInfo = on;
+    updateGridMetrics();
 }
 
 void FinderIconView::applyTheme(const FinderThemeSpec& spec)
 {
-    setStyleSheet(qssViewColors(spec, QStringLiteral("QListView")));
+    setStyleSheet(qssViewColors(spec, QStringLiteral("QListView")) + finderScrollBarStylesheet(spec));
 }
 
 bool FinderIconView::editSelected()
@@ -515,7 +590,8 @@ void FinderListView::applyTheme(const FinderThemeSpec& spec)
                            spec.accent.name(QColor::HexArgb),
                            spec.highlightText.name(QColor::HexArgb),
                            spec.mutedText.name(QColor::HexArgb),
-                           spec.divider.name(QColor::HexArgb)));
+                           spec.divider.name(QColor::HexArgb)) +
+                  finderScrollBarStylesheet(spec));
     header()->resizeSection(FinderDirModel::ColName, 300);
     header()->resizeSection(FinderDirModel::ColModified, 160);
     header()->resizeSection(FinderDirModel::ColSize, 90);

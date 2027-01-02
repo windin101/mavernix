@@ -581,7 +581,7 @@ NewsWindow::NewsWindow(NewsBackend::NewsStore* store, const QString& initialView
 
 void NewsWindow::buildMenuBar()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("News"),
         QStringLiteral("News — Open RSS/Atom news aggregator with Reader Mode and Audio briefings on Mavernix."),
@@ -1279,6 +1279,10 @@ void NewsWindow::resizeEvent(QResizeEvent* event)
 void NewsWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     const bool showSbLights = spec.unifiedChrome && m_sidebarVisible && (spec.buttonSide == QLatin1String("left"));
     const bool showTbLights = spec.unifiedChrome && !showSbLights;

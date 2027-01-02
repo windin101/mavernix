@@ -627,12 +627,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         split->setSpacing(0);
         split->addWidget(sidebar);
 
-        auto* divider = new QFrame;
-        divider->setFrameShape(QFrame::VLine);
-        divider->setFixedWidth(1);
-        divider->setStyleSheet(QStringLiteral("QFrame { background-color: %1; border: none; }")
-                                   .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
-        split->addWidget(divider);
+        sidebar_divider = new QFrame;
+        sidebar_divider->setFrameShape(QFrame::VLine);
+        sidebar_divider->setFixedWidth(1);
+        sidebar_divider->setStyleSheet(QStringLiteral("QFrame { background-color: %1; border: none; }")
+                                           .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        split->addWidget(sidebar_divider);
 
         auto* right_col = new QWidget;
         right_col->setObjectName(QStringLiteral("settingsRightCanvas"));
@@ -664,7 +664,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         const QColor cap_hover = dark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 14);
         const QColor chevron_col = palette().color(QPalette::Text);
 
-        auto* nav_capsule = new QFrame;
+        nav_capsule = new QFrame;
         nav_capsule->setFixedSize(71, 30);
         nav_capsule->setStyleSheet(
             QStringLiteral("QFrame { background-color: %1; border: 1px solid %2; border-radius: 15px; }")
@@ -687,10 +687,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         back_button->setCursor(Qt::PointingHandCursor);
         back_button->setStyleSheet(nav_btn_css);
 
-        auto* cap_divider = new QFrame;
-        cap_divider->setFixedSize(1, 16);
-        cap_divider->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
-                                       .arg(SettingsUI::cssRgba(cap_div)));
+        nav_capsule_divider = new QFrame;
+        nav_capsule_divider->setFixedSize(1, 16);
+        nav_capsule_divider->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                               .arg(SettingsUI::cssRgba(cap_div)));
 
         forward_button = new QToolButton;
         forward_button->setFixedSize(34, 28);
@@ -703,7 +703,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
         connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
         cap_layout->addWidget(back_button);
-        cap_layout->addWidget(cap_divider, 0, Qt::AlignVCenter);
+        cap_layout->addWidget(nav_capsule_divider, 0, Qt::AlignVCenter);
         cap_layout->addWidget(forward_button);
         header_layout->addWidget(nav_capsule);
 
@@ -715,12 +715,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         header_layout->addStretch();
         right_layout->addWidget(header);
 
-        auto* header_line = new QFrame;
-        header_line->setFrameShape(QFrame::HLine);
-        header_line->setFixedHeight(1);
-        header_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
-                                       .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
-        right_layout->addWidget(header_line);
+        sidebar_header_line = new QFrame;
+        sidebar_header_line->setFrameShape(QFrame::HLine);
+        sidebar_header_line->setFixedHeight(1);
+        sidebar_header_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                               .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        right_layout->addWidget(sidebar_header_line);
 
         pages->setAutoFillBackground(false);
         scroll_area = new QScrollArea;
@@ -785,20 +785,20 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         host_layout->setSpacing(0);
 
         // Unified 50 px Big Sur / Monterey header bar: < > ::: Title [Search]
-        auto* header = new QWidget;
-        header->setFixedHeight(50);
+        hybrid_header = new QWidget;
+        hybrid_header->setFixedHeight(50);
         const bool dark = SettingsUI::isDarkPalette(palette());
-        QPalette hdr_pal = header->palette();
+        QPalette hdr_pal = hybrid_header->palette();
         hdr_pal.setColor(QPalette::Window, dark ? QColor(0x32, 0x32, 0x36) : QColor(0xf6, 0xf6, 0xf8));
-        header->setPalette(hdr_pal);
-        header->setAutoFillBackground(true);
-        auto* hdr_layout = new QHBoxLayout(header);
+        hybrid_header->setPalette(hdr_pal);
+        hybrid_header->setAutoFillBackground(true);
+        auto* hdr_layout = new QHBoxLayout(hybrid_header);
         hdr_layout->setContentsMargins(14, 0, 14, 0);
         hdr_layout->setSpacing(4);
 
-        header_traffic_lights = new UnifiedChrome::TrafficLightsWidget(header);
+        header_traffic_lights = new UnifiedChrome::TrafficLightsWidget(hybrid_header);
         hdr_layout->addWidget(header_traffic_lights);
-        header_drag_filters.append(new UnifiedChrome::UnifiedTitleDragFilter(header, this));
+        header_drag_filters.append(new UnifiedChrome::UnifiedTitleDragFilter(hybrid_header, this));
 
         const QColor glyph_col = palette().color(QPalette::Text);
         const QString hbtn_css = QStringLiteral(
@@ -856,7 +856,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         QPalette sp = search->palette();
         sp.setColor(QPalette::PlaceholderText, dark ? QColor(255, 255, 255, 130) : QColor(0, 0, 0, 120));
         search->setPalette(sp);
-        search->addAction(
+        hybrid_search_icon = search->addAction(
             magnifyingGlass(sp.color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
         search->setFixedSize(188, 28);
         search->setStyleSheet(
@@ -866,14 +866,14 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
                 .arg(dark ? QStringLiteral("rgba(255,255,255,20)") : QStringLiteral("rgba(0,0,0,12)"),
                     SettingsUI::cssRgba(SettingsUI::cardBorderColor(palette()))));
         hdr_layout->addWidget(search);
-        host_layout->addWidget(header);
+        host_layout->addWidget(hybrid_header);
 
-        auto* header_line = new QFrame;
-        header_line->setFrameShape(QFrame::HLine);
-        header_line->setFixedHeight(1);
-        header_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
-                                       .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
-        host_layout->addWidget(header_line);
+        hybrid_header_line = new QFrame;
+        hybrid_header_line->setFrameShape(QFrame::HLine);
+        hybrid_header_line->setFixedHeight(1);
+        hybrid_header_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                              .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        host_layout->addWidget(hybrid_header_line);
 
         // Overview page (index 0): User profile banner + flat 8-column grid + Reset footer
         QVariantMap hybrid_looks;
@@ -988,12 +988,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         nf.setWeight(QFont::DemiBold);
         hybrid_profile_name->setFont(nf);
         text_col->addWidget(hybrid_profile_name);
-        auto* sub_lbl = new QLabel(
+        hybrid_profile_subtitle = new QLabel(
             word("hybrid_profile_subtitle", "User Account, Internet Accounts & Settings"), profile_btn);
-        sub_lbl->setAttribute(Qt::WA_TransparentForMouseEvents);
-        sub_lbl->setStyleSheet(QStringLiteral("background: transparent; border: none; color: %1;")
-                                   .arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
-        text_col->addWidget(sub_lbl);
+        hybrid_profile_subtitle->setAttribute(Qt::WA_TransparentForMouseEvents);
+        hybrid_profile_subtitle->setStyleSheet(QStringLiteral("background: transparent; border: none; color: %1;")
+                                                   .arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+        text_col->addWidget(hybrid_profile_subtitle);
         text_col->addStretch();
         pbtn_row->addLayout(text_col, 1);
         banner_row->addWidget(profile_btn, 1);
@@ -1007,12 +1007,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             [this]() { showPane(QStringLiteral("accounts")); }));
         front_rows->addWidget(banner);
 
-        auto* banner_line = new QFrame;
-        banner_line->setFrameShape(QFrame::HLine);
-        banner_line->setFixedHeight(1);
-        banner_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
-                                       .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
-        front_rows->addWidget(banner_line);
+        hybrid_banner_line = new QFrame;
+        hybrid_banner_line->setFrameShape(QFrame::HLine);
+        hybrid_banner_line->setFixedHeight(1);
+        hybrid_banner_line->setStyleSheet(QStringLiteral("background-color: %1; border: none;")
+                                              .arg(SettingsUI::cssRgba(SettingsUI::dividerColor(palette()))));
+        front_rows->addWidget(hybrid_banner_line);
 
         front_rows->addWidget(overview);
 
@@ -1197,7 +1197,7 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
 
-    QMenuBar* bar = menuBar();
+    QMenuBar* bar = AppMenuBuilder::obtainMenuBar(this);
     const QString appLabel = program_name.isEmpty() ? QStringLiteral("System Settings") : program_name;
     AppMenuBuilder::addAppMenu(bar, this, {
         appLabel,
@@ -1875,8 +1875,113 @@ void SettingsWindow::closeEvent(QCloseEvent* event)
     QMainWindow::closeEvent(event);
 }
 
+void SettingsWindow::restyleChrome()
+{
+    const bool dark = SettingsUI::isDarkPalette(palette());
+    const QColor div_col = SettingsUI::dividerColor(palette());
+    const QString div_css = QStringLiteral("background-color: %1; border: none;")
+                                .arg(SettingsUI::cssRgba(div_col));
+    const QColor text_col = palette().color(QPalette::Text);
+
+    if (sidebar_mode)
+    {
+        if (sidebar_divider != nullptr)
+        {
+            sidebar_divider->setStyleSheet(QStringLiteral("QFrame { %1 }").arg(div_css));
+        }
+        if (sidebar_header_line != nullptr)
+        {
+            sidebar_header_line->setStyleSheet(div_css);
+        }
+        const QColor cap_bg = dark ? QColor(0x2c, 0x2c, 0x2e) : QColor(0xff, 0xff, 0xff);
+        const QColor cap_border = dark ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 26);
+        const QColor cap_div = dark ? QColor(255, 255, 255, 28) : QColor(0, 0, 0, 24);
+        const QColor cap_hover = dark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 14);
+        if (nav_capsule != nullptr)
+        {
+            nav_capsule->setStyleSheet(
+                QStringLiteral("QFrame { background-color: %1; border: 1px solid %2; border-radius: 15px; }")
+                    .arg(SettingsUI::cssRgba(cap_bg), SettingsUI::cssRgba(cap_border)));
+        }
+        if (nav_capsule_divider != nullptr)
+        {
+            nav_capsule_divider->setStyleSheet(
+                QStringLiteral("background-color: %1; border: none;").arg(SettingsUI::cssRgba(cap_div)));
+        }
+        const QString nav_btn_css =
+            QStringLiteral("QToolButton { background: transparent; border: none; border-radius: 13px; }"
+                           "QToolButton:hover:enabled { background-color: %1; }"
+                           "QToolButton:disabled { opacity: 0.35; }")
+                .arg(SettingsUI::cssRgba(cap_hover));
+        if (back_button != nullptr)
+        {
+            back_button->setIcon(chevronIcon(true, text_col));
+            back_button->setStyleSheet(nav_btn_css);
+        }
+        if (forward_button != nullptr)
+        {
+            forward_button->setIcon(chevronIcon(false, text_col));
+            forward_button->setStyleSheet(nav_btn_css);
+        }
+    }
+
+    if (hybrid_mode)
+    {
+        if (hybrid_header != nullptr)
+        {
+            QPalette hdr_pal = hybrid_header->palette();
+            hdr_pal.setColor(QPalette::Window, dark ? QColor(0x32, 0x32, 0x36) : QColor(0xf6, 0xf6, 0xf8));
+            hybrid_header->setPalette(hdr_pal);
+        }
+        if (hybrid_header_line != nullptr)
+        {
+            hybrid_header_line->setStyleSheet(div_css);
+        }
+        if (back_button != nullptr)
+        {
+            back_button->setIcon(chevronIcon(true, text_col));
+        }
+        if (forward_button != nullptr)
+        {
+            forward_button->setIcon(chevronIcon(false, text_col));
+        }
+        if (show_all_button != nullptr)
+        {
+            show_all_button->setIcon(gridIcon(text_col));
+        }
+        if (search != nullptr)
+        {
+            QPalette sp = search->palette();
+            const QColor ph = dark ? QColor(255, 255, 255, 130) : QColor(0, 0, 0, 120);
+            sp.setColor(QPalette::PlaceholderText, ph);
+            search->setPalette(sp);
+            if (hybrid_search_icon != nullptr)
+            {
+                hybrid_search_icon->setIcon(magnifyingGlass(ph));
+            }
+            search->setStyleSheet(
+                QStringLiteral("QLineEdit { background: %1; color: palette(text); border: 1px solid %2;"
+                               " border-radius: 7px; padding: 2px 6px; }"
+                               "QLineEdit:focus { border-color: palette(highlight); }")
+                    .arg(dark ? QStringLiteral("rgba(255,255,255,20)") : QStringLiteral("rgba(0,0,0,12)"),
+                         SettingsUI::cssRgba(SettingsUI::cardBorderColor(palette()))));
+        }
+        if (hybrid_banner_line != nullptr)
+        {
+            hybrid_banner_line->setStyleSheet(div_css);
+        }
+        if (hybrid_profile_subtitle != nullptr)
+        {
+            hybrid_profile_subtitle->setStyleSheet(
+                QStringLiteral("background: transparent; border: none; color: %1;")
+                    .arg(SettingsUI::cssRgba(SettingsUI::mutedTextColor(palette()))));
+        }
+    }
+}
+
 void SettingsWindow::applyLiveTheme(const AppThemeSpec& spec)
 {
+    choices.reloadFromDisk();
     const QVariantMap settings_theme = choices.themeTable(QStringLiteral("settings"));
     SettingsUI::applyThemeTokens(
         settings_theme.value(QStringLiteral("sidebar")).toMap(),
@@ -1890,11 +1995,11 @@ void SettingsWindow::applyLiveTheme(const AppThemeSpec& spec)
         right_col->setPalette(right_pal);
         right_col->setStyleSheet(SettingsUI::modernControlStyleSheet(palette()));
     }
+    restyleChrome();
     if (sidebar)
     {
-        QPalette side_pal = sidebar->palette();
-        side_pal.setColor(QPalette::Window, SettingsUI::sidebarColor(palette()));
-        sidebar->setPalette(side_pal);
+        sidebar->setPalette(QApplication::palette());
+        sidebar->applyThemePalette();
         sidebar->applyUnifiedChrome(spec);
         const QString savedStyle =
             choices.current(QStringLiteral("appearance"), QStringLiteral("icon_style")).toString().trimmed().toLower();
@@ -1915,6 +2020,31 @@ void SettingsWindow::applyLiveTheme(const AppThemeSpec& spec)
         {
             df->setEnabled(spec.unifiedChrome);
             df->setDoubleClickAction(spec.titleDoubleClick);
+        }
+    }
+
+    const bool themeSwitched = live_theme_initialized &&
+                               (spec.desktopName != last_live_desktop || spec.dark != last_live_dark);
+    live_theme_initialized = true;
+    last_live_desktop = spec.desktopName;
+    last_live_dark = spec.dark;
+    if (themeSwitched)
+    {
+        const int savedScroll = scroll_area ? scroll_area->verticalScrollBar()->value() : 0;
+        const QStringList paneNames = pane_widgets.keys();
+        for (const QString& name : paneNames)
+        {
+            remakePane(name);
+        }
+        if (scroll_area != nullptr)
+        {
+            QScrollArea* sa = scroll_area;
+            QTimer::singleShot(0, sa, [sa, savedScroll]() {
+                if (sa->verticalScrollBar())
+                {
+                    sa->verticalScrollBar()->setValue(savedScroll);
+                }
+            });
         }
     }
     update();

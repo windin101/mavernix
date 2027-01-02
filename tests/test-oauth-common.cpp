@@ -229,6 +229,8 @@ class TestOAuthCommon : public QObject
             existingKeyringPath, QStringLiteral("test-svc"), QStringLiteral("default"),
             QStringLiteral("Test"), replacement, &err));
         QVERIFY(!err.isEmpty());
+        QVERIFY(err.contains(QStringLiteral("org.freedesktop.secrets")));
+        QVERIFY(err.contains(QStringLiteral("refusing to downgrade")));
 
         const QString freshPlainPath = dir.filePath(QStringLiteral("fresh-plain.json"));
         err.clear();

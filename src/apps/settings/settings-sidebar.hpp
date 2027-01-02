@@ -36,6 +36,7 @@ class SettingsSidebar : public QWidget
     void focusSearch();
     void setIconStyle(const QString& style, const QString& tone, const QColor& accent);
     void setUpdateCount(int count);
+    void applyThemePalette();
     void applyUnifiedChrome(const AppThemeSpec& spec);
     QString firstPaneName() const;
     QLineEdit* searchEdit() const { return search_edit; }
@@ -59,6 +60,7 @@ class SettingsSidebar : public QWidget
     bool profile_selected = false;
 
     QLineEdit* search_edit = nullptr;
+    QAction* search_icon_action = nullptr;
     QPushButton* profile_button = nullptr;
     QLabel* profile_avatar = nullptr;
     QLabel* profile_name = nullptr;

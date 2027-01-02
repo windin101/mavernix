@@ -1,5 +1,6 @@
 #include "activity-window.hpp"
 
+#include "app-menu-builder.hpp"
 #include "unified-chrome.hpp"
 
 #include <QAction>
@@ -153,7 +154,7 @@ ActivityWindow::ActivityWindow(AppThemeEngine* themeEngine, QWidget* parent)
 
 void ActivityWindow::buildMenus()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     auto* fileMenu = bar->addMenu(QStringLiteral("&File"));
     fileMenu->addAction(QStringLiteral("Close"), QKeySequence::Close, this, &QWidget::close);
 

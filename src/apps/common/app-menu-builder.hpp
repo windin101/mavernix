@@ -5,6 +5,7 @@
 
 #include "app-theme.hpp"
 
+class QMainWindow;
 class QMenu;
 class QMenuBar;
 class QWidget;
@@ -21,6 +22,7 @@ struct AppMenuConfig
 
 namespace AppMenuBuilder
 {
+QMenuBar* obtainMenuBar(QMainWindow* window);
 QString settingsActionText(FinderEra era);
 QMenu* addAppMenu(QMenuBar* bar, QWidget* parent, const AppMenuConfig& cfg);
 QMenu* addHelpMenu(QMenuBar* bar, QWidget* parent, const QString& appName, const QString& helpSummary);

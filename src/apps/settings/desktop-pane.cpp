@@ -327,4 +327,103 @@ DesktopPane::DesktopPane(Choices& choices, QWidget* parent) : QWidget(parent)
     desktop_card->addRow(
         words.value(QStringLiteral("desktop_widgets_style"), QStringLiteral("Widgets")).toString(), widget_host);
     root->addWidget(desktop_card);
+
+    // --- Section: Desktop Icons & Grid --------------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Desktop Icons & Grid")));
+    auto* grid_card = new SettingsUI::SettingsCard(this);
+
+    const QVariant curIconSz = choices.value(QStringLiteral("desktop_files"), QStringLiteral("icon_size"));
+    auto* icon_slider = new QSlider(Qt::Horizontal);
+    icon_slider->setRange(32, 128);
+    icon_slider->setSingleStep(4);
+    icon_slider->setPageStep(8);
+    icon_slider->setValue(curIconSz.isValid() && curIconSz.toInt() >= 32 ? curIconSz.toInt() : 48);
+    auto* icon_val = new QLabel(QStringLiteral("%1 px").arg(icon_slider->value()));
+    icon_val->setFixedWidth(44);
+    connect(icon_slider, &QSlider::valueChanged, this, [&choices, icon_val](int v) {
+        icon_val->setText(QStringLiteral("%1 px").arg(v));
+        choices.set(QStringLiteral("desktop_files"), QStringLiteral("icon_size"), v);
+    });
+    auto* icon_host = new QWidget;
+    auto* icon_row = new QHBoxLayout(icon_host);
+    icon_row->setContentsMargins(0, 0, 0, 0);
+    icon_row->setSpacing(8);
+    icon_row->addWidget(icon_slider, 1);
+    icon_row->addWidget(icon_val);
+    grid_card->addRow(QStringLiteral("Icon size"), icon_host);
+
+    const QVariant curSpacing = choices.value(QStringLiteral("desktop_files"), QStringLiteral("grid_spacing"));
+    auto* spacing_slider = new QSlider(Qt::Horizontal);
+    spacing_slider->setRange(8, 80);
+    spacing_slider->setSingleStep(4);
+    spacing_slider->setPageStep(8);
+    spacing_slider->setValue(curSpacing.isValid() && curSpacing.toInt() >= 8 ? curSpacing.toInt() : 24);
+    auto* spacing_val = new QLabel(QStringLiteral("%1 px").arg(spacing_slider->value()));
+    spacing_val->setFixedWidth(44);
+    connect(spacing_slider, &QSlider::valueChanged, this, [&choices, spacing_val](int v) {
+        spacing_val->setText(QStringLiteral("%1 px").arg(v));
+        choices.set(QStringLiteral("desktop_files"), QStringLiteral("grid_spacing"), v);
+    });
+    auto* spacing_host = new QWidget;
+    auto* spacing_row = new QHBoxLayout(spacing_host);
+    spacing_row->setContentsMargins(0, 0, 0, 0);
+    spacing_row->setSpacing(8);
+    spacing_row->addWidget(spacing_slider, 1);
+    spacing_row->addWidget(spacing_val);
+    grid_card->addRow(QStringLiteral("Grid spacing"), spacing_host);
+
+    auto* text_combo = new QComboBox;
+    for (int sz = 10; sz <= 16; ++sz)
+    {
+        text_combo->addItem(QString::number(sz), sz);
+    }
+    const QVariant curTextSz = choices.value(QStringLiteral("desktop_files"), QStringLiteral("text_size"));
+    text_combo->setCurrentIndex(qMax(0, text_combo->findData(curTextSz.isValid() ? curTextSz.toInt() : 12)));
+    connect(text_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [&choices, text_combo]() {
+        choices.set(QStringLiteral("desktop_files"), QStringLiteral("text_size"), text_combo->currentData().toInt());
+    });
+    grid_card->addRow(QStringLiteral("Text size"), text_combo);
+
+    auto* label_pos_combo = new QComboBox;
+    label_pos_combo->addItem(QStringLiteral("Bottom"), QStringLiteral("bottom"));
+    label_pos_combo->addItem(QStringLiteral("Right"), QStringLiteral("right"));
+    const QString curLabelPos = choices.value(QStringLiteral("desktop_files"), QStringLiteral("label_position")).toString().toLower();
+    label_pos_combo->setCurrentIndex(qMax(0, label_pos_combo->findData(curLabelPos == QLatin1String("right") ? QStringLiteral("right") : QStringLiteral("bottom"))));
+    connect(label_pos_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [&choices, label_pos_combo]() {
+        choices.set(QStringLiteral("desktop_files"), QStringLiteral("label_position"), label_pos_combo->currentData().toString());
+    });
+    grid_card->addRow(QStringLiteral("Label position"), label_pos_combo);
+
+    auto* item_info_toggle = grid_card->addToggleRow(
+        QStringLiteral("Show item info"),
+        choices.value(QStringLiteral("desktop_files"), QStringLiteral("show_item_info")).toBool());
+    connect(item_info_toggle, &QAbstractButton::toggled, this, [&choices](bool on) {
+        choices.set(QStringLiteral("desktop_files"), QStringLiteral("show_item_info"), on);
+    });
+
+    const QVariant curPreview = choices.value(QStringLiteral("desktop_files"), QStringLiteral("show_icon_preview"));
+    auto* icon_preview_toggle = grid_card->addToggleRow(
+        QStringLiteral("Show icon preview"),
+        !curPreview.isValid() || curPreview.toBool());
+    connect(icon_preview_toggle, &QAbstractButton::toggled, this, [&choices](bool on) {
+        choices.set(QStringLiteral("desktop_files"), QStringLiteral("show_icon_preview"), on);
+    });
+
+    auto* vo_btn = new QPushButton(QStringLiteral("Show Desktop View Options…"));
+    connect(vo_btn, &QPushButton::clicked, this, []() {
+        QString shell_dir = QStringLiteral(MAVERNIX_SHELL_DIR);
+        if (!QFileInfo::exists(shell_dir))
+        {
+            shell_dir = QStringLiteral("/usr/share/mavernix/shell");
+        }
+        if (!QFileInfo::exists(shell_dir))
+        {
+            shell_dir = QStringLiteral("/usr/local/share/mavernix/shell");
+        }
+        QProcess::startDetached(
+            QStringLiteral("qs"), {QStringLiteral("-p"), shell_dir, QStringLiteral("ipc"), QStringLiteral("call"),
+                                      QStringLiteral("shell"), QStringLiteral("run"), QStringLiteral("desktop_view_options")});
+    });
+    grid_card->addRow(QStringLiteral("View Options"), vo_btn);
+    root->addWidget(grid_card);
 }

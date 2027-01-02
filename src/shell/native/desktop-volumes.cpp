@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QVariantMap>
 #include <algorithm>
 #include <unistd.h>
@@ -216,6 +217,19 @@ bool probeSysfsRemovable(const QString& device)
     return canon.contains(QLatin1String("/usb"));
 }
 
+QString formatFreeBytes(qint64 bytes)
+{
+    if (bytes <= 0) return {};
+    const double b = static_cast<double>(bytes);
+    if (b >= 1000.0 * 1000.0 * 1000.0 * 1000.0)
+        return QStringLiteral("%1 TB free").arg(b / (1000.0 * 1000.0 * 1000.0 * 1000.0), 0, 'f', 1);
+    if (b >= 1000.0 * 1000.0 * 1000.0)
+        return QStringLiteral("%1 GB free").arg(b / (1000.0 * 1000.0 * 1000.0), 0, 'f', 0);
+    if (b >= 1000.0 * 1000.0)
+        return QStringLiteral("%1 MB free").arg(b / (1000.0 * 1000.0), 0, 'f', 0);
+    return QStringLiteral("%1 KB free").arg(b / 1000.0, 0, 'f', 0);
+}
+
 QVariantMap entryToVariant(const DesktopVolumeEntry& entry)
 {
     QVariantMap map;
@@ -229,6 +243,14 @@ QVariantMap entryToVariant(const DesktopVolumeEntry& entry)
     map.insert(QStringLiteral("volumeKind"), entry.volumeKind);
     map.insert(QStringLiteral("device"), entry.device);
     map.insert(QStringLiteral("ejectable"), entry.ejectable);
+    if (entry.volumeKind != QLatin1String("connected_server") && QFileInfo::exists(entry.path))
+    {
+        const QStorageInfo st(entry.path);
+        if (st.isValid() && st.isReady() && st.bytesTotal() > 0)
+        {
+            map.insert(QStringLiteral("infoText"), formatFreeBytes(st.bytesAvailable()));
+        }
+    }
     return map;
 }
 

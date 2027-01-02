@@ -36,6 +36,12 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
 
+namespace UnifiedChrome
+{
+class TrafficLightsWidget;
+class UnifiedTitleDragFilter;
+} // namespace UnifiedChrome
+
 struct NoteRef
 {
     QString accountId;
@@ -91,6 +97,8 @@ class NotePopoutWindow : public QMainWindow
     FinderThemeSpec m_theme;
 
     QWidget* m_toolbar = nullptr;
+    UnifiedChrome::TrafficLightsWidget* m_trafficLights = nullptr;
+    UnifiedChrome::UnifiedTitleDragFilter* m_dragFilter = nullptr;
     QLabel* m_titleLabel = nullptr;
     QLabel* m_statusLabel = nullptr;
     NotesTextEdit* m_editor = nullptr;

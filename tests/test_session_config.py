@@ -3178,6 +3178,89 @@ class Phase1WindowAndMenuTest(SessionTestCase):
         self.assertFalse(manifest.exists())
         self.assertEqual(mock_start.call_count, 2)
 
+    def test_at_login_ensure_secret_service_activates_ksecretd_compat(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import at_login
+
+        # busctl present: status fails (not running), org.freedesktop.secrets not activatable,
+        # org.kde.secretservicecompat succeeds.
+        calls = []
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(cmd)
+            if "status" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "not activatable")
+            if cmd[-2] == "org.freedesktop.secrets":
+                return subprocess.CompletedProcess(cmd, 1, "", "ServiceUnknown")
+            if cmd[-2] == "org.kde.secretservicecompat":
+                return subprocess.CompletedProcess(cmd, 0, "u 1", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+
+        with unittest.mock.patch.object(
+            at_login.shutil, "which",
+            side_effect=lambda name: "/usr/bin/busctl" if name == "busctl" else None,
+        ), unittest.mock.patch.object(at_login.subprocess, "run", side_effect=fake_run):
+            result = at_login.ensure_secret_service()
+        self.assertEqual(result, "org.kde.secretservicecompat")
+        self.assertEqual(len(calls), 3)
+
+        # busctl absent: falls back to launching ksecretd directly.
+        with unittest.mock.patch.object(
+            at_login.shutil, "which",
+            side_effect=lambda name: "/usr/bin/ksecretd" if name == "ksecretd" else None,
+        ), unittest.mock.patch.object(at_login, "start") as mock_start:
+            result = at_login.ensure_secret_service()
+        self.assertEqual(result, "ksecretd")
+        mock_start.assert_called_once_with(["ksecretd"])
+
+    def test_at_login_builtin_xdg_autostart_respects_overrides_and_filters(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import at_login
+
+        user_auto = self.home / ".config" / "autostart"
+        sys_auto = self.home / "etc-xdg" / "autostart"
+        user_auto.mkdir(parents=True, exist_ok=True)
+        sys_auto.mkdir(parents=True, exist_ok=True)
+
+        # System entry overridden with Hidden=true in user dir -> suppressed
+        (sys_auto / "foo.desktop").write_text("[Desktop Entry]\nType=Application\nExec=/bin/true\n")
+        (user_auto / "foo.desktop").write_text("[Desktop Entry]\nHidden=true\n")
+
+        # OnlyShowIn=KDE -> skipped on wayfire
+        (sys_auto / "kde-only.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nOnlyShowIn=KDE;\nExec=/bin/true\n"
+        )
+        # NotShowIn=wayfire -> skipped on wayfire
+        (sys_auto / "not-wf.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nNotShowIn=wayfire;\nExec=/bin/true\n"
+        )
+        # Missing TryExec -> skipped
+        (sys_auto / "missing-try.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nTryExec=/nonexistent/bin/nope\nExec=/bin/true\n"
+        )
+        # Matching entry with field codes (%u, %f, %c, %%)
+        (user_auto / "app.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=My App\nOnlyShowIn=wayfire;\n"
+            "Exec=/bin/echo %u %f %c 100%%\n"
+        )
+
+        entries = at_login.discover_xdg_autostart_entries(
+            desktop="wayfire",
+            config_home=str(self.home / ".config"),
+            config_dirs=[str(self.home / "etc-xdg")],
+        )
+        self.assertEqual(len(entries), 1)
+        argv, _cwd, name = entries[0]
+        self.assertEqual(name, "app.desktop")
+        self.assertEqual(argv, ["/bin/echo", "My App", "100%"])
+
+        # start_users_programs falls back to run_xdg_autostart when dex is absent
+        with unittest.mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "wayfire"}), \
+             unittest.mock.patch.object(at_login.shutil, "which", return_value=None), \
+             unittest.mock.patch.object(at_login, "run_xdg_autostart") as mock_runner:
+            at_login.start_users_programs()
+        mock_runner.assert_called_once_with("wayfire")
+
     def test_panel_hide_theme_key_valid(self):
         for name in ("plain", "cheetah", "snow-leopard", "modern-light", "tahoe"):
             with self.subTest(theme=name):
@@ -3434,6 +3517,40 @@ class Phase6ParityTest(SessionTestCase):
         self.assertNotIn("parent.visible", saver_qml)
         self.assertNotIn("parent.photoIndex", saver_qml)
         self.assertIn("slideshowPane.photoIndex", saver_qml)
+
+    def test_desktop_view_options_and_file_actions(self):
+        project_root = SESSION_SOURCE_DIR.parent.parent
+        shell_dir = project_root / "src" / "shell"
+        self.assertTrue((shell_dir / "DesktopViewOptions.qml").is_file())
+        menu_qml = (shell_dir / "MenuBox.qml").read_text()
+        self.assertIn("isTagDots", menu_qml)
+        desk_qml = (shell_dir / "DesktopIcons.qml").read_text()
+        for token in ("DesktopViewOptions", "DesktopFileOps", "grid_spacing", "label_position", "show_item_info", "show_icon_preview"):
+            self.assertIn(token, desk_qml, token)
+
+        script = project_root / "src" / "session" / "bin" / "mavernix-file-action"
+        tmp = self.home / "file-actions-test"
+        src_dir = tmp / "src"
+        dst_dir = tmp / "dst"
+        src_dir.mkdir(parents=True)
+        dst_dir.mkdir(parents=True)
+        sample = src_dir / "hello.txt"
+        sample.write_text("hi")
+
+        subprocess.run([str(script), "copy-into", str(dst_dir), str(sample)], check=True)
+        self.assertEqual((dst_dir / "hello.txt").read_text(), "hi")
+
+        subprocess.run([str(script), "make-alias", str(sample)], check=True)
+        alias = src_dir / "hello alias.txt"
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(os.path.realpath(alias), os.path.realpath(sample))
+
+        subprocess.run([str(script), "compress", str(sample)], check=True)
+        archive = src_dir / "hello.zip"
+        self.assertTrue(archive.is_file())
+        import zipfile
+        with zipfile.ZipFile(archive) as zf:
+            self.assertIn("hello.txt", zf.namelist())
 
 
 if __name__ == "__main__":

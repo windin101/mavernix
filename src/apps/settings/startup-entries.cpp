@@ -189,6 +189,12 @@ QList<StartupEntry> startup_entries()
             }
             const QString icon = text(details, "Icon");
             described.icon = QFileInfo(icon).isAbsolute() ? QIcon(icon) : QIcon::fromTheme(icon);
+            if (described.icon.isNull())
+            {
+                described.icon = QIcon::fromTheme(
+                    QStringLiteral("application-x-executable"),
+                    QIcon::fromTheme(QStringLiteral("preferences-system")));
+            }
             entries << described;
         }
 

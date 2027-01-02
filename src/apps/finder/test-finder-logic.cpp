@@ -891,6 +891,20 @@ class TestFinderLogic : public QObject
         QVERIFY(qss.contains(QStringLiteral("combobox-popup: 0;")));
         QVERIFY(qss.contains(QStringLiteral("QComboBox QAbstractItemView::item")));
         QVERIFY(qss.contains(QStringLiteral("background-color: #fafafc;")));
+
+        // Verify QMenuBar always gets an opaque background (never transparent under Kvantum).
+        QVERIFY(!qss.contains(QStringLiteral("QMenuBar { background-color: transparent")));
+        spec.dark = false;
+        spec.toolbarTop = QColor(246, 246, 248, 220);
+        const QString lightQss = finderMenuStylesheet(spec);
+        QVERIFY(lightQss.contains(QStringLiteral("QMenuBar { background-color: rgb(246,246,248)")));
+        QVERIFY(!lightQss.contains(QStringLiteral("QMenuBar { background-color: transparent")));
+
+        spec.dark = true;
+        spec.toolbarTop = QColor(38, 38, 42, 200);
+        const QString darkQss = finderMenuStylesheet(spec);
+        QVERIFY(darkQss.contains(QStringLiteral("QMenuBar { background-color: rgb(38,38,42)")));
+        QVERIFY(!darkQss.contains(QStringLiteral("QMenuBar { background-color: transparent")));
     }
 
     void tagsTogglePersistQueryAndRename()
@@ -1784,13 +1798,30 @@ class TestFinderLogic : public QObject
         FinderFolderViewOptions opts;
         opts.viewMode = 3;
         opts.iconSize = 80;
+        opts.gridSpacing = 60;
+        opts.textSize = 14;
+        opts.labelPosition = QStringLiteral("right");
+        opts.showItemInfo = true;
         opts.useRelativeDates = false;
         QVERIFY(saveFolderViewOptions(voPath, dir.path(), opts));
         FinderFolderViewOptions loaded;
         QVERIFY(loadFolderViewOptions(voPath, dir.path(), loaded));
         QCOMPARE(loaded.viewMode, 3);
         QCOMPARE(loaded.iconSize, 80);
+        QCOMPARE(loaded.gridSpacing, 60);
+        QCOMPARE(loaded.textSize, 14);
+        QCOMPARE(loaded.labelPosition, QStringLiteral("right"));
+        QCOMPARE(loaded.showItemInfo, true);
         QCOMPARE(loaded.useRelativeDates, false);
+
+        // FinderIconView grid spacing & label position updates
+        FinderIconView iconView;
+        const QSize defaultGrid = iconView.gridSize();
+        iconView.setGridSpacing(64);
+        QVERIFY(iconView.gridSize().width() > defaultGrid.width());
+        iconView.setLabelPosition(true);
+        QVERIFY(iconView.isLabelRight());
+        QCOMPARE(iconView.viewMode(), QListView::ListMode);
 
         // Column view selectAll + Gallery view reflects model
         FinderColumnView colView;
@@ -1807,6 +1838,52 @@ class TestFinderLogic : public QObject
         QVERIFY(loadedSpy.wait(3000));
         gallery.selectAll();
         QCOMPARE(gallery.selectedEntries().size(), 1);
+    }
+
+    void getInfoDialogShowsTrafficLightsWhenStandaloneUnified()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("sample.txt"));
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+        f.close();
+
+        FinderThemeSpec unifiedSpec;
+        unifiedSpec.unifiedChrome = true;
+        unifiedSpec.buttonSide = QStringLiteral("left");
+        unifiedSpec.buttonOrder = {QStringLiteral("close"), QStringLiteral("minimize"), QStringLiteral("maximize")};
+
+        FinderThemeSpec separateSpec = unifiedSpec;
+        separateSpec.unifiedChrome = false;
+
+        // Standalone Get Info (Desktop launch path)
+        FinderInfoDialog standalone(filePath, nullptr);
+        standalone.setAttribute(Qt::WA_DeleteOnClose, false);
+        standalone.applyTheme(unifiedSpec);
+        auto* bar = standalone.findChild<QWidget*>(QStringLiteral("infoTitleBar"));
+        auto* lights = standalone.findChild<UnifiedChrome::TrafficLightsWidget*>();
+        QVERIFY(bar != nullptr);
+        QVERIFY(lights != nullptr);
+        QVERIFY(!bar->isHidden());
+        QVERIFY(!lights->isHidden());
+
+        standalone.applyTheme(separateSpec);
+        QVERIFY(bar->isHidden());
+        QVERIFY(lights->isHidden());
+
+        // Parented Get Info (opened from a Finder window; compositor decorates child dialogs)
+        QWidget parentWin;
+        FinderInfoDialog child(filePath, &parentWin);
+        child.setAttribute(Qt::WA_DeleteOnClose, false);
+        child.applyTheme(unifiedSpec);
+        auto* childBar = child.findChild<QWidget*>(QStringLiteral("infoTitleBar"));
+        auto* childLights = child.findChild<UnifiedChrome::TrafficLightsWidget*>();
+        QVERIFY(childBar != nullptr);
+        QVERIFY(childLights != nullptr);
+        QVERIFY(childBar->isHidden());
+        QVERIFY(childLights->isHidden());
     }
 };
 

@@ -706,7 +706,9 @@ QFrame* makeHeroBanner(const QColor& badgeColor, const QString& iconName, const 
     text_col->setContentsMargins(0, 0, 0, 0);
     text_col->setSpacing(2);
 
-    auto* title_lbl = new QLabel(title, inner);
+    QString singleTitle = title;
+    singleTitle.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    auto* title_lbl = new QLabel(singleTitle, inner);
     QFont tf = title_lbl->font();
     tf.setBold(true);
     title_lbl->setFont(tf);

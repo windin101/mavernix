@@ -525,6 +525,8 @@ ShellRoot {
             tileWindow("restore")
         } else if (action === "edit_widgets") {
             widgetGallery.open = !widgetGallery.open
+        } else if (action === "desktop_view_options") {
+            shell.desktopViewOptionsOpen = !shell.desktopViewOptionsOpen
         } else {
             console.warn("shell: the config asks for an action the shell does not have:", action,
                          "- known: app_grid, volume_up, volume_down, volume_mute, brightness_up, brightness_down,",
@@ -559,6 +561,7 @@ ShellRoot {
 
     property var hiddenWindows: []
     property var revealedHiddenWindows: []
+    property bool desktopViewOptionsOpen: false
     readonly property bool desktopRevealed: revealedHiddenWindows.length > 0
 
     function toggleRevealDesktop() {

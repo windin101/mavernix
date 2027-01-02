@@ -92,10 +92,45 @@ Item {
 
     // Desktop Stacks state & classification
     readonly property bool useStacks: userChoices.value("desktop_files", "use_stacks") ?? false
+    readonly property string stackBy: String(userChoices.value("desktop_files", "stack_by") ?? "kind").toLowerCase()
+    readonly property string sortBy: String(userChoices.value("desktop_files", "sort_by") ?? "grid").toLowerCase()
     readonly property var stackLooks: (settings.theme.desktop ?? ({})).stacks ?? ({})
     property string expandedStackKind: ""
+    readonly property var tagPalette: [
+        { name: "Red", color: "#ff3b30" },
+        { name: "Orange", color: "#ff9500" },
+        { name: "Yellow", color: "#ffcc00" },
+        { name: "Green", color: "#34c759" },
+        { name: "Blue", color: "#007aff" },
+        { name: "Purple", color: "#af52de" },
+        { name: "Grey", color: "#8e8e93" }
+    ]
+    function colorForTag(name) {
+        const lower = String(name ?? "").toLowerCase()
+        const hit = tagPalette.find(t => t.name.toLowerCase() === lower)
+        return hit ? hit.color : "#8e8e93"
+    }
+    function dateBucketForMs(ms) {
+        if (!ms || ms <= 0) return "Earlier"
+        const now = new Date()
+        const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        const dayMs = 86400000
+        if (ms >= startToday) return "Today"
+        if (ms >= startToday - dayMs) return "Yesterday"
+        if (ms >= startToday - 7 * dayMs) return "Previous 7 Days"
+        if (ms >= startToday - 30 * dayMs) return "Previous 30 Days"
+        return "Earlier"
+    }
     function stackKindForEntry(entry) {
-        if (entry.isVolume || entry.isFolder) return ""
+        if (entry.isVolume) return ""
+        if (stackBy === "modified") return dateBucketForMs(entry.modifiedMs)
+        if (stackBy === "added") return dateBucketForMs(entry.addedMs)
+        if (stackBy === "created") return dateBucketForMs(entry.createdMs)
+        if (stackBy === "tags") {
+            const tags = entry.tags ?? []
+            return tags.length > 0 ? String(tags[0]) : "No Tags"
+        }
+        if (entry.isFolder) return ""
         const name = String(entry.name ?? "").toLowerCase()
         const dot = name.lastIndexOf(".")
         const ext = dot >= 0 ? name.substring(dot + 1) : ""
@@ -119,6 +154,10 @@ Item {
         id: contents
         path: (icons.looks !== null && icons.showFiles) ? icons.folder : ""
         order: icons.order
+    }
+    DesktopFileOps {
+        id: fileOps
+        onTagsChanged: contents.refresh()
     }
     DesktopVolumes {
         id: desktopVolumes
@@ -198,14 +237,47 @@ Item {
 
     readonly property real topRoom:
         (settings.config.panel?.position ?? "top") === "top" ? (settings.theme.panel?.height ?? 0) : 0
-    readonly property real iconSize: looks?.icon_size ?? 48
-    readonly property real rowPitch: looks?.row_pitch ?? 96
-    readonly property real columnPitch: looks?.column_pitch ?? 96
+    readonly property real rawIconPref: userChoices.value("desktop_files", "icon_size") ?? -1
+    readonly property real rawSpacingPref: userChoices.value("desktop_files", "grid_spacing") ?? -1
+    readonly property real rawTextSizePref: userChoices.value("desktop_files", "text_size") ?? -1
+    readonly property string labelPosition:
+        String(userChoices.value("desktop_files", "label_position") ?? "bottom").toLowerCase()
+    readonly property bool rightLabel: labelPosition === "right"
+    readonly property bool showItemInfo: userChoices.value("desktop_files", "show_item_info") === true
+    readonly property bool showIconPreview: (userChoices.value("desktop_files", "show_icon_preview") ?? true) !== false
+    readonly property real iconSize: rawIconPref >= 32 ? rawIconPref : (looks?.icon_size ?? 48)
+    readonly property real gridSpacing: rawSpacingPref >= 8 ? rawSpacingPref : 24
+    readonly property real textSize: rawTextSizePref >= 9 ? rawTextSizePref
+        : ((icons.fonts.desktop_icon ?? icons.fonts.interface).size)
+    readonly property bool hasCustomGrid:
+        rawIconPref >= 32 || rawSpacingPref >= 8 || rawTextSizePref >= 9 || rightLabel || showItemInfo
+    readonly property real labelWidthLimit: rightLabel ? 124 : Math.max(looks?.name?.most_width ?? 96, iconSize + 36)
+    readonly property real infoLineHeight: showItemInfo ? (textSize + 4) : 0
+    readonly property real rowPitch: hasCustomGrid
+        ? (rightLabel
+           ? Math.max(iconSize, textSize + 6 + infoLineHeight) + Math.max(10, Math.round(gridSpacing * 0.55))
+           : iconSize + (looks?.name?.gap ?? 4) + (textSize + 8) + infoLineHeight + Math.max(10, Math.round(gridSpacing * 0.6)))
+        : (looks?.row_pitch ?? 96)
+    readonly property real columnPitch: hasCustomGrid
+        ? (rightLabel
+           ? iconSize + 10 + labelWidthLimit + Math.max(14, gridSpacing)
+           : Math.max(iconSize + 24, labelWidthLimit) + Math.max(12, gridSpacing))
+        : (looks?.column_pitch ?? 96)
+    readonly property real edgeToIconMiddle: rightLabel
+        ? (Math.round(columnPitch / 2) + 8)
+        : Math.max(looks?.edge_to_icon_middle ?? 60, Math.round(columnPitch / 2))
+    readonly property real column0Left: rightLabel
+        ? Math.max(8, width - 16 - labelWidthLimit - 6 - iconSize)
+        : Math.max(8, width - edgeToIconMiddle - iconSize / 2)
+    readonly property real columnLastLeft: rightLabel
+        ? 16
+        : Math.max(12, Math.round((labelWidthLimit - iconSize) / 2) + 8)
+    readonly property real spanX: Math.max(0, column0Left - columnLastLeft)
     // The rows that fit between the panel and the room kept free at the bottom.
     readonly property int rows: Math.max(1, Math.floor(
         (height - topRoom - (looks?.top ?? 8) - (looks?.bottom_room ?? 100)) / rowPitch))
-    readonly property int columns: Math.max(1, Math.floor(
-        (width - (looks?.edge_to_icon_middle ?? 60) + columnPitch / 2) / columnPitch))
+    readonly property int columns: Math.max(1, Math.floor(spanX / columnPitch) + 1)
+    readonly property real effectiveColumnPitch: columns > 1 ? (spanX / (columns - 1)) : columnPitch
 
     readonly property bool widgetsEnabled: (userChoices.value("desktop_widgets", "enabled") ?? true) !== false
     readonly property var widgetRects: {
@@ -237,16 +309,27 @@ Item {
     // columns, the first column at the screen's far side.
     function slotX(slot) {
         const column = Math.floor(slot / rows)
-        return width - (looks?.edge_to_icon_middle ?? 60) - column * columnPitch - iconSize / 2
+        return Math.max(columnLastLeft, column0Left - column * effectiveColumnPitch)
     }
     function slotY(slot) {
         return topRoom + (looks?.top ?? 8) + (slot % rows) * rowPitch
     }
     function slotAt(x, y) {
-        const column = Math.max(0, Math.round(
-            (width - (looks?.edge_to_icon_middle ?? 60) - iconSize / 2 - x) / columnPitch))
-        const row = Math.max(0, Math.min(rows - 1, Math.round((y - topRoom - (looks?.top ?? 8)) / rowPitch)))
+        const column = Math.max(0, Math.min(Math.max(0, columns - 1), Math.round((column0Left - x) / effectiveColumnPitch)))
+        const row = Math.max(0, Math.min(Math.max(0, rows - 1), Math.round((y - topRoom - (looks?.top ?? 8)) / rowPitch)))
         return column * rows + row
+    }
+    function putEntryToPoint(put) {
+        if (Array.isArray(put)) {
+            return Qt.point(width - put[0], put[1])
+        }
+        if (put && typeof put === "object" && put.col !== undefined && put.row !== undefined) {
+            const c = Math.max(0, Math.min(Math.max(0, columns - 1), Math.round(put.col)))
+            const r = Math.max(0, Math.min(Math.max(0, rows - 1), Math.round(put.row)))
+            const s = c * rows + r
+            return Qt.point(slotX(s), slotY(s))
+        }
+        return null
     }
 
     // Files put by hand: name -> offset of the icon's left edge from the
@@ -257,10 +340,10 @@ Item {
     // Whether an icon at (x, y) covers any of a slot: each takes a box one
     // pitch square, centred across on its picture.
     function coversSlot(x, y, slot) {
-        const halfGap = (columnPitch - iconSize) / 2
+        const halfGap = (effectiveColumnPitch - iconSize) / 2
         const left = x - halfGap
         const slotLeft = slotX(slot) - halfGap
-        return left < slotLeft + columnPitch && slotLeft < left + columnPitch
+        return left < slotLeft + effectiveColumnPitch && slotLeft < left + effectiveColumnPitch
             && y < slotY(slot) + rowPitch && slotY(slot) < y + rowPitch
     }
 
@@ -268,9 +351,9 @@ Item {
         if (widgetRects.length === 0) {
             return false
         }
-        const halfGap = (columnPitch - iconSize) / 2
+        const halfGap = (effectiveColumnPitch - iconSize) / 2
         const left = x - halfGap
-        const right = left + columnPitch
+        const right = left + effectiveColumnPitch
         const top = y
         const bottom = y + rowPitch
         for (const wr of widgetRects) {
@@ -315,18 +398,55 @@ Item {
         return s
     }
 
-    // Where every file's icon is, in the order of `entries`: where it was put
-    // by hand (unless a widget now covers it), else the next slot no
-    // hand-placed icon or widget covers.
+    readonly property bool autoSorted: sortBy !== "none" && sortBy !== "grid"
+
+    // Where every file's icon is, in the order of `entries`:
+    // - autoSorted: sequential free non-widget slots.
+    // - sortBy === "grid": snap every putByHand entry onto a unique free grid slot.
+    // - sortBy === "none": legacy freeform positions, reflowing only widget overlaps.
     readonly property var places: {
         const result = []
+        const taken = {}
+        const maxSlots = Math.max(columns * rows, entries.length + 64)
+        for (let slot = 0; slot < maxSlots; slot++) {
+            if (slotOverlapsWidget(slot)) {
+                taken[slot] = true
+            }
+        }
+
+        if (sortBy === "grid") {
+            for (let index = 0; index < entries.length; index++) {
+                result.push(null)
+            }
+            for (let index = 0; index < entries.length; index++) {
+                const put = putByHand[entryKey(entries[index])]
+                if (put === undefined) continue
+                const pt = putEntryToPoint(put)
+                if (pt === null) continue
+                const s = findNearestFreeSlot(pt.x, pt.y, taken)
+                taken[s] = true
+                result[index] = Qt.point(slotX(s), slotY(s))
+            }
+            let slot = 0
+            for (let index = 0; index < result.length; index++) {
+                if (result[index] !== null) continue
+                while (taken[slot] || (slot < maxSlots + 64 && slotOverlapsWidget(slot))) {
+                    slot++
+                }
+                taken[slot] = true
+                result[index] = Qt.point(slotX(slot), slotY(slot))
+                slot++
+            }
+            return result
+        }
+
         const putPlaces = []
         const displaced = {}
         for (let index = 0; index < entries.length; index++) {
             const entry = entries[index]
-            const put = putByHand[entryKey(entry)]
-            if (put !== undefined) {
-                const place = Qt.point(width - put[0], put[1])
+            const put = autoSorted ? undefined : putByHand[entryKey(entry)]
+            const place = put !== undefined ? putEntryToPoint(put) : null
+            if (place !== null) {
                 if (!boxOverlapsWidget(place.x, place.y)) {
                     putPlaces.push(place)
                     result.push(place)
@@ -338,13 +458,8 @@ Item {
                 result.push(null)
             }
         }
-        const taken = {}
-        const maxSlots = Math.max(columns * rows, entries.length + 4 * putPlaces.length + 32)
         for (let slot = 0; slot < maxSlots; slot++) {
-            if (slotOverlapsWidget(slot)) {
-                taken[slot] = true
-                continue
-            }
+            if (taken[slot]) continue
             for (const place of putPlaces) {
                 if (coversSlot(place.x, place.y, slot)) {
                     taken[slot] = true
@@ -382,15 +497,19 @@ Item {
         return places[index]?.y ?? 0
     }
 
-    // Remembers places put by hand ({ key: Qt.point(left, top) }) and drops
-    // entries that are gone.
+    // Remembers places put by hand ({ key: { col, row } or Qt.point(left, top) })
+    // and drops entries that are gone.
     function rememberPlaces(moved) {
         const next = {}
         for (const entry of entries) {
             const key = entryKey(entry)
             const place = moved[key]
             if (place !== undefined) {
-                next[key] = [Math.round(width - place.x), Math.round(place.y)]
+                if (place && typeof place === "object" && place.col !== undefined && place.row !== undefined) {
+                    next[key] = { col: Math.round(place.col), row: Math.round(place.row) }
+                } else {
+                    next[key] = [Math.round(width - place.x), Math.round(place.y)]
+                }
             } else if (putByHand[key] !== undefined) {
                 next[key] = putByHand[key]
             }
@@ -399,7 +518,7 @@ Item {
     }
 
     // Moves the picked icons so the dragged one has its middle at a place,
-    // keeping them on the screen, under the panel, and clear of widgets.
+    // keeping them on the screen, under the panel, and clear of widgets & other icons.
     function movePicked(draggedPath, middleX, middleY) {
         const draggedIndex = entries.findIndex(entry => entry.path === draggedPath)
         if (draggedIndex < 0) {
@@ -408,20 +527,20 @@ Item {
         const byX = middleX - iconSize / 2 - iconX(draggedIndex)
         const byY = middleY - iconSize / 2 - iconY(draggedIndex)
         const usedSlots = {}
-        const maxSlots = Math.max(columns * rows, entries.length + 32)
+        const maxSlots = Math.max(columns * rows, entries.length + 64)
         for (let index = 0; index < entries.length; index++) {
             if (isPicked(entries[index].path)) {
                 continue
             }
-            const key = entryKey(entries[index])
-            if (putByHand[key] === undefined) {
-                continue
-            }
             const px = iconX(index)
             const py = iconY(index)
-            for (let s = 0; s < maxSlots; s++) {
-                if (coversSlot(px, py, s)) {
-                    usedSlots[s] = true
+            if (sortBy === "grid") {
+                usedSlots[slotAt(px, py)] = true
+            } else {
+                for (let s = 0; s < maxSlots; s++) {
+                    if (coversSlot(px, py, s)) {
+                        usedSlots[s] = true
+                    }
                 }
             }
         }
@@ -433,31 +552,34 @@ Item {
             const key = entryKey(entries[index])
             let nx = Math.max(0, Math.min(width - iconSize, iconX(index) + byX))
             let ny = Math.max(topRoom, Math.min(height - iconSize, iconY(index) + byY))
-            if (boxOverlapsWidget(nx, ny)) {
+            if (sortBy === "grid" || boxOverlapsWidget(nx, ny)) {
                 const s = findNearestFreeSlot(nx, ny, usedSlots)
                 usedSlots[s] = true
-                nx = slotX(s)
-                ny = slotY(s)
+                moved[key] = { col: Math.floor(s / rows), row: s % rows }
+            } else {
+                moved[key] = Qt.point(nx, ny)
             }
-            moved[key] = Qt.point(nx, ny)
         }
         rememberPlaces(moved)
     }
 
-    // Snaps every hand-placed icon to its nearest free non-widget slot.
+    // Snaps every desktop icon to its nearest free non-widget grid slot.
     function cleanUp() {
         const moved = {}
         const taken = {}
         for (let index = 0; index < entries.length; index++) {
             const key = entryKey(entries[index])
-            if (putByHand[key] === undefined) {
-                continue
-            }
             const s = findNearestFreeSlot(iconX(index), iconY(index), taken)
             taken[s] = true
-            moved[key] = Qt.point(slotX(s), slotY(s))
+            moved[key] = { col: Math.floor(s / rows), row: s % rows }
         }
         rememberPlaces(moved)
+    }
+
+    function cleanUpBy(sortKey) {
+        userChoices.set("desktop_files", "places", ({}))
+        userChoices.set("desktop_files", "order", sortKey)
+        userChoices.set("desktop_files", "sort_by", "grid")
     }
 
     // --- What is picked ---------------------------------------------------------------
@@ -516,6 +638,39 @@ Item {
         const files = pickedPaths.filter(path => !isVolumePath(path))
         if (files.length > 0) {
             run(wishes.duplicate_command, files)
+        }
+    }
+    function compressPicked() {
+        const files = pickedPaths.filter(path => !isVolumePath(path))
+        if (files.length > 0) {
+            Quickshell.execDetached(["mavernix-file-action", "compress"].concat(files))
+        }
+    }
+    function makeAliasPicked() {
+        const files = pickedPaths.filter(path => !isVolumePath(path))
+        if (files.length > 0) {
+            Quickshell.execDetached(["mavernix-file-action", "make-alias"].concat(files))
+        }
+    }
+    function getInfoFor(targetPath) {
+        if (targetPath && targetPath !== "" && !String(targetPath).startsWith("stack://")) {
+            Quickshell.execDetached(["mavernix-finder", "--get-info", targetPath])
+        }
+    }
+    function copyPicked() {
+        const files = pickedPaths.filter(path => !isVolumePath(path) && !String(path).startsWith("stack://"))
+        if (files.length > 0) {
+            fileOps.copyPathsToClipboard(files)
+        }
+    }
+    function pasteHere() {
+        fileOps.pasteClipboardTo(folder)
+    }
+    function toggleViewOptions() {
+        if (icons.shellRoot && "desktopViewOptionsOpen" in icons.shellRoot) {
+            icons.shellRoot.desktopViewOptionsOpen = !icons.shellRoot.desktopViewOptionsOpen
+        } else {
+            viewOptionsDialog.open = !viewOptionsDialog.open
         }
     }
     function ejectPicked() {
@@ -658,6 +813,26 @@ Item {
     Keys.onEscapePressed: pickNone()
     Keys.onSpacePressed: quickLook()
     Keys.onReturnPressed: startRenaming()
+    Keys.onPressed: event => {
+        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+        if (ctrl && !shift && event.key === Qt.Key_I) {
+            getInfoFor(pickedPaths.length > 0 ? pickedPaths[0] : folder)
+            event.accepted = true
+        } else if (ctrl && !shift && event.key === Qt.Key_J) {
+            toggleViewOptions()
+            event.accepted = true
+        } else if (ctrl && !shift && event.key === Qt.Key_C) {
+            copyPicked()
+            event.accepted = true
+        } else if (ctrl && !shift && event.key === Qt.Key_V) {
+            pasteHere()
+            event.accepted = true
+        } else if (ctrl && shift && event.key === Qt.Key_N) {
+            newFolder()
+            event.accepted = true
+        }
+    }
 
     // --- The icons -------------------------------------------------------------------------
 
@@ -721,8 +896,8 @@ Item {
             FramedPicture {
                 id: preview
                 anchors.fill: parent
-                visible: fileItem.isPicture && !failed
-                source: fileItem.isPicture ? "file://" + encodeURI(fileItem.modelData.path) : ""
+                visible: icons.showIconPreview && fileItem.isPicture && !failed
+                source: (icons.showIconPreview && fileItem.isPicture) ? "file://" + encodeURI(fileItem.modelData.path) : ""
                 frame: icons.looks?.preview_frame ?? null
             }
             StyledIcon {
@@ -740,12 +915,27 @@ Item {
                 folderTintStrength: fileItem.modelData.isFolder ? icons.folderTintStrength : 0.0
             }
 
+            readonly property var entryTags: fileItem.modelData.tags ?? []
+            readonly property string infoLine: {
+                if (!icons.showItemInfo) return ""
+                if (fileItem.modelData.isStack === true) {
+                    const c = fileItem.modelData.stackCount ?? 0
+                    return c === 1 ? "1 item" : (c + " items")
+                }
+                return String(fileItem.modelData.infoText ?? "")
+            }
+
             Item {
                 id: namePlate
-                width: Math.min(label.implicitWidth, fileItem.name.most_width ?? 110) + 2 * (fileItem.name.padding ?? 6)
-                height: fileItem.name.height ?? 18
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: parent.height + (fileItem.name.gap ?? 4)
+                readonly property real padH: fileItem.name.padding ?? 6
+                readonly property real tagDotsW: fileItem.entryTags.length > 0
+                    ? (Math.min(3, fileItem.entryTags.length) * 6 + 6) : 0
+                readonly property real textW: Math.min(Math.max(label.implicitWidth, infoTextItem.implicitWidth),
+                                                       icons.labelWidthLimit - tagDotsW)
+                width: Math.min(icons.labelWidthLimit, textW + tagDotsW) + 2 * padH
+                height: (icons.textSize + 6) + (icons.showItemInfo && fileItem.infoLine !== "" ? (icons.textSize + 3) : 0)
+                x: icons.rightLabel ? (parent.width + 6) : ((parent.width - width) / 2)
+                y: icons.rightLabel ? ((parent.height - height) / 2) : (parent.height + (fileItem.name.gap ?? 4))
 
                 Fill {
                     visible: fileItem.picked
@@ -753,22 +943,66 @@ Item {
                     fill: fileItem.name.picked_background ?? ({ color: "#3a6ea5", radius: 4 })
                     themeDirectory: icons.themeDirectory
                 }
-                Text {
-                    id: label
-                    textFormat: Text.PlainText
-                    visible: icons.renamingPath !== fileItem.modelData.path
+
+                Column {
                     anchors.centerIn: parent
-                    width: Math.min(implicitWidth, fileItem.name.most_width ?? 110)
-                    elide: Text.ElideMiddle
-                    text: fileItem.modelData.name
-                    color: ThemeValues.color(fileItem.name.color ?? "#ffffff")
-                    // A dark edge under the letters, readable on any picture.
-                    style: fileItem.name.shadow_color !== undefined ? Text.Raised : Text.Normal
-                    styleColor: ThemeValues.color(fileItem.name.shadow_color ?? "#00000000")
-                    readonly property var face: icons.fonts.desktop_icon ?? icons.fonts.interface
-                    font.family: face.family
-                    font.pixelSize: face.size
-                    font.bold: face.bold ?? false
+                    width: parent.width - 2 * namePlate.padH
+                    spacing: 1
+
+                    Row {
+                        anchors.horizontalCenter: icons.rightLabel ? undefined : parent.horizontalCenter
+                        spacing: 4
+
+                        Row {
+                            visible: fileItem.entryTags.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: -2
+                            Repeater {
+                                model: fileItem.entryTags.slice(0, 3)
+                                Rectangle {
+                                    required property var modelData
+                                    width: 7
+                                    height: 7
+                                    radius: 3.5
+                                    color: icons.colorForTag(modelData)
+                                    border.width: 0.75
+                                    border.color: Qt.rgba(0, 0, 0, 0.35)
+                                }
+                            }
+                        }
+
+                        Text {
+                            id: label
+                            textFormat: Text.PlainText
+                            visible: icons.renamingPath !== fileItem.modelData.path
+                            width: Math.min(implicitWidth, icons.labelWidthLimit - namePlate.tagDotsW)
+                            elide: Text.ElideMiddle
+                            text: fileItem.modelData.name
+                            color: ThemeValues.color(fileItem.name.color ?? "#ffffff")
+                            style: fileItem.name.shadow_color !== undefined ? Text.Raised : Text.Normal
+                            styleColor: ThemeValues.color(fileItem.name.shadow_color ?? "#00000000")
+                            readonly property var face: icons.fonts.desktop_icon ?? icons.fonts.interface
+                            font.family: face.family
+                            font.pixelSize: icons.textSize
+                            font.bold: face.bold ?? false
+                        }
+                    }
+
+                    Text {
+                        id: infoTextItem
+                        visible: icons.showItemInfo && fileItem.infoLine !== "" && icons.renamingPath !== fileItem.modelData.path
+                        anchors.horizontalCenter: icons.rightLabel ? undefined : parent.horizontalCenter
+                        width: Math.min(implicitWidth, icons.labelWidthLimit)
+                        elide: Text.ElideRight
+                        text: fileItem.infoLine
+                        textFormat: Text.PlainText
+                        color: ThemeValues.color(fileItem.name.info_color ?? "#d8e6f8")
+                        style: fileItem.name.shadow_color !== undefined ? Text.Raised : Text.Normal
+                        styleColor: ThemeValues.color(fileItem.name.shadow_color ?? "#00000000")
+                        readonly property var face: icons.fonts.desktop_icon ?? icons.fonts.interface
+                        font.family: face.family
+                        font.pixelSize: Math.max(9, icons.textSize - 2)
+                    }
                 }
             }
 
@@ -850,8 +1084,9 @@ Item {
             MouseArea {
                 id: press
                 x: Math.min(0, namePlate.x)
-                width: Math.max(parent.width, namePlate.width)
-                height: namePlate.y + namePlate.height
+                y: Math.min(0, namePlate.y)
+                width: Math.max(parent.width, namePlate.x + namePlate.width) - Math.min(0, namePlate.x)
+                height: Math.max(parent.height, namePlate.y + namePlate.height) - Math.min(0, namePlate.y)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 drag.target: carried
 
@@ -1003,7 +1238,25 @@ Item {
     }
 
     // The orders the desktop's menu offers, as the folder listing names them.
-    readonly property var orders: ["name", "kind", "modified", "added"]
+    readonly property var orders: ["name", "kind", "modified", "added", "created", "size", "tags"]
+    readonly property var stackModes: [
+        { key: "kind", label: "Kind" },
+        { key: "modified", label: "Date Modified" },
+        { key: "added", label: "Date Added" },
+        { key: "created", label: "Date Created" },
+        { key: "tags", label: "Tags" }
+    ]
+    readonly property var sortChoices: [
+        { key: "none", label: "None" },
+        { key: "grid", label: "Snap to Grid" },
+        { key: "name", label: "Name" },
+        { key: "kind", label: "Kind" },
+        { key: "modified", label: "Date Modified" },
+        { key: "added", label: "Date Added" },
+        { key: "created", label: "Date Created" },
+        { key: "size", label: "Size" },
+        { key: "tags", label: "Tags" }
+    ]
     readonly property int idNewFolder: 1
     readonly property int idBackground: 2
     readonly property int idOpen: 3
@@ -1015,7 +1268,19 @@ Item {
     readonly property int idEditWidgets: 9
     readonly property int idEject: 10
     readonly property int idUseStacks: 11
+    readonly property int idGetInfo: 12
+    readonly property int idCompress: 13
+    readonly property int idMakeAlias: 14
+    readonly property int idCopy: 15
+    readonly property int idPaste: 16
+    readonly property int idTagsDialog: 17
+    readonly property int idViewOptions: 18
+    readonly property int idDesktopInfo: 19
     readonly property int orderBase: 100
+    readonly property int stackByBase: 200
+    readonly property int sortByBase: 300
+    readonly property int cleanUpByBase: 400
+    readonly property int tagBase: 500
 
     signal editWidgetsRequested()
 
@@ -1023,13 +1288,15 @@ Item {
         // Every field the menu's box reads has to be there.
         const separator = { id: 0, label: "", separator: true, enabled: false,
                             checkable: false, checked: false, shortcut: [], children: [] }
-        const entry = (id, label, checked) =>
-            ({ id: id, label: label, separator: false, enabled: true,
-               checkable: checked !== undefined, checked: checked ?? false, shortcut: [], children: [] })
+        const entry = (id, label, checked, extra) =>
+            Object.assign({ id: id, label: label, separator: false, enabled: true,
+                            checkable: checked !== undefined, checked: checked ?? false,
+                            shortcut: [], children: [] }, extra ?? {})
         if (menuKind === "file") {
             const anyVolume = pickedPaths.some(p => isVolumePath(p))
             if (anyVolume) {
                 const items = [entry(idOpen, words.open ?? "Open")]
+                items.push(entry(idGetInfo, "Get Info"))
                 const ejectable = pickedPaths
                     .map(p => entryForPath(p))
                     .filter(e => e && e.isVolume && e.ejectable)
@@ -1042,18 +1309,44 @@ Item {
                 }
                 return items
             }
+            const files = pickedPaths.filter(p => !isVolumePath(p) && !String(p).startsWith("stack://"))
+            const firstEntry = files.length > 0 ? entryForPath(files[0]) : null
+            const compressLabel = files.length === 1 && firstEntry
+                ? ("Compress “" + firstEntry.name + "”")
+                : ("Compress " + files.length + " Items")
             const items = [entry(idOpen, words.open ?? "Open")]
-            if (pickedPaths.length === 1) {
-                items.push(entry(idQuickLook, words.quick_look ?? "Quick Look"))
-            }
+            items.push(entry(idTrash, words.trash ?? "Move to Trash"))
             items.push(separator)
-            if (pickedPaths.length === 1 && (wishes.rename_command ?? []).length > 0) {
+            if (files.length >= 1) {
+                items.push(entry(idGetInfo, "Get Info"))
+            }
+            if (files.length === 1 && (wishes.rename_command ?? []).length > 0) {
                 items.push(entry(idRename, words.rename ?? "Rename"))
             }
-            items.push(entry(idTrash, words.trash ?? "Move to Trash"))
-            if ((wishes.duplicate_command ?? []).length > 0) {
-                items.push(separator)
+            if (files.length >= 1) {
+                items.push(entry(idCompress, compressLabel))
+            }
+            if ((wishes.duplicate_command ?? []).length > 0 && files.length >= 1) {
                 items.push(entry(idDuplicate, words.duplicate ?? "Duplicate"))
+            }
+            if (files.length >= 1) {
+                items.push(entry(idMakeAlias, "Make Alias"))
+            }
+            if (files.length === 1) {
+                items.push(entry(idQuickLook, words.quick_look ?? "Quick Look"))
+            }
+            if (files.length >= 1) {
+                items.push(separator)
+                items.push(entry(idCopy, "Copy"))
+                const dots = icons.tagPalette.map((t, idx) => ({
+                    id: tagBase + idx,
+                    name: t.name,
+                    color: t.color,
+                    active: files.every(fp => (entryForPath(fp)?.tags ?? []).some(x => x.toLowerCase() === t.name.toLowerCase()))
+                }))
+                items.push({ id: 0, label: "Tags", separator: false, enabled: true,
+                             checkable: false, checked: false, shortcut: [], children: [], tagDots: dots })
+                items.push(entry(idTagsDialog, "Tags…"))
             }
             return items
         }
@@ -1061,24 +1354,39 @@ Item {
         if (icons.showFiles) {
             items.push(entry(idNewFolder, words.new_folder ?? "New Folder"))
         }
+        items.push(separator)
+        if (icons.showFiles) {
+            items.push(entry(idDesktopInfo, "Get Info"))
+        }
         if ((wishes.background_command ?? []).length > 0) {
-            if (items.length > 0) {
-                items.push(separator)
-            }
-            items.push(entry(idBackground, words.change_background ?? "Change Background…"))
+            items.push(entry(idBackground, words.change_background ?? "Change Wallpaper…"))
         }
         items.push(entry(idEditWidgets, words.edit_widgets ?? "Edit Widgets…"))
-        items.push(entry(idUseStacks, "Use Stacks", icons.useStacks))
         items.push(separator)
+        items.push(entry(idUseStacks, "Use Stacks", icons.useStacks))
+        items.push(entry(0, "Group Stacks By", undefined, {
+            children: stackModes.map((m, idx) => entry(stackByBase + idx, m.label, icons.stackBy === m.key, { toggleType: "radio" }))
+        }))
+        items.push(entry(0, "Sort By", undefined, {
+            children: sortChoices.map((s, idx) => entry(sortByBase + idx, s.label, icons.sortBy === s.key, { toggleType: "radio" }))
+        }))
         if (words.clean_up !== undefined) {
             items.push(entry(idCleanUp, words.clean_up))
         }
-        for (let number = 0; number < orders.length; number++) {
-            const word = words["sort_by_" + orders[number]]
-            if (word !== undefined) {
-                items.push(entry(orderBase + number, word, icons.order === orders[number]))
-            }
+        items.push(entry(0, "Clean Up By", undefined, {
+            children: [
+                entry(cleanUpByBase + 0, "Name"),
+                entry(cleanUpByBase + 1, "Kind"),
+                entry(cleanUpByBase + 2, "Date Modified"),
+                entry(cleanUpByBase + 3, "Size")
+            ]
+        }))
+        if (icons.showFiles && fileOps.clipboardFilePaths().length > 0) {
+            const c = fileOps.clipboardFilePaths().length
+            items.push(entry(idPaste, c === 1 ? "Paste Item" : ("Paste " + c + " Items")))
         }
+        items.push(separator)
+        items.push(entry(idViewOptions, "Show View Options"))
         return items
     }
 
@@ -1095,6 +1403,22 @@ Item {
             editWidgetsRequested()
         } else if (id === idOpen) {
             openPicked()
+        } else if (id === idGetInfo) {
+            if (pickedPaths.length > 0) getInfoFor(pickedPaths[0])
+        } else if (id === idDesktopInfo) {
+            getInfoFor(folder)
+        } else if (id === idTagsDialog) {
+            if (pickedPaths.length > 0) getInfoFor(pickedPaths[0])
+        } else if (id === idCompress) {
+            compressPicked()
+        } else if (id === idMakeAlias) {
+            makeAliasPicked()
+        } else if (id === idCopy) {
+            copyPicked()
+        } else if (id === idPaste) {
+            pasteHere()
+        } else if (id === idViewOptions) {
+            toggleViewOptions()
         } else if (id === idEject) {
             ejectPicked()
         } else if (id === idQuickLook) {
@@ -1107,6 +1431,25 @@ Item {
             duplicatePicked()
         } else if (id === idRename) {
             startRenaming()
+        } else if (id >= tagBase && id < tagBase + tagPalette.length) {
+            const files = pickedPaths.filter(p => !isVolumePath(p) && !String(p).startsWith("stack://"))
+            if (files.length > 0) {
+                fileOps.toggleTag(files, tagPalette[id - tagBase].name)
+            }
+        } else if (id >= cleanUpByBase && id < cleanUpByBase + 10) {
+            const keys = ["name", "kind", "modified", "size"]
+            const k = keys[id - cleanUpByBase]
+            if (k) cleanUpBy(k)
+        } else if (id >= sortByBase && id < sortByBase + sortChoices.length) {
+            const chosen = sortChoices[id - sortByBase].key
+            userChoices.set("desktop_files", "sort_by", chosen)
+            if (chosen !== "none" && chosen !== "grid") {
+                userChoices.set("desktop_files", "order", chosen)
+            }
+        } else if (id >= stackByBase && id < stackByBase + stackModes.length) {
+            icons.expandedStackKind = ""
+            userChoices.set("desktop_files", "stack_by", stackModes[id - stackByBase].key)
+            userChoices.set("desktop_files", "use_stacks", true)
         } else if (id >= orderBase) {
             userChoices.set("desktop_files", "places", ({}))
             userChoices.set("desktop_files", "order", orders[id - orderBase])
@@ -1128,5 +1471,18 @@ Item {
         id: quickLookPreview
         screen: icons.screen
         settings: icons.settings
+    }
+
+    DesktopViewOptions {
+        id: viewOptionsDialog
+        screen: icons.screen
+        settings: icons.settings
+        userChoices: icons.userChoices
+        open: icons.shellRoot?.desktopViewOptionsOpen ?? false
+        onCloseRequested: {
+            if (icons.shellRoot && "desktopViewOptionsOpen" in icons.shellRoot) {
+                icons.shellRoot.desktopViewOptionsOpen = false
+            }
+        }
     }
 }

@@ -18,6 +18,9 @@ struct FinderFolderViewOptions
     Qt::SortOrder sortOrder = Qt::AscendingOrder;
     int iconSize = 64;
     int gridSpacing = 24;
+    int textSize = 12;
+    QString labelPosition = QStringLiteral("bottom"); // "bottom" | "right"
+    bool showItemInfo = false;
     bool showExtensions = true;
     bool useRelativeDates = true;
     bool showThumbnails = true;
@@ -58,6 +61,9 @@ class FinderViewOptionsDialog : public QDialog
     QLabel* m_iconSizeVal = nullptr;
     QSlider* m_spacingSlider = nullptr;
     QLabel* m_spacingVal = nullptr;
+    QComboBox* m_textSizeCombo = nullptr;
+    QComboBox* m_labelPosCombo = nullptr;
+    QCheckBox* m_itemInfoCheck = nullptr;
     QCheckBox* m_extCheck = nullptr;
     QCheckBox* m_relDateCheck = nullptr;
     QCheckBox* m_thumbCheck = nullptr;

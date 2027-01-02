@@ -405,10 +405,11 @@ Item {
                     required property var modelData
 
                     readonly property bool isSeparator: modelData.separator
+                    readonly property bool isTagDots: Array.isArray(modelData.tagDots) && modelData.tagDots.length > 0
                     readonly property bool hasSubmenu: (modelData.hasSubmenu ?? false) || (modelData.children?.length ?? 0) > 0
                     readonly property bool isRadio: (modelData.toggleType ?? "") === "radio"
                     readonly property bool selected:
-                        !isSeparator && modelData.enabled && !menu.blinking
+                        !isSeparator && !isTagDots && modelData.enabled && !menu.blinking
                         && (menu.hoveredIndex === index || menu.submenuIndex === index)
 
                     // The text inset, the label, and a shortcut or submenu arrow after a gap.
@@ -422,17 +423,19 @@ Item {
                     readonly property real iconRoom:
                         hasIcon ? (menu.looks.icon_size ?? 16) + (menu.looks.icon_gap ?? 4) : 0
                     readonly property real neededWidth:
-                        isSlider ? (menu.looks.slider_min_width ?? 180) :
+                        isTagDots ? Math.max(menu.looks.text_inset + modelData.tagDots.length * 20 + menu.looks.shortcut_end_inset, 180) :
+                        (isSlider ? (menu.looks.slider_min_width ?? 180) :
                         menu.looks.text_inset + iconRoom + label.implicitWidth
                         + (endWidth > 0 ? menu.looks.shortcut_gap + endWidth : 0)
-                        + menu.looks.shortcut_end_inset
+                        + menu.looks.shortcut_end_inset)
                     onNeededWidthChanged: menu.measureRows()
 
                     width: rows.width
                     height: isSeparator ? menu.looks.separator_height
-                                        : (isSlider ? (menu.looks.slider_row_height ?? menu.looks.item_height + 4)
-                                                    : (hasIcon ? (menu.looks.icon_item_height ?? menu.looks.item_height)
-                                                               : menu.looks.item_height))
+                                        : (isTagDots ? 40
+                                                     : (isSlider ? (menu.looks.slider_row_height ?? menu.looks.item_height + 4)
+                                                                 : (hasIcon ? (menu.looks.icon_item_height ?? menu.looks.item_height)
+                                                                            : menu.looks.item_height)))
 
                     readonly property color textColor: ThemeValues.color(
                         selected ? menu.looks.highlight_text_color
@@ -460,7 +463,7 @@ Item {
 
                     component RowText: Text {
                         textFormat: Text.PlainText
-                        visible: !row.isSeparator
+                        visible: !row.isSeparator && !row.isTagDots
                         color: row.textColor
                         font.family: menu.font.family
                         font.pixelSize: menu.font.size
@@ -588,6 +591,7 @@ Item {
                     }
 
                     MouseArea {
+                        visible: !row.isTagDots && !row.isSlider
                         anchors.fill: parent
                         hoverEnabled: true
                         onWheel: wheel => { wheel.accepted = false }
@@ -623,6 +627,74 @@ Item {
                             if (!row.isSeparator && row.modelData.enabled && !row.hasSubmenu) {
                                 menu.chosen(row.modelData.id)
                             }
+                        }
+                    }
+
+                    // Horizontal macOS color tag dots row (modelData.tagDots = [{ id, name, color, active }]).
+                    Item {
+                        id: tagDotsItem
+                        visible: row.isTagDots
+                        anchors.fill: parent
+                        property string hoveredCaption: ""
+
+                        Row {
+                            id: dotsRow
+                            x: menu.looks.text_inset
+                            y: 4
+                            spacing: 6
+
+                            Repeater {
+                                model: row.isTagDots ? row.modelData.tagDots : []
+                                Item {
+                                    id: dotWrap
+                                    required property var modelData
+                                    width: 16
+                                    height: 16
+
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: dotMouse.containsMouse || dotWrap.modelData.active ? 16 : 14
+                                        height: width
+                                        radius: width / 2
+                                        color: dotWrap.modelData.active ? Qt.rgba(0.5, 0.5, 0.5, 0.25) : "transparent"
+                                        border.width: dotWrap.modelData.active ? 1.5 : 0
+                                        border.color: dotWrap.modelData.color
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: dotWrap.modelData.active ? 10 : 12
+                                            height: width
+                                            radius: width / 2
+                                            color: dotWrap.modelData.color
+                                            border.width: 0.75
+                                            border.color: Qt.rgba(0, 0, 0, 0.22)
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: dotMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onEntered: {
+                                            tagDotsItem.hoveredCaption = (dotWrap.modelData.active ? "Remove " : "Add ")
+                                                + String(dotWrap.modelData.name ?? "")
+                                        }
+                                        onExited: tagDotsItem.hoveredCaption = ""
+                                        onClicked: menu.chosen(dotWrap.modelData.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            x: menu.looks.text_inset
+                            y: 23
+                            textFormat: Text.PlainText
+                            text: tagDotsItem.hoveredCaption !== "" ? tagDotsItem.hoveredCaption : "Tags"
+                            color: ThemeValues.color(menu.looks.disabled_text_color ?? menu.looks.text_color)
+                            font.family: menu.font.family
+                            font.pixelSize: Math.max(10, menu.font.size - 2)
                         }
                     }
 

@@ -43,6 +43,28 @@ Choices::Choices()
     reload();
 }
 
+bool Choices::reloadFromDisk()
+{
+    const QString path = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
+    if (path.isEmpty())
+    {
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return false;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+    {
+        return false;
+    }
+    settings = doc.object().toVariantMap();
+    reload();
+    return true;
+}
+
 void Choices::reload()
 {
     // The session's file is as old as the session; the user's changes as

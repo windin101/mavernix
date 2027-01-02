@@ -4,8 +4,10 @@
 #include "finder-sidebar.hpp"
 #include "finder-tags.hpp"
 #include "finder-thumbs.hpp"
+#include "unified-chrome.hpp"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -30,6 +32,7 @@
 #include <QRunnable>
 #include <QScrollArea>
 #include <QSet>
+#include <QShortcut>
 #include <QStorageInfo>
 #include <QTextStream>
 #include <QThreadPool>
@@ -274,6 +277,40 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    // Unified chrome titlebar (shown when running standalone on unified-chrome eras).
+    m_titleBar = new QWidget(this);
+    m_titleBar->setObjectName(QStringLiteral("infoTitleBar"));
+    m_titleBar->setFixedHeight(34);
+    m_titleBarLayout = new QHBoxLayout(m_titleBar);
+    m_titleBarLayout->setContentsMargins(10, 0, 10, 0);
+    m_titleBarLayout->setSpacing(8);
+
+    m_trafficLights = new UnifiedChrome::TrafficLightsWidget(m_titleBar);
+    m_titleBarLabel = new QLabel(windowTitle(), m_titleBar);
+    m_titleBarLabel->setTextFormat(Qt::PlainText);
+    m_titleBarLabel->setAlignment(Qt::AlignCenter);
+    QFont tbf = m_titleBarLabel->font();
+    tbf.setBold(true);
+    tbf.setPixelSize(12);
+    m_titleBarLabel->setFont(tbf);
+    m_titleBarLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_titleBarLabel->setMinimumWidth(0);
+
+    m_titleBalanceSpacer = new QWidget(m_titleBar);
+    m_titleBalanceSpacer->setFixedSize(m_trafficLights->width(), 1);
+    m_titleBalanceSpacer->setAttribute(Qt::WA_TransparentForMouseEvents);
+
+    m_titleBarLayout->addWidget(m_trafficLights, 0, Qt::AlignVCenter);
+    m_titleBarLayout->addWidget(m_titleBarLabel, 1, Qt::AlignVCenter);
+    m_titleBarLayout->addWidget(m_titleBalanceSpacer, 0, Qt::AlignVCenter);
+
+    m_titleDragFilter = new UnifiedChrome::UnifiedTitleDragFilter(m_titleBar, this);
+    m_titleBar->setVisible(false);
+    outer->addWidget(m_titleBar);
+
+    connect(new QShortcut(QKeySequence::Close, this), &QShortcut::activated, this, &QWidget::close);
 
     auto* scroll = new QScrollArea(this);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -558,17 +595,59 @@ QWidget* FinderInfoDialog::makeCollapsibleCard(QWidget* parent, const QString& t
 void FinderInfoDialog::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    const bool standalone = (parentWidget() == nullptr);
+    if (standalone && qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
+    const bool showUnifiedBar = spec.unifiedChrome && standalone;
+    if (m_titleBar && m_trafficLights && m_titleBarLayout && m_titleBalanceSpacer && m_titleDragFilter)
+    {
+        m_trafficLights->setTheme(spec);
+        m_trafficLights->setVisible(showUnifiedBar);
+        m_titleBalanceSpacer->setFixedWidth(m_trafficLights->width());
+        const bool rightSide = (spec.buttonSide == QLatin1String("right"));
+        while (m_titleBarLayout->count() > 0)
+        {
+            m_titleBarLayout->takeAt(0);
+        }
+        if (rightSide)
+        {
+            m_titleBarLayout->addWidget(m_titleBalanceSpacer, 0, Qt::AlignVCenter);
+            m_titleBarLayout->addWidget(m_titleBarLabel, 1, Qt::AlignVCenter);
+            m_titleBarLayout->addWidget(m_trafficLights, 0, Qt::AlignVCenter);
+        }
+        else
+        {
+            m_titleBarLayout->addWidget(m_trafficLights, 0, Qt::AlignVCenter);
+            m_titleBarLayout->addWidget(m_titleBarLabel, 1, Qt::AlignVCenter);
+            m_titleBarLayout->addWidget(m_titleBalanceSpacer, 0, Qt::AlignVCenter);
+        }
+        m_titleDragFilter->setEnabled(showUnifiedBar);
+        m_titleDragFilter->setDoubleClickAction(spec.titleDoubleClick);
+        m_titleBar->setVisible(showUnifiedBar);
+    }
+
     const QColor cardBg = spec.getInfoCardBg.isValid() ? spec.getInfoCardBg : spec.contentBg;
     const QColor cardBorder = spec.getInfoCardBorder.isValid() ? spec.getInfoCardBorder : spec.divider;
     const QColor headerText = spec.getInfoHeaderText.isValid() ? spec.getInfoHeaderText : spec.textColor;
     const int cardRadius = spec.getInfoCardRadius;
+    const QColor tbBg = spec.toolbarTop.isValid() ? spec.toolbarTop : spec.windowBg;
+    const QString tbBorder = (spec.era == FinderEra::LiquidGlass)
+                                 ? QStringLiteral("none")
+                                 : QStringLiteral("1px solid %1").arg(spec.divider.name(QColor::HexArgb));
 
     setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; } "
+                                 "QWidget#infoTitleBar { background: %4; border-bottom: %5; } "
+                                 "QWidget#infoTitleBar > QLabel { color: %3; background: transparent; border: none; } "
                                  "QToolButton#infoHeaderBtn { background: transparent; border: none; "
                                  "text-align: left; padding: 2px 0px; color: %3; }")
                       .arg(spec.windowBg.name(QColor::HexArgb),
                            spec.textColor.name(QColor::HexArgb),
-                           headerText.name(QColor::HexArgb)));
+                           headerText.name(QColor::HexArgb),
+                           tbBg.name(QColor::HexArgb),
+                           tbBorder) +
+                  finderScrollBarStylesheet(spec));
     const QString cardCss = QStringLiteral("QWidget#infoCard { background: %1; border: 1px solid %2; border-radius: %3px; }")
                                 .arg(cardBg.name(QColor::HexArgb),
                                      cardBorder.name(QColor::HexArgb))
@@ -1126,6 +1205,7 @@ void FinderInfoDialog::applyNameChange()
         m_nameLabel->setText(m_nameLabel->fontMetrics().elidedText(nextName, Qt::ElideMiddle, 200));
         m_nameLabel->setToolTip(nextName);
         setWindowTitle(QStringLiteral("%1 Info").arg(nextName));
+        if (m_titleBarLabel) m_titleBarLabel->setText(windowTitle());
         m_nameStatus->setText(QStringLiteral("Display name updated."));
         emit labelChanged(m_path, nextName);
         return;
@@ -1147,6 +1227,7 @@ void FinderInfoDialog::applyNameChange()
     m_nameLabel->setText(m_nameLabel->fontMetrics().elidedText(disp, Qt::ElideMiddle, 200));
     m_nameLabel->setToolTip(disp);
     setWindowTitle(QStringLiteral("%1 Info").arg(disp));
+    if (m_titleBarLabel) m_titleBarLabel->setText(windowTitle());
     m_nameStatus->setText(QStringLiteral("Renamed."));
     emit entryRenamed(oldPath, newPath);
 }

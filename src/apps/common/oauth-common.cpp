@@ -166,11 +166,12 @@ bool saveOAuthStateProtectedUnlocked(const QString& oauthPath, const QString& se
     }
 
     const bool keyringAvailable = SecretStore::isAvailable();
+    QString storeErr;
     if (keyringAvailable)
     {
         const QString secretPayload =
             QString::fromUtf8(QJsonDocument(SecretStoreUtil::extractOAuthSecrets(fullObj)).toJson(QJsonDocument::Compact));
-        if (SecretStore::storeSecret(secretService, secretAccount, secretLabel, secretPayload))
+        if (SecretStore::storeSecret(secretService, secretAccount, secretLabel, secretPayload, &storeErr))
         {
             QJsonObject stripped = SecretStoreUtil::stripOAuthSecrets(fullObj);
             stripped.insert(QStringLiteral("secret_storage"), QStringLiteral("secret-service"));
@@ -182,8 +183,22 @@ bool saveOAuthStateProtectedUnlocked(const QString& oauthPath, const QString& se
     {
         if (errorOut)
         {
-            *errorOut = QStringLiteral(
-                "System Keyring unavailable or failed; refusing to downgrade credentials to plaintext.");
+            if (!keyringAvailable)
+            {
+                *errorOut = QStringLiteral(
+                    "System Keyring (org.freedesktop.secrets) is not running; refusing to downgrade credentials to plaintext. "
+                    "Start KWallet (ksecretd) or gnome-keyring and try again.");
+            }
+            else if (!storeErr.isEmpty())
+            {
+                *errorOut = QStringLiteral(
+                    "System Keyring failed (%1); refusing to downgrade credentials to plaintext.").arg(storeErr);
+            }
+            else
+            {
+                *errorOut = QStringLiteral(
+                    "System Keyring failed to store credentials; refusing to downgrade credentials to plaintext.");
+            }
         }
         return false;
     }

@@ -65,6 +65,8 @@ static const OptionIndexEntry kOptionIndex[] = {
     {"dock", "Desktop Stacks", "stacks group desktop icons files", "Use Desktop Stacks"},
     {"dock", "Click Wallpaper to Reveal Desktop", "wallpaper reveal desktop click", "Click wallpaper to reveal desktop"},
     {"dock", "Stage Manager", "stage manager recent apps strip desktop items", "Stage Manager"},
+    {"desktop", "Desktop Grid Spacing", "grid spacing icon size text size label position desktop view options", "Grid spacing"},
+    {"desktop", "Desktop View Options", "view options stacks sort clean up desktop item info icon preview", "Show Desktop View Options"},
     {"desktops", "Hot Corners", "hot corners active screen corners", "Hot Corners"},
     {"control_center", "Control Center Modules", "control center edit modules hide show", "Control Center Modules"},
     {"control_center", "Menu Bar Auto-hide", "menu bar hide fullscreen always", "Automatically hide and show the menu bar"},
@@ -482,7 +484,8 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     }
     search_edit->setClearButtonEnabled(true);
     search_edit->setFixedHeight(28);
-    search_edit->addAction(smallSearchIcon(palette().color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
+    search_icon_action =
+        search_edit->addAction(smallSearchIcon(palette().color(QPalette::PlaceholderText)), QLineEdit::LeadingPosition);
     const QColor search_bg = isDark ? QColor(255, 255, 255, 20) : QColor(128, 128, 128, 30);
     const QColor search_border = isDark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 16);
     search_edit->setStyleSheet(QStringLiteral(
@@ -682,6 +685,37 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
         "QPushButton:hover { background: rgba(128, 128, 128, 28); }"));
     connect(reset_btn, &QPushButton::clicked, this, &SettingsSidebar::resetAllRequested);
     layout->addWidget(reset_btn);
+}
+
+void SettingsSidebar::applyThemePalette()
+{
+    const bool isDark = SettingsUI::isDarkPalette(palette());
+    QPalette sidePal = palette();
+    sidePal.setColor(QPalette::Window, SettingsUI::sidebarColor(palette()));
+    setPalette(sidePal);
+
+    if (search_edit != nullptr)
+    {
+        if (search_icon_action != nullptr)
+        {
+            search_icon_action->setIcon(smallSearchIcon(palette().color(QPalette::PlaceholderText)));
+        }
+        const QColor search_bg = isDark ? QColor(255, 255, 255, 20) : QColor(128, 128, 128, 30);
+        const QColor search_border = isDark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 16);
+        search_edit->setStyleSheet(QStringLiteral(
+            "QLineEdit { background: %1; color: palette(text);"
+            " border: 1px solid %2; border-radius: 14px; padding: 0 8px; }"
+            "QLineEdit:focus { border-color: palette(highlight); background: palette(base); }")
+                .arg(SettingsUI::cssRgba(search_bg), SettingsUI::cssRgba(search_border)));
+    }
+    if (list != nullptr)
+    {
+        list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; outline: none; }") +
+                            SettingsUI::modernScrollBarStyleSheet(palette()));
+        list->viewport()->update();
+    }
+    updateProfileCardStyle();
+    update();
 }
 
 void SettingsSidebar::applyUnifiedChrome(const AppThemeSpec& spec)

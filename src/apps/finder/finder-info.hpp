@@ -11,12 +11,19 @@
 
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
 class QToolButton;
 class QWidget;
+
+namespace UnifiedChrome
+{
+class TrafficLightsWidget;
+class UnifiedTitleDragFilter;
+} // namespace UnifiedChrome
 
 struct AppHandler
 {
@@ -70,6 +77,13 @@ class FinderInfoDialog : public QDialog
     mode_t m_origMode = 0;
     std::shared_ptr<std::atomic_bool> m_cancel;
     FinderThemeSpec m_theme;
+
+    QWidget* m_titleBar = nullptr;
+    QHBoxLayout* m_titleBarLayout = nullptr;
+    UnifiedChrome::TrafficLightsWidget* m_trafficLights = nullptr;
+    UnifiedChrome::UnifiedTitleDragFilter* m_titleDragFilter = nullptr;
+    QLabel* m_titleBarLabel = nullptr;
+    QWidget* m_titleBalanceSpacer = nullptr;
 
     QLabel* m_iconLabel = nullptr;
     QLabel* m_nameLabel = nullptr;

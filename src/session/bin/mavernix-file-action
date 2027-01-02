@@ -4,7 +4,10 @@
 #
 #   mavernix-file-action new-folder FOLDER NAME    a folder NAME in FOLDER ("NAME 2" if taken)
 #   mavernix-file-action move-into FOLDER FILE...  move the files into FOLDER ("letter 2.txt" if taken)
+#   mavernix-file-action copy-into FOLDER FILE...  copy the files into FOLDER ("letter 2.txt" if taken)
 #   mavernix-file-action duplicate FILE...         a copy beside each file ("letter copy.txt")
+#   mavernix-file-action make-alias FILE...        a symlink alias beside each file ("letter alias.txt")
+#   mavernix-file-action compress FILE...          a zip archive beside the first file
 set -eu
 
 # A path in FOLDER for NAME + EXTENSION that is not taken yet: NAME, then
@@ -52,6 +55,15 @@ move-into)
         gio move -- "$file" "$(free_path "$folder" "$base" "$extension")"
     done
     ;;
+copy-into)
+    [ $# -ge 2 ] || { echo "usage: mavernix-file-action copy-into FOLDER FILE..." >&2; exit 2; }
+    folder=$1
+    shift
+    for file in "$@"; do
+        split_name "$file"
+        cp -a -- "$file" "$(free_path "$folder" "$base" "$extension")"
+    done
+    ;;
 duplicate)
     [ $# -ge 1 ] || { echo "usage: mavernix-file-action duplicate FILE..." >&2; exit 2; }
     for file in "$@"; do
@@ -61,8 +73,51 @@ duplicate)
         cp -a -- "$file" "$(free_path "$folder" "$base copy" "$extension")"
     done
     ;;
+make-alias)
+    [ $# -ge 1 ] || { echo "usage: mavernix-file-action make-alias FILE..." >&2; exit 2; }
+    for file in "$@"; do
+        folder=$(dirname -- "$file")
+        split_name "$file"
+        target=$(realpath -- "$file")
+        ln -s -- "$target" "$(free_path "$folder" "$base alias" "$extension")"
+    done
+    ;;
+compress)
+    [ $# -ge 1 ] || { echo "usage: mavernix-file-action compress FILE..." >&2; exit 2; }
+    folder=$(dirname -- "$1")
+    if [ $# -eq 1 ]; then
+        split_name "$1"
+        dest=$(free_path "$folder" "$base" ".zip")
+    else
+        dest=$(free_path "$folder" "Archive" ".zip")
+    fi
+    python3 - "$dest" "$@" <<'PY'
+import os, sys, zipfile
+
+dest = sys.argv[1]
+sources = sys.argv[2:]
+with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    for src in sources:
+        src = os.path.abspath(src)
+        parent = os.path.dirname(src)
+        if os.path.isdir(src) and not os.path.islink(src):
+            for root, dirs, files in os.walk(src):
+                dirs.sort()
+                files.sort()
+                rel_root = os.path.relpath(root, parent)
+                if not dirs and not files:
+                    zf.writestr(rel_root.rstrip("/") + "/", "")
+                for fn in files:
+                    full = os.path.join(root, fn)
+                    arc = os.path.relpath(full, parent)
+                    if os.path.isfile(full):
+                        zf.write(full, arc)
+        elif os.path.exists(src):
+            zf.write(src, os.path.basename(src))
+PY
+    ;;
 *)
-    echo "usage: mavernix-file-action new-folder|move-into|duplicate ..." >&2
+    echo "usage: mavernix-file-action new-folder|move-into|copy-into|duplicate|make-alias|compress ..." >&2
     exit 2
     ;;
 esac

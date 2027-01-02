@@ -807,7 +807,7 @@ FinderWindow::FinderWindow(FinderThemeEngine* themeEngine,
 
 void FinderWindow::buildMenuBar()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("Finder"),
         QStringLiteral("Finder — Browse files, folders, volumes, and tags on Mavernix."),
@@ -1441,6 +1441,10 @@ void FinderWindow::rebuildEraLayout(bool fullHeightSidebar)
 void FinderWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     FinderDirModel::setFolderTint(spec.folderTintColor, spec.folderTintStrength);
 
@@ -1741,6 +1745,13 @@ void FinderWindow::openLocation(const QString& path, bool recordHistory)
         cur.sortColumn = m_sortColumn;
         cur.sortOrder = m_sortOrder;
         cur.iconSize = m_iconSizeSlider ? m_iconSizeSlider->value() : 64;
+        if (m_iconView)
+        {
+            cur.gridSpacing = m_iconView->gridSpacing();
+            cur.textSize = m_iconView->textSize();
+            cur.labelPosition = m_iconView->isLabelRight() ? QStringLiteral("right") : QStringLiteral("bottom");
+            cur.showItemInfo = m_iconView->showItemInfo();
+        }
         cur.showExtensions = m_showExtensions;
         cur.useRelativeDates = m_model->useRelativeDates();
         cur.showThumbnails = m_showThumbnails;
@@ -2558,6 +2569,13 @@ void FinderWindow::showViewOptionsDialog()
     cur.sortColumn = m_sortColumn;
     cur.sortOrder = m_sortOrder;
     cur.iconSize = m_iconSizeSlider ? m_iconSizeSlider->value() : 64;
+    if (m_iconView)
+    {
+        cur.gridSpacing = m_iconView->gridSpacing();
+        cur.textSize = m_iconView->textSize();
+        cur.labelPosition = m_iconView->isLabelRight() ? QStringLiteral("right") : QStringLiteral("bottom");
+        cur.showItemInfo = m_iconView->showItemInfo();
+    }
     cur.showExtensions = m_showExtensions;
     cur.useRelativeDates = m_model->useRelativeDates();
     cur.showThumbnails = m_showThumbnails;
@@ -2586,6 +2604,10 @@ void FinderWindow::applyFolderViewOptions(const FinderFolderViewOptions& opts)
     if (m_iconView)
     {
         m_iconView->setGridIconSize(opts.iconSize);
+        m_iconView->setGridSpacing(opts.gridSpacing);
+        m_iconView->setTextSize(opts.textSize);
+        m_iconView->setLabelPosition(opts.labelPosition == QLatin1String("right"));
+        m_iconView->setShowItemInfo(opts.showItemInfo);
     }
     if (m_iconSizeSlider)
     {

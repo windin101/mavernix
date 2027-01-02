@@ -23,6 +23,14 @@ class FinderIconView : public QListView
     void applyTheme(const FinderThemeSpec& spec);
     void setGridIconSize(int px);
     int gridIconSize() const { return m_iconPx; }
+    void setGridSpacing(int px);
+    int gridSpacing() const { return m_gridSpacingPx; }
+    void setTextSize(int px);
+    int textSize() const { return m_textPx; }
+    void setLabelPosition(bool right);
+    bool isLabelRight() const { return m_labelRight; }
+    void setShowItemInfo(bool on);
+    bool showItemInfo() const { return m_showItemInfo; }
     bool editSelected();
 
   signals:
@@ -34,7 +42,13 @@ class FinderIconView : public QListView
     void keyPressEvent(QKeyEvent* event) override;
 
   private:
+    void updateGridMetrics();
+
     int m_iconPx = 64;
+    int m_gridSpacingPx = 24;
+    int m_textPx = 12;
+    bool m_labelRight = false;
+    bool m_showItemInfo = false;
 };
 
 class FinderListView : public QTreeView

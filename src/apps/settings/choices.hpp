@@ -72,6 +72,8 @@ class Choices
     QStringList desktopsSharingChoices() const;
     QString runningDesktop() const;
     QString defaultDesktopFile() const;
+    // Re-reads DESKTOP_SHELL_SETTINGS and overlays user choices. Returns false if unreadable/invalid.
+    bool reloadFromDisk();
 
   private:
     // The config with the user's file as it is now laid over the desktop's.

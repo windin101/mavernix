@@ -522,7 +522,7 @@ void ContactsWindow::saveUiState()
 
 void ContactsWindow::setupMenuBar()
 {
-    auto* bar = menuBar();
+    auto* bar = AppMenuBuilder::obtainMenuBar(this);
     AppMenuBuilder::addAppMenu(bar, this, {
         QStringLiteral("Contacts"),
         QStringLiteral("Contacts — Manage Google and Microsoft contacts on Mavernix."),
@@ -1030,6 +1030,10 @@ void ContactsWindow::setupUi()
 void ContactsWindow::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    if (qApp)
+    {
+        applyAppPalette(*qApp, spec);
+    }
     UnifiedChrome::configureUnifiedSurface(this, spec);
     const bool showSbLights = spec.unifiedChrome && m_store.showListsSidebar && (spec.buttonSide == QLatin1String("left"));
     const bool showTbLights = spec.unifiedChrome && !showSbLights;

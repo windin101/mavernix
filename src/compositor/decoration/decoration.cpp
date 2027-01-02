@@ -107,6 +107,7 @@ class wayfire_decoration : public wf::plugin_interface_t
                 // Third case: the transaction will map the toplevel.
                 auto view = wf::find_view_for_toplevel(toplevel);
                 wf::dassert(view != nullptr, "Mapping a toplevel means there must be a corresponding view!");
+                view->connect(&on_view_parent_changed);
                 if (should_decorate_view(view))
                 {
                     adjust_new_decorations(view);
@@ -128,6 +129,23 @@ class wayfire_decoration : public wf::plugin_interface_t
         update_view_decoration(ev->view);
     };
 
+    wf::signal::connection_t<wf::view_parent_changed_signal> on_view_parent_changed =
+        [=] (wf::view_parent_changed_signal *ev)
+    {
+        if (auto toplevel = ev->view)
+        {
+            if (auto deco = toplevel->toplevel()->get_data<wf::simple_decorator_t>())
+            {
+                if (deco->is_unified_chrome() != is_unified_view(toplevel))
+                {
+                    remove_decoration(toplevel);
+                    adjust_new_decorations(toplevel);
+                    wf::get_core().tx_manager->schedule_object(toplevel->toplevel());
+                }
+            }
+        }
+    };
+
   public:
     void init() override
     {
@@ -141,6 +159,10 @@ class wayfire_decoration : public wf::plugin_interface_t
 
         for (auto& view : wf::get_core().get_all_views())
         {
+            if (auto toplevel = wf::toplevel_cast(view))
+            {
+                toplevel->connect(&on_view_parent_changed);
+            }
             update_view_decoration(view);
         }
     }
@@ -233,13 +255,18 @@ class wayfire_decoration : public wf::plugin_interface_t
         return view->should_be_decorated();
     }
 
+    bool is_unified_view(wayfire_toplevel_view view)
+    {
+        return !view->parent && unified_views.matches(view);
+    }
+
     void adjust_new_decorations(wayfire_toplevel_view view)
     {
         auto toplevel = view->toplevel();
 
         toplevel->store_data(std::make_unique<wf::simple_decorator_t>(view,
             joined_views.matches(view) || app_asks_to_join(view->get_app_id()),
-            unified_views.matches(view)));
+            is_unified_view(view)));
         auto deco     = toplevel->get_data<wf::simple_decorator_t>();
         auto& pending = toplevel->pending();
         pending.margins = deco->get_margins(pending);
