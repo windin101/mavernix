@@ -109,6 +109,7 @@ APP_ALIASES = {
     "preferences-desktop-display.png": ("video-display.png", "computer.png"),
     "com.apple.iChat.png": ("com.apple.MobileSMS.png", "internet-chat.png"),
     "hwinfo.png": ("com.apple.SystemProfiler.png", "computer.png", "video-display.png"),
+    "tmog-task-manager.png": ("utilities-system-monitor.png",),
 }
 
 PLACES_ALIASES = {

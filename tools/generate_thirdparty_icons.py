@@ -46,6 +46,9 @@ APPS: list[tuple[str, str, list[str]]] = [
     ("antigravity", "antigravity", ["antigravity-ide"]),
     ("mavernix-news", "mavernix-news", ["internet-news-reader", "news"]),
     ("google-chrome", "google-chrome", ["chrome", "google-chrome-stable", "com.google.Chrome"]),
+    ("nordvpn", "nordvpn", ["nordvpn-gui", "nordvpn_nordvpn-gui"]),
+    ("filelight", "filelight", ["org.kde.filelight"]),
+    ("kdeconnect", "kdeconnect", ["org.kde.kdeconnect", "org.kde.kdeconnect.app"]),
 ]
 
 # Era-scoped icons: only rendered & installed for the specified eras so newer
@@ -1632,6 +1635,388 @@ def render_launchpad_retro(era: str) -> str:
     return svg_wrap(body, defs)
 
 
+def _nordvpn_peaks_svg(fill: str, extra_style: str = "", scale: float = 1.0, cy: float = 128.0) -> str:
+    """Iconic 3-peak alpine crest silhouette centered around (128, cy)."""
+    # Drawn in a local 256x256 space around (128, 128) and scaled cleanly.
+    path = (
+        "M 56,162 "
+        "L 92,102 L 106,122 L 128,82 L 150,122 L 164,102 L 200,162 "
+        "L 170,152 L 158,130 L 146,144 L 128,112 L 110,144 L 98,130 L 86,152 Z"
+    )
+    # Better crisp NordVPN-style faceted mountain silhouette (flat bottom arch cut).
+    mountain = (
+        "M 56,154 "
+        "C 66,118 82,98 92,98 L 104,116 L 128,74 L 152,116 L 164,98 "
+        "C 174,98 190,118 200,154 "
+        "L 180,144 L 162,116 L 150,136 L 128,100 L 106,136 L 94,116 L 76,144 Z"
+    )
+    tf = f' transform="translate(128,{cy:.1f}) scale({scale:.3f}) translate(-128,-128)"' if scale != 1.0 or cy != 128.0 else ""
+    return f'<path d="{mountain}" fill="{fill}"{extra_style}{tf}/>'
+
+
+def render_nordvpn(era: str) -> str:
+    if era == "tiger":
+        defs = (
+            '<linearGradient id="nvbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#64cfff"/>'
+            '<stop offset="48%" stop-color="#1278ef"/>'
+            '<stop offset="100%" stop-color="#0840ad"/></linearGradient>'
+            '<linearGradient id="nvgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.72"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.36)
+            + shadow_filter("gsh", dy=2.5, std=2.5, opacity=0.32)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="102" fill="url(#nvbg)" stroke="#07348f" stroke-width="2.5"/>'
+            '</g>'
+            '<ellipse cx="128" cy="76" rx="76" ry="38" fill="url(#nvgl)"/>'
+            f'<g filter="url(#gsh)">{_nordvpn_peaks_svg("#ffffff", scale=1.08, cy=136)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "snow-leopard":
+        defs = (
+            '<linearGradient id="nvring" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#f3f4f6"/>'
+            '<stop offset="50%" stop-color="#9ca3af"/>'
+            '<stop offset="100%" stop-color="#4b5563"/></linearGradient>'
+            '<linearGradient id="nvbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#4f9eff"/>'
+            '<stop offset="50%" stop-color="#1e62d8"/>'
+            '<stop offset="100%" stop-color="#0b2f7d"/></linearGradient>'
+            '<linearGradient id="nvgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.58"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.38)
+            + shadow_filter("gsh", dy=2.5, std=2.5, opacity=0.35)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="104" fill="url(#nvring)" stroke="#374151" stroke-width="2"/>'
+            '<circle cx="128" cy="128" r="91" fill="url(#nvbg)" stroke="#08245f" stroke-width="2"/>'
+            '</g>'
+            '<ellipse cx="128" cy="82" rx="68" ry="34" fill="url(#nvgl)"/>'
+            f'<g filter="url(#gsh)">{_nordvpn_peaks_svg("#ffffff", scale=1.00, cy=134)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mountain-lion":
+        defs = (
+            '<linearGradient id="nvbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#5d9dff"/>'
+            '<stop offset="52%" stop-color="#2c63dc"/>'
+            '<stop offset="100%" stop-color="#163a96"/></linearGradient>'
+            '<linearGradient id="nvgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.34"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.38)
+            + shadow_filter("gsh", dy=3, std=3, opacity=0.34)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<rect x="28" y="28" width="200" height="200" rx="44" fill="url(#nvbg)" stroke="#122d73" stroke-width="2.5"/>'
+            '</g>'
+            '<rect x="30" y="30" width="196" height="90" rx="42" fill="url(#nvgl)"/>'
+            f'<g filter="url(#gsh)">{_nordvpn_peaks_svg("#ffffff", scale=1.06, cy=136)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mojave":
+        defs = (
+            '<linearGradient id="nvbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#5696ff"/>'
+            '<stop offset="100%" stop-color="#2b5ee0"/></linearGradient>'
+            + shadow_filter("sh", dy=5, std=5.5, opacity=0.32)
+            + shadow_filter("gsh", dy=2, std=2, opacity=0.20)
+        )
+        body = (
+            '<g filter="url(#sh)"><circle cx="128" cy="128" r="102" fill="url(#nvbg)"/></g>'
+            f'<g filter="url(#gsh)">{_nordvpn_peaks_svg("#ffffff", scale=1.08, cy=136)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "big-sur":
+        defs, bg = bigsur_base_defs("#5496ff", "#1f4ed8")
+        defs += shadow_filter("gsh", dy=2.5, std=3, opacity=0.24)
+        body = (
+            bg
+            + '<circle cx="128" cy="128" r="76" fill="#ffffff" fill-opacity="0.14"/>'
+            + f'<g filter="url(#gsh)">{_nordvpn_peaks_svg("#ffffff", scale=1.02, cy=136)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    # golden-gate (Liquid Glass)
+    defs, bg = goldengate_base_defs("#67c8ff", "#2563eb", "#172554")
+    body = (
+        bg
+        + '<circle cx="128" cy="128" r="76" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.8"/>'
+        + f'<g filter="url(#gsh)">{_nordvpn_peaks_svg("url(#ggfrost)", scale=1.04, cy=136)}</g>'
+    )
+    return svg_wrap(body, defs)
+
+
+def _arc_wedge_path(cx: float, cy: float, r_in: float, r_out: float, a0_deg: float, a1_deg: float) -> str:
+    a0 = math.radians(a0_deg)
+    a1 = math.radians(a1_deg)
+    large = 1 if (a1_deg - a0_deg) > 180 else 0
+    x0o, y0o = cx + r_out * math.cos(a0), cy + r_out * math.sin(a0)
+    x1o, y1o = cx + r_out * math.cos(a1), cy + r_out * math.sin(a1)
+    x1i, y1i = cx + r_in * math.cos(a1), cy + r_in * math.sin(a1)
+    x0i, y0i = cx + r_in * math.cos(a0), cy + r_in * math.sin(a0)
+    return (
+        f"M {x0o:.2f},{y0o:.2f} "
+        f"A {r_out:.2f},{r_out:.2f} 0 {large} 1 {x1o:.2f},{y1o:.2f} "
+        f"L {x1i:.2f},{y1i:.2f} "
+        f"A {r_in:.2f},{r_in:.2f} 0 {large} 0 {x0i:.2f},{y0i:.2f} Z"
+    )
+
+
+def _filelight_sunburst_svg(scale: float = 1.0, stroke_c: str = "#ffffff", stroke_w: float = 2.4, opacity: float = 1.0) -> str:
+    # Inner ring wedges (r=28..56)
+    inner = [
+        (-90, 22, "#14b8a6"),
+        (22, 118, "#0ea5e9"),
+        (118, 206, "#f59e0b"),
+        (206, 270, "#8b5cf6"),
+    ]
+    # Outer ring wedges (r=59..86)
+    outer = [
+        (-90, -24, "#2dd4bf"),
+        (-24, 22, "#0d9488"),
+        (22, 74, "#38bdf8"),
+        (74, 118, "#0284c7"),
+        (118, 172, "#fbbf24"),
+        (172, 206, "#f43f5e"),
+        (206, 244, "#a78bfa"),
+    ]
+    parts = [
+        f'<path d="{_arc_wedge_path(128, 128, 28, 56, a0, a1)}" fill="{col}" stroke="{stroke_c}" stroke-width="{stroke_w}"/>'
+        for a0, a1, col in inner
+    ] + [
+        f'<path d="{_arc_wedge_path(128, 128, 59, 86, a0, a1)}" fill="{col}" stroke="{stroke_c}" stroke-width="{stroke_w}"/>'
+        for a0, a1, col in outer
+    ]
+    parts.append(f'<circle cx="128" cy="128" r="24" fill="#f8fafc" stroke="{stroke_c}" stroke-width="{stroke_w}"/>')
+    tf = f' transform="translate(128,128) scale({scale:.3f}) translate(-128,-128)"' if scale != 1.0 else ""
+    op = f' opacity="{opacity:.2f}"' if opacity != 1.0 else ""
+    return f'<g{tf}{op}>{"".join(parts)}</g>'
+
+
+def render_filelight(era: str) -> str:
+    if era == "tiger":
+        defs = (
+            '<linearGradient id="flbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/>'
+            '<stop offset="100%" stop-color="#cfd8e6"/></linearGradient>'
+            '<linearGradient id="flgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.78"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.35)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="102" fill="url(#flbg)" stroke="#94a3b8" stroke-width="2.5"/>'
+            '</g>'
+            + _filelight_sunburst_svg(scale=0.98, stroke_c="#ffffff", stroke_w=2.6)
+            + '<ellipse cx="128" cy="76" rx="74" ry="34" fill="url(#flgl)"/>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "snow-leopard":
+        defs = (
+            '<linearGradient id="flring" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#f3f4f6"/>'
+            '<stop offset="50%" stop-color="#9ca3af"/>'
+            '<stop offset="100%" stop-color="#4b5563"/></linearGradient>'
+            '<linearGradient id="flbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/>'
+            '<stop offset="100%" stop-color="#dce2ea"/></linearGradient>'
+            '<linearGradient id="flgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.60"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.36)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="104" fill="url(#flring)" stroke="#374151" stroke-width="2"/>'
+            '<circle cx="128" cy="128" r="91" fill="url(#flbg)" stroke="#64748b" stroke-width="1.5"/>'
+            '</g>'
+            + _filelight_sunburst_svg(scale=0.91, stroke_c="#ffffff", stroke_w=2.4)
+            + '<ellipse cx="128" cy="82" rx="66" ry="30" fill="url(#flgl)"/>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mountain-lion":
+        defs = (
+            '<linearGradient id="flbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#f8fafc"/>'
+            '<stop offset="100%" stop-color="#cbd5e1"/></linearGradient>'
+            '<linearGradient id="flgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.52"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.36)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="102" fill="url(#flbg)" stroke="#94a3b8" stroke-width="2.5"/>'
+            '</g>'
+            + _filelight_sunburst_svg(scale=0.96, stroke_c="#f1f5f9", stroke_w=2.5)
+            + '<ellipse cx="128" cy="78" rx="70" ry="30" fill="url(#flgl)"/>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mojave":
+        defs = (
+            '<linearGradient id="flbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#ffffff"/>'
+            '<stop offset="100%" stop-color="#e2e8f0"/></linearGradient>'
+            + shadow_filter("sh", dy=5, std=5.5, opacity=0.28)
+        )
+        body = (
+            '<g filter="url(#sh)"><circle cx="128" cy="128" r="102" fill="url(#flbg)"/></g>'
+            + _filelight_sunburst_svg(scale=0.96, stroke_c="#ffffff", stroke_w=2.8)
+        )
+        return svg_wrap(body, defs)
+
+    if era == "big-sur":
+        defs, bg = bigsur_base_defs("#f8fafc", "#dce3ee")
+        body = bg + _filelight_sunburst_svg(scale=0.90, stroke_c="#f1f5f9", stroke_w=2.8)
+        return svg_wrap(body, defs)
+
+    # golden-gate (Liquid Glass)
+    defs, bg = goldengate_base_defs("#e0f2fe", "#93c5fd", "#3b82f6", clear_glass=True)
+    body = (
+        bg
+        + '<circle cx="128" cy="128" r="84" fill="#ffffff" fill-opacity="0.32" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>'
+        + f'<g filter="url(#gsh)">{_filelight_sunburst_svg(scale=0.88, stroke_c="#ffffff", stroke_w=2.8, opacity=0.94)}</g>'
+    )
+    return svg_wrap(body, defs)
+
+
+def _kdeconnect_glyph_svg(phone_fill: str, screen_fill: str, wave_stroke: str, scale: float = 1.0, cy: float = 128.0) -> str:
+    """Connected smartphone + wireless sync arcs centered around (128, cy)."""
+    tf = f' transform="translate(128,{cy:.1f}) scale({scale:.3f}) translate(-128,-128)"' if scale != 1.0 or cy != 128.0 else ""
+    return (
+        f'<g{tf}>'
+        # Smartphone body (slightly left of center so wireless arcs balance the composition)
+        f'<rect x="74" y="64" width="78" height="128" rx="15" fill="{phone_fill}"/>'
+        f'<rect x="83" y="80" width="60" height="90" rx="6" fill="{screen_fill}"/>'
+        f'<circle cx="113" cy="181" r="4.5" fill="{screen_fill}"/>'
+        f'<rect x="103" y="71" width="20" height="3.2" rx="1.6" fill="{screen_fill}"/>'
+        # Wireless sync / continuity arcs on the right
+        f'<path d="M 164,114 A 24,24 0 0 1 164,142" fill="none" stroke="{wave_stroke}" stroke-width="8" stroke-linecap="round"/>'
+        f'<path d="M 178,99 A 44,44 0 0 1 178,157" fill="none" stroke="{wave_stroke}" stroke-width="8" stroke-linecap="round" stroke-opacity="0.88"/>'
+        f'<path d="M 192,85 A 64,64 0 0 1 192,171" fill="none" stroke="{wave_stroke}" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.70"/>'
+        # Little signal dot inside the screen
+        f'<circle cx="113" cy="125" r="10" fill="{phone_fill}" fill-opacity="0.90"/>'
+        f'<circle cx="113" cy="125" r="4.5" fill="{screen_fill}"/>'
+        f'</g>'
+    )
+
+
+def render_kdeconnect(era: str) -> str:
+    if era == "tiger":
+        defs = (
+            '<linearGradient id="kcbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#6ef0e2"/>'
+            '<stop offset="48%" stop-color="#14a4c4"/>'
+            '<stop offset="100%" stop-color="#0a5896"/></linearGradient>'
+            '<linearGradient id="kcgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.74"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.36)
+            + shadow_filter("gsh", dy=2.5, std=2.5, opacity=0.32)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="102" fill="url(#kcbg)" stroke="#084478" stroke-width="2.5"/>'
+            '</g>'
+            '<ellipse cx="128" cy="76" rx="76" ry="38" fill="url(#kcgl)"/>'
+            f'<g filter="url(#gsh)">{_kdeconnect_glyph_svg("#ffffff", "#0d74a8", "#ffffff", scale=1.00, cy=128)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "snow-leopard":
+        defs = (
+            '<linearGradient id="kcring" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#f3f4f6"/>'
+            '<stop offset="50%" stop-color="#9ca3af"/>'
+            '<stop offset="100%" stop-color="#4b5563"/></linearGradient>'
+            '<linearGradient id="kcbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#4de0cf"/>'
+            '<stop offset="52%" stop-color="#1282b8"/>'
+            '<stop offset="100%" stop-color="#0b3c70"/></linearGradient>'
+            '<linearGradient id="kcgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.58"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.38)
+            + shadow_filter("gsh", dy=2.5, std=2.5, opacity=0.34)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<circle cx="128" cy="128" r="104" fill="url(#kcring)" stroke="#374151" stroke-width="2"/>'
+            '<circle cx="128" cy="128" r="91" fill="url(#kcbg)" stroke="#08305a" stroke-width="2"/>'
+            '</g>'
+            '<ellipse cx="128" cy="82" rx="68" ry="34" fill="url(#kcgl)"/>'
+            f'<g filter="url(#gsh)">{_kdeconnect_glyph_svg("#ffffff", "#0f5e8c", "#ffffff", scale=0.92, cy=128)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mountain-lion":
+        defs = (
+            '<linearGradient id="kcbg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#43d6c6"/>'
+            '<stop offset="54%" stop-color="#118ab2"/>'
+            '<stop offset="100%" stop-color="#0b4e7a"/></linearGradient>'
+            '<linearGradient id="kcgl" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0%" stop-color="#fff" stop-opacity="0.34"/>'
+            '<stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            + shadow_filter("sh", dy=6, std=6.5, opacity=0.38)
+            + shadow_filter("gsh", dy=3, std=3, opacity=0.34)
+        )
+        body = (
+            '<g filter="url(#sh)">'
+            '<rect x="28" y="28" width="200" height="200" rx="44" fill="url(#kcbg)" stroke="#093d61" stroke-width="2.5"/>'
+            '</g>'
+            '<rect x="30" y="30" width="196" height="90" rx="42" fill="url(#kcgl)"/>'
+            f'<g filter="url(#gsh)">{_kdeconnect_glyph_svg("#ffffff", "#0d6990", "#ffffff", scale=0.98, cy=128)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "mojave":
+        defs = (
+            '<linearGradient id="kcbg" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#38d2b0"/>'
+            '<stop offset="100%" stop-color="#0d84d6"/></linearGradient>'
+            + shadow_filter("sh", dy=5, std=5.5, opacity=0.32)
+            + shadow_filter("gsh", dy=2, std=2, opacity=0.22)
+        )
+        body = (
+            '<g filter="url(#sh)"><circle cx="128" cy="128" r="102" fill="url(#kcbg)"/></g>'
+            f'<g filter="url(#gsh)">{_kdeconnect_glyph_svg("#ffffff", "#0f8ab8", "#ffffff", scale=0.98, cy=128)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    if era == "big-sur":
+        defs, bg = bigsur_base_defs("#34d399", "#0284c7")
+        defs += shadow_filter("gsh", dy=2.5, std=3, opacity=0.26)
+        body = (
+            bg
+            + f'<g filter="url(#gsh)">{_kdeconnect_glyph_svg("#ffffff", "#0f766e", "#ffffff", scale=0.96, cy=128)}</g>'
+        )
+        return svg_wrap(body, defs)
+
+    # golden-gate (Liquid Glass)
+    defs, bg = goldengate_base_defs("#5eead4", "#0ea5e9", "#1d4ed8")
+    body = (
+        bg
+        + f'<g filter="url(#gsh)">{_kdeconnect_glyph_svg("url(#ggfrost)", "#0f172a", "#ffffff", scale=0.96, cy=128)}</g>'
+    )
+    return svg_wrap(body, defs)
+
+
 def render_svg(app: str, era: str) -> str:
     if app in ADOBE_SPECS:
         return render_adobe(app, era)
@@ -1655,6 +2040,12 @@ def render_svg(app: str, era: str) -> str:
         return render_chrome(era)
     if app == "launchpad-retro":
         return render_launchpad_retro(era)
+    if app == "nordvpn":
+        return render_nordvpn(era)
+    if app == "filelight":
+        return render_filelight(era)
+    if app == "kdeconnect":
+        return render_kdeconnect(era)
     raise ValueError(f"unknown app: {app}")
 
 

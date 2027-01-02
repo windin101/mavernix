@@ -106,7 +106,7 @@ ICON_MAP: dict[str, list[tuple[str, list[str]]]] = {
         ("apps", ["accessories-dictionary", "calibre", "book"]),
     ],
     "activity monitor": [
-        ("apps", ["utilities-system-monitor", "org.kde.plasma-systemmonitor", "gnome-system-monitor"]),
+        ("apps", ["utilities-system-monitor", "org.kde.plasma-systemmonitor", "gnome-system-monitor", "tmog-task-manager"]),
     ],
     "disk utility": [
         ("apps", ["org.gnome.DiskUtility", "drive-harddisk", "partitionmanager", "gparted"]),
