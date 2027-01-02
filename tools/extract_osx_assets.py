@@ -31,7 +31,7 @@ DEFAULT_OSX_DIR = Path("/mnt/storage/Software/Operating Systems/OSX")
 
 WANTED_PATTERNS = ("*.icns", "*Info.plist", "*.aif", "*.aiff", "*.caf")
 
-TIGER_CD1_PACKAGES = ["BaseSystem.pkg", "Essentials.pkg"]
+TIGER_CD1_PACKAGES = ["Essentials.pkg"]
 TIGER_CD2_PACKAGES = [
     "AdditionalEssentials.pkg",
     "AddressBook.pkg",
@@ -41,6 +41,7 @@ TIGER_CD2_PACKAGES = [
     "iTunes.pkg",
     "Mail.pkg",
     "MediaFiles.pkg",
+    "MigrationAssistant.pkg",
     "Safari.pkg",
 ]
 
@@ -49,6 +50,10 @@ SNOW_LEOPARD_PACKAGES = [
     "Essentials.pkg",
     "AdditionalEssentials.pkg",
     "AddressBook.pkg",
+    "Automator.pkg",
+    "BootCamp.pkg",
+    "BSD.pkg",
+    "DVDPlayer.pkg",
     "iCal.pkg",
     "iChat.pkg",
     "iTunes.pkg",
@@ -58,14 +63,21 @@ SNOW_LEOPARD_PACKAGES = [
 ]
 
 LION_PACKAGES = [
+    "BaseSystemBinaries.pkg",
+    "BaseSystemResources.pkg",
+    "BSD.pkg",
     "Essentials.pkg",
     "AdditionalEssentials.pkg",
     "AddressBook.pkg",
+    "Automator.pkg",
+    "BootCamp.pkg",
+    "DVDPlayer.pkg",
     "iCal.pkg",
     "iChat.pkg",
     "iTunes.pkg",
     "Mail.pkg",
     "MediaFiles.pkg",
+    "MigrationAssistant.pkg",
     "Safari.pkg",
 ]
 
@@ -95,6 +107,16 @@ APP_ALIASES = {
     "input-touchpad.png": ("input-mouse.png", "input-keyboard.png", "preferences-desktop-keyboard.png"),
     "applications-other.png": ("folder-applications.png", "system-file-manager.png", "preferences-system.png"),
     "preferences-desktop-display.png": ("video-display.png", "computer.png"),
+    "com.apple.iChat.png": ("com.apple.MobileSMS.png", "internet-chat.png"),
+    "hwinfo.png": ("com.apple.SystemProfiler.png", "computer.png", "video-display.png"),
+}
+
+PLACES_ALIASES = {
+    "folder-downloads.png": ("folder-download.png", "folder.png"),
+    "folder-download.png": ("folder.png",),
+    "folder-network.png": ("network-workgroup.png",),
+    "folder-root.png": ("../devices/drive-harddisk-root.png", "folder.png"),
+    "folder-open.png": ("folder.png",),
 }
 
 # Explicit Tiger 10.4 .prefPane icons where 128x128 is a white Finder
@@ -136,7 +158,14 @@ CLASSIC_APP_LINKS = {
     "Applications/Messages.app": "iChat.app",
     "Applications/Notes.app": "Stickies.app",
     "Applications/Utilities/Screenshot.app": "Grab.app",
+    "Applications/Utilities/System Profiler.app": "System Information.app",
+    "System/Library/CoreServices/Archive Utility.app": "BOMArchiveHelper.app",
     "System/Library/PreferencePanes/PrintAndScan.prefPane": "PrintAndFax.prefPane",
+}
+
+CORETYPES_ICON_FALLBACKS = {
+    "UtilitiesFolder.icns": "UtilitiesFolderIcon.icns",
+    "OpenFolderIcon.icns": "GenericFolderIcon.icns",
 }
 
 PREFPANE_ICON_FALLBACKS = {
@@ -181,11 +210,11 @@ def _sanitize_extracted_tree(root_dir: Path) -> None:
                     dirnames.remove(name)
 
 
-def run_7z_extract(archive: Path, dest: Path, patterns: list[str]) -> None:
+def run_7z_extract(archive: Path, dest: Path, patterns: list[str], *, recursive: bool = False) -> None:
     archive = archive.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     safe_patterns = [_validate_archive_pattern(p) for p in patterns]
-    cmd = ["7z", "x", "-y", f"-o{dest}", "--", str(archive), *safe_patterns]
+    cmd = ["7z", "x", "-y", *(["-r"] if recursive else []), f"-o{dest}", "--", str(archive), *safe_patterns]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode not in (0, 1):
         # Return code 1 can be non-fatal warnings in 7z; check if anything fatal happened.
@@ -268,6 +297,14 @@ def apply_classic_compat(root_dir: Path) -> None:
             candidates = sorted(pane_dir.glob("*.icns"))
             if candidates:
                 os.symlink(candidates[0].name, icns_path)
+
+    coretypes_dir = root_dir / "System" / "Library" / "CoreServices" / "CoreTypes.bundle" / "Contents" / "Resources"
+    if coretypes_dir.is_dir():
+        for dst_name, src_name in CORETYPES_ICON_FALLBACKS.items():
+            dst_path = coretypes_dir / dst_name
+            src_path = coretypes_dir / src_name
+            if not dst_path.exists() and src_path.exists():
+                os.symlink(src_name, dst_path)
 
     # Also ensure any .aif alert sounds in System/Library/Sounds are visible as .aiff for make_sounds.py.
     sounds_dir = root_dir / "System" / "Library" / "Sounds"
@@ -370,6 +407,24 @@ def post_process_icon_theme(icon_dir: Path, inherits: list[str], theme_name: str
                             break
                     if linked:
                         break
+
+    # Populate missing places aliases (e.g. folder-downloads, folder-network, folder-root).
+    for _ in range(2):
+        for size_dir in sorted(icon_dir.glob("*x*")):
+            if not size_dir.is_dir():
+                continue
+            places_dir = size_dir / "places"
+            if not places_dir.is_dir():
+                continue
+            for alias_name, targets in PLACES_ALIASES.items():
+                alias_path = places_dir / alias_name
+                if alias_path.exists() or alias_path.is_symlink():
+                    continue
+                for cand in targets:
+                    if (places_dir / cand).exists():
+                        os.symlink(cand, alias_path)
+                        aliases_added += 1
+                        break
     return aliases_added
 
 
@@ -432,11 +487,28 @@ def extract_tiger(osx_dir: Path, data_home: Path) -> None:
         print("  reading Tiger CD 1...")
         run_7z_extract(cd1, pkgs_tmp / "cd1", cd1_patterns)
 
+        # Tiger CD1 ships CoreTypes.bundle and core Utilities (Disk Utility, System Profiler, Installer)
+        # directly on the disc tree outside Essentials.pkg.
+        print("  extracting Tiger CD 1 CoreTypes.bundle and Applications/Utilities...")
+        cd1_live = td_path / "cd1_live"
+        run_7z_extract(cd1, cd1_live, [
+            "Mac OS X Install Disc 1/System/Library/CoreServices/CoreTypes.bundle",
+            "Mac OS X Install Disc 1/Applications/Utilities",
+        ])
+        _sanitize_extracted_tree(cd1_live)
+        cd1_root = cd1_live / "Mac OS X Install Disc 1"
+        if cd1_root.is_dir():
+            for child in cd1_root.iterdir():
+                dest = root / child.name
+                if child.is_dir():
+                    shutil.copytree(child, dest, dirs_exist_ok=True, symlinks=True)
+                else:
+                    shutil.copy2(child, dest)
+
         cd2_patterns = [f"Mac OS X Install Disc 2/Packages/{p}/Contents/Archive.pax.gz" for p in TIGER_CD2_PACKAGES]
         print("  reading Tiger CD 2...")
         run_7z_extract(cd2, pkgs_tmp / "cd2", cd2_patterns)
 
-        # Fallback: also grab System/Library/CoreServices/CoreTypes.bundle icons directly from CD1 if present
         pax_files = sorted(pkgs_tmp.rglob("Archive.pax.gz"))
         print(f"  unpacking {len(pax_files)} Archive.pax.gz payloads...")
         for pax in pax_files:
@@ -628,7 +700,7 @@ def extract_mountain_lion(osx_dir: Path, data_home: Path) -> None:
         if base_dmgs:
             print("  mining BaseSystem.dmg for icons/sounds...")
             bs_tmp = td_path / "bs"
-            run_7z_extract(base_dmgs[0], bs_tmp, list(WANTED_PATTERNS))
+            run_7z_extract(base_dmgs[0], bs_tmp, list(WANTED_PATTERNS), recursive=True)
             _sanitize_extracted_tree(bs_tmp)
             # Merge extracted BaseSystem root into work/root
             for child in bs_tmp.iterdir():
@@ -1104,6 +1176,45 @@ def build_big_sur_outputs(work: Path, out_dir: Path, data_home: Path) -> None:
     print(f"  installed sounds -> {dest_sounds}")
 
 
+def sync_catalina_safari(data_home: Path) -> int:
+    """Copy Mojave's identical Safari icon into Catalina if Catalina lacks it."""
+    mojave_dir = data_home / "mavernix" / "themes" / "mojave" / "share" / "icons" / "Mojave"
+    catalina_dir = data_home / "mavernix" / "themes" / "catalina" / "share" / "icons" / "Catalina"
+    if not mojave_dir.is_dir() or not catalina_dir.is_dir():
+        return 0
+    safari_aliases = (
+        "web-browser.png",
+        "firefox.png",
+        "chromium.png",
+        "org.mozilla.firefox.png",
+        "org.gnome.Epiphany.png",
+        "org.kde.falkon.png",
+    )
+    updated = 0
+    for size_dir in sorted(mojave_dir.glob("*x*")):
+        if not size_dir.is_dir():
+            continue
+        src = size_dir / "apps" / "com.apple.Safari.png"
+        if not src.is_file():
+            continue
+        dst_apps = catalina_dir / size_dir.name / "apps"
+        if not dst_apps.is_dir():
+            continue
+        dst_safari = dst_apps / "com.apple.Safari.png"
+        if not dst_safari.exists() and not dst_safari.is_symlink():
+            shutil.copy2(src, dst_safari)
+            updated += 1
+        if dst_safari.exists():
+            for alias in safari_aliases:
+                alias_path = dst_apps / alias
+                if not alias_path.exists() and not alias_path.is_symlink():
+                    os.symlink("com.apple.Safari.png", alias_path)
+                    updated += 1
+    if updated:
+        subprocess.run(["gtk-update-icon-cache", "-f", "-t", str(catalina_dir)], capture_output=True, text=True)
+    return updated
+
+
 def fix_installed(data_home: Path) -> None:
     targets = [
         ("MacOS-Tiger", ["MacOS-SnowLeopard", "MacOS-MountainLion", "Mojave", "Adwaita", "hicolor"]),
@@ -1123,6 +1234,8 @@ def fix_installed(data_home: Path) -> None:
     bigsur_light = data_home / "icons" / "MacOS-BigSur"
     if bigsur_light.is_dir():
         install_dark_variant(bigsur_light, data_home / "icons" / "MacOS-BigSur-dark", ["WhiteSur-dark", "Adwaita", "hicolor"])
+    synced = sync_catalina_safari(data_home)
+    print(f"  synced {synced} Catalina Safari icon entries from Mojave")
 
 
 def main() -> None:

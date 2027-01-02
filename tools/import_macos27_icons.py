@@ -70,10 +70,10 @@ ICON_MAP: dict[str, list[tuple[str, list[str]]]] = {
         ("apps", ["mavernix-app-store", "system-software-install", "org.gnome.Software", "discover", "software-store"]),
     ],
     "terminal": [
-        ("apps", ["org.kde.konsole", "foot", "utilities-terminal", "terminal", "alacritty", "kitty", "org.gnome.Terminal", "xfce4-terminal"]),
+        ("apps", ["org.kde.konsole", "foot", "utilities-terminal", "terminal", "alacritty", "kitty", "org.gnome.Terminal", "xfce4-terminal", "mavernix-terminal", "com.apple.Terminal"]),
     ],
     "safari": [
-        ("apps", ["web-browser", "internet-web-browser", "safari", "org.gnome.Epiphany"]),
+        ("apps", ["web-browser", "internet-web-browser", "safari", "org.gnome.Epiphany", "com.apple.Safari"]),
     ],
     "maps": [
         ("apps", ["mavernix-maps", "maps", "org.gnome.Maps"]),
@@ -85,22 +85,22 @@ ICON_MAP: dict[str, list[tuple[str, list[str]]]] = {
         ("apps", ["preferences-system-time", "org.gnome.clocks", "clock"]),
     ],
     "music": [
-        ("apps", ["multimedia-audio-player", "org.kde.elisa", "rhythmbox", "bandstand", "audio-player"]),
+        ("apps", ["multimedia-audio-player", "org.kde.elisa", "elisa", "rhythmbox", "bandstand", "audio-player"]),
     ],
     "photos": [
         ("apps", ["multimedia-photo-manager", "org.kde.gwenview", "shotwell", "org.gnome.Loupe", "eog"]),
     ],
     "preview": [
-        ("apps", ["org.kde.okular", "evince", "org.gnome.Papers", "document-viewer", "image-viewer"]),
+        ("apps", ["org.kde.okular", "okular", "gwenview", "evince", "org.gnome.Papers", "document-viewer", "image-viewer"]),
     ],
     "textedit": [
-        ("apps", ["mavernix-textedit", "org.kde.kate", "org.kde.kwrite", "featherpad", "org.gnome.TextEditor"]),
+        ("apps", ["mavernix-textedit", "org.kde.kate", "kate", "org.kde.kwrite", "kwrite", "featherpad", "org.gnome.TextEditor"]),
     ],
     "messages": [
-        ("apps", ["internet-chat", "chat", "im-message"]),
+        ("apps", ["internet-chat", "chat", "im-message", "com.apple.iChat", "com.apple.MobileSMS"]),
     ],
     "facetime": [
-        ("apps", ["camera-video", "video-display"]),
+        ("apps", ["camera-video", "video-display", "kamoso"]),
     ],
     "books": [
         ("apps", ["accessories-dictionary", "calibre", "book"]),
@@ -109,13 +109,13 @@ ICON_MAP: dict[str, list[tuple[str, list[str]]]] = {
         ("apps", ["utilities-system-monitor", "org.kde.plasma-systemmonitor", "gnome-system-monitor"]),
     ],
     "disk utility": [
-        ("apps", ["org.gnome.DiskUtility", "drive-harddisk", "partitionmanager"]),
+        ("apps", ["org.gnome.DiskUtility", "drive-harddisk", "partitionmanager", "gparted"]),
     ],
     "system information": [
         ("apps", ["mavernix-about", "help-about", "hwinfo", "dialog-information", "computer"]),
     ],
     "screenshot": [
-        ("apps", ["applets-screenshooter", "org.kde.spectacle", "accessories-screenshot"]),
+        ("apps", ["applets-screenshooter", "org.kde.spectacle", "spectacle", "accessories-screenshot"]),
     ],
     "console": [
         ("apps", ["utilities-log-viewer", "ksystemlog"]),
@@ -139,7 +139,7 @@ ICON_MAP: dict[str, list[tuple[str, list[str]]]] = {
         ("apps", ["dialog-password", "seahorse", "kwalletmanager"]),
     ],
     "time machine": [
-        ("apps", ["document-open-recent", "backup"]),
+        ("apps", ["document-open-recent", "backup", "timeshift"]),
     ],
     # Common CoreServices stems (matched only if present in the repo)
     "trashicon": [
@@ -314,6 +314,46 @@ def build_theme(source_root: Path, icons_root: Path) -> tuple[int, list[str]]:
     return len(seen_targets), mapped_sources + ([f"[CoreServices found: {len(coreservices_found)} files]"] if coreservices_found else [])
 
 
+def apply_aliases_to_existing(icons_root: Path) -> int:
+    """Create missing symlinks from ICON_MAP in an already-installed GoldenGate theme."""
+    light_dir = icons_root / "GoldenGate"
+    if not light_dir.is_dir():
+        raise SystemExit(f"import_macos27_icons: GoldenGate not installed at {light_dir}")
+    added = 0
+    for _apple_key, targets in ICON_MAP.items():
+        for cat, names in targets:
+            cat_dir = light_dir / cat
+            if not cat_dir.is_dir():
+                continue
+            for sz in SIZES:
+                sz_dir = cat_dir / f"{sz}x{sz}"
+                if not sz_dir.is_dir():
+                    continue
+                # Pick an existing real PNG (or valid symlink target) in this name group.
+                source_name = None
+                for name in names:
+                    cand = sz_dir / f"{name}.png"
+                    if cand.is_file() and not cand.is_symlink():
+                        source_name = cand.name
+                        break
+                if source_name is None:
+                    for name in names:
+                        cand = sz_dir / f"{name}.png"
+                        if cand.exists():
+                            source_name = cand.resolve().name
+                            break
+                if source_name is None or not (sz_dir / source_name).exists():
+                    continue
+                for name in names:
+                    link_path = sz_dir / f"{name}.png"
+                    if link_path.exists() or link_path.is_symlink():
+                        continue
+                    os.symlink(source_name, link_path)
+                    added += 1
+    subprocess.run(["gtk-update-icon-cache", "-f", "-t", str(light_dir)], capture_output=True, text=True)
+    return added
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--source", type=Path, help="Local checkout of zagnut531/macOS-27-Icons")
@@ -325,7 +365,14 @@ def main() -> None:
         help="Destination icon themes directory",
     )
     parser.add_argument("--keep-source", action="store_true", help="Keep temporary clone instead of removing it")
+    parser.add_argument("--apply-aliases", action="store_true",
+                        help="Add missing ICON_MAP symlinks to an already-installed GoldenGate theme without cloning")
     args = parser.parse_args()
+
+    if args.apply_aliases:
+        added = apply_aliases_to_existing(args.icons_dir)
+        print(f"Added {added} aliases in {args.icons_dir / 'GoldenGate'}")
+        return
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
     source_root = args.source
