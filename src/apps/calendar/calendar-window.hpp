@@ -70,6 +70,8 @@ class CalendarWindow : public QMainWindow
     void selectEvent(const QString& calendarId, const QString& eventId);
 
     void rebuildCalendarsList();
+    void updateEventPopover();
+    void showAddLocalCalendarDialog();
     void rebuildMiniCalendar();
     void rebuildAllViews();
     void rebuildSidebarAgenda();
@@ -114,6 +116,7 @@ class CalendarWindow : public QMainWindow
     QSet<QString> m_hiddenCalendars;
     QString m_selectedEventCalId;
     QString m_selectedEventId;
+    bool m_localGroupExpanded = true;
     bool m_googleGroupExpanded = true;
     bool m_msGroupExpanded = true;
     bool m_pendingScrollToWorkday = true;
@@ -127,10 +130,20 @@ class CalendarWindow : public QMainWindow
     QFrame* m_toolbar = nullptr;
     QFrame* m_subHeader = nullptr;
     QToolButton* m_sidebarToggleBtn = nullptr;
+    QToolButton* m_localGroupBtn = nullptr;
+    QListWidget* m_localCalendarsList = nullptr;
     QToolButton* m_googleGroupBtn = nullptr;
     QListWidget* m_calendarsList = nullptr;
     QToolButton* m_msGroupBtn = nullptr;
     QListWidget* m_msCalendarsList = nullptr;
+    QFrame* m_eventPopover = nullptr;
+    QLabel* m_popoverDot = nullptr;
+    QLabel* m_popoverTitle = nullptr;
+    QLabel* m_popoverTime = nullptr;
+    QLabel* m_popoverLocation = nullptr;
+    QLabel* m_popoverNotes = nullptr;
+    QPushButton* m_popoverEditBtn = nullptr;
+    QPushButton* m_popoverDeleteBtn = nullptr;
     MiniMonthWidget* m_miniCalendar = nullptr;
     QLabel* m_sidebarDayHeading = nullptr;
     QListWidget* m_sidebarAgendaList = nullptr;

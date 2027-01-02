@@ -4,14 +4,20 @@
 
 #include <QBuffer>
 #include <QDate>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QUuid>
 
 #include <algorithm>
 #include <cstring>
@@ -214,6 +220,22 @@ QJsonObject buildGraphAddress(const ContactsApiUtil::PostalAddress& pa)
 
 namespace ContactsApiUtil
 {
+
+bool isLocalId(const QString& id)
+{
+    return id.startsWith(QLatin1String(kLocalIdPrefix));
+}
+
+QString makeLocalId(const QString& rawId)
+{
+    if (rawId.isEmpty()) return {};
+    return isLocalId(rawId) ? rawId : (QLatin1String(kLocalIdPrefix) + rawId);
+}
+
+QString stripLocalIdPrefix(const QString& id)
+{
+    return isLocalId(id) ? id.mid(static_cast<qsizetype>(std::strlen(kLocalIdPrefix))) : id;
+}
 
 bool isMicrosoftId(const QString& id)
 {
@@ -1134,8 +1156,214 @@ QString sectionLetter(const ContactDetail& contact, bool sortByLastName)
 
 ContactsClient::ContactsClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    m_localStorePath = QDir(dataDir).filePath(QStringLiteral("mavernix/contacts-local.json"));
+    m_localPhotosDir = QDir(dataDir).filePath(QStringLiteral("mavernix/contact-photos"));
+    loadLocalStore();
+    mergeLocalIntoCurrent();
+
     connect(&m_tokenStore, &GoogleTokenStore::accountChanged, this, &ContactsClient::refresh);
     connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, &ContactsClient::refresh);
+}
+
+void ContactsClient::setLocalStorePath(const QString& path)
+{
+    m_localStorePath = path;
+    m_localPhotosDir = QDir(QFileInfo(path).absolutePath()).filePath(QStringLiteral("contact-photos"));
+    loadLocalStore();
+    mergeLocalIntoCurrent();
+    emit dataChanged();
+}
+
+namespace
+{
+
+QJsonObject contactToJson(const ContactsApiUtil::ContactDetail& c)
+{
+    QJsonArray emails, phones, addrs, urls, rels, groups;
+    for (const auto& lv : c.typedEmails) emails.append(QJsonObject{{QStringLiteral("l"), lv.label}, {QStringLiteral("v"), lv.value}});
+    for (const auto& lv : c.typedPhones) phones.append(QJsonObject{{QStringLiteral("l"), lv.label}, {QStringLiteral("v"), lv.value}});
+    for (const auto& lv : c.urls) urls.append(QJsonObject{{QStringLiteral("l"), lv.label}, {QStringLiteral("v"), lv.value}});
+    for (const auto& lv : c.relatedNames) rels.append(QJsonObject{{QStringLiteral("l"), lv.label}, {QStringLiteral("v"), lv.value}});
+    for (const auto& a : c.typedAddresses)
+    {
+        addrs.append(QJsonObject{
+            {QStringLiteral("l"), a.label},
+            {QStringLiteral("street"), a.street},
+            {QStringLiteral("city"), a.city},
+            {QStringLiteral("region"), a.region},
+            {QStringLiteral("postal"), a.postalCode},
+            {QStringLiteral("country"), a.country},
+            {QStringLiteral("formatted"), a.formatted},
+        });
+    }
+    for (const QString& g : c.groupIds) groups.append(g);
+
+    return QJsonObject{
+        {QStringLiteral("resourceId"), c.resourceId},
+        {QStringLiteral("name"), c.name},
+        {QStringLiteral("givenName"), c.givenName},
+        {QStringLiteral("middleName"), c.middleName},
+        {QStringLiteral("familyName"), c.familyName},
+        {QStringLiteral("nickname"), c.nickname},
+        {QStringLiteral("organization"), c.organization},
+        {QStringLiteral("jobTitle"), c.jobTitle},
+        {QStringLiteral("department"), c.department},
+        {QStringLiteral("isCompany"), c.isCompany},
+        {QStringLiteral("notes"), c.notes},
+        {QStringLiteral("starred"), c.starred},
+        {QStringLiteral("birthdayYear"), c.birthdayYear},
+        {QStringLiteral("birthdayMonth"), c.birthdayMonth},
+        {QStringLiteral("birthdayDay"), c.birthdayDay},
+        {QStringLiteral("photoUrl"), c.photoUrl},
+        {QStringLiteral("typedEmails"), emails},
+        {QStringLiteral("typedPhones"), phones},
+        {QStringLiteral("urls"), urls},
+        {QStringLiteral("relatedNames"), rels},
+        {QStringLiteral("typedAddresses"), addrs},
+        {QStringLiteral("groupIds"), groups},
+    };
+}
+
+ContactsApiUtil::ContactDetail contactFromJson(const QJsonObject& o)
+{
+    ContactsApiUtil::ContactDetail c;
+    c.resourceId = ContactsApiUtil::makeLocalId(o.value(QStringLiteral("resourceId")).toString());
+    c.provider = ContactsApiUtil::ContactProvider::Local;
+    c.givenName = o.value(QStringLiteral("givenName")).toString();
+    c.middleName = o.value(QStringLiteral("middleName")).toString();
+    c.familyName = o.value(QStringLiteral("familyName")).toString();
+    c.nickname = o.value(QStringLiteral("nickname")).toString();
+    c.organization = o.value(QStringLiteral("organization")).toString();
+    c.jobTitle = o.value(QStringLiteral("jobTitle")).toString();
+    c.department = o.value(QStringLiteral("department")).toString();
+    c.isCompany = o.value(QStringLiteral("isCompany")).toBool(false);
+    c.name = o.value(QStringLiteral("name")).toString();
+    if (c.name.isEmpty())
+    {
+        QStringList parts;
+        if (!c.givenName.isEmpty()) parts << c.givenName;
+        if (!c.familyName.isEmpty()) parts << c.familyName;
+        c.name = parts.isEmpty() ? c.organization : parts.join(QLatin1Char(' '));
+    }
+    if (c.name.isEmpty()) c.name = QStringLiteral("Unnamed Contact");
+    c.initials = initialsFor(c.name);
+    c.color = colorForKey(c.resourceId);
+    c.notes = o.value(QStringLiteral("notes")).toString();
+    c.starred = o.value(QStringLiteral("starred")).toBool(false);
+    c.birthdayYear = o.value(QStringLiteral("birthdayYear")).toInt(0);
+    c.birthdayMonth = o.value(QStringLiteral("birthdayMonth")).toInt(0);
+    c.birthdayDay = o.value(QStringLiteral("birthdayDay")).toInt(0);
+    c.birthday = formatBirthdayDate(c.birthdayYear, c.birthdayMonth, c.birthdayDay);
+    c.photoUrl = o.value(QStringLiteral("photoUrl")).toString();
+
+    for (const auto& ev : o.value(QStringLiteral("typedEmails")).toArray())
+    {
+        const QJsonObject e = ev.toObject();
+        const QString val = e.value(QStringLiteral("v")).toString();
+        if (!val.isEmpty()) { c.typedEmails.append({e.value(QStringLiteral("l")).toString(), val}); c.emails.append(val); }
+    }
+    for (const auto& pv : o.value(QStringLiteral("typedPhones")).toArray())
+    {
+        const QJsonObject p = pv.toObject();
+        const QString val = p.value(QStringLiteral("v")).toString();
+        if (!val.isEmpty()) { c.typedPhones.append({p.value(QStringLiteral("l")).toString(), val}); c.phones.append(val); }
+    }
+    for (const auto& uv : o.value(QStringLiteral("urls")).toArray())
+    {
+        const QJsonObject u = uv.toObject();
+        const QString val = u.value(QStringLiteral("v")).toString();
+        if (!val.isEmpty()) c.urls.append({u.value(QStringLiteral("l")).toString(), val});
+    }
+    for (const auto& rv : o.value(QStringLiteral("relatedNames")).toArray())
+    {
+        const QJsonObject r = rv.toObject();
+        const QString val = r.value(QStringLiteral("v")).toString();
+        if (!val.isEmpty()) c.relatedNames.append({r.value(QStringLiteral("l")).toString(), val});
+    }
+    for (const auto& av : o.value(QStringLiteral("typedAddresses")).toArray())
+    {
+        const QJsonObject a = av.toObject();
+        ContactsApiUtil::PostalAddress pa;
+        pa.label = a.value(QStringLiteral("l")).toString();
+        pa.street = a.value(QStringLiteral("street")).toString();
+        pa.city = a.value(QStringLiteral("city")).toString();
+        pa.region = a.value(QStringLiteral("region")).toString();
+        pa.postalCode = a.value(QStringLiteral("postal")).toString();
+        pa.country = a.value(QStringLiteral("country")).toString();
+        pa.formatted = a.value(QStringLiteral("formatted")).toString();
+        c.typedAddresses.append(pa);
+        if (!pa.formatted.isEmpty()) c.addresses.append(pa.formatted);
+    }
+    for (const auto& gv : o.value(QStringLiteral("groupIds")).toArray())
+    {
+        const QString g = gv.toString();
+        if (!g.isEmpty()) c.groupIds.append(g);
+    }
+    return c;
+}
+
+} // namespace
+
+void ContactsClient::loadLocalStore()
+{
+    m_localContacts.clear();
+    m_localGroups.clear();
+    QFile f(m_localStorePath);
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) return;
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    for (const auto& gv : root.value(QStringLiteral("groups")).toArray())
+    {
+        const QJsonObject o = gv.toObject();
+        ContactsApiUtil::ContactGroup g;
+        g.groupId = ContactsApiUtil::makeLocalId(o.value(QStringLiteral("groupId")).toString());
+        g.resourceName = g.groupId;
+        g.name = o.value(QStringLiteral("name")).toString();
+        g.provider = ContactsApiUtil::ContactProvider::Local;
+        if (!g.groupId.isEmpty() && !g.name.isEmpty()) m_localGroups.append(g);
+    }
+    for (const auto& cv : root.value(QStringLiteral("contacts")).toArray())
+    {
+        const auto c = contactFromJson(cv.toObject());
+        if (!c.resourceId.isEmpty()) m_localContacts.append(c);
+    }
+}
+
+bool ContactsClient::saveLocalStore() const
+{
+    if (m_localStorePath.isEmpty()) return false;
+    QDir().mkpath(QFileInfo(m_localStorePath).absolutePath());
+    QJsonArray groups, contacts;
+    for (const auto& g : m_localGroups)
+    {
+        groups.append(QJsonObject{{QStringLiteral("groupId"), g.groupId}, {QStringLiteral("name"), g.name}});
+    }
+    for (const auto& c : m_localContacts)
+    {
+        contacts.append(contactToJson(c));
+    }
+    QSaveFile f(m_localStorePath);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(QJsonDocument(QJsonObject{{QStringLiteral("groups"), groups}, {QStringLiteral("contacts"), contacts}}).toJson(QJsonDocument::Indented));
+    return f.commit();
+}
+
+void ContactsClient::mergeLocalIntoCurrent()
+{
+    m_contacts.erase(std::remove_if(m_contacts.begin(), m_contacts.end(),
+                                    [](const auto& c) { return c.provider == ContactsApiUtil::ContactProvider::Local; }),
+                     m_contacts.end());
+    m_groups.erase(std::remove_if(m_groups.begin(), m_groups.end(),
+                                  [](const auto& g) { return g.provider == ContactsApiUtil::ContactProvider::Local; }),
+                   m_groups.end());
+    for (auto& g : m_localGroups)
+    {
+        int cnt = 0;
+        for (const auto& c : m_localContacts) if (c.groupIds.contains(g.groupId)) ++cnt;
+        g.memberCount = cnt;
+    }
+    m_contacts = m_localContacts + m_contacts;
+    m_groups = m_localGroups + m_groups;
 }
 
 QString ContactsClient::accountEmail() const
@@ -1151,6 +1379,10 @@ QString ContactsClient::accountEmail() const
 
 bool ContactsClient::canWriteContact(const QString& resourceId) const
 {
+    if (ContactsApiUtil::isLocalId(resourceId))
+    {
+        return true;
+    }
     if (ContactsApiUtil::isMicrosoftId(resourceId))
     {
         return m_msTokenStore.contactsEnabled();
@@ -1194,12 +1426,11 @@ void ContactsClient::refresh()
 
     if (!useGoogle && !useMs)
     {
-        m_contacts.clear();
-        m_groups.clear();
+        m_contacts = m_localContacts;
+        m_groups = m_localGroups;
+        emit loadingChanged(false);
         emit dataChanged();
-        emit errorOccurred((m_tokenStore.hasToken() || m_msTokenStore.hasToken())
-                               ? QStringLiteral("Contacts sync is turned off in Internet Accounts.")
-                               : QStringLiteral("No Google or Microsoft account is connected."));
+        emit statusChanged(QStringLiteral("%1 local contacts.").arg(m_contacts.size()));
         return;
     }
 
@@ -1208,8 +1439,8 @@ void ContactsClient::refresh()
 
     m_syncGeneration += 1;
     const int gen = m_syncGeneration;
-    m_accumulatedContacts.clear();
-    m_accumulatedGroups.clear();
+    m_accumulatedContacts = m_localContacts;
+    m_accumulatedGroups = m_localGroups;
     m_syncErrors.clear();
     m_pendingSyncParts = (useGoogle ? 2 : 0) + (useMs ? 2 : 0);
 
@@ -1271,7 +1502,7 @@ void ContactsClient::finishSyncPart(int generation)
               [](const ContactsApiUtil::ContactGroup& a, const ContactsApiUtil::ContactGroup& b) {
                   if (a.provider != b.provider)
                   {
-                      return a.provider == ContactsApiUtil::ContactProvider::Google;
+                      return static_cast<int>(a.provider) < static_cast<int>(b.provider);
                   }
                   return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
               });
@@ -1395,6 +1626,39 @@ void ContactsClient::createContact(const ContactsApiUtil::ContactDetail& draft,
                                    std::function<void(const QString& newResourceId)> onCreated,
                                    bool refreshAfter)
 {
+    const bool useLocal = (draft.provider == ContactsApiUtil::ContactProvider::Local) ||
+                          (!isGoogleEnabled() && !isMicrosoftEnabled()) ||
+                          (draft.provider == ContactsApiUtil::ContactProvider::Google && !m_tokenStore.hasContactsWriteScope() && !isMicrosoftEnabled());
+    if (useLocal)
+    {
+        ContactsApiUtil::ContactDetail c = draft;
+        c.resourceId = ContactsApiUtil::makeLocalId(QUuid::createUuid().toString(QUuid::Id128));
+        c.provider = ContactsApiUtil::ContactProvider::Local;
+        if (c.name.trimmed().isEmpty())
+        {
+            QStringList parts;
+            if (!c.givenName.trimmed().isEmpty()) parts << c.givenName.trimmed();
+            if (!c.familyName.trimmed().isEmpty()) parts << c.familyName.trimmed();
+            c.name = parts.isEmpty() ? c.organization.trimmed() : parts.join(QLatin1Char(' '));
+        }
+        if (c.name.isEmpty()) c.name = QStringLiteral("Unnamed Contact");
+        c.initials = initialsFor(c.name);
+        c.color = colorForKey(c.resourceId);
+        c.emails.clear();
+        for (const auto& e : c.typedEmails) if (!e.value.isEmpty()) c.emails.append(e.value);
+        c.phones.clear();
+        for (const auto& p : c.typedPhones) if (!p.value.isEmpty()) c.phones.append(p.value);
+        c.birthday = formatBirthdayDate(c.birthdayYear, c.birthdayMonth, c.birthdayDay);
+        m_localContacts.append(c);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit contactCreated(c.resourceId);
+        emit statusChanged(QStringLiteral("Contact created."));
+        emit dataChanged();
+        if (onCreated) onCreated(c.resourceId);
+        Q_UNUSED(refreshAfter);
+        return;
+    }
     const bool useMs = (draft.provider == ContactsApiUtil::ContactProvider::Microsoft) ||
                        (!isGoogleEnabled() && isMicrosoftEnabled());
     if (useMs)
@@ -1476,6 +1740,40 @@ void ContactsClient::createContact(const ContactsApiUtil::ContactDetail& draft,
 void ContactsClient::updateContact(const ContactsApiUtil::ContactDetail& updated)
 {
     if (updated.resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(updated.resourceId))
+    {
+        for (auto& c : m_localContacts)
+        {
+            if (c.resourceId == updated.resourceId)
+            {
+                const QString oldPhoto = c.photoUrl;
+                c = updated;
+                c.provider = ContactsApiUtil::ContactProvider::Local;
+                if (c.photoUrl.isEmpty()) c.photoUrl = oldPhoto;
+                if (c.name.trimmed().isEmpty())
+                {
+                    QStringList parts;
+                    if (!c.givenName.trimmed().isEmpty()) parts << c.givenName.trimmed();
+                    if (!c.familyName.trimmed().isEmpty()) parts << c.familyName.trimmed();
+                    c.name = parts.isEmpty() ? c.organization.trimmed() : parts.join(QLatin1Char(' '));
+                }
+                if (c.name.isEmpty()) c.name = QStringLiteral("Unnamed Contact");
+                c.initials = initialsFor(c.name);
+                c.color = colorForKey(c.resourceId);
+                c.emails.clear();
+                for (const auto& e : c.typedEmails) if (!e.value.isEmpty()) c.emails.append(e.value);
+                c.phones.clear();
+                for (const auto& p : c.typedPhones) if (!p.value.isEmpty()) c.phones.append(p.value);
+                c.birthday = formatBirthdayDate(c.birthdayYear, c.birthdayMonth, c.birthdayDay);
+                saveLocalStore();
+                mergeLocalIntoCurrent();
+                emit statusChanged(QStringLiteral("Contact updated."));
+                emit dataChanged();
+                return;
+            }
+        }
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(updated.resourceId))
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1534,6 +1832,17 @@ void ContactsClient::updateContact(const ContactsApiUtil::ContactDetail& updated
 void ContactsClient::deleteContact(const QString& resourceId)
 {
     if (resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(resourceId))
+    {
+        m_localContacts.erase(std::remove_if(m_localContacts.begin(), m_localContacts.end(),
+                                             [&resourceId](const auto& c) { return c.resourceId == resourceId; }),
+                              m_localContacts.end());
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Contact deleted."));
+        emit dataChanged();
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(resourceId))
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1586,6 +1895,18 @@ void ContactsClient::deleteContact(const QString& resourceId)
 
 void ContactsClient::setContactStarred(const QString& resourceId, bool starred)
 {
+    if (ContactsApiUtil::isLocalId(resourceId))
+    {
+        for (auto& c : m_localContacts)
+        {
+            if (c.resourceId == resourceId) { c.starred = starred; break; }
+        }
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(starred ? QStringLiteral("Starred.") : QStringLiteral("Unstarred."));
+        emit dataChanged();
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(resourceId))
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1639,7 +1960,9 @@ void ContactsClient::createGroup(const QString& name)
 {
     const auto provider = (m_tokenStore.contactsEnabled() && m_tokenStore.hasContactsWriteScope())
                               ? ContactsApiUtil::ContactProvider::Google
-                              : ContactsApiUtil::ContactProvider::Microsoft;
+                              : (m_msTokenStore.contactsEnabled()
+                                     ? ContactsApiUtil::ContactProvider::Microsoft
+                                     : ContactsApiUtil::ContactProvider::Local);
     createGroup(name, provider);
 }
 
@@ -1647,6 +1970,21 @@ void ContactsClient::createGroup(const QString& name, ContactsApiUtil::ContactPr
 {
     const QString trimmed = name.trimmed();
     if (trimmed.isEmpty()) return;
+    if (provider == ContactsApiUtil::ContactProvider::Local)
+    {
+        ContactsApiUtil::ContactGroup g;
+        g.groupId = ContactsApiUtil::makeLocalId(QUuid::createUuid().toString(QUuid::Id128));
+        g.resourceName = g.groupId;
+        g.name = trimmed;
+        g.provider = ContactsApiUtil::ContactProvider::Local;
+        m_localGroups.append(g);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit groupCreated(g.groupId);
+        emit statusChanged(QStringLiteral("List created."));
+        emit dataChanged();
+        return;
+    }
     if (provider == ContactsApiUtil::ContactProvider::Microsoft)
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1712,6 +2050,18 @@ void ContactsClient::renameGroup(const QString& groupId, const QString& newName,
 {
     const QString trimmed = newName.trimmed();
     if (groupId.isEmpty() || trimmed.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(groupId))
+    {
+        for (auto& g : m_localGroups)
+        {
+            if (g.groupId == groupId) { g.name = trimmed; break; }
+        }
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("List renamed."));
+        emit dataChanged();
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(groupId))
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1773,6 +2123,18 @@ void ContactsClient::renameGroup(const QString& groupId, const QString& newName,
 void ContactsClient::deleteGroup(const QString& groupId)
 {
     if (groupId.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(groupId))
+    {
+        m_localGroups.erase(std::remove_if(m_localGroups.begin(), m_localGroups.end(),
+                                           [&groupId](const auto& g) { return g.groupId == groupId; }),
+                            m_localGroups.end());
+        for (auto& c : m_localContacts) c.groupIds.removeAll(groupId);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("List deleted."));
+        emit dataChanged();
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(groupId))
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1826,6 +2188,23 @@ void ContactsClient::deleteGroup(const QString& groupId)
 void ContactsClient::modifyGroupMembership(const QString& groupId, const QString& resourceId, bool add)
 {
     if (groupId.isEmpty() || resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(groupId) && ContactsApiUtil::isLocalId(resourceId))
+    {
+        for (auto& c : m_localContacts)
+        {
+            if (c.resourceId == resourceId)
+            {
+                if (add && !c.groupIds.contains(groupId)) c.groupIds.append(groupId);
+                else if (!add) c.groupIds.removeAll(groupId);
+                break;
+            }
+        }
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(add ? QStringLiteral("Added to list.") : QStringLiteral("Removed from list."));
+        emit dataChanged();
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(groupId) || ContactsApiUtil::isMicrosoftId(resourceId))
     {
         if (ContactsApiUtil::isMicrosoftId(groupId) && ContactsApiUtil::isMicrosoftId(resourceId) && add)
@@ -1867,6 +2246,34 @@ void ContactsClient::modifyGroupMembership(const QString& groupId, const QString
 void ContactsClient::updateContactPhoto(const QString& resourceId, const QByteArray& imageBytes)
 {
     if (resourceId.isEmpty() || imageBytes.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(resourceId))
+    {
+        if (imageBytes.size() > kMaxPhotoBytes)
+        {
+            emit errorOccurred(QStringLiteral("Photo exceeds 4 MB limit."));
+            return;
+        }
+        QDir().mkpath(m_localPhotosDir);
+        const QString filePath = QDir(m_localPhotosDir).filePath(
+            ContactsApiUtil::stripLocalIdPrefix(resourceId) + QStringLiteral(".img"));
+        QSaveFile f(filePath);
+        if (!f.open(QIODevice::WriteOnly) || f.write(imageBytes) != imageBytes.size() || !f.commit())
+        {
+            emit errorOccurred(QStringLiteral("Could not save contact photo."));
+            return;
+        }
+        const QString fileUrl = QUrl::fromLocalFile(filePath).toString();
+        for (auto& c : m_localContacts)
+        {
+            if (c.resourceId == resourceId) { c.photoUrl = fileUrl; break; }
+        }
+        m_photoCache.remove(fileUrl);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Photo updated."));
+        emit dataChanged();
+        return;
+    }
     if (imageBytes.size() > kMaxPhotoBytes)
     {
         emit errorOccurred(QStringLiteral("Photo exceeds 4 MB limit."));
@@ -1936,6 +2343,28 @@ void ContactsClient::updateContactPhoto(const QString& resourceId, const QByteAr
 void ContactsClient::deleteContactPhoto(const QString& resourceId)
 {
     if (resourceId.isEmpty()) return;
+    if (ContactsApiUtil::isLocalId(resourceId))
+    {
+        for (auto& c : m_localContacts)
+        {
+            if (c.resourceId == resourceId)
+            {
+                if (c.photoUrl.startsWith(QLatin1String("file://")))
+                {
+                    const QString localPath = QUrl(c.photoUrl).toLocalFile();
+                    QFile::remove(localPath);
+                    m_photoCache.remove(c.photoUrl);
+                }
+                c.photoUrl.clear();
+                break;
+            }
+        }
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Photo removed."));
+        emit dataChanged();
+        return;
+    }
     if (ContactsApiUtil::isMicrosoftId(resourceId))
     {
         if (!ensureMicrosoftAccess()) return;
@@ -1992,6 +2421,12 @@ void ContactsClient::fetchPhoto(const QString& url, ContactsApiUtil::ContactProv
 {
     if (!done) return;
     const QUrl parsed(url);
+    if (provider == ContactsApiUtil::ContactProvider::Local && parsed.isLocalFile())
+    {
+        QPixmap pix(parsed.toLocalFile());
+        done(pix);
+        return;
+    }
     const bool isMs = (provider == ContactsApiUtil::ContactProvider::Microsoft);
     const bool allowed = isMs ? isAllowedMicrosoftPhotoUrl(parsed) : isAllowedGooglePhotoUrl(parsed);
     if (url.isEmpty() || !allowed)

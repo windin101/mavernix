@@ -115,6 +115,49 @@ struct FinderThemeSpec
     QColor minBtnColor = QColor(0xfe, 0xbc, 0x2e);
     QColor maxBtnColor = QColor(0x28, 0xc8, 0x40);
     QColor inactiveBtnColor = QColor(0xc8, 0xc8, 0xcd);
+
+    // Phase 5 Finder views, Quick Look & companion popover tokens.
+    QColor galleryBg;
+    QColor galleryStripBg;
+    QColor galleryStripBorder;
+    QColor galleryPreviewBg;
+    QColor galleryInspectorBg;
+    int galleryThumbSize = 56;
+
+    QColor viewOptionsBg;
+    QColor viewOptionsBorder;
+    QColor viewOptionsSectionText;
+    int viewOptionsRadius = 10;
+
+    QColor getInfoCardBg;
+    QColor getInfoCardBorder;
+    QColor getInfoHeaderText;
+    int getInfoCardRadius = 8;
+
+    QColor quickLookBg;
+    QColor quickLookHeaderBg;
+    QColor quickLookBorder;
+    QColor quickLookMetaText;
+    int quickLookRadius = 10;
+
+    QColor popoverBg;
+    QColor popoverBorder;
+    QColor popoverText;
+    QColor popoverMutedText;
+    int popoverRadius = 10;
+
+    // Phase 6 Calculator theme tokens.
+    QColor calcDisplayBg = QColor(0x20, 0x20, 0x20);
+    QColor calcDisplayText = QColor(0xff, 0xff, 0xff);
+    QColor calcDigitBg = QColor(0x50, 0x50, 0x50);
+    QColor calcDigitText = QColor(0xff, 0xff, 0xff);
+    QColor calcOpBg = QColor(0xff, 0x9f, 0x0a);
+    QColor calcOpText = QColor(0xff, 0xff, 0xff);
+    QColor calcFnBg = QColor(0xa5, 0xa5, 0xa5);
+    QColor calcFnText = QColor(0x00, 0x00, 0x00);
+    int calcButtonRadius = 8;
+
+    QString scrollBarMode = QStringLiteral("auto");
 };
 
 class QApplication;

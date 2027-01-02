@@ -36,10 +36,73 @@ enum SidebarRoles
     RoleSearchTitle = Qt::UserRole + 3,
     RoleIconName = Qt::UserRole + 4,
     RoleBadgeCount = Qt::UserRole + 5,
+    RoleTargetText = Qt::UserRole + 6,
 };
 
 constexpr int kKindPane = 1;
 constexpr int kKindSeparator = 2;
+constexpr int kKindOption = 3;
+
+struct OptionIndexEntry
+{
+    const char* pane;
+    const char* label;
+    const char* keywords;
+    const char* target;
+};
+
+static const OptionIndexEntry kOptionIndex[] = {
+    {"display", "Night Shift", "night shift warm temperature blue light color", "Night Shift"},
+    {"display", "Display Scaling", "resolution scale hidpi retina", "Scaling"},
+    {"display", "Display Brightness", "brightness backlight dim", "Brightness"},
+    {"dock", "Minimize Effect (Genie / Scale)", "genie scale minimize animation effect", "Minimize windows using"},
+    {"dock", "Open Application Indicators", "indicator dot running apps dock", "indicators for open"},
+    {"dock", "Animate Opening Applications", "bounce opening animation dock", "Animate opening"},
+    {"dock", "Dock Magnification", "magnification enlarge hover zoom dock", "Magnification"},
+    {"dock", "Auto-hide Dock", "hide autohide dock", "Automatically hide"},
+    {"dock", "Dock Position on Screen", "position bottom left right vertical side dock", "Position on screen"},
+    {"dock", "Recent Apps in Dock", "suggested recent apps dock", "suggested and recent"},
+    {"dock", "Desktop Stacks", "stacks group desktop icons files", "Use Desktop Stacks"},
+    {"dock", "Click Wallpaper to Reveal Desktop", "wallpaper reveal desktop click", "Click wallpaper to reveal desktop"},
+    {"dock", "Stage Manager", "stage manager recent apps strip desktop items", "Stage Manager"},
+    {"desktops", "Hot Corners", "hot corners active screen corners", "Hot Corners"},
+    {"control_center", "Control Center Modules", "control center edit modules hide show", "Control Center Modules"},
+    {"control_center", "Menu Bar Auto-hide", "menu bar hide fullscreen always", "Automatically hide and show the menu bar"},
+    {"control_center", "Clock Opens Notification Center", "clock notification center panel", "Click clock to open"},
+    {"control_center", "Translucent Menu Bar", "translucent glass menu bar", "Translucent menu bar"},
+    {"notifications", "Notification Center Style", "floating cards push drawer notification", "Notification Center style"},
+    {"notifications", "Banner Duration", "banner time seconds notification", "Banner duration"},
+    {"focus", "Focus Profile", "dnd do not disturb work personal sleep focus", "Focus profile"},
+    {"focus", "Scheduled Focus", "schedule hours quiet focus dnd", "Scheduled Focus"},
+    {"screen_time", "Screen Time History", "screen time usage chart apps daily", "Most Used Today"},
+    {"lock_screen", "Screen Saver Style", "screensaver ribbons clock slideshow photo", "Screen Saver style"},
+    {"lock_screen", "Screen Saver Delay", "screensaver timeout inactive idle", "Start Screen Saver"},
+    {"lock_screen", "Lock Screen Layout", "top clock center card lock screen", "Lock Screen layout"},
+    {"lock_screen", "Require Password", "password lock sleep screen off", "Require password"},
+    {"battery", "Power Mode", "low power mode balanced high performance battery", "Power mode"},
+    {"battery", "Battery Health", "battery health capacity charge percentage", "Battery Status"},
+    {"general", "Hostname / Computer Name", "hostname computer name local", "Hostname"},
+    {"general", "Storage Breakdown", "disk storage space free used", "Root Volume"},
+    {"general", "Language & Region", "locale language region keyboard layout", "System locale"},
+    {"general", "Sharing (SSH / SMB / mDNS)", "ssh smb avahi sharing remote login", "Remote Login"},
+    {"privacy", "Disk Encryption (LUKS)", "filevault encryption luks disk", "Disk encryption"},
+    {"privacy", "System Firewall", "firewall ufw firewalld nftables iptables", "System firewall"},
+    {"privacy", "Flatpak App Permissions", "flatpak permissions sandbox camera mic", "App Permissions"},
+    {"theme", "Sidebar Icon Size", "sidebar icon size small medium large", "Sidebar icon size"},
+    {"theme", "Show Scroll Bars", "scroll bars scrollbar automatically always", "Show scroll bars"},
+    {"theme", "Liquid Glass / Translucency", "glass liquid opacity clear tinted", "Liquid Glass"},
+    {"theme", "Solar Auto Dark Mode", "solar sunset sunrise dark mode schedule", "Schedule"},
+    {"sound", "Alert Volume", "alert volume beep sound effects", "Alert volume"},
+    {"keyboard", "Key Repeat Speed", "key repeat delay speed typing", "Key repeat"},
+    {"trackpad", "Natural Scrolling", "natural scroll direction trackpad", "Natural scrolling"},
+    {"trackpad", "Trackpad Gestures", "swipe pinch mission control expose gesture", "More Gestures"},
+    {"search", "Spotlight Preview Pane", "preview pane spotlight search", "Preview Pane"},
+    {"search", "Clipboard History", "clipboard history paste spotlight", "Clipboard History"},
+    {"search", "Quick Actions", "quick actions spotlight commands", "Quick Actions"},
+    {"accessibility", "Reduce Motion", "reduce motion animation accessibility", "Reduce motion"},
+    {"accessibility", "Reduce Transparency", "reduce transparency blur glass accessibility", "Reduce transparency"},
+    {"accessibility", "Shake Pointer to Locate", "shake cursor pointer find locate", "Shake mouse pointer"},
+};
 
 QIcon smallSearchIcon(const QColor& color)
 {
@@ -63,6 +126,13 @@ QIcon smallSearchIcon(const QColor& color)
 
 QColor badgeColorForPane(const QString& name)
 {
+    if (name == QLatin1String("general")) return QColor(0x8e, 0x8e, 0x93);
+    if (name == QLatin1String("control_center")) return QColor(0x58, 0x56, 0xd6);
+    if (name == QLatin1String("battery")) return QColor(0x34, 0xc7, 0x59);
+    if (name == QLatin1String("lock_screen")) return QColor(0x58, 0x56, 0xd6);
+    if (name == QLatin1String("focus")) return QColor(0x58, 0x56, 0xd6);
+    if (name == QLatin1String("screen_time")) return QColor(0x58, 0x56, 0xd6);
+    if (name == QLatin1String("privacy")) return QColor(0x00, 0x7a, 0xff);
     if (name == QLatin1String("about")) return QColor(0x8e, 0x8e, 0x93);
     if (name == QLatin1String("updates")) return QColor(0x63, 0x63, 0x66);
     if (name == QLatin1String("network")) return QColor(0x00, 0x7a, 0xff);
@@ -559,15 +629,23 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
     layout->addWidget(list, 1);
 
     connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* current, QListWidgetItem*) {
-        if (current != nullptr && current->data(RoleKind).toInt() == kKindPane)
+        if (current == nullptr) return;
+        const int kind = current->data(RoleKind).toInt();
+        if (kind == kKindPane)
         {
             emit paneSelected(current->data(RolePaneName).toString());
         }
     });
     connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        if (item != nullptr && item->data(RoleKind).toInt() == kKindPane)
+        if (item == nullptr) return;
+        const int kind = item->data(RoleKind).toInt();
+        if (kind == kKindPane)
         {
             emit paneSelected(item->data(RolePaneName).toString());
+        }
+        else if (kind == kKindOption)
+        {
+            emit optionSelected(item->data(RolePaneName).toString(), item->data(RoleTargetText).toString());
         }
     });
 
@@ -576,10 +654,19 @@ SettingsSidebar::SettingsSidebar(const QList<QList<Entry>>& groups, const QVaria
         for (int i = 0; i < list->count(); i++)
         {
             QListWidgetItem* item = list->item(i);
-            if (!item->isHidden() && item->data(RoleKind).toInt() == kKindPane)
+            if (!item->isHidden())
             {
-                emit paneSelected(item->data(RolePaneName).toString());
-                return;
+                const int kind = item->data(RoleKind).toInt();
+                if (kind == kKindPane)
+                {
+                    emit paneSelected(item->data(RolePaneName).toString());
+                    return;
+                }
+                if (kind == kKindOption)
+                {
+                    emit optionSelected(item->data(RolePaneName).toString(), item->data(RoleTargetText).toString());
+                    return;
+                }
             }
         }
     });
@@ -718,6 +805,17 @@ void SettingsSidebar::updateProfileCardStyle()
 void SettingsSidebar::filterItems(const QString& text)
 {
     const QString query = text.trimmed();
+
+    // Remove previously appended option search items.
+    for (int i = list->count() - 1; i >= 0; --i)
+    {
+        QListWidgetItem* item = list->item(i);
+        if (item->data(RoleKind).toInt() == kKindOption || item->data(RolePaneName).toString() == QLatin1String("__opt_sep__"))
+        {
+            delete list->takeItem(i);
+        }
+    }
+
     QList<int> visibleSeparators;
     bool seenPaneSinceSep = false;
     int lastVisiblePane = -1;
@@ -760,6 +858,40 @@ void SettingsSidebar::filterItems(const QString& text)
         if (idx > lastVisiblePane)
         {
             list->item(idx)->setHidden(true);
+        }
+    }
+
+    // Append option-level search matches when querying.
+    if (query.size() >= 2)
+    {
+        bool addedSep = false;
+        int added = 0;
+        for (const OptionIndexEntry& opt : kOptionIndex)
+        {
+            const QString label = QLatin1String(opt.label);
+            const QString kw = QLatin1String(opt.keywords);
+            if (!label.contains(query, Qt::CaseInsensitive) && !kw.contains(query, Qt::CaseInsensitive))
+            {
+                continue;
+            }
+            if (!addedSep)
+            {
+                auto* sep = new QListWidgetItem(list);
+                sep->setFlags(Qt::NoItemFlags);
+                sep->setData(RoleKind, kKindSeparator);
+                sep->setData(RolePaneName, QStringLiteral("__opt_sep__"));
+                addedSep = true;
+            }
+            const QString paneId = QLatin1String(opt.pane);
+            auto* item = new QListWidgetItem(makeSidebarBadge(paneId, QStringLiteral("preferences-system")), label, list);
+            item->setData(RoleKind, kKindOption);
+            item->setData(RolePaneName, paneId);
+            item->setData(RoleTargetText, QLatin1String(opt.target));
+            item->setToolTip(QStringLiteral("%1 (%2)").arg(label, paneId));
+            if (++added >= 10)
+            {
+                break;
+            }
         }
     }
 }

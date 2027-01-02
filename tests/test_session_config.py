@@ -3312,5 +3312,115 @@ class Phase3ShellOverlaysTest(SessionTestCase):
         self.assertIn("screenshot_selection", text)
 
 
+class Phase4SystemSettingsTest(SessionTestCase):
+    def test_theme_keys_valid_and_settings_tokens_present(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import check_theme
+        keys = check_theme.collect(THEME_DOCS_DIR)
+        for theme_dir in sorted(THEMES_DIR.iterdir()):
+            toml_file = theme_dir / "theme.toml"
+            if not toml_file.is_file():
+                continue
+            raw = tomllib.loads(toml_file.read_text())
+            raw.pop("based_on", None)
+            self.assertEqual(check_theme.unknown_keys(raw, keys), [], theme_dir.name)
+
+        seq = self.home / "sequoia-p4.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia.toml", seq)
+        data = json.loads(seq.read_text())
+        self.assertIn("sidebar", data["theme"]["settings"])
+        self.assertIn("card", data["theme"]["settings"])
+        flat_groups = [p for g in data["config"]["settings"]["groups"] for p in g]
+        for required in ("general", "control_center", "focus", "screen_time", "lock_screen", "privacy", "battery"):
+            self.assertIn(required, flat_groups)
+
+    def test_minimize_effect_override_and_none_gesture(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import user_choices
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config")}):
+            choices_file = user_choices.choices_path(CONFIG_DIR / "sequoia.toml")
+        choices_file.parent.mkdir(parents=True, exist_ok=True)
+        choices_file.write_text(json.dumps({
+            "window": {"minimize_effect": "genie"},
+            "gestures": {"swipe_down_3": "none"},
+        }))
+        out = self.home / "sequoia-p4.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "sequoia.toml", out)
+        text = out.read_text()
+        self.assertIn("minimize_animation = genie", text)
+        self.assertIn("[themed-minimize]", text)
+
+
+class Phase5FinderAndAppsTest(SessionTestCase):
+    def test_phase5_theme_keys_and_modern_dock_pins(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import check_theme
+        keys = check_theme.collect(THEME_DOCS_DIR)
+        for theme_dir in sorted(THEMES_DIR.iterdir()):
+            toml_file = theme_dir / "theme.toml"
+            if not toml_file.is_file():
+                continue
+            raw = tomllib.loads(toml_file.read_text())
+            raw.pop("based_on", None)
+            self.assertEqual(check_theme.unknown_keys(raw, keys), [], theme_dir.name)
+
+        seq = self.home / "sequoia-p5.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "sequoia.toml", seq)
+        data = json.loads(seq.read_text())
+        self.assertIn("gallery", data["theme"]["finder"])
+        self.assertIn("view_options", data["theme"]["finder"])
+        self.assertIn("get_info", data["theme"]["finder"])
+        self.assertIn("quicklook", data["theme"])
+        self.assertIn("popover", data["theme"]["apps"])
+
+        dock_pins = data["config"]["dock"]["groups"][0]
+        for app in (
+            "mavernix-finder", "mavernix-notes", "mavernix-calendar",
+            "mavernix-reminders", "mavernix-contacts", "mavernix-app-store", "mavernix-settings",
+        ):
+            self.assertIn(app, dock_pins)
+        self.assertNotIn("foot", dock_pins)
+
+    def test_phase4_consumer_tieups_present(self):
+        project_root = SESSION_SOURCE_DIR.parent.parent
+        sounds_qml = (project_root / "src" / "shell" / "Sounds.qml").read_text()
+        self.assertIn("alert_volume", sounds_qml)
+        self.assertIn("volume: sounds.alertVolume", sounds_qml)
+
+        app_theme_cpp = (project_root / "src" / "apps" / "common" / "app-theme.cpp").read_text()
+        self.assertIn("sidebar_icon_size", app_theme_cpp)
+        self.assertIn("scroll_bars", app_theme_cpp)
+
+
+class Phase6ParityTest(SessionTestCase):
+    def test_phase6_theme_keys_valid(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        import check_theme
+        keys = check_theme.collect(THEME_DOCS_DIR)
+        for theme_dir in sorted(THEMES_DIR.iterdir()):
+            toml_file = theme_dir / "theme.toml"
+            if not toml_file.is_file():
+                continue
+            raw = tomllib.loads(toml_file.read_text())
+            raw.pop("based_on", None)
+            self.assertEqual(check_theme.unknown_keys(raw, keys), [], theme_dir.name)
+
+    def test_phase6_shell_and_plymouth_files_present(self):
+        project_root = SESSION_SOURCE_DIR.parent.parent
+        shell_dir = project_root / "src" / "shell"
+        self.assertTrue((shell_dir / "SideDock.qml").is_file())
+        self.assertTrue((shell_dir / "StageManager.qml").is_file())
+        self.assertIn("useStacks", (shell_dir / "DesktopIcons.qml").read_text())
+        app_grid = (shell_dir / "AppGrid.qml").read_text()
+        self.assertIn("Categories", app_grid)
+        self.assertIn("folders", app_grid)
+        self.assertIn("fullscreenSpaces", (shell_dir / "WindowOverview.qml").read_text())
+        self.assertIn("stage_manager", (shell_dir / "ControlCenterPopover.qml").read_text())
+
+        plymouth = project_root / "data" / "plymouth" / "mavernix"
+        for fname in ("mavernix.plymouth", "mavernix.script", "logo.png", "bullet.png", "box.png", "lock.png"):
+            self.assertTrue((plymouth / fname).is_file(), fname)
+
+
 if __name__ == "__main__":
     unittest.main()

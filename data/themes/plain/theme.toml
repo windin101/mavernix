@@ -832,3 +832,102 @@ clock_color = "#ffffffeb"
 clock_size = 72
 date_size = 20
 accent_colors = ["#0a84ff", "#bf5af2", "#ff375f", "#ff9f0a", "#30d158"]
+
+[settings.sidebar]
+background = "#e8e8e8"
+selection_color = "#3a6ea5"
+text_color = "#202020"
+muted_text_color = "#707070"
+width = 232
+row_height = 30
+badge_radius = 4
+
+[settings.card]
+background = "#f4f4f4"
+border_color = "#0000001a"
+divider_color = "#00000018"
+corner_radius = 8
+
+[finder.gallery]
+background = "#efefef"
+strip_bg = "#e8e8e8"
+strip_border = "#d0d0d0"
+preview_bg = "#f5f5f5"
+inspector_bg = "#efefef"
+thumb_size = 56
+
+[finder.view_options]
+background = "#f4f4f4"
+border = "#c8c8c8"
+section_text = "#555555"
+corner_radius = 10
+
+[finder.get_info]
+card_bg = "#ffffff"
+card_border = "#d4d4d4"
+card_radius = 8
+header_text = "#202020"
+
+[quicklook]
+background = "#ffffff"
+header_bg = "#ececec"
+border = "#c8c8c8"
+meta_text = "#606060"
+corner_radius = 10
+
+[apps.popover]
+background = "#f8f8f8"
+border = "#c8c8c8"
+text_color = "#202020"
+muted_text = "#666666"
+corner_radius = 10
+
+[dock.shelf.vertical]
+background = { color = "#e4e4e4e6", radius = 12, border = { width = 1, color = "#00000024" } }
+corner_radius = 12
+edge_gap = 6
+padding = 6
+separator_color = "#00000026"
+use_2d_side_style = false
+
+[app_grid.folder]
+background = { color = "#2c2c2ee8", radius = 20, border = { width = 1, color = "#ffffff28" } }
+preview_background = { color = "#ffffff22", radius = 12, border = { width = 1, color = "#ffffff24" } }
+corner_radius = 20
+title_color = "#ffffff"
+border_color = "#ffffff28"
+
+[app_grid.categories]
+default_mode = "grid"
+pill_background = { color = "#ffffff1e", radius = 8, border = { width = 1, color = "#ffffff24" } }
+pill_active_background = { color = "#3a6ea5", radius = 8 }
+text_color = "#ffffffcc"
+active_text_color = "#ffffff"
+
+[stage_manager]
+width = 180
+card_background = { color = "#262629d8", radius = 12, border = { width = 1, color = "#ffffff24" } }
+card_border = "#ffffff28"
+card_radius = 12
+title_color = "#ffffff"
+badge_background = "#00000099"
+badge_text = "#ffffff"
+edge_margin = 10
+
+[desktop.stacks]
+badge_background = "#3a6ea5"
+badge_text = "#ffffff"
+stack_offset = 4
+expanded_background = { color = "#00000040", radius = 10, border = { width = 1, color = "#ffffff24" } }
+expanded_radius = 10
+
+[apps.calculator]
+display_bg = "#202020"
+display_text = "#ffffff"
+digit_bg = "#505050"
+digit_text = "#ffffff"
+op_bg = "#3a6ea5"
+op_text = "#ffffff"
+fn_bg = "#a5a5a5"
+fn_text = "#101010"
+button_radius = 6

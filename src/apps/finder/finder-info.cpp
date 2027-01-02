@@ -18,10 +18,13 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QMimeDatabase>
+#include <QPdfDocument>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QRunnable>
@@ -30,6 +33,7 @@
 #include <QStorageInfo>
 #include <QTextStream>
 #include <QThreadPool>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cstring>
@@ -38,6 +42,7 @@
 #include <grp.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace
@@ -318,15 +323,11 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     lay->addLayout(headerRow);
 
     // General card
-    m_generalCard = new QWidget(body);
-    auto* gLay = new QVBoxLayout(m_generalCard);
-    gLay->setContentsMargins(10, 8, 10, 10);
+    QWidget* gBody = nullptr;
+    m_generalCard = makeCollapsibleCard(body, QStringLiteral("General"), &gBody, true);
+    auto* gLay = new QVBoxLayout(gBody);
+    gLay->setContentsMargins(0, 4, 0, 0);
     gLay->setSpacing(6);
-    auto* gTitle = new QLabel(QStringLiteral("General"), m_generalCard);
-    QFont secFont = gTitle->font();
-    secFont.setBold(true);
-    gTitle->setFont(secFont);
-    gLay->addWidget(gTitle);
 
     auto* form = new QFormLayout();
     form->setContentsMargins(0, 0, 0, 0);
@@ -375,18 +376,49 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     m_origTitle->hide();
     m_origVal->hide();
     gLay->addLayout(form);
+    m_lockedCheck = new QCheckBox(QStringLiteral("Locked"), gBody);
+    gLay->addWidget(m_lockedCheck);
+    connect(m_lockedCheck, &QCheckBox::toggled, this, &FinderInfoDialog::onLockedToggled);
     lay->addWidget(m_generalCard);
 
+    // Tags card
+    QWidget* tagsBody = nullptr;
+    m_tagsCard = makeCollapsibleCard(body, QStringLiteral("Tags"), &tagsBody, true);
+    auto* tagsOuter = new QVBoxLayout(tagsBody);
+    tagsOuter->setContentsMargins(0, 4, 0, 0);
+    m_tagsContainer = new QWidget(tagsBody);
+    tagsOuter->addWidget(m_tagsContainer);
+    lay->addWidget(m_tagsCard);
+
+    // Comments card
+    QWidget* cBody = nullptr;
+    m_commentsCard = makeCollapsibleCard(body, QStringLiteral("Comments"), &cBody, true);
+    auto* cLay = new QVBoxLayout(cBody);
+    cLay->setContentsMargins(0, 4, 0, 0);
+    cLay->setSpacing(4);
+    m_commentsEdit = new QPlainTextEdit(cBody);
+    m_commentsEdit->setFixedHeight(64);
+    m_commentsEdit->setPlaceholderText(QStringLiteral("Add Finder comments…"));
+    m_commentsStatus = new QLabel(cBody);
+    m_commentsStatus->setTextFormat(Qt::PlainText);
+    m_commentsStatus->setWordWrap(true);
+    auto* saveCommentBtn = new QPushButton(QStringLiteral("Save Comment"), cBody);
+    connect(saveCommentBtn, &QPushButton::clicked, this, &FinderInfoDialog::saveComments);
+    cLay->addWidget(m_commentsEdit);
+    auto* cBtnRow = new QHBoxLayout();
+    cBtnRow->addWidget(m_commentsStatus, 1);
+    cBtnRow->addWidget(saveCommentBtn);
+    cLay->addLayout(cBtnRow);
+    lay->addWidget(m_commentsCard);
+
     // Name & Extension card
-    m_nameCard = new QWidget(body);
-    auto* nLay = new QVBoxLayout(m_nameCard);
-    nLay->setContentsMargins(10, 8, 10, 10);
+    QWidget* nBody = nullptr;
+    m_nameCard = makeCollapsibleCard(body, QStringLiteral("Name & Extension"), &nBody, true);
+    auto* nLay = new QVBoxLayout(nBody);
+    nLay->setContentsMargins(0, 4, 0, 0);
     nLay->setSpacing(6);
-    auto* nTitle = new QLabel(QStringLiteral("Name & Extension:"), m_nameCard);
-    nTitle->setFont(secFont);
-    nLay->addWidget(nTitle);
-    m_nameEdit = new QLineEdit(m_nameCard);
-    m_nameStatus = new QLabel(m_nameCard);
+    m_nameEdit = new QLineEdit(nBody);
+    m_nameStatus = new QLabel(nBody);
     m_nameStatus->setTextFormat(Qt::PlainText);
     m_nameStatus->setWordWrap(true);
     nLay->addWidget(m_nameEdit);
@@ -396,16 +428,14 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     lay->addWidget(m_nameCard);
 
     // Open With card
-    m_openWithCard = new QWidget(body);
-    auto* oLay = new QVBoxLayout(m_openWithCard);
-    oLay->setContentsMargins(10, 8, 10, 10);
+    QWidget* oBody = nullptr;
+    m_openWithCard = makeCollapsibleCard(body, QStringLiteral("Open with"), &oBody, true);
+    auto* oLay = new QVBoxLayout(oBody);
+    oLay->setContentsMargins(0, 4, 0, 0);
     oLay->setSpacing(6);
-    auto* oTitle = new QLabel(QStringLiteral("Open with:"), m_openWithCard);
-    oTitle->setFont(secFont);
-    oLay->addWidget(oTitle);
-    m_appCombo = new QComboBox(m_openWithCard);
-    m_setDefaultBtn = new QPushButton(QStringLiteral("Set as Default"), m_openWithCard);
-    m_openWithStatus = new QLabel(m_openWithCard);
+    m_appCombo = new QComboBox(oBody);
+    m_setDefaultBtn = new QPushButton(QStringLiteral("Set as Default"), oBody);
+    m_openWithStatus = new QLabel(oBody);
     m_openWithStatus->setTextFormat(Qt::PlainText);
     m_openWithStatus->setWordWrap(true);
     oLay->addWidget(m_appCombo);
@@ -426,14 +456,23 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     });
     lay->addWidget(m_openWithCard);
 
+    // Preview card
+    QWidget* pvBody = nullptr;
+    m_previewCard = makeCollapsibleCard(body, QStringLiteral("Preview"), &pvBody, true);
+    auto* pvLay = new QVBoxLayout(pvBody);
+    pvLay->setContentsMargins(0, 4, 0, 0);
+    m_previewThumbLabel = new QLabel(pvBody);
+    m_previewThumbLabel->setAlignment(Qt::AlignCenter);
+    m_previewThumbLabel->setMinimumHeight(110);
+    pvLay->addWidget(m_previewThumbLabel);
+    lay->addWidget(m_previewCard);
+
     // Sharing & Permissions card
-    m_permCard = new QWidget(body);
-    auto* pLay = new QVBoxLayout(m_permCard);
-    pLay->setContentsMargins(10, 8, 10, 10);
+    QWidget* pBody = nullptr;
+    m_permCard = makeCollapsibleCard(body, QStringLiteral("Sharing & Permissions"), &pBody, true);
+    auto* pLay = new QVBoxLayout(pBody);
+    pLay->setContentsMargins(0, 4, 0, 0);
     pLay->setSpacing(6);
-    auto* pTitle = new QLabel(QStringLiteral("Sharing & Permissions"), m_permCard);
-    pTitle->setFont(secFont);
-    pLay->addWidget(pTitle);
 
     m_permNote = new QLabel(m_permCard);
     m_permNote->setTextFormat(Qt::PlainText);
@@ -477,40 +516,87 @@ FinderInfoDialog::FinderInfoDialog(const QString& path, QWidget* parent)
     outer->addWidget(scroll);
 
     loadGeneralInfo();
+    loadTags();
+    loadComments();
+    loadPreview();
     loadOpenWith();
     loadPermissions();
+}
+
+QWidget* FinderInfoDialog::makeCollapsibleCard(QWidget* parent, const QString& title, QWidget** bodyOut, bool expanded)
+{
+    auto* card = new QWidget(parent);
+    card->setObjectName(QStringLiteral("infoCard"));
+    auto* v = new QVBoxLayout(card);
+    v->setContentsMargins(10, 6, 10, 8);
+    v->setSpacing(2);
+
+    auto* headerBtn = new QToolButton(card);
+    headerBtn->setObjectName(QStringLiteral("infoHeaderBtn"));
+    headerBtn->setCheckable(true);
+    headerBtn->setChecked(expanded);
+    headerBtn->setText((expanded ? QStringLiteral("▾ ") : QStringLiteral("▸ ")) + title);
+    headerBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    headerBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    QFont hf = headerBtn->font();
+    hf.setBold(true);
+    headerBtn->setFont(hf);
+    v->addWidget(headerBtn);
+
+    auto* inner = new QWidget(card);
+    inner->setVisible(expanded);
+    v->addWidget(inner);
+
+    connect(headerBtn, &QToolButton::toggled, this, [headerBtn, inner, title](bool on) {
+        headerBtn->setText((on ? QStringLiteral("▾ ") : QStringLiteral("▸ ")) + title);
+        inner->setVisible(on);
+    });
+    if (bodyOut) *bodyOut = inner;
+    return card;
 }
 
 void FinderInfoDialog::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
-    setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; }")
+    const QColor cardBg = spec.getInfoCardBg.isValid() ? spec.getInfoCardBg : spec.contentBg;
+    const QColor cardBorder = spec.getInfoCardBorder.isValid() ? spec.getInfoCardBorder : spec.divider;
+    const QColor headerText = spec.getInfoHeaderText.isValid() ? spec.getInfoHeaderText : spec.textColor;
+    const int cardRadius = spec.getInfoCardRadius;
+
+    setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; } "
+                                 "QToolButton#infoHeaderBtn { background: transparent; border: none; "
+                                 "text-align: left; padding: 2px 0px; color: %3; }")
                       .arg(spec.windowBg.name(QColor::HexArgb),
-                           spec.textColor.name(QColor::HexArgb)));
+                           spec.textColor.name(QColor::HexArgb),
+                           headerText.name(QColor::HexArgb)));
     const QString cardCss = QStringLiteral("QWidget#infoCard { background: %1; border: 1px solid %2; border-radius: %3px; }")
-                                .arg(spec.contentBg.name(QColor::HexArgb),
-                                     spec.divider.name(QColor::HexArgb))
-                                .arg(qMax(4, spec.controlRadius));
-    for (QWidget* card : {m_generalCard, m_nameCard, m_openWithCard, m_permCard})
+                                .arg(cardBg.name(QColor::HexArgb),
+                                     cardBorder.name(QColor::HexArgb))
+                                .arg(cardRadius);
+    for (QWidget* card : {m_generalCard, m_tagsCard, m_commentsCard, m_nameCard, m_openWithCard, m_previewCard, m_permCard})
     {
+        if (!card) continue;
         card->setObjectName(QStringLiteral("infoCard"));
         card->setStyleSheet(cardCss);
     }
     const QString mutedCss = QStringLiteral("color: %1; font-size: 11px;").arg(spec.mutedText.name(QColor::HexArgb));
     m_headerModLabel->setStyleSheet(mutedCss);
+    m_commentsStatus->setStyleSheet(mutedCss);
     m_nameStatus->setStyleSheet(mutedCss);
     m_openWithStatus->setStyleSheet(mutedCss);
     m_permNote->setStyleSheet(mutedCss);
     m_permStatus->setStyleSheet(mutedCss);
-    m_nameEdit->setStyleSheet(QStringLiteral(
-                                  "QLineEdit { background: %1; color: %2; border: 1px solid %3; "
-                                  "border-radius: %4px; padding: 3px 6px; } "
-                                  "QLineEdit:focus { border-color: %5; }")
-                                  .arg(spec.searchBg.name(QColor::HexArgb),
-                                       spec.textColor.name(QColor::HexArgb),
-                                       spec.searchBorder.name(QColor::HexArgb))
-                                  .arg(qMin(spec.controlRadius, 6))
-                                  .arg(spec.accent.name(QColor::HexArgb)));
+    const QString editCss = QStringLiteral(
+                                "QLineEdit, QPlainTextEdit { background: %1; color: %2; border: 1px solid %3; "
+                                "border-radius: %4px; padding: 3px 6px; } "
+                                "QLineEdit:focus, QPlainTextEdit:focus { border-color: %5; }")
+                                .arg(spec.searchBg.name(QColor::HexArgb),
+                                     spec.textColor.name(QColor::HexArgb),
+                                     spec.searchBorder.name(QColor::HexArgb))
+                                .arg(qMin(spec.controlRadius, 6))
+                                .arg(spec.accent.name(QColor::HexArgb));
+    m_nameEdit->setStyleSheet(editCss);
+    m_commentsEdit->setStyleSheet(editCss);
 
     const QString btnCss = QStringLiteral(
                                "QPushButton { background: %1; color: %2; border: 1px solid %3; "
@@ -806,6 +892,175 @@ void FinderInfoDialog::loadPermissions()
     m_otherCombo->setEnabled(m_canEditPerms);
     m_execCheck->setEnabled(m_canEditPerms && !m_isDir);
     m_applyPermBtn->setEnabled(false);
+
+    if (m_lockedCheck)
+    {
+        m_lockedCheck->blockSignals(true);
+        m_lockedCheck->setEnabled(m_canEditPerms);
+        m_lockedCheck->setChecked((m_origMode & 0222) == 0);
+        m_lockedCheck->blockSignals(false);
+    }
+}
+
+void FinderInfoDialog::onLockedToggled(bool locked)
+{
+    if (!m_canEditPerms)
+    {
+        return;
+    }
+    const mode_t nextMode = locked ? (m_origMode & ~static_cast<mode_t>(0222))
+                                   : (m_origMode | static_cast<mode_t>(0200));
+    QString err;
+    if (!applyPermissionsSafe(m_path, nextMode, &err))
+    {
+        m_permStatus->setText(QStringLiteral("Failed: %1").arg(err));
+        m_lockedCheck->blockSignals(true);
+        m_lockedCheck->setChecked((m_origMode & 0222) == 0);
+        m_lockedCheck->blockSignals(false);
+        return;
+    }
+    loadPermissions();
+}
+
+void FinderInfoDialog::loadTags()
+{
+    if (!m_tagsContainer) return;
+    if (QLayout* old = m_tagsContainer->layout())
+    {
+        QLayoutItem* item = nullptr;
+        while ((item = old->takeAt(0)) != nullptr)
+        {
+            if (item->widget()) item->widget()->deleteLater();
+            delete item;
+        }
+        delete old;
+    }
+    auto* grid = new QGridLayout(m_tagsContainer);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(4);
+    const QVector<FinderTagDef> defs = loadTagDefinitions(finderTagsJsonPath());
+    const QMap<QString, QStringList> allTags = loadAllTags(finderTagsJsonPath());
+    const QStringList current = tagsForPath(m_path, allTags);
+
+    int row = 0;
+    int col = 0;
+    for (const FinderTagDef& def : defs)
+    {
+        auto* btn = new QPushButton(def.name, m_tagsContainer);
+        btn->setCheckable(true);
+        btn->setChecked(current.contains(def.name));
+        const QString hex = def.color.isValid() ? def.color.name(QColor::HexRgb) : QStringLiteral("#8e8e93");
+        btn->setStyleSheet(QStringLiteral(
+                               "QPushButton { border: 1px solid %1; border-radius: 9px; padding: 2px 8px; font-size: 11px; } "
+                               "QPushButton:checked { background: %1; color: #ffffff; font-weight: 600; }")
+                               .arg(hex));
+        connect(btn, &QPushButton::clicked, this, [this, tagName = def.name]() {
+            toggleTagForPaths(finderTagsJsonPath(), {m_path}, tagName);
+            emit tagsChanged(m_path);
+        });
+        grid->addWidget(btn, row, col);
+        if (++col >= 3)
+        {
+            col = 0;
+            ++row;
+        }
+    }
+}
+
+void FinderInfoDialog::loadComments()
+{
+    const QByteArray enc = QFile::encodeName(m_path);
+    const ssize_t sz = ::getxattr(enc.constData(), "user.xdg.comment", nullptr, 0);
+    if (sz < 0)
+    {
+        m_loadedComment.clear();
+        m_commentsEdit->clear();
+        if (errno == ENOTSUP)
+        {
+            m_commentsStatus->setText(QStringLiteral("Extended attributes not supported on this filesystem."));
+            m_commentsEdit->setEnabled(false);
+        }
+        return;
+    }
+    if (sz > 0)
+    {
+        QByteArray buf(static_cast<qsizetype>(qMin<ssize_t>(sz, 64 * 1024)), '\0');
+        const ssize_t n = ::getxattr(enc.constData(), "user.xdg.comment", buf.data(), static_cast<size_t>(buf.size()));
+        if (n > 0)
+        {
+            m_loadedComment = QString::fromUtf8(buf.constData(), static_cast<qsizetype>(n));
+            m_commentsEdit->setPlainText(m_loadedComment);
+        }
+    }
+}
+
+void FinderInfoDialog::saveComments()
+{
+    const QString text = m_commentsEdit->toPlainText();
+    const QByteArray enc = QFile::encodeName(m_path);
+    int rc = 0;
+    if (text.isEmpty())
+    {
+        rc = ::removexattr(enc.constData(), "user.xdg.comment");
+        if (rc != 0 && errno == ENODATA) rc = 0;
+    }
+    else
+    {
+        const QByteArray utf8 = text.toUtf8();
+        rc = ::setxattr(enc.constData(), "user.xdg.comment", utf8.constData(), static_cast<size_t>(utf8.size()), 0);
+    }
+    if (rc != 0)
+    {
+        m_commentsStatus->setText(QStringLiteral("Could not save comment: %1")
+                                      .arg(QString::fromLocal8Bit(std::strerror(errno))));
+        return;
+    }
+    m_loadedComment = text;
+    m_commentsStatus->setText(QStringLiteral("Comment saved."));
+}
+
+void FinderInfoDialog::loadPreview()
+{
+    if (!m_previewThumbLabel) return;
+    const PreviewKind pk = classifyPreviewPath(m_path, m_isDir, m_isSymlink);
+    if (pk == PreviewKind::Pdf)
+    {
+        QPdfDocument doc;
+        if (doc.load(m_path) == QPdfDocument::Error::None && doc.pageCount() > 0)
+        {
+            const QSizeF pts = doc.pagePointSize(0);
+            const QSize target = pts.isValid() && pts.width() > 0 && pts.height() > 0
+                                     ? pts.toSize().scaled(240, 180, Qt::KeepAspectRatio)
+                                     : QSize(180, 220);
+            const QImage img = doc.render(0, target);
+            if (!img.isNull())
+            {
+                m_previewThumbLabel->setPixmap(QPixmap::fromImage(img));
+                return;
+            }
+        }
+    }
+    else if (pk == PreviewKind::Image || pk == PreviewKind::Svg)
+    {
+        QImageReader reader(m_path);
+        reader.setAutoTransform(true);
+        const QSize orig = reader.size();
+        if (reader.canRead() && orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
+            orig.width() <= 8192 && orig.height() <= 8192)
+        {
+            reader.setScaledSize(orig.scaled(240, 180, Qt::KeepAspectRatio));
+            const QImage img = reader.read();
+            if (!img.isNull())
+            {
+                m_previewThumbLabel->setPixmap(QPixmap::fromImage(img));
+                return;
+            }
+        }
+    }
+    QIcon icon = m_iconLabel->pixmap(Qt::ReturnByValue).isNull()
+                     ? QIcon::fromTheme(m_isDir ? QStringLiteral("folder") : QStringLiteral("text-x-generic"))
+                     : QIcon(m_iconLabel->pixmap(Qt::ReturnByValue));
+    m_previewThumbLabel->setPixmap(icon.pixmap(96, 96));
 }
 
 mode_t FinderInfoDialog::computeSelectedMode() const

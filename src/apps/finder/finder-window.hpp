@@ -9,9 +9,13 @@
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
 #include "finder-theme.hpp"
+#include "finder-undo.hpp"
+#include "finder-view-options.hpp"
 
 class FinderChecksumDialog;
 class FinderColumnView;
+class FinderConnectDialog;
+class FinderGalleryView;
 class FinderIconView;
 class FinderInfoDialog;
 class FinderListView;
@@ -40,6 +44,7 @@ class FinderWindow : public QMainWindow
         ViewIcons = 0,
         ViewList = 1,
         ViewColumns = 2,
+        ViewGallery = 3,
     };
 
     explicit FinderWindow(FinderThemeEngine* themeEngine,
@@ -83,13 +88,20 @@ class FinderWindow : public QMainWindow
     void showContextMenu(const QPoint& globalPos, const QVector<FinderEntry>& entries);
     void handleEntryActivated(const FinderEntry& entry);
     void openInTerminal(const QString& dirPath);
-    void openInDolphin(const QString& path);
     void refreshCurrent();
     void copySelectedPaths();
     void copySelectedFiles();
     void pasteFiles(bool move);
     void createNewFolder();
+    void createNewFolderWithSelection();
     void renameSelected();
+    void showViewOptionsDialog();
+    void showConnectToServerDialog();
+    void applyFolderViewOptions(const FinderFolderViewOptions& opts);
+    void updateUndoRedoActions();
+    void performUndo();
+    void performRedo();
+    bool isVirtualLocation(const QString& path) const;
     void duplicateSelected();
     void makeAliasSelected();
     void openWithDesktopFile(const QString& desktopPath, const QString& filePath);
@@ -145,6 +157,9 @@ class FinderWindow : public QMainWindow
     FinderIconView* m_iconView = nullptr;
     FinderListView* m_listView = nullptr;
     FinderColumnView* m_columnView = nullptr;
+    FinderGalleryView* m_galleryView = nullptr;
+    FinderViewOptionsDialog* m_viewOptionsDialog = nullptr;
+    FinderUndoStack m_undoStack;
     QWidget* m_pathBar = nullptr;
     QHBoxLayout* m_pathLayout = nullptr;
     QWidget* m_statusBar = nullptr;
@@ -167,9 +182,12 @@ class FinderWindow : public QMainWindow
     QAction* m_actPathBar = nullptr;
     QAction* m_actStatusBar = nullptr;
     QAction* m_actSidebar = nullptr;
+    QAction* m_actUndo = nullptr;
+    QAction* m_actRedo = nullptr;
     QAction* m_actViewIcons = nullptr;
     QAction* m_actViewList = nullptr;
     QAction* m_actViewColumns = nullptr;
+    QAction* m_actViewGallery = nullptr;
 
     QVector<TabState> m_tabs;
     int m_currentTabIndex = -1;

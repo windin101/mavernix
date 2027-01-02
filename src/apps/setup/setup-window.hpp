@@ -13,6 +13,7 @@
 class GoogleAccountManager;
 class QButtonGroup;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QProgressBar;
 class QPushButton;
@@ -77,11 +78,15 @@ class SetupWindow : public QMainWindow
     QCheckBox* m_notesCheck = nullptr;
     QCheckBox* m_mailCheck = nullptr;
     QLabel* m_mailBadge = nullptr;
+    QComboBox* m_browserCombo = nullptr;
+    QString m_initialBrowserId;
 
-    // Google page
+    // Google / Accounts page
     QLabel* m_googleTitle = nullptr;
     QLabel* m_googleSub = nullptr;
     QLabel* m_googleStatus = nullptr;
+    QWidget* m_googleAdvancedBox = nullptr;
+    QPushButton* m_googleAdvancedToggle = nullptr;
     QPushButton* m_googleImportBtn = nullptr;
     QPushButton* m_googleAuthBtn = nullptr;
 

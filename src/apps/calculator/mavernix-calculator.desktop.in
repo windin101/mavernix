@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Calculator
+Comment=Era-themed macOS Calculator with Basic, Scientific, and Programmer modes
+Exec=@BINDIR@/mavernix-calculator
+TryExec=@BINDIR@/mavernix-calculator
+Icon=accessories-calculator
+Terminal=false
+StartupWMClass=mavernix-calculator
+StartupNotify=true
+Categories=Utility;Calculator;
+Keywords=calculator;math;scientific;programmer;hex;binary;

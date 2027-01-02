@@ -38,6 +38,25 @@ duration_ms = 200   # for a change of 150 points in height
 
 With "resize", the window grows or shrinks to the new page's height while the page it leaves fades out over it. The time grows with the change in height, as AppKit times a window's resizing: `duration_ms` for every 150 points. Between pages of the same height there is only the fade, over half of `duration_ms`. Without the table, the window takes the new page's height at once.
 
+In sidebar mode, optional `[settings.sidebar]` and `[settings.card]` tables customize the grouped sidebar and rounded option cards across any era:
+
+```toml
+[settings.sidebar]
+background = "#efeff1"
+selection_color = "#007aff"
+text_color = "#1d1d1f"
+muted_text_color = "#6e6e73"
+width = 232
+row_height = 30
+badge_radius = 6
+
+[settings.card]
+background = "#f5f5f7"
+border_color = "#00000010"
+divider_color = "#00000012"
+corner_radius = 12
+```
+
 ## Theme Installer
 
 The Theme Installer's window (`src/apps/theme-installer/`) has a column of steps on the left and the current step's page on the right. Go Back and Continue sit along the bottom and are drawn from `[dialog]`. Its fonts are `[fonts].theme_installer_heading` (each page's heading) and `theme_installer_text` (everything else).

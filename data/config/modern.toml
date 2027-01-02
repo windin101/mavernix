@@ -124,6 +124,9 @@ count = 1
 still = ["dock"]
 slides_as_two = ["panel"]
 
+[dock]
+groups = [["mavernix-finder", { name = "Applications", icon = "view-app-grid", shell = "app_grid" }, "mavernix-notes", "mavernix-calendar", "mavernix-reminders", "mavernix-contacts", "mavernix-app-store", "mavernix-settings"], [{ name = "Downloads", icon = "folder-download", folder = "~/Downloads", view = "list", order = "added" }]]
+
 [gestures]
 swipe_up_4 = "window_overview"
 pinch_out_4 = "show_desktop"

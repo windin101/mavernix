@@ -372,6 +372,27 @@ tests = {
         'include': test_sources / 'apps/settings',
         'dependencies': [qt_widgets],
     },
+    'calculator-engine': {
+        'sources': [
+            test_sources / 'apps/calculator/calculator-engine.cpp',
+        ],
+        'include': test_sources / 'apps/calculator',
+        'dependencies': [qt_widgets],
+    },
+    'activity-monitor': {
+        'sources': [
+            test_sources / 'apps/activity-monitor/process-sampler.cpp',
+        ],
+        'include': test_sources / 'apps/activity-monitor',
+        'dependencies': [qt_widgets],
+    },
+    'preview-doc': {
+        'sources': [
+            test_sources / 'apps/preview/preview-doc.cpp',
+        ],
+        'include': test_sources / 'apps/preview',
+        'dependencies': [qt_widgets, qt_notes_media],
+    },
 }
 
 foreach name, test_parts : tests

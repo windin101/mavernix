@@ -48,6 +48,8 @@ const CornerAction kCornerActions[] = {
     {"notification_list", "Notification Center"},
     {"search", "Spotlight Search"},
     {"quick_note", "Quick Note"},
+    {"screensaver", "Start Screen Saver"},
+    {"screenshot_toolbar", "Screenshot Utility"},
     {"lock", "Lock Screen"},
 };
 

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Mavernix
+Description=Clean-room minimal dark boot splash for Mavernix
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/mavernix
+ScriptFile=/usr/share/plymouth/themes/mavernix/mavernix.script

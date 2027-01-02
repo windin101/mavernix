@@ -42,6 +42,7 @@ class SettingsSidebar : public QWidget
 
   signals:
     void paneSelected(const QString& name);
+    void optionSelected(const QString& paneName, const QString& highlightText);
     void resetAllRequested();
 
   private:

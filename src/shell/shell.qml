@@ -497,6 +497,8 @@ ShellRoot {
             hideOtherApps()
         } else if (action === "show_all_apps") {
             showAllApps()
+        } else if (action === "show_desktop") {
+            toggleRevealDesktop()
         } else if (action === "force_quit") {
             forceQuitDialog.showDialog()
         } else if (action === "center_window") {
@@ -556,6 +558,40 @@ ShellRoot {
     // --- True macOS Hide state & same-app window cycling ------------------------
 
     property var hiddenWindows: []
+    property var revealedHiddenWindows: []
+    readonly property bool desktopRevealed: revealedHiddenWindows.length > 0
+
+    function toggleRevealDesktop() {
+        const live = ToplevelManager.toplevels.values
+        if (revealedHiddenWindows.length > 0) {
+            for (const w of revealedHiddenWindows) {
+                if (live.includes(w)) w.minimized = false
+            }
+            revealedHiddenWindows = []
+            return
+        }
+        const toHide = live.filter(w => !w.minimized && !w.fullscreen)
+        if (toHide.length === 0) return
+        revealedHiddenWindows = toHide
+        for (const w of toHide) w.minimized = true
+    }
+
+    function maybeRevealFromWallpaper() {
+        const mode = String(userChoices.value("desktop", "click_wallpaper_reveal") ?? "stage_manager").toLowerCase()
+        const stageOn = userChoices.value("stage_manager", "enabled") === true
+        if (mode === "always" || (mode === "stage_manager" && stageOn)) {
+            toggleRevealDesktop()
+        }
+    }
+
+    Connections {
+        target: ToplevelManager
+        function onActiveToplevelChanged() {
+            if (ToplevelManager.activeToplevel !== null && shell.revealedHiddenWindows.length > 0) {
+                shell.revealedHiddenWindows = []
+            }
+        }
+    }
 
     function pruneHiddenWindows() {
         const live = ToplevelManager.toplevels.values
@@ -715,5 +751,24 @@ ShellRoot {
         workspaceService: googleWorkspace
         // In front of overlays that reach down behind it.
         raised: appGrid.open || notificationList.showing || windowOverview.showing
+    }
+
+    SideDock {
+        id: sideDock
+        screen: shell.mainScreen
+        settings: shell.settings
+        shell: shell
+        choices: userChoices
+        confirmDialog: confirmDialog
+        bottomDock: dock
+        raised: appGrid.open || notificationList.showing || windowOverview.showing
+    }
+
+    StageManager {
+        id: stageManager
+        screen: shell.mainScreen
+        settings: shell.settings
+        choices: userChoices
+        hiddenByOverlay: appGrid.open || windowOverview.showing || lockScreen.locked
     }
 }

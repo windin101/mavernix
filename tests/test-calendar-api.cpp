@@ -536,6 +536,50 @@ class TestCalendarApi : public QObject
         QCOMPARE(td.value(QStringLiteral("recurrence")).toObject().value(QStringLiteral("range")).toObject().value(QStringLiteral("numberOfOccurrences")).toInt(0),
                  4);
     }
+
+    void localOnMyMacCrudAndPersistence()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString storePath = dir.filePath(QStringLiteral("calendar-local.json"));
+
+        CalendarClient c1;
+        c1.setLocalStorePath(storePath);
+        QVERIFY(c1.isEnabled());
+        QVERIFY(c1.calendars().size() >= 2);
+        const QString calId = c1.createLocalCalendar(QStringLiteral("Personal"), QStringLiteral("#bf5af2"));
+        QVERIFY(CalendarApiUtil::isLocalCalendarId(calId));
+
+        CalendarApiUtil::EventDraft d;
+        d.title = QStringLiteral("Dentist");
+        d.location = QStringLiteral("Queen St");
+        d.description = QStringLiteral("Annual checkup");
+        d.allDay = false;
+        d.startDate = QDate(2027, 2, 10);
+        d.endDate = QDate(2027, 2, 10);
+        d.startTime = QTime(10, 0);
+        d.endTime = QTime(11, 0);
+        d.timeZone = QTimeZone::UTC;
+        bool createdOk = false;
+        c1.createEvent(calId, d, false, [&createdOk](bool ok) { createdOk = ok; });
+        QVERIFY(createdOk);
+        QCOMPARE(c1.events().size(), 1);
+        const QString evId = c1.events().first().id;
+
+        // Reload in fresh client instance
+        CalendarClient c2;
+        c2.setLocalStorePath(storePath);
+        QCOMPARE(c2.events().size(), 1);
+        QCOMPARE(c2.events().first().title, QStringLiteral("Dentist"));
+
+        d.title = QStringLiteral("Dentist (Rescheduled)");
+        c2.updateEvent(calId, evId, d);
+        QCOMPARE(c2.events().first().title, QStringLiteral("Dentist (Rescheduled)"));
+
+        c2.deleteEvent(calId, evId);
+        QVERIFY(c2.events().isEmpty());
+        QVERIFY(c2.deleteLocalCalendar(calId));
+    }
 };
 
 QTEST_MAIN(TestCalendarApi)

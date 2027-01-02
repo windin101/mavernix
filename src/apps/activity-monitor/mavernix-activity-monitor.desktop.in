@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Activity Monitor
+GenericName=System Monitor
+Comment=Monitor CPU, Memory, Disk, Network, and running processes
+Exec=@BINDIR@/mavernix-activity-monitor
+TryExec=@BINDIR@/mavernix-activity-monitor
+Icon=utilities-system-monitor
+Terminal=false
+StartupWMClass=mavernix-activity-monitor
+StartupNotify=true
+Categories=System;Monitor;
+Keywords=activity;monitor;cpu;memory;ram;disk;network;processes;kill;

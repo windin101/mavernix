@@ -13,7 +13,9 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
+class QToolButton;
 class QWidget;
 
 struct AppHandler
@@ -40,18 +42,25 @@ class FinderInfoDialog : public QDialog
   signals:
     void entryRenamed(const QString& oldPath, const QString& newPath);
     void labelChanged(const QString& path, const QString& newLabel);
+    void tagsChanged(const QString& path);
 
   protected:
     void closeEvent(QCloseEvent* event) override;
 
   private:
     void loadGeneralInfo();
+    void loadTags();
+    void loadComments();
+    void saveComments();
+    void loadPreview();
     void loadOpenWith();
     void loadPermissions();
     void applyEditedPermissions();
     void applyNameChange();
+    void onLockedToggled(bool locked);
     void onPermControlChanged();
     mode_t computeSelectedMode() const;
+    QWidget* makeCollapsibleCard(QWidget* parent, const QString& title, QWidget** bodyOut, bool expanded = true);
 
     QString m_path;
     QString m_mimeType;
@@ -68,6 +77,7 @@ class FinderInfoDialog : public QDialog
     QLabel* m_headerModLabel = nullptr;
 
     QWidget* m_generalCard = nullptr;
+    QCheckBox* m_lockedCheck = nullptr;
     QLabel* m_kindVal = nullptr;
     QLabel* m_sizeVal = nullptr;
     QLabel* m_whereVal = nullptr;
@@ -79,6 +89,17 @@ class FinderInfoDialog : public QDialog
     QLabel* m_availableVal = nullptr;
     QLabel* m_origTitle = nullptr;
     QLabel* m_origVal = nullptr;
+
+    QWidget* m_tagsCard = nullptr;
+    QWidget* m_tagsContainer = nullptr;
+
+    QWidget* m_commentsCard = nullptr;
+    QPlainTextEdit* m_commentsEdit = nullptr;
+    QLabel* m_commentsStatus = nullptr;
+    QString m_loadedComment;
+
+    QWidget* m_previewCard = nullptr;
+    QLabel* m_previewThumbLabel = nullptr;
 
     QWidget* m_nameCard = nullptr;
     QLineEdit* m_nameEdit = nullptr;

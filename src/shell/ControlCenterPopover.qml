@@ -94,7 +94,7 @@ Item {
     readonly property color hoverOverlay: isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05)
 
     // --- Module visibility & Focus profiles ---
-    readonly property var defaultModules: ["connectivity", "focus", "appearance", "display", "keyboard_brightness", "sound", "now_playing", "quick_pills"]
+    readonly property var defaultModules: ["connectivity", "focus", "appearance", "stage_manager", "display", "keyboard_brightness", "sound", "now_playing", "quick_pills"]
     readonly property var hiddenModules: {
         const raw = panel?.choices?.value("control_center", "hidden_modules")
         return Array.isArray(raw) ? raw : []
@@ -135,6 +135,7 @@ Item {
     }
 
     readonly property bool nightShiftActive: panel?.choices?.value("display", "night_shift") ?? false
+    readonly property bool stageManagerActive: panel?.choices?.value("stage_manager", "enabled") === true
 
     // --- Connectivity state ---
     readonly property var netDevices: Networking.backend !== NetworkBackendType.None
@@ -1193,6 +1194,70 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // --- Stage Manager Toggle Card ---
+            Card {
+                visible: root.isModuleShown("stage_manager")
+                width: root.cardWidth
+                height: 44
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: stageTileArea.containsMouse ? root.hoverOverlay : "transparent"
+                }
+
+                Row {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 9
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        radius: 14
+                        color: root.stageManagerActive ? root.accentColor : root.chipIdleBg
+
+                        ControlCenterGlyph {
+                            anchors.centerIn: parent
+                            name: "stage-manager"
+                            size: 15
+                            color: root.stageManagerActive ? "#ffffff" : root.textPrimary
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 70
+                        text: "Stage Manager"
+                        elide: Text.ElideRight
+                        font.family: root.uiFont.family
+                        font.pixelSize: 12
+                        font.bold: true
+                        color: root.textPrimary
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.stageManagerActive ? "On" : "Off"
+                        font.family: root.uiFont.family
+                        font.pixelSize: 11
+                        color: root.textSecondary
+                    }
+                }
+
+                MouseArea {
+                    id: stageTileArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.panel?.choices?.set("stage_manager", "enabled", !root.stageManagerActive)
                     }
                 }
             }
@@ -2580,6 +2645,7 @@ Item {
 
                     Repeater {
                         model: [
+                            { id: "stage_manager", label: "Stage Manager" },
                             { id: "display", label: "Display Brightness" },
                             { id: "keyboard_brightness", label: "Keyboard Brightness" },
                             { id: "sound", label: "Sound" },

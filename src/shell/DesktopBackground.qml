@@ -137,9 +137,15 @@ PanelWindow {
 
     MouseArea {
         anchors.fill: parent
-        acceptedButtons: Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         enabled: !iconsLoader.active || !(iconsLoader.item?.shown ?? false)
         onPressed: mouse => {
+            if (mouse.button === Qt.LeftButton) {
+                if (background.shellRoot && background.shellRoot.maybeRevealFromWallpaper) {
+                    background.shellRoot.maybeRevealFromWallpaper()
+                }
+                return
+            }
             background.fallbackMenuAt = Qt.point(mouse.x, mouse.y)
             background.fallbackMenuOpen = true
         }
@@ -154,6 +160,7 @@ PanelWindow {
             userChoices: background.choices
             screen: background.screen
             sounds: background.sounds
+            shellRoot: background.shellRoot
             onEditWidgetsRequested: background.editWidgetsRequested()
         }
     }

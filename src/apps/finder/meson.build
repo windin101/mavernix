@@ -13,6 +13,10 @@ moc_headers = [
     'finder-prefs.hpp',
     'finder-sidebar.hpp',
     'finder-views.hpp',
+    'finder-gallery.hpp',
+    'finder-view-options.hpp',
+    'finder-undo.hpp',
+    'finder-connect.hpp',
     'finder-window.hpp',
 ]
 
@@ -39,12 +43,16 @@ executable(
         'finder-prefs.cpp',
         'finder-sidebar.cpp',
         'finder-views.cpp',
+        'finder-gallery.cpp',
+        'finder-view-options.cpp',
+        'finder-undo.cpp',
+        'finder-connect.cpp',
         'finder-window.cpp',
         moc_sources,
         mavernix_controls_res,
     ],
     include_directories: include_directories('../common'),
-    dependencies: [qt_widgets],
+    dependencies: [qt_widgets, qt_notes_media],
     install: true,
     install_dir: mavernix_bindir,
 )
@@ -72,10 +80,14 @@ finder_test_moc = qt.compile_moc(
         'finder-prefs.hpp',
         'finder-sidebar.hpp',
         'finder-views.hpp',
+        'finder-gallery.hpp',
+        'finder-view-options.hpp',
+        'finder-undo.hpp',
+        'finder-connect.hpp',
         'finder-window.hpp',
     ],
     sources: ['test-finder-logic.cpp'],
-    dependencies: [qt_widgets, qt_test],
+    dependencies: [qt_widgets, qt_notes_media, qt_test],
 )
 
 finder_test_exe = executable(
@@ -96,11 +108,15 @@ finder_test_exe = executable(
         'finder-prefs.cpp',
         'finder-sidebar.cpp',
         'finder-views.cpp',
+        'finder-gallery.cpp',
+        'finder-view-options.cpp',
+        'finder-undo.cpp',
+        'finder-connect.cpp',
         'finder-window.cpp',
         finder_test_moc,
         mavernix_controls_res,
     ],
     include_directories: include_directories('../common'),
-    dependencies: [qt_widgets, qt_test],
+    dependencies: [qt_widgets, qt_notes_media, qt_test],
 )
 test('finder-logic', finder_test_exe)

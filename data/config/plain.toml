@@ -34,6 +34,7 @@ shared_edges = true
 quit_closes_app = false
 green_button = "zoom"
 chrome_style = "auto"
+minimize_effect = "auto"
 # In the program switcher, Down on a program shows its windows to choose
 # from; false leaves Down unused there.
 switcher_windows = true
@@ -431,6 +432,8 @@ click_minimizes = false
 # Minimised windows fold into their application's icon instead of becoming
 # a separate tile next to the trash. Off by default, as on macOS.
 minimize_into_app_icon = false
+show_running_indicators = true
+animate_opening = true
 
 [dock.trash_empty]
 command = ["gio", "trash", "--empty"]
@@ -769,6 +772,13 @@ windows_double_click_none = "does nothing"
 windows_double_click_minimize = "minimises the window"
 windows_double_click_maximize = "enlarges the window"
 theme_title = "Theme"
+general_title = "General"
+control_center_title = "Control Center"
+battery_title = "Battery"
+lock_screen_title = "Lock Screen"
+focus_title = "Focus"
+screen_time_title = "Screen Time"
+privacy_title = "Privacy & Security"
 theme_choice = "Theme:"
 theme_more = "Get more themes…"
 theme_schedule = "Schedule:"

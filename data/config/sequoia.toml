@@ -94,10 +94,10 @@ name = "System Settings"
 layout = "sidebar"
 groups = [
     ["network", "bluetooth"],
-    ["notifications", "sound"],
-    ["about", "updates", "theme", "accessibility", "desktop", "dock", "desktops", "windows", "search", "display", "energy"],
-    ["users", "accounts", "datetime", "startup", "defaults", "icons", "toolkits", "extensions"],
+    ["general", "accessibility", "theme", "control_center", "dock", "display", "desktop", "search", "notifications", "sound", "focus", "screen_time"],
+    ["lock_screen", "privacy", "battery", "users", "accounts", "desktops", "windows"],
     ["keyboard", "trackpad", "mouse", "printers"],
+    ["icons", "toolkits", "defaults", "extensions"],
 ]
 
 [settings.words]

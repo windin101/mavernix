@@ -252,6 +252,29 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     off_screens->setVisible(false);
     rows->addWidget(off_screens);
 
+    // --- Section: Night Shift -----------------------------------------------
+    rows->addWidget(SettingsUI::makeSectionHeading(word("display_night_shift_heading", "Night Shift")));
+    auto* ns_card = new SettingsUI::SettingsCard(this);
+    auto* ns_toggle = ns_card->addToggleRow(
+        word("display_night_shift", "Night Shift"),
+        choices.value(QStringLiteral("display"), QStringLiteral("night_shift")).toBool(),
+        word("display_night_shift_note", "Shifts display colors toward the warmer end of the spectrum."));
+    const QVariant raw_warmth = choices.value(QStringLiteral("display"), QStringLiteral("night_shift_warmth"));
+    const int init_warmth = qBound(20, qRound((raw_warmth.isValid() ? raw_warmth.toDouble() : 0.55) * 100.0), 100);
+    auto* warmth_slider = new QSlider(Qt::Horizontal);
+    warmth_slider->setRange(20, 100);
+    warmth_slider->setFixedWidth(200);
+    warmth_slider->setValue(init_warmth);
+    ns_card->addRow(word("display_night_shift_warmth", "Color temperature"),
+        with_end_words(warmth_slider, QStringLiteral("Less Warm"), QStringLiteral("More Warm")));
+    connect(ns_toggle, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("display"), QStringLiteral("night_shift"), on);
+    });
+    connect(warmth_slider, &QSlider::valueChanged, this, [this](int val) {
+        this->choices.set(QStringLiteral("display"), QStringLiteral("night_shift_warmth"), val / 100.0);
+    });
+    rows->addWidget(ns_card);
+
     // --- Section: Compatibility ---------------------------------------------
     rows->addWidget(SettingsUI::makeSectionHeading(word("display_compat_heading", "Compatibility")));
     auto* compat_card = new SettingsUI::SettingsCard(this);

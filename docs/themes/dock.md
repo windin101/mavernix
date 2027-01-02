@@ -259,4 +259,16 @@ outline_width = 1
 
 Translucent colours let the desktop show through the shelf.
 
-*Not supported yet:* a dock at the side of the screen, labels under the icons.
+## Vertical side dock
+
+Used when `[dock] position` is `"left"` or `"right"` (`src/shell/SideDock.qml`).
+
+```toml
+[dock.shelf.vertical]
+background = { color = "#e4e4e4d8", radius = 14, border = { width = 1, color = "#00000024" } }
+corner_radius = 14
+edge_gap = 6
+padding = 6
+separator_color = "#00000026"
+use_2d_side_style = false
+```

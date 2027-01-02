@@ -16,6 +16,11 @@ Item {
     required property var choices
 
     readonly property bool enabled: choices.value("sounds", "enabled") ?? true
+    readonly property real alertVolume: {
+        const raw = choices.value("sounds", "alert_volume")
+        const n = (raw === undefined || raw === null) ? 1.0 : Number(raw)
+        return isNaN(n) ? 1.0 : Math.max(0.0, Math.min(1.0, n))
+    }
     readonly property string packName:
         choices.value("sounds", "pack") ?? (settings.theme.sounds ?? ({})).pack ?? ""
 
@@ -103,6 +108,7 @@ Item {
             required property string modelData
             source: "file://" + pack.sounds[modelData]
             audioDevice: outputs.defaultAudioOutput
+            volume: sounds.alertVolume
             onStatusChanged: {
                 if (status === SoundEffect.Error) {
                     console.warn("sounds: cannot play", source, "on the sound output", sounds.outputName,
@@ -120,6 +126,7 @@ Item {
             source: "file://" + pack.sounds[modelData]
             audioOutput: AudioOutput {
                 device: outputs.defaultAudioOutput
+                volume: sounds.alertVolume
             }
             onErrorOccurred: (error, text) =>
                 console.warn("sounds: cannot play", source, "-", text)

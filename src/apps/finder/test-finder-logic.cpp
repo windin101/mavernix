@@ -6,6 +6,8 @@
 #include <QtTest>
 
 #include "finder-actions.hpp"
+#include "finder-connect.hpp"
+#include "finder-gallery.hpp"
 #include "finder-info.hpp"
 #include "finder-model.hpp"
 #include "finder-ops.hpp"
@@ -14,6 +16,8 @@
 #include "finder-tags.hpp"
 #include "finder-theme.hpp"
 #include "finder-thumbs.hpp"
+#include "finder-undo.hpp"
+#include "finder-view-options.hpp"
 #include "finder-views.hpp"
 #include "finder-window.hpp"
 #include "unified-chrome.hpp"
@@ -1677,6 +1681,132 @@ class TestFinderLogic : public QObject
         const QImage out = tinted.toImage();
         QCOMPARE(qAlpha(out.pixel(0, 0)), 0);
         QVERIFY(qRed(out.pixel(3, 3)) > qBlue(out.pixel(3, 3)));
+    }
+
+    void phase5RelativeDatesBatchRenameUndoConnectAndViews()
+    {
+        // Relative dates
+        const QDateTime now(QDate(2027, 1, 2), QTime(14, 30));
+        QCOMPARE(formatFinderDate(QDateTime(QDate(2027, 1, 2), QTime(9, 15)), true, now),
+                 QStringLiteral("Today at 09:15"));
+        QCOMPARE(formatFinderDate(QDateTime(QDate(2027, 1, 1), QTime(22, 5)), true, now),
+                 QStringLiteral("Yesterday at 22:05"));
+        QCOMPARE(formatFinderDate(QDateTime(QDate(2026, 12, 20), QTime(8, 0)), true, now),
+                 QStringLiteral("20 Dec 2026, 08:00"));
+        QCOMPARE(formatFinderDate(QDateTime(QDate(2027, 1, 2), QTime(9, 15)), false, now),
+                 QStringLiteral("2 Jan 2027, 09:15"));
+
+        // Connect to Server URI validation
+        QString norm;
+        QVERIFY(isAllowedServerUri(QStringLiteral("smb://nas.local/media"), &norm));
+        QVERIFY(isAllowedServerUri(QStringLiteral("sftp://user@host.example/home")));
+        QVERIFY(isAllowedServerUri(QStringLiteral("davs://cloud.example/remote.php/dav")));
+        QVERIFY(isAllowedServerUri(QStringLiteral("nfs://server/export")));
+        QVERIFY(!isAllowedServerUri(QStringLiteral("http://example.com")));
+        QVERIFY(!isAllowedServerUri(QStringLiteral("file:///etc/passwd")));
+        QVERIFY(!isAllowedServerUri(QStringLiteral("smb://bad host/share")));
+        QVERIFY(!isAllowedServerUri(QStringLiteral("smb://")));
+
+        // Batch rename + FinderUndoStack
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString f1 = dir.filePath(QStringLiteral("photo_old_1.jpg"));
+        const QString f2 = dir.filePath(QStringLiteral("photo_old_2.jpg"));
+        for (const QString& p : {f1, f2})
+        {
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("img");
+            f.close();
+        }
+
+        BatchRenameSpec rep;
+        rep.mode = BatchRenameMode::ReplaceText;
+        rep.findText = QStringLiteral("old");
+        rep.replaceText = QStringLiteral("new");
+        const BatchRenameResult repRes = computeBatchRenamePlan({f1, f2}, rep);
+        QVERIFY(repRes.ok);
+        QCOMPARE(repRes.plan.size(), 2);
+        QCOMPARE(repRes.plan[0].second, QStringLiteral("photo_new_1.jpg"));
+        QCOMPARE(repRes.plan[1].second, QStringLiteral("photo_new_2.jpg"));
+
+        BatchRenameSpec add;
+        add.mode = BatchRenameMode::AddText;
+        add.addText = QStringLiteral("_draft");
+        add.addBeforeName = false;
+        const BatchRenameResult addRes = computeBatchRenamePlan({f1}, add);
+        QVERIFY(addRes.ok);
+        QCOMPARE(addRes.plan[0].second, QStringLiteral("photo_old_1_draft.jpg"));
+
+        BatchRenameSpec fmt;
+        fmt.mode = BatchRenameMode::Format;
+        fmt.formatKind = BatchFormatKind::NameAndCounter;
+        fmt.customFormat = QStringLiteral("Trip");
+        fmt.startNumber = 3;
+        const BatchRenameResult fmtRes = computeBatchRenamePlan({f1, f2}, fmt);
+        QVERIFY(fmtRes.ok);
+        QCOMPARE(fmtRes.plan[0].second, QStringLiteral("Trip 00003.jpg"));
+        QCOMPARE(fmtRes.plan[1].second, QStringLiteral("Trip 00004.jpg"));
+
+        // Duplicate target rejected
+        BatchRenameSpec dup;
+        dup.mode = BatchRenameMode::Format;
+        dup.formatKind = BatchFormatKind::NameAndDate;
+        dup.customFormat = QStringLiteral("Same");
+        QVERIFY(!computeBatchRenamePlan({f1, f2}, dup, QStringLiteral("2027-01-02")).ok);
+
+        // Execute rename + undo + redo
+        QString np1, np2, err;
+        QVERIFY(renameEntrySafe(f1, repRes.plan[0].second, &np1, &err));
+        QVERIFY(renameEntrySafe(f2, repRes.plan[1].second, &np2, &err));
+        FinderUndoStack undo;
+        undo.push({FinderUndoKind::BatchRename, QStringLiteral("Rename Items"), {{f1, np1}, {f2, np2}}});
+        QVERIFY(undo.canUndo());
+        QVERIFY(undo.applyUndo(&err));
+        QVERIFY(QFileInfo::exists(f1) && QFileInfo::exists(f2));
+        QVERIFY(undo.canRedo());
+        QVERIFY(undo.applyRedo(&err));
+        QVERIFY(QFileInfo::exists(np1) && QFileInfo::exists(np2));
+
+        // Move undo/redo
+        const QString sub = dir.filePath(QStringLiteral("dest"));
+        QVERIFY(QDir().mkpath(sub));
+        const QString moved = QDir(sub).filePath(QFileInfo(np1).fileName());
+        QVERIFY(moveEntrySafe(np1, moved, nullptr, {}, &err));
+        undo.push({FinderUndoKind::Move, QStringLiteral("Move"), {{np1, moved}}});
+        QVERIFY(undo.applyUndo(&err));
+        QVERIFY(QFileInfo::exists(np1));
+        QVERIFY(undo.applyRedo(&err));
+        QVERIFY(QFileInfo::exists(moved));
+
+        // View Options round-trip
+        const QString voPath = dir.filePath(QStringLiteral("finder-folder-views.json"));
+        FinderFolderViewOptions opts;
+        opts.viewMode = 3;
+        opts.iconSize = 80;
+        opts.useRelativeDates = false;
+        QVERIFY(saveFolderViewOptions(voPath, dir.path(), opts));
+        FinderFolderViewOptions loaded;
+        QVERIFY(loadFolderViewOptions(voPath, dir.path(), loaded));
+        QCOMPARE(loaded.viewMode, 3);
+        QCOMPARE(loaded.iconSize, 80);
+        QCOMPARE(loaded.useRelativeDates, false);
+
+        // Column view selectAll + Gallery view reflects model
+        FinderColumnView colView;
+        colView.navigateTo(sub, false);
+        QTest::qWait(150);
+        colView.selectAll();
+        QCOMPARE(colView.selectedEntries().size(), 1);
+
+        FinderDirModel model;
+        QSignalSpy loadedSpy(&model, &FinderDirModel::loadFinished);
+        FinderGalleryView gallery;
+        gallery.setModel(&model);
+        model.loadDirectory(sub, false);
+        QVERIFY(loadedSpy.wait(3000));
+        gallery.selectAll();
+        QCOMPARE(gallery.selectedEntries().size(), 1);
     }
 };
 

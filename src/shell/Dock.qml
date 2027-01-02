@@ -48,7 +48,47 @@ PanelWindow {
 
     readonly property bool fullscreenApplication: ToplevelManager.toplevels.values.some(window =>
         window.fullscreen && window.activated && window.screens.some(screen => screen.name === dock.screen?.name))
-    visible: keepShown.canShow
+    readonly property bool isVertical: {
+        const pos = String(choices?.value("dock", "position") ?? "bottom").toLowerCase()
+        return pos === "left" || pos === "right"
+    }
+    readonly property bool showRecents: choices?.value("dock", "show_recents") ?? true
+    property var recentApps: []
+    property var lastSeenAppIds: []
+    function syncRecentApps() {
+        const pinnedIds = new Set()
+        for (const grp of keptGroups) {
+            for (const entry of grp) {
+                if (typeof entry === "string") pinnedIds.add(entry)
+            }
+        }
+        const liveIds = []
+        for (const w of ToplevelManager.toplevels.values) {
+            const entry = ApplicationEntry.of(DesktopEntries, w.appId)
+            if (entry !== null && !liveIds.includes(entry.id)) {
+                liveIds.push(entry.id)
+            }
+        }
+        const nextRecents = recentApps.slice()
+        for (const oldId of lastSeenAppIds) {
+            if (!liveIds.includes(oldId) && !pinnedIds.has(oldId)) {
+                const idx = nextRecents.indexOf(oldId)
+                if (idx >= 0) nextRecents.splice(idx, 1)
+                nextRecents.unshift(oldId)
+            }
+        }
+        const filtered = nextRecents.filter(id => !pinnedIds.has(id)).slice(0, 3)
+        if (JSON.stringify(filtered) !== JSON.stringify(recentApps)) {
+            recentApps = filtered
+        }
+        lastSeenAppIds = liveIds
+    }
+    Connections {
+        target: ToplevelManager.toplevels
+        function onValuesChanged() { dock.syncRecentApps() }
+    }
+
+    visible: !isVertical && keepShown.canShow
     KeepShown {
         id: keepShown
         target: dock
@@ -88,7 +128,7 @@ PanelWindow {
 
 
     // Publish shelf geometry as its size, screen or visibility changes.
-    readonly property bool windowReflections: choices.value("dock", "window_reflections") ?? false
+    readonly property bool windowReflections: !isVertical && (choices.value("dock", "window_reflections") ?? false)
     readonly property string reflectedShelf: JSON.stringify({
         output: dock.screen?.name ?? "",
         x: Math.round(dock.shelfEdges.left),
@@ -394,6 +434,31 @@ PanelWindow {
         }
 
         const lastGroup = endGroup
+        // Recent non-pinned, non-running apps (when dock.show_recents is enabled).
+        if (showRecents && recentApps.length > 0) {
+            const recentTiles = []
+            for (const rid of recentApps) {
+                const rEntry = installed.find(c => c.id === rid)
+                if (rEntry !== undefined && !listed.includes(rEntry)) {
+                    recentTiles.push({
+                        isSeparator: false,
+                        entry: rEntry,
+                        window: null,
+                        isTrash: false,
+                        isRecent: true,
+                        kept: false,
+                        listedAs: rid
+                    })
+                    listed.push(rEntry)
+                }
+            }
+            if (recentTiles.length > 0) {
+                if (result.length > 0) {
+                    result.push({ isSeparator: true, entry: null, window: null, isTrash: false })
+                }
+                for (const rt of recentTiles) result.push(rt)
+            }
+        }
         // When minimize_into_app_icon is off, minimised windows get their own
         // tile next to the trash (the original behaviour). When it is on (the
         // default, matching macOS Mavericks), they fold into the application's
@@ -716,9 +781,9 @@ PanelWindow {
                 drop.accepted = false
                 return
             }
-            // Onto the trash, files go there; anywhere else they are kept.
+            // Onto the trash, ejectable volumes unmount/eject; ordinary files go to Trash.
             if (dock.overTrash(drop.x)) {
-                dock.trashDropped(paths)
+                dock.trashOrEjectDropped(paths)
                 drop.accept(Qt.MoveAction)
             } else if ((dock.dragged?.dropped ?? false) && !dock.draggedOut && paths.length === 1) {
                 const entry = dock.droppedEntry(paths[0])
@@ -747,6 +812,48 @@ PanelWindow {
         }
         const left = tile.mapToItem(null, 0, 0).x
         return x >= left && x <= left + tile.width
+    }
+
+    DesktopVolumes {
+        id: ejectVolumes
+        active: dock.dropOverTrash
+    }
+
+    function isEjectableMountPath(path) {
+        const clean = String(path ?? "").replace(/\/+$/, "")
+        if (clean === "") return false
+        for (const v of ejectVolumes.volumes ?? []) {
+            if (String(v.path ?? "").replace(/\/+$/, "") === clean &&
+                (v.volumeKind === "external_disk" || v.volumeKind === "optical_disk" || v.volumeKind === "connected_server")) {
+                return true
+            }
+        }
+        return clean.startsWith("/run/media/") || clean.startsWith("/mnt/") || clean.includes("/gvfs/")
+    }
+
+    function ejectMountPath(path) {
+        const clean = String(path ?? "").replace(/\/+$/, "")
+        for (const v of ejectVolumes.volumes ?? []) {
+            if (String(v.path ?? "").replace(/\/+$/, "") === clean && v.device && String(v.device).startsWith("/dev/")) {
+                Quickshell.execDetached(["udisksctl", "unmount", "-b", v.device])
+                return
+            }
+        }
+        Quickshell.execDetached(["gio", "mount", "-u", clean])
+    }
+
+    function trashOrEjectDropped(paths) {
+        const toTrash = []
+        for (const p of paths) {
+            if (isEjectableMountPath(p)) {
+                ejectMountPath(p)
+            } else {
+                toTrash.push(p)
+            }
+        }
+        if (toTrash.length > 0) {
+            trashDropped(toTrash)
+        }
     }
 
     // Moves dropped files to the trash with [dock] trash_drop_command, which
@@ -780,6 +887,9 @@ PanelWindow {
     }
 
     readonly property string trashPicture: {
+        if (dropOverTrash) {
+            return themeIcons.path("media-eject")
+        }
         const looks = dock.looks.trash ?? {}
         const image = trashIsEmpty ? looks.empty_image : looks.full_image
         if (image !== undefined && image !== "") {
@@ -1045,7 +1155,7 @@ PanelWindow {
     // hand they keep the height from its start.
     readonly property real restingHeight: base + tileSize + looks.headroom
     property real heldRestingHeight: 0
-    exclusiveZone: hidesItself ? 0 : (draggedIconSize > 0 ? heldRestingHeight : restingHeight)
+    exclusiveZone: (isVertical || hidesItself) ? 0 : (draggedIconSize > 0 ? heldRestingHeight : restingHeight)
 
     // --- Hiding ----------------------------------------------------------------------
     // With [dock] autohide the dock sinks below the screen's edge until the pointer
@@ -1471,6 +1581,7 @@ PanelWindow {
                                           && dock.tileSize < looks.small_below_tile_size
 
             visible: !place.isSeparator && (tile?.running ?? false)
+                     && (dock.choices?.value("dock", "show_running_indicators") ?? true)
             fill: small ? looks.small_fill : looks.fill
             themeDirectory: dock.themeDirectory
             width: small ? looks.small_width : looks.width

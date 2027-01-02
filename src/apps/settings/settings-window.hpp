@@ -44,6 +44,7 @@ class SettingsWindow : public QMainWindow
 
     // Does nothing for a name the window has no pane for.
     void showPane(const QString& name);
+    void showPaneAndHighlight(const QString& name, const QString& targetText);
     void showOverview();
     void applyLiveTheme(const AppThemeSpec& spec);
 

@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QProcess>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
@@ -118,6 +119,65 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
         word("dock_show_badges", "Show notification badges on Dock icons"), true);
     connect(show_badges, &QAbstractButton::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("show_badges"), on); });
+
+    auto* open_indicators = behavior_card->addToggleRow(
+        word("dock_show_running_indicators", "Show indicators for open applications"),
+        !choices.value(QStringLiteral("dock"), QStringLiteral("show_running_indicators")).isValid() ||
+            choices.value(QStringLiteral("dock"), QStringLiteral("show_running_indicators")).toBool());
+    connect(open_indicators, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("dock"), QStringLiteral("show_running_indicators"), on);
+    });
+
+    auto* animate_open = behavior_card->addToggleRow(
+        word("dock_animate_opening", "Animate opening applications"),
+        !choices.value(QStringLiteral("dock"), QStringLiteral("animate_opening")).isValid() ||
+            choices.value(QStringLiteral("dock"), QStringLiteral("animate_opening")).toBool());
+    connect(animate_open, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("dock"), QStringLiteral("animate_opening"), on);
+    });
+
+    auto* min_effect = new QComboBox;
+    min_effect->setMaximumWidth(210);
+    min_effect->addItem(QStringLiteral("Theme Default"), QStringLiteral("auto"));
+    min_effect->addItem(QStringLiteral("Genie Effect"), QStringLiteral("genie"));
+    min_effect->addItem(QStringLiteral("Scale Effect"), QStringLiteral("scale"));
+    min_effect->addItem(QStringLiteral("None"), QStringLiteral("none"));
+    const QString curMin = choices.value(QStringLiteral("window"), QStringLiteral("minimize_effect")).toString();
+    min_effect->setCurrentIndex(qMax(0, min_effect->findData(curMin.isEmpty() ? QStringLiteral("auto") : curMin)));
+    connect(min_effect, &QComboBox::activated, this, [this, min_effect]() {
+        const QString val = min_effect->currentData().toString();
+        if (val == QLatin1String("auto"))
+        {
+            const QList<Choices::Key> keys = {{QStringLiteral("window"), QStringLiteral("minimize_effect")}};
+            this->choices.remove(keys);
+        }
+        else
+        {
+            this->choices.set(QStringLiteral("window"), QStringLiteral("minimize_effect"), val);
+        }
+        QProcess::startDetached(QStringLiteral("mavernix-reconfigure"), {});
+    });
+    behavior_card->addRow(QStringLiteral("Minimize windows using"), min_effect);
+
+    auto* pos_combo = new QComboBox;
+    pos_combo->setMaximumWidth(210);
+    pos_combo->addItem(QStringLiteral("Bottom"), QStringLiteral("bottom"));
+    pos_combo->addItem(QStringLiteral("Left"), QStringLiteral("left"));
+    pos_combo->addItem(QStringLiteral("Right"), QStringLiteral("right"));
+    const QString curPos = choices.value(QStringLiteral("dock"), QStringLiteral("position")).toString().toLower();
+    pos_combo->setCurrentIndex(qMax(0, pos_combo->findData(curPos.isEmpty() ? QStringLiteral("bottom") : curPos)));
+    connect(pos_combo, &QComboBox::activated, this, [this, pos_combo](int idx) {
+        this->choices.set(QStringLiteral("dock"), QStringLiteral("position"), pos_combo->itemData(idx).toString());
+    });
+    behavior_card->addRow(QStringLiteral("Position on screen"), pos_combo);
+
+    auto* show_recents = behavior_card->addToggleRow(
+        QStringLiteral("Show suggested and recent apps in Dock"),
+        !choices.value(QStringLiteral("dock"), QStringLiteral("show_recents")).isValid() ||
+            choices.value(QStringLiteral("dock"), QStringLiteral("show_recents")).toBool());
+    connect(show_recents, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("dock"), QStringLiteral("show_recents"), on);
+    });
     root->addWidget(behavior_card);
 
     // --- Card 3: Glass & Blur -----------------------------------------------
@@ -218,6 +278,55 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
     });
     menu_card->addRow(word("panel_autohide_label", "Automatically hide and show the menu bar"), panel_autohide);
     root->addWidget(menu_card);
+
+    // --- Section: Desktop & Stage Manager -----------------------------------
+    root->addWidget(SettingsUI::makeSectionHeading(QStringLiteral("Desktop & Stage Manager")));
+    auto* stage_card = new SettingsUI::SettingsCard(this);
+
+    auto* use_stacks = stage_card->addToggleRow(
+        QStringLiteral("Use Desktop Stacks"),
+        choices.value(QStringLiteral("desktop_files"), QStringLiteral("use_stacks")).toBool());
+    connect(use_stacks, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("desktop_files"), QStringLiteral("use_stacks"), on);
+    });
+
+    auto* reveal_combo = new QComboBox;
+    reveal_combo->setMaximumWidth(210);
+    reveal_combo->addItem(QStringLiteral("Always"), QStringLiteral("always"));
+    reveal_combo->addItem(QStringLiteral("Only in Stage Manager"), QStringLiteral("stage_manager"));
+    reveal_combo->addItem(QStringLiteral("Never"), QStringLiteral("never"));
+    const QString curReveal =
+        choices.value(QStringLiteral("desktop"), QStringLiteral("click_wallpaper_reveal")).toString().toLower();
+    reveal_combo->setCurrentIndex(qMax(0, reveal_combo->findData(curReveal.isEmpty() ? QStringLiteral("stage_manager") : curReveal)));
+    connect(reveal_combo, &QComboBox::activated, this, [this, reveal_combo](int idx) {
+        this->choices.set(
+            QStringLiteral("desktop"), QStringLiteral("click_wallpaper_reveal"), reveal_combo->itemData(idx).toString());
+    });
+    stage_card->addRow(QStringLiteral("Click wallpaper to reveal desktop"), reveal_combo);
+
+    auto* stage_enabled = stage_card->addToggleRow(
+        QStringLiteral("Stage Manager"),
+        choices.value(QStringLiteral("stage_manager"), QStringLiteral("enabled")).toBool());
+    connect(stage_enabled, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("stage_manager"), QStringLiteral("enabled"), on);
+    });
+
+    auto* stage_recent = stage_card->addToggleRow(
+        QStringLiteral("Show recent apps in Stage Manager"),
+        !choices.value(QStringLiteral("stage_manager"), QStringLiteral("show_recent")).isValid() ||
+            choices.value(QStringLiteral("stage_manager"), QStringLiteral("show_recent")).toBool());
+    connect(stage_recent, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("stage_manager"), QStringLiteral("show_recent"), on);
+    });
+
+    auto* stage_desktop_items = stage_card->addToggleRow(
+        QStringLiteral("Show items on Desktop"),
+        !choices.value(QStringLiteral("stage_manager"), QStringLiteral("show_desktop_items")).isValid() ||
+            choices.value(QStringLiteral("stage_manager"), QStringLiteral("show_desktop_items")).toBool());
+    connect(stage_desktop_items, &QAbstractButton::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("stage_manager"), QStringLiteral("show_desktop_items"), on);
+    });
+    root->addWidget(stage_card);
 
     // The folder is watched too, for a choices file replaced whole or not
     // there yet (as in the Extensions pane).

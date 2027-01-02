@@ -1585,6 +1585,33 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     theme_card->addRow(word("window_chrome_style", "Window chrome"), chrome_combo,
         word("window_chrome_style_note", "Unified sidebars or separate title bars."));
 
+    // --- Sidebar icon size & Show scroll bars -------------------------------
+    auto* sb_size_combo = new QComboBox;
+    sb_size_combo->setMaximumWidth(230);
+    sb_size_combo->addItem(QStringLiteral("Small"), QStringLiteral("small"));
+    sb_size_combo->addItem(QStringLiteral("Medium"), QStringLiteral("medium"));
+    sb_size_combo->addItem(QStringLiteral("Large"), QStringLiteral("large"));
+    const QString cur_sb = choices.value(QStringLiteral("appearance"), QStringLiteral("sidebar_icon_size")).toString();
+    sb_size_combo->setCurrentIndex(qMax(0, sb_size_combo->findData(cur_sb.isEmpty() ? QStringLiteral("medium") : cur_sb)));
+    connect(sb_size_combo, &QComboBox::activated, this, [&choices, sb_size_combo, problem]() {
+        problem->setText(choices.set(QStringLiteral("appearance"), QStringLiteral("sidebar_icon_size"),
+            sb_size_combo->currentData().toString()));
+    });
+    theme_card->addRow(QStringLiteral("Sidebar icon size"), sb_size_combo);
+
+    auto* scroll_combo = new QComboBox;
+    scroll_combo->setMaximumWidth(230);
+    scroll_combo->addItem(QStringLiteral("Automatically based on mouse or trackpad"), QStringLiteral("auto"));
+    scroll_combo->addItem(QStringLiteral("When scrolling"), QStringLiteral("scrolling"));
+    scroll_combo->addItem(QStringLiteral("Always"), QStringLiteral("always"));
+    const QString cur_sc = choices.value(QStringLiteral("appearance"), QStringLiteral("scroll_bars")).toString();
+    scroll_combo->setCurrentIndex(qMax(0, scroll_combo->findData(cur_sc.isEmpty() ? QStringLiteral("auto") : cur_sc)));
+    connect(scroll_combo, &QComboBox::activated, this, [&choices, scroll_combo, problem]() {
+        problem->setText(choices.set(QStringLiteral("appearance"), QStringLiteral("scroll_bars"),
+            scroll_combo->currentData().toString()));
+    });
+    theme_card->addRow(QStringLiteral("Show scroll bars"), scroll_combo);
+
     // --- Translucent app sidebars -------------------------------------------
     const bool app_blur_on = choices.value(QStringLiteral("blur"), QStringLiteral("app_windows")).toBool();
     auto* app_blur_sw = theme_card->addToggleRow(

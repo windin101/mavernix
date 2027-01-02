@@ -21,13 +21,18 @@ namespace RemindersApiUtil
 
 enum class TaskProvider
 {
+    Local,
     Google,
     Microsoft,
 };
 
+inline constexpr const char* kLocalListPrefix = "local:";
 inline constexpr const char* kMicrosoftListPrefix = "ms:";
 inline constexpr const char* kMicrosoftChecklistPrefix = "mschk:";
 
+bool isLocalListId(const QString& listId);
+QString makeLocalListId(const QString& rawId);
+QString stripLocalListPrefix(const QString& listId);
 bool isMicrosoftListId(const QString& listId);
 QString makeMicrosoftListId(const QString& rawId);
 QString stripMicrosoftListPrefix(const QString& listId);
@@ -86,8 +91,14 @@ class RemindersClient : public QObject
 
     bool isGoogleEnabled() const { return m_tokenStore.tasksEnabled(); }
     bool isMicrosoftEnabled() const { return m_msTokenStore.tasksEnabled(); }
-    bool isEnabled() const { return m_tokenStore.tasksEnabled() || m_msTokenStore.tasksEnabled(); }
+    bool hasCloudAccount() const { return m_tokenStore.tasksEnabled() || m_msTokenStore.tasksEnabled(); }
+    bool isEnabled() const { return true; }
     bool isConnected() const { return m_tokenStore.hasToken() || m_msTokenStore.hasToken(); }
+
+    void setLocalStorePath(const QString& path);
+    QString localStorePath() const { return m_localStorePath; }
+    void loadLocalStore();
+    bool saveLocalStore() const;
     QString googleEmail() const { return m_tokenStore.accountEmail(); }
     QString microsoftEmail() const { return m_msTokenStore.accountEmail(); }
     QString accountEmail() const;
@@ -129,10 +140,14 @@ class RemindersClient : public QObject
     void fetchMicrosoftTasksForList(int batchId, const RemindersApiUtil::TaskList& list, const QString& accessToken);
     void maybeFinalizeBatch(int batchId);
     void finalizeBatch();
+    void mergeLocalIntoCurrent();
 
     GoogleTokenStore m_tokenStore;
     MicrosoftTokenStore m_msTokenStore;
     QNetworkAccessManager m_network;
+    QString m_localStorePath;
+    QList<RemindersApiUtil::TaskList> m_localLists;
+    QList<RemindersApiUtil::Task> m_localTasks;
     QList<RemindersApiUtil::TaskList> m_lists;
     QList<RemindersApiUtil::Task> m_tasks;
 

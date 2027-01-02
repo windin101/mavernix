@@ -15,6 +15,32 @@
 namespace SettingsUI
 {
 
+namespace
+{
+QVariantMap g_sidebar_tokens;
+QVariantMap g_card_tokens;
+
+QColor tokenColor(const QVariantMap& map, const char* key, const QColor& fallback)
+{
+    const QString s = map.value(QLatin1String(key)).toString().trimmed();
+    if (!s.isEmpty())
+    {
+        const QColor c(s);
+        if (c.isValid())
+        {
+            return c;
+        }
+    }
+    return fallback;
+}
+} // namespace
+
+void applyThemeTokens(const QVariantMap& sidebarTokens, const QVariantMap& cardTokens)
+{
+    g_sidebar_tokens = sidebarTokens;
+    g_card_tokens = cardTokens;
+}
+
 bool isDarkPalette(const QPalette& pal)
 {
     return pal.color(QPalette::Window).lightness() < 128;
@@ -27,22 +53,26 @@ QColor canvasColor(const QPalette& pal)
 
 QColor sidebarColor(const QPalette& pal)
 {
-    return isDarkPalette(pal) ? QColor(0x23, 0x23, 0x25) : QColor(0xef, 0xef, 0xf1);
+    const QColor fb = isDarkPalette(pal) ? QColor(0x23, 0x23, 0x25) : QColor(0xef, 0xef, 0xf1);
+    return tokenColor(g_sidebar_tokens, "background", fb);
 }
 
 QColor cardColor(const QPalette& pal)
 {
-    return isDarkPalette(pal) ? QColor(0x26, 0x26, 0x29) : QColor(0xf5, 0xf5, 0xf7);
+    const QColor fb = isDarkPalette(pal) ? QColor(0x26, 0x26, 0x29) : QColor(0xf5, 0xf5, 0xf7);
+    return tokenColor(g_card_tokens, "background", fb);
 }
 
 QColor cardBorderColor(const QPalette& pal)
 {
-    return isDarkPalette(pal) ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 16);
+    const QColor fb = isDarkPalette(pal) ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 16);
+    return tokenColor(g_card_tokens, "border_color", fb);
 }
 
 QColor dividerColor(const QPalette& pal)
 {
-    return isDarkPalette(pal) ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 18);
+    const QColor fb = isDarkPalette(pal) ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 18);
+    return tokenColor(g_card_tokens, "divider_color", fb);
 }
 
 QColor mutedTextColor(const QPalette& pal)
@@ -212,13 +242,14 @@ QString modernControlStyleSheet(const QPalette& pal)
     const QColor list_hover = dark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 14);
     const QColor disabled_text = dark ? QColor(255, 255, 255, 85) : QColor(0, 0, 0, 85);
 
+    const int cardRadius = qBound(4, g_card_tokens.value(QStringLiteral("corner_radius"), 12).toInt(), 20);
     return QStringLiteral(
                "QWidget#settingsRightCanvas { background-color: %1; }"
                "QWidget#settingsRightCanvas QScrollArea#settingsMainScroll { background: transparent; border: none; }"
                "QWidget#settingsRightCanvas QScrollArea#settingsMainScroll > QWidget > QWidget { background: transparent; }"
                "QWidget#settingsRightCanvas QWidget#settingsPage { background: transparent; }"
                "QWidget#settingsRightCanvas QFrame#settingsCard {"
-               "  background-color: %2; border: 1px solid %3; border-radius: 12px; }"
+               "  background-color: %2; border: 1px solid %3; border-radius: @CARD_RADIUS@px; }"
                "QWidget#settingsRightCanvas QFrame#settingsCard QLabel { border: none; background: transparent; }"
                "QWidget#settingsRightCanvas QFrame#settingsCard QCheckBox { border: none; background: transparent; }"
                "QWidget#settingsRightCanvas QSlider::groove:horizontal {"
@@ -318,7 +349,8 @@ QString modernControlStyleSheet(const QPalette& pal)
                    cssRgba(btn_bg), cssRgba(text), cssRgba(btn_hover), cssRgba(btn_pressed), cssRgba(btn_disabled),
                    cssRgba(disabled_text), cssRgba(accent_text), cssRgba(combo_hover), cssRgba(combo_badge),
                    cssRgba(combo_badge_hover), popup_hex, cssRgba(popup_border), cssRgba(spin_bg),
-                   cssRgba(spin_border), cssRgba(list_hover), suffix, cssRgba(dividerColor(pal))) +
+                   cssRgba(spin_border), cssRgba(list_hover), suffix, cssRgba(dividerColor(pal)))
+                   .replace(QLatin1String("@CARD_RADIUS@"), QString::number(cardRadius)) +
            modernScrollBarStyleSheet(pal);
 }
 

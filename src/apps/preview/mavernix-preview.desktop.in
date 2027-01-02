@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Preview
+GenericName=Image and PDF Viewer
+Comment=View, rotate, resize, export, and print images and PDFs
+Exec=@BINDIR@/mavernix-preview %F
+TryExec=@BINDIR@/mavernix-preview
+Icon=image-x-generic
+Terminal=false
+StartupWMClass=mavernix-preview
+StartupNotify=true
+MimeType=application/pdf;image/png;image/jpeg;image/webp;image/bmp;image/gif;
+Categories=Graphics;Viewer;
+Keywords=preview;pdf;image;viewer;rotate;export;resize;

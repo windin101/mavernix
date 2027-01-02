@@ -88,7 +88,7 @@ Item {
         if (appearDuration > 0) {
             appearAnimation.start()
         }
-        if (isLaunching && !running) {
+        if (isLaunching && !running && animateOpening) {
             bounceAnimation.start()
         }
     }
@@ -132,11 +132,12 @@ Item {
     property real lift: 0
 
     // Until the first window appears or bounce.longest_ms has passed.
+    readonly property bool animateOpening: choices?.value("dock", "animate_opening") ?? true
     property bool launching: false
     property bool externallyLaunching: false
     readonly property bool isLaunching: launching || externallyLaunching
     onIsLaunchingChanged: {
-        if (isLaunching && !running) {
+        if (isLaunching && !running && animateOpening) {
             bounceAnimation.start()
         }
     }

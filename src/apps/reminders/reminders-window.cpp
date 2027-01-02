@@ -1027,7 +1027,8 @@ RemindersWindow::RemindersWindow(QWidget* parent)
             closeInspector();
         }
         m_alertDispatcher.checkAndNotify(m_client.tasks(), m_store);
-        m_accountsBtn->setVisible(!m_client.isEnabled());
+        if (m_refreshBtn) m_refreshBtn->setVisible(m_client.hasCloudAccount());
+        if (m_accountsBtn) m_accountsBtn->setVisible(false);
     });
     connect(&m_client, &RemindersClient::listCreated, this, [this](const QString& listId) {
         m_pendingSelectListId = listId;
@@ -1097,7 +1098,8 @@ RemindersWindow::RemindersWindow(QWidget* parent)
     connect(&m_client, &RemindersClient::errorOccurred, this, [this](const QString& msg) {
         m_statusLabel->setStyleSheet(QStringLiteral("color: #ff3b30; font-size: 12px;"));
         m_statusLabel->setText(msg);
-        m_accountsBtn->setVisible(!m_client.isEnabled());
+        if (m_refreshBtn) m_refreshBtn->setVisible(m_client.hasCloudAccount());
+        if (m_accountsBtn) m_accountsBtn->setVisible(false);
     });
     connect(&m_client, &RemindersClient::loadingChanged, this, [this](bool loading) {
         m_refreshBtn->setEnabled(!loading);
@@ -1619,14 +1621,8 @@ void RemindersWindow::setupUi()
     });
     tb->addWidget(m_sortCombo);
 
-    m_accountsBtn = new QPushButton(QStringLiteral("Internet Accounts\u2026"), m_toolbar);
-    m_accountsBtn->setVisible(false);
-    connect(m_accountsBtn, &QPushButton::clicked, this, []() {
-        QProcess::startDetached(QStringLiteral("mavernix-settings"), {QStringLiteral("accounts")});
-    });
-    tb->addWidget(m_accountsBtn);
-
     m_refreshBtn = new QPushButton(QStringLiteral("Refresh"), m_toolbar);
+    m_refreshBtn->setVisible(m_client.hasCloudAccount());
     connect(m_refreshBtn, &QPushButton::clicked, &m_client, &RemindersClient::refreshAll);
     tb->addWidget(m_refreshBtn);
 
@@ -2567,13 +2563,18 @@ void RemindersWindow::rebuildSidebarLists()
         }
     }
 
-    // Ungrouped lists (grouped by provider header when both accounts have ungrouped lists)
+    // Ungrouped lists (grouped by provider header when multiple providers exist)
+    QList<RemindersApiUtil::TaskList> ungroupedLocal;
     QList<RemindersApiUtil::TaskList> ungroupedGoogle;
     QList<RemindersApiUtil::TaskList> ungroupedMs;
     for (const auto& list : m_client.lists())
     {
         if (groupedIds.contains(list.id)) continue;
-        if (list.provider == RemindersApiUtil::TaskProvider::Microsoft)
+        if (list.provider == RemindersApiUtil::TaskProvider::Local)
+        {
+            ungroupedLocal.append(list);
+        }
+        else if (list.provider == RemindersApiUtil::TaskProvider::Microsoft)
         {
             ungroupedMs.append(list);
         }
@@ -2582,7 +2583,10 @@ void RemindersWindow::rebuildSidebarLists()
             ungroupedGoogle.append(list);
         }
     }
-    const bool showProviderHeaders = !ungroupedGoogle.isEmpty() && !ungroupedMs.isEmpty();
+    const int nonEmptyGroups = (!ungroupedLocal.isEmpty() ? 1 : 0) +
+                               (!ungroupedGoogle.isEmpty() ? 1 : 0) +
+                               (!ungroupedMs.isEmpty() ? 1 : 0);
+    const bool showProviderHeaders = nonEmptyGroups > 1 || !ungroupedLocal.isEmpty();
     auto addProviderSection = [&](const QString& header, const QList<RemindersApiUtil::TaskList>& items,
                                   const QString& providerTip) {
         if (items.isEmpty()) return;
@@ -2614,6 +2618,7 @@ void RemindersWindow::rebuildSidebarLists()
     };
     const QString gEmail = m_client.googleEmail();
     const QString mEmail = m_client.microsoftEmail();
+    addProviderSection(QStringLiteral("ON MY MAC"), ungroupedLocal, QStringLiteral("Stored locally on this computer"));
     addProviderSection(QStringLiteral("GOOGLE"), ungroupedGoogle,
                        gEmail.isEmpty() ? QStringLiteral("Google Tasks") : QStringLiteral("Google (%1)").arg(gEmail));
     addProviderSection(QStringLiteral("MICROSOFT"), ungroupedMs,

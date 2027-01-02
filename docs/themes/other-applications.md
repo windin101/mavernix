@@ -189,3 +189,54 @@ bottom_rim_color = "#00000022"
 refraction_tint = "#ffffff18"
 refraction_opacity = 0.0
 ```
+
+## Finder views, Quick Look, and companion popovers
+
+Optional surface tokens for Finder's Gallery view, View Options palette, Get Info cards, Quick Look window, and companion app popovers (such as Calendar's event inspector). Omitted keys fall back to the resolved `[apps]` era palette.
+
+```toml
+[finder.gallery]
+background = "#efefef"
+strip_bg = "#e8e8e8"
+strip_border = "#d0d0d0"
+preview_bg = "#f5f5f5"
+inspector_bg = "#efefef"
+thumb_size = 56
+
+[finder.view_options]
+background = "#f4f4f4"
+border = "#c8c8c8"
+section_text = "#555555"
+corner_radius = 10
+
+[finder.get_info]
+card_bg = "#ffffff"
+card_border = "#d4d4d4"
+card_radius = 8
+header_text = "#202020"
+
+[quicklook]
+background = "#ffffff"
+header_bg = "#ececec"
+border = "#c8c8c8"
+meta_text = "#606060"
+corner_radius = 10
+
+[apps.popover]
+background = "#f8f8f8"
+border = "#c8c8c8"
+text_color = "#202020"
+muted_text = "#666666"
+corner_radius = 10
+
+[apps.calculator]
+display_bg = "#202020"
+display_text = "#ffffff"
+digit_bg = "#505050"
+digit_text = "#ffffff"
+op_bg = "#ff9f0a"
+op_text = "#ffffff"
+fn_bg = "#a5a5a5"
+fn_text = "#000000"
+button_radius = 8
+```

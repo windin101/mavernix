@@ -441,4 +441,40 @@ date_size = 20
 accent_colors = ["#0a84ff", "#bf5af2", "#ff375f", "#ff9f0a", "#30d158"]
 ```
 
+## Launchpad folders and categories
+
+Optional styling for Launchpad folders and the Tahoe category grid view (`src/shell/AppGrid.qml`):
+
+```toml
+[app_grid.folder]
+background = { color = "#2c2c2ee8", radius = 24, border = { width = 1, color = "#ffffff28" } }
+preview_background = { color = "#ffffff22", radius = 14, border = { width = 1, color = "#ffffff26" } }
+corner_radius = 24
+title_color = "#ffffff"
+border_color = "#ffffff28"
+
+[app_grid.categories]
+default_mode = "grid"
+pill_background = { color = "#ffffff1e", radius = 10, border = { width = 1, color = "#ffffff24" } }
+pill_active_background = { color = "#3a6ea5", radius = 10 }
+text_color = "#ffffffcc"
+active_text_color = "#ffffff"
+```
+
+## Stage Manager
+
+Optional styling for the Stage Manager recent-app thumbnail strip (`src/shell/StageManager.qml`):
+
+```toml
+[stage_manager]
+width = 180
+card_background = { color = "#262629d8", radius = 12, border = { width = 1, color = "#ffffff24" } }
+card_border = "#ffffff28"
+card_radius = 12
+title_color = "#ffffff"
+badge_background = "#00000099"
+badge_text = "#ffffff"
+edge_margin = 10
+```
+
 The panel item that opens the search asks for the icon `edit-find`. While the search is open, the item is drawn like an item with its menu open.

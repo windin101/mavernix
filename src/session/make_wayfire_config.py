@@ -210,7 +210,7 @@ OUR_WINDOW_KINDS = ("pop",)
 WAYFIRE_RESIZE_KINDS = {"blend": "crossfade", "none": "none"}
 
 
-def animation_sections(theme):
+def animation_sections(theme, config=None):
     """Sections for window animations, and the plugins they need.
 
     Returns (sections, plugins). An animation the theme does not mention is
@@ -225,12 +225,16 @@ def animation_sections(theme):
 
     minimize = animations.get("minimize", {"kind": "none"})
     kind = minimize.get("kind", "none")
+    override = str((config or {}).get("window", {}).get("minimize_effect", "auto") or "auto").strip().lower()
+    if override in ("genie", "scale", "none"):
+        kind = override
     if kind in OUR_MINIMIZE_KINDS:
         plugins.append("themed-minimize")
         # These effects ease themselves, so their clock must run linearly.
+        duration_ms = minimize.get("duration_ms", 350)
         sections.append([
             "[themed-minimize]",
-            f"{kind}_duration = {minimize['duration_ms']}ms linear",
+            f"{kind}_duration = {duration_ms}ms linear",
         ])
     elif kind != "none":
         fail(f'animation.minimize.kind is "{kind}"; it must be one of '
@@ -1062,6 +1066,8 @@ def gesture_section(config, theme):
             continue
         if gesture not in GESTURES:
             fail(f'[gestures] names "{gesture}", which is no gesture; known: {", ".join(GESTURES)}')
+        if not wish or wish == "none":
+            continue
 
         if isinstance(wish, dict):
             if "run" not in wish:
@@ -1352,7 +1358,7 @@ def main():
     plugins += blur_plugins
 
     reduce_motion = config.get("window", {}).get("reduce_motion", False)
-    animations, animation_plugins = animation_sections({} if reduce_motion else theme)
+    animations, animation_plugins = animation_sections({} if reduce_motion else theme, config)
     quick_open_close_ms = config.get("window", {}).get("quick_open_close_ms")
     if quick_open_close_ms is not None:
         shorten_open_and_close(animations, quick_open_close_ms)

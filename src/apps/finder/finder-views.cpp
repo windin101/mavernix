@@ -368,12 +368,21 @@ void FinderIconView::keyPressEvent(QKeyEvent* event)
     }
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentIndex().isValid())
     {
+        editSelected();
+        event->accept();
+        return;
+    }
+    if ((event->modifiers() & Qt::ControlModifier) &&
+        (event->key() == Qt::Key_O || event->key() == Qt::Key_Down) &&
+        currentIndex().isValid())
+    {
         if (auto* m = qobject_cast<FinderDirModel*>(model()))
         {
             const FinderEntry e = m->entryAt(currentIndex().row());
             if (!e.fullPath.isEmpty())
             {
                 emit entryActivated(e);
+                event->accept();
                 return;
             }
         }
@@ -468,12 +477,21 @@ void FinderListView::keyPressEvent(QKeyEvent* event)
     }
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentIndex().isValid())
     {
+        editSelected();
+        event->accept();
+        return;
+    }
+    if ((event->modifiers() & Qt::ControlModifier) &&
+        (event->key() == Qt::Key_O || event->key() == Qt::Key_Down) &&
+        currentIndex().isValid())
+    {
         if (auto* m = qobject_cast<FinderDirModel*>(model()))
         {
             const FinderEntry e = m->entryAt(currentIndex().row());
             if (!e.fullPath.isEmpty())
             {
                 emit entryActivated(e);
+                event->accept();
                 return;
             }
         }
@@ -982,6 +1000,23 @@ void FinderColumnView::setShowExtensions(bool showExtensions)
     }
 }
 
+void FinderColumnView::setUseRelativeDates(bool enabled)
+{
+    m_useRelativeDates = enabled;
+    for (ColumnPane& col : m_columns)
+    {
+        col.model->setUseRelativeDates(enabled);
+    }
+}
+
+void FinderColumnView::selectAll()
+{
+    if (m_activeColumnIndex >= 0 && m_activeColumnIndex < m_columns.size())
+    {
+        m_columns[m_activeColumnIndex].view->selectAll();
+    }
+}
+
 void FinderColumnView::setWarnExtensionChange(bool warn)
 {
     m_warnExtensionChange = warn;
@@ -1116,6 +1151,14 @@ bool FinderColumnView::eventFilter(QObject* obj, QEvent* event)
                 return true;
             }
             if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) &&
+                m_columns[colIdx].view->currentIndex().isValid())
+            {
+                m_activeColumnIndex = colIdx;
+                editSelected();
+                return true;
+            }
+            if ((ke->modifiers() & Qt::ControlModifier) &&
+                (ke->key() == Qt::Key_O || ke->key() == Qt::Key_Down) &&
                 m_columns[colIdx].view->currentIndex().isValid())
             {
                 const FinderEntry e = m_columns[colIdx].model->entryAt(m_columns[colIdx].view->currentIndex().row());

@@ -4,6 +4,7 @@
 install_subdir('config', install_dir: mavernix_datadir)
 install_subdir('themes', install_dir: mavernix_datadir)
 install_subdir('sddm/mavernix', install_dir: get_option('datadir') / 'sddm' / 'themes')
+install_subdir('plymouth/mavernix', install_dir: get_option('datadir') / 'plymouth' / 'themes')
 install_symlink(
     'theme.conf.user',
     pointing_to: '/var/lib/mavernix-greeter/theme.conf.user',

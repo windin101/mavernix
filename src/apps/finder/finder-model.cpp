@@ -23,6 +23,7 @@
 #include <QStorageInfo>
 #include <QThreadPool>
 #include <QUrl>
+#include <QXmlStreamReader>
 #include <algorithm>
 #include <fcntl.h>
 #include <functional>
@@ -457,6 +458,28 @@ QString formatByteSize(qint64 bytes)
     return QStringLiteral("%1 TB").arg(QString::number(tb, 'f', 2));
 }
 
+QString formatFinderDate(const QDateTime& dt, bool relative, const QDateTime& now)
+{
+    if (!dt.isValid())
+    {
+        return QStringLiteral("--");
+    }
+    if (relative && now.isValid())
+    {
+        const QDate d = dt.date();
+        const QDate today = now.date();
+        if (d == today)
+        {
+            return QStringLiteral("Today at %1").arg(dt.toString(QStringLiteral("HH:mm")));
+        }
+        if (d == today.addDays(-1))
+        {
+            return QStringLiteral("Yesterday at %1").arg(dt.toString(QStringLiteral("HH:mm")));
+        }
+    }
+    return dt.toString(QStringLiteral("d MMM yyyy, HH:mm"));
+}
+
 QString folderIconNameForPath(const QString& fullPath, const QString& homeDir)
 {
     const QString cleanedHome = QDir::cleanPath(homeDir);
@@ -519,8 +542,16 @@ void openEntrySafely(const FinderEntry& entry, QWidget* parent)
     }
 
     QProcess proc;
-    proc.setProgram(QStringLiteral("xdg-open"));
-    proc.setArguments({QString::fromLatin1(QUrl::fromLocalFile(entry.fullPath).toEncoded())});
+    if (entry.fullPath.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive))
+    {
+        proc.setProgram(QStringLiteral("gio"));
+        proc.setArguments({QStringLiteral("launch"), entry.fullPath});
+    }
+    else
+    {
+        proc.setProgram(QStringLiteral("xdg-open"));
+        proc.setArguments({QString::fromLatin1(QUrl::fromLocalFile(entry.fullPath).toEncoded())});
+    }
     proc.setStandardInputFile(QProcess::nullDevice());
     proc.setStandardOutputFile(QProcess::nullDevice());
     proc.setStandardErrorFile(QProcess::nullDevice());
@@ -577,7 +608,7 @@ QVariant FinderDirModel::data(const QModelIndex& index, int role) const
         switch (index.column())
         {
           case ColName:     return formatDisplayFileName(e.name, e.isDir, m_showExtensions);
-          case ColModified: return e.modified.isValid() ? e.modified.toString(QStringLiteral("d MMM yyyy, HH:mm")) : QStringLiteral("--");
+          case ColModified: return formatFinderDate(e.modified, m_useRelativeDates);
           case ColSize:     return e.isDir ? QStringLiteral("--") : formatByteSize(e.size);
           case ColKind:     return e.kind;
           default:          return {};
@@ -665,7 +696,9 @@ Qt::ItemFlags FinderDirModel::flags(const QModelIndex& index) const
     {
         f |= Qt::ItemIsDropEnabled;
     }
-    if (index.column() == ColName && QDir::cleanPath(m_currentPath) != trashFilesDir())
+    if (index.column() == ColName &&
+        m_virtualMode.isEmpty() &&
+        QDir::cleanPath(m_currentPath) != trashFilesDir())
     {
         f |= Qt::ItemIsEditable;
     }
@@ -737,6 +770,7 @@ bool FinderDirModel::setData(const QModelIndex& index, const QVariant& value, in
         emit dataChanged(liveIdx, liveIdx, {Qt::DisplayRole, Qt::EditRole, RolePath, RoleRawName});
     }
     updateTagPathOnRename(finderTagsJsonPath(), oldPath, newPath);
+    emit entryRenamed(oldPath, newPath);
     refresh();
     return true;
 }
@@ -925,6 +959,7 @@ void FinderDirModel::loadDirectory(const QString& path, bool showHidden)
     }
     m_recursiveSearchActive = false;
     m_activeTag.clear();
+    m_virtualMode.clear();
 
     const QString cleaned = QDir::cleanPath(path);
     m_currentPath = cleaned;
@@ -978,6 +1013,227 @@ void FinderDirModel::setShowExtensions(bool show)
     {
         emit dataChanged(index(0, ColName), index(rowCount() - 1, ColName), {Qt::DisplayRole});
     }
+}
+
+void FinderDirModel::setUseRelativeDates(bool enabled)
+{
+    if (m_useRelativeDates == enabled)
+    {
+        return;
+    }
+    m_useRelativeDates = enabled;
+    if (!m_entries.isEmpty())
+    {
+        emit dataChanged(index(0, ColModified), index(rowCount() - 1, ColModified), {Qt::DisplayRole});
+    }
+}
+
+void FinderDirModel::loadRecents()
+{
+    stopRecursiveSearch();
+    m_activeTag.clear();
+    m_virtualMode = QStringLiteral("recents");
+    m_currentPath = QStringLiteral("recents:///");
+    m_loading = true;
+    m_freeBytes = -1;
+    updateWatcher({});
+    const quint64 gen = ++m_generation;
+
+    QPointer<FinderDirModel> self(this);
+    class RecentsTask : public QRunnable
+    {
+      public:
+        RecentsTask(QPointer<FinderDirModel> target, std::function<void(QVector<FinderEntry>)> onDone)
+            : m_target(std::move(target)), m_onDone(std::move(onDone))
+        {
+            setAutoDelete(true);
+        }
+        void run() override
+        {
+            QVector<QPair<QDateTime, QString>> items;
+            const QString xbelPath = QDir::homePath() + QStringLiteral("/.local/share/recently-used.xbel");
+            QFile f(xbelPath);
+            if (f.open(QIODevice::ReadOnly))
+            {
+                QXmlStreamReader xml(&f);
+                while (!xml.atEnd())
+                {
+                    xml.readNext();
+                    if (xml.isStartElement() && xml.name() == QLatin1String("bookmark"))
+                    {
+                        const QString href = xml.attributes().value(QLatin1String("href")).toString();
+                        const QString vis = xml.attributes().value(QLatin1String("visited")).toString();
+                        const QString mod = xml.attributes().value(QLatin1String("modified")).toString();
+                        const QUrl url(href);
+                        if (!url.isLocalFile()) continue;
+                        const QString local = url.toLocalFile();
+                        QDateTime ts = QDateTime::fromString(vis.isEmpty() ? mod : vis, Qt::ISODate);
+                        items.append({ts, local});
+                    }
+                }
+            }
+            std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
+                return a.first > b.first;
+            });
+            QVector<FinderEntry> results;
+            QMimeDatabase mimeDb;
+            QSet<QString> seen;
+            const QMap<QString, QStringList> tagMap = loadAllTags(finderTagsJsonPath());
+            for (const auto& pair : items)
+            {
+                if (results.size() >= 100) break;
+                const QString cleaned = QDir::cleanPath(pair.second);
+                if (seen.contains(cleaned)) continue;
+                const QFileInfo fi(cleaned);
+                if (!fi.exists() || fi.isDir()) continue;
+                seen.insert(cleaned);
+                FinderEntry e;
+                e.name = fi.fileName();
+                e.displayName = sanitizeDisplayName(e.name);
+                e.fullPath = cleaned;
+                e.isSymlink = fi.isSymLink();
+                e.isDir = false;
+                e.isHidden = e.name.startsWith(QLatin1Char('.'));
+                e.isExecutable = fi.isExecutable();
+                e.size = fi.size();
+                e.modified = pair.first.isValid() ? pair.first : fi.lastModified();
+                const QMimeType mime = mimeDb.mimeTypeForFile(fi.fileName(), QMimeDatabase::MatchExtension);
+                e.kind = mime.comment().isEmpty() ? QStringLiteral("Document") : mime.comment();
+                e.iconName = iconNameForMime(mime, false);
+                e.tags = tagsForPath(cleaned, tagMap);
+                results.push_back(std::move(e));
+            }
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                auto cb = std::move(m_onDone);
+                QMetaObject::invokeMethod(app, [target = m_target, cb = std::move(cb), results = std::move(results)]() mutable {
+                    if (!target) return;
+                    cb(std::move(results));
+                }, Qt::QueuedConnection);
+            }
+        }
+      private:
+        QPointer<FinderDirModel> m_target;
+        std::function<void(QVector<FinderEntry>)> m_onDone;
+    };
+
+    QThreadPool::globalInstance()->start(new RecentsTask(self, [this, gen](QVector<FinderEntry> results) {
+        if (gen != m_generation) return;
+        m_loading = false;
+        m_allEntries = std::move(results);
+        rebuildView();
+        emit loadFinished(static_cast<int>(m_entries.size()), -1, QString());
+    }));
+}
+
+void FinderDirModel::loadApplications(bool utilitiesOnly)
+{
+    stopRecursiveSearch();
+    m_activeTag.clear();
+    m_virtualMode = utilitiesOnly ? QStringLiteral("utilities") : QStringLiteral("applications");
+    m_currentPath = utilitiesOnly ? QStringLiteral("utilities:///") : QStringLiteral("applications:///");
+    m_loading = true;
+    m_freeBytes = -1;
+    updateWatcher({});
+    const quint64 gen = ++m_generation;
+
+    QPointer<FinderDirModel> self(this);
+    class AppsTask : public QRunnable
+    {
+      public:
+        AppsTask(QPointer<FinderDirModel> target, bool utilOnly, std::function<void(QVector<FinderEntry>)> onDone)
+            : m_target(std::move(target)), m_utilOnly(utilOnly), m_onDone(std::move(onDone))
+        {
+            setAutoDelete(true);
+        }
+        void run() override
+        {
+            const QStringList roots = {
+                QDir::homePath() + QStringLiteral("/.local/share/applications"),
+                QStringLiteral("/usr/local/share/applications"),
+                QStringLiteral("/usr/share/applications"),
+            };
+            QSet<QString> seenIds;
+            QVector<FinderEntry> results;
+            for (const QString& root : roots)
+            {
+                QDir dir(root);
+                if (!dir.exists()) continue;
+                const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files | QDir::Readable);
+                for (const QFileInfo& fi : files)
+                {
+                    if (seenIds.contains(fi.fileName())) continue;
+                    QFile f(fi.absoluteFilePath());
+                    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+                    const QString content = QString::fromUtf8(f.read(256 * 1024));
+                    bool inEntry = false;
+                    bool noDisplay = false;
+                    bool hidden = false;
+                    QString name;
+                    QString icon;
+                    QString categories;
+                    for (const QString& rawLine : content.split(QLatin1Char('\n')))
+                    {
+                        const QString line = rawLine.trimmed();
+                        if (line.startsWith(QLatin1Char('[')))
+                        {
+                            inEntry = (line == QLatin1String("[Desktop Entry]"));
+                            continue;
+                        }
+                        if (!inEntry) continue;
+                        if (line.startsWith(QLatin1String("Name=")) && name.isEmpty()) name = line.mid(5).trimmed();
+                        else if (line.startsWith(QLatin1String("Icon=")) && icon.isEmpty()) icon = line.mid(5).trimmed();
+                        else if (line.startsWith(QLatin1String("Categories=")) && categories.isEmpty()) categories = line.mid(11).trimmed();
+                        else if (line.startsWith(QLatin1String("NoDisplay="))) noDisplay = (line.mid(10).trimmed().compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+                        else if (line.startsWith(QLatin1String("Hidden="))) hidden = (line.mid(7).trimmed().compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+                    }
+                    if (noDisplay || hidden || name.isEmpty()) continue;
+                    if (m_utilOnly)
+                    {
+                        const QStringList cats = categories.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+                        if (!cats.contains(QStringLiteral("System")) && !cats.contains(QStringLiteral("Utility")))
+                        {
+                            continue;
+                        }
+                    }
+                    seenIds.insert(fi.fileName());
+                    FinderEntry e;
+                    e.name = name;
+                    e.displayName = sanitizeDisplayName(name);
+                    e.fullPath = fi.absoluteFilePath();
+                    e.isDir = false;
+                    e.isSymlink = false;
+                    e.isHidden = false;
+                    e.isExecutable = true;
+                    e.size = fi.size();
+                    e.modified = fi.lastModified();
+                    e.kind = QStringLiteral("Application");
+                    e.iconName = icon.isEmpty() ? QStringLiteral("application-x-executable") : icon;
+                    results.push_back(std::move(e));
+                }
+            }
+            if (QCoreApplication* app = QCoreApplication::instance())
+            {
+                auto cb = std::move(m_onDone);
+                QMetaObject::invokeMethod(app, [target = m_target, cb = std::move(cb), results = std::move(results)]() mutable {
+                    if (!target) return;
+                    cb(std::move(results));
+                }, Qt::QueuedConnection);
+            }
+        }
+      private:
+        QPointer<FinderDirModel> m_target;
+        bool m_utilOnly = false;
+        std::function<void(QVector<FinderEntry>)> m_onDone;
+    };
+
+    QThreadPool::globalInstance()->start(new AppsTask(self, utilitiesOnly, [this, gen](QVector<FinderEntry> results) {
+        if (gen != m_generation) return;
+        m_loading = false;
+        m_allEntries = std::move(results);
+        rebuildView();
+        emit loadFinished(static_cast<int>(m_entries.size()), -1, QString());
+    }));
 }
 
 void FinderDirModel::setWarnExtensionChange(bool warn)
@@ -1108,6 +1364,21 @@ void FinderDirModel::stopRecursiveSearch()
 
 void FinderDirModel::refresh()
 {
+    if (m_virtualMode == QLatin1String("recents"))
+    {
+        loadRecents();
+        return;
+    }
+    if (m_virtualMode == QLatin1String("applications"))
+    {
+        loadApplications(false);
+        return;
+    }
+    if (m_virtualMode == QLatin1String("utilities"))
+    {
+        loadApplications(true);
+        return;
+    }
     if (!m_currentPath.isEmpty())
     {
         loadDirectory(m_currentPath, m_showHidden);

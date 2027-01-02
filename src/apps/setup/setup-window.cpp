@@ -6,8 +6,11 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QLocale>
+#include <QTextStream>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -231,7 +234,17 @@ void SetupWindow::setupUi()
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
         if (res == QMessageBox::Yes)
         {
-            SetupStateUtil::markSetupComplete();
+            if (m_browserCombo)
+    {
+        const QString pickedBrowser = m_browserCombo->currentData().toString();
+        if (!pickedBrowser.isEmpty() && pickedBrowser != m_initialBrowserId)
+        {
+            QProcess::startDetached(QStringLiteral("xdg-settings"),
+                                    {QStringLiteral("set"), QStringLiteral("default-web-browser"), pickedBrowser});
+        }
+    }
+
+    SetupStateUtil::markSetupComplete();
             close();
         }
     });
@@ -427,8 +440,8 @@ QWidget* SetupWindow::buildAppsPage()
     layout->addWidget(title);
 
     auto* sub = new QLabel(
-        QStringLiteral("Choose which companion apps to pin to your Dock. Native apps share your theme, accent color, "
-                       "and Google account automatically."),
+        QStringLiteral("Choose which companion apps to pin to your Dock. Native apps work offline out of the box "
+                       "and share your theme, accent color, and optional Google or Microsoft accounts."),
         page);
     sub->setWordWrap(true);
     sub->setStyleSheet(QStringLiteral("color: palette(mid);"));
@@ -439,10 +452,14 @@ QWidget* SetupWindow::buildAppsPage()
     col->setContentsMargins(16, 14, 16, 14);
     col->setSpacing(10);
 
-    m_calCheck = new QCheckBox(QStringLiteral("Calendar — Google Calendar with live date Dock icon"), card);
-    m_remCheck = new QCheckBox(QStringLiteral("Reminders — Google Tasks with live overdue/today Dock badge"), card);
-    m_conCheck = new QCheckBox(QStringLiteral("Contacts — Browse Google Contacts with quick copy and Mail links"), card);
-    m_notesCheck = new QCheckBox(QStringLiteral("Notes — Markdown notes synced via ~/Google Drive/Notes"), card);
+    m_calCheck = new QCheckBox(
+        QStringLiteral("Calendar — Local \"On My Mac\" calendars plus optional Google & Microsoft sync"), card);
+    m_remCheck = new QCheckBox(
+        QStringLiteral("Reminders — Local lists plus optional Google Tasks & Microsoft To Do sync"), card);
+    m_conCheck = new QCheckBox(
+        QStringLiteral("Contacts — Local address book & vCard support plus optional Google & Microsoft sync"), card);
+    m_notesCheck = new QCheckBox(
+        QStringLiteral("Notes — Markdown notes stored locally or synced via Google Drive / OneDrive"), card);
     for (QCheckBox* box : {m_calCheck, m_remCheck, m_conCheck, m_notesCheck})
     {
         box->setChecked(true);
@@ -474,6 +491,74 @@ QWidget* SetupWindow::buildAppsPage()
     col->addWidget(m_mailBadge);
 
     layout->addWidget(card);
+
+    // Language & Default Browser card
+    auto* sysCard = makeCard(page);
+    auto* sysLay = new QVBoxLayout(sysCard);
+    sysLay->setContentsMargins(16, 12, 16, 12);
+    sysLay->setSpacing(8);
+    const QLocale sysLoc = QLocale::system();
+    const QString langDesc = sysLoc.nativeLanguageName().isEmpty()
+                                 ? sysLoc.name()
+                                 : QStringLiteral("%1 (%2)").arg(sysLoc.nativeLanguageName(), sysLoc.name());
+    auto* langLbl = new QLabel(QStringLiteral("<b>Language &amp; Region:</b> %1").arg(langDesc.toHtmlEscaped()), sysCard);
+    sysLay->addWidget(langLbl);
+
+    auto* brRow = new QHBoxLayout();
+    auto* brLbl = new QLabel(QStringLiteral("Default Browser:"), sysCard);
+    m_browserCombo = new QComboBox(sysCard);
+    m_browserCombo->addItem(QStringLiteral("Keep current"), QString());
+    {
+        QProcess getBr;
+        getBr.start(QStringLiteral("xdg-settings"), {QStringLiteral("get"), QStringLiteral("default-web-browser")});
+        if (getBr.waitForFinished(1500) && getBr.exitCode() == 0)
+        {
+            m_initialBrowserId = QString::fromUtf8(getBr.readAllStandardOutput()).trimmed();
+        }
+        const QStringList appRoots = {
+            QDir::homePath() + QStringLiteral("/.local/share/applications"),
+            QStringLiteral("/usr/local/share/applications"),
+            QStringLiteral("/usr/share/applications"),
+        };
+        QStringList seenIds;
+        for (const QString& root : appRoots)
+        {
+            QDir d(root);
+            if (!d.exists()) continue;
+            for (const QFileInfo& fi : d.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files | QDir::Readable))
+            {
+                if (seenIds.contains(fi.fileName())) continue;
+                QFile f(fi.absoluteFilePath());
+                if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+                const QString raw = QString::fromUtf8(f.read(64 * 1024));
+                if (!raw.contains(QLatin1String("x-scheme-handler/http"))) continue;
+                QString name;
+                bool inEntry = false;
+                bool noDisplay = false;
+                for (const QString& ln : raw.split(QLatin1Char('\n')))
+                {
+                    const QString t = ln.trimmed();
+                    if (t.startsWith(QLatin1Char('['))) { inEntry = (t == QLatin1String("[Desktop Entry]")); continue; }
+                    if (!inEntry) continue;
+                    if (t.startsWith(QLatin1String("Name=")) && name.isEmpty()) name = t.mid(5).trimmed();
+                    else if (t.startsWith(QLatin1String("NoDisplay="))) noDisplay = t.mid(10).trimmed().compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
+                }
+                if (noDisplay || name.isEmpty()) continue;
+                seenIds.append(fi.fileName());
+                m_browserCombo->addItem(name, fi.fileName());
+            }
+        }
+        if (!m_initialBrowserId.isEmpty())
+        {
+            const int idx = m_browserCombo->findData(m_initialBrowserId);
+            if (idx >= 0) m_browserCombo->setCurrentIndex(idx);
+        }
+    }
+    brRow->addWidget(brLbl);
+    brRow->addWidget(m_browserCombo, 1);
+    sysLay->addLayout(brRow);
+    layout->addWidget(sysCard);
+
     layout->addStretch();
     return page;
 }
@@ -484,13 +569,14 @@ QWidget* SetupWindow::buildGooglePage()
     auto* layout = new QVBoxLayout(page);
     layout->setSpacing(14);
 
-    auto* title = new QLabel(QStringLiteral("Sign in with Google"), page);
+    auto* title = new QLabel(QStringLiteral("Internet Accounts (Optional)"), page);
     title->setStyleSheet(QStringLiteral("font-size: 22px; font-weight: 700;"));
     layout->addWidget(title);
 
     auto* sub = new QLabel(
-        QStringLiteral("Connect once to enable Google Drive, Notes sync, Calendar, Reminders, and Contacts. "
-                       "You can skip this step and connect later in System Settings → Internet Accounts."),
+        QStringLiteral("Calendar, Reminders, Contacts, and Notes work offline out of the box. "
+                       "You can connect a Google or Microsoft account now or anytime later in "
+                       "System Settings → Internet Accounts."),
         page);
     sub->setWordWrap(true);
     sub->setStyleSheet(QStringLiteral("color: palette(mid);"));
@@ -511,7 +597,43 @@ QWidget* SetupWindow::buildGooglePage()
     col->addWidget(m_googleSub);
 
     auto* btnRow = new QHBoxLayout();
-    m_googleImportBtn = new QPushButton(QStringLiteral("Import Client JSON…"), card);
+    auto* openAcctsBtn = new QPushButton(QStringLiteral("Open Internet Accounts…"), card);
+    connect(openAcctsBtn, &QPushButton::clicked, this, []() {
+        QProcess::startDetached(QStringLiteral("mavernix-settings"), {QStringLiteral("accounts")});
+    });
+    btnRow->addWidget(openAcctsBtn);
+
+    m_googleAuthBtn = new QPushButton(QStringLiteral("Sign In with Google…"), card);
+    connect(m_googleAuthBtn, &QPushButton::clicked, this, [this]() {
+        if (m_google->isSignInInProgress())
+        {
+            m_google->cancelSignIn();
+            return;
+        }
+        m_googleStatus->clear();
+        m_google->startSignIn();
+    });
+    btnRow->addWidget(m_googleAuthBtn);
+    btnRow->addStretch();
+    col->addLayout(btnRow);
+
+    m_googleStatus = new QLabel(card);
+    m_googleStatus->setWordWrap(true);
+    col->addWidget(m_googleStatus);
+
+    m_googleAdvancedToggle = new QPushButton(QStringLiteral("▸ Advanced: Custom Google OAuth Client"), card);
+    m_googleAdvancedToggle->setFlat(true);
+    m_googleAdvancedToggle->setCheckable(true);
+    m_googleAdvancedToggle->setStyleSheet(QStringLiteral("text-align: left; font-size: 12px; color: palette(mid);"));
+    col->addWidget(m_googleAdvancedToggle);
+
+    m_googleAdvancedBox = new QWidget(card);
+    m_googleAdvancedBox->setVisible(false);
+    auto* advLay = new QVBoxLayout(m_googleAdvancedBox);
+    advLay->setContentsMargins(12, 4, 0, 0);
+    advLay->setSpacing(6);
+
+    m_googleImportBtn = new QPushButton(QStringLiteral("Import Client JSON…"), m_googleAdvancedBox);
     connect(m_googleImportBtn, &QPushButton::clicked, this, [this]() {
         const QString startDir = QDir::homePath() + QStringLiteral("/Downloads");
         const QString path = QFileDialog::getOpenFileName(
@@ -532,35 +654,24 @@ QWidget* SetupWindow::buildGooglePage()
         m_googleStatus->setText(QStringLiteral("Client JSON imported (mode 600). Click Sign In with Google…"));
         refreshGoogleCard();
     });
-    btnRow->addWidget(m_googleImportBtn);
-
-    m_googleAuthBtn = new QPushButton(QStringLiteral("Sign In with Google…"), card);
-    connect(m_googleAuthBtn, &QPushButton::clicked, this, [this]() {
-        if (m_google->isSignInInProgress())
-        {
-            m_google->cancelSignIn();
-            return;
-        }
-        m_googleStatus->clear();
-        m_google->startSignIn();
-    });
-    btnRow->addWidget(m_googleAuthBtn);
-    btnRow->addStretch();
-    col->addLayout(btnRow);
-
-    m_googleStatus = new QLabel(card);
-    m_googleStatus->setWordWrap(true);
-    col->addWidget(m_googleStatus);
-
-    layout->addWidget(card);
+    advLay->addWidget(m_googleImportBtn, 0, Qt::AlignLeft);
 
     auto* tip = new QLabel(
         QStringLiteral("Tip: In Google Cloud Console, create a Desktop OAuth client with Drive, Calendar, Tasks, "
                        "and People APIs enabled and publish the consent screen to Production."),
-        page);
+        m_googleAdvancedBox);
     tip->setWordWrap(true);
     tip->setStyleSheet(QStringLiteral("font-size: 12px; color: palette(mid);"));
-    layout->addWidget(tip);
+    advLay->addWidget(tip);
+    col->addWidget(m_googleAdvancedBox);
+
+    connect(m_googleAdvancedToggle, &QPushButton::toggled, this, [this](bool on) {
+        m_googleAdvancedToggle->setText(on ? QStringLiteral("▾ Advanced: Custom Google OAuth Client")
+                                           : QStringLiteral("▸ Advanced: Custom Google OAuth Client"));
+        m_googleAdvancedBox->setVisible(on);
+    });
+
+    layout->addWidget(card);
 
     connect(m_google, &GoogleAccountManager::stateChanged, this, &SetupWindow::refreshGoogleCard);
     connect(m_google, &GoogleAccountManager::signInProgressChanged, this,
@@ -805,18 +916,20 @@ void SetupWindow::refreshGoogleCard()
         m_googleSub->setText(
             QStringLiteral("%1 — Drive, Notes, Calendar, Reminders, and Contacts are ready.")
                 .arg(st.email.isEmpty() ? QStringLiteral("Connected") : st.email));
-        m_googleImportBtn->setVisible(false);
+        if (m_googleAdvancedToggle) m_googleAdvancedToggle->setVisible(false);
+        if (m_googleAdvancedBox) m_googleAdvancedBox->setVisible(false);
         m_googleAuthBtn->setVisible(false);
     }
     else
     {
-        m_googleTitle->setText(hasCreds ? QStringLiteral("Client JSON Ready")
-                                        : QStringLiteral("No Google Account Connected"));
-        m_googleSub->setText(hasCreds ? QStringLiteral("Click Sign In with Google… to connect your account.")
-                                      : QStringLiteral("Import your Desktop OAuth Client JSON to get started."));
-        m_googleImportBtn->setVisible(true);
+        m_googleTitle->setText(hasCreds ? QStringLiteral("Google OAuth Client Ready")
+                                        : QStringLiteral("Offline Mode Active"));
+        m_googleSub->setText(hasCreds ? QStringLiteral("Click Sign In with Google… to connect your Google account, or open Internet Accounts for Microsoft.")
+                                      : QStringLiteral("All companion apps work locally without signing in. Use Open Internet Accounts… to connect Google or Microsoft later."));
+        if (m_googleAdvancedToggle) m_googleAdvancedToggle->setVisible(true);
+        if (m_googleAdvancedBox) m_googleAdvancedBox->setVisible(m_googleAdvancedToggle && m_googleAdvancedToggle->isChecked());
         m_googleImportBtn->setEnabled(!busy);
-        m_googleAuthBtn->setVisible(true);
+        m_googleAuthBtn->setVisible(hasCreds || busy);
         m_googleAuthBtn->setText(busy ? QStringLiteral("Cancel") : QStringLiteral("Sign In with Google…"));
         m_googleAuthBtn->setEnabled(hasCreds || busy);
     }
@@ -967,6 +1080,16 @@ void SetupWindow::finishApplyAndExit()
         m_applyStatus->setStyleSheet(QStringLiteral("color: #ff3b30; font-size: 12px;"));
         m_applyStatus->setText(QStringLiteral("Failed to write ~/.config/mavernix/plain.json."));
         return;
+    }
+
+    if (m_browserCombo)
+    {
+        const QString pickedBrowser = m_browserCombo->currentData().toString();
+        if (!pickedBrowser.isEmpty() && pickedBrowser != m_initialBrowserId)
+        {
+            QProcess::startDetached(QStringLiteral("xdg-settings"),
+                                    {QStringLiteral("set"), QStringLiteral("default-web-browser"), pickedBrowser});
+        }
     }
 
     SetupStateUtil::markSetupComplete();

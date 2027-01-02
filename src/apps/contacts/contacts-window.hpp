@@ -55,6 +55,7 @@ class ContactsWindow : public QMainWindow
     {
         AllContacts,
         Starred,
+        AccountLocal,
         AccountGoogle,
         AccountMicrosoft,
         Group,

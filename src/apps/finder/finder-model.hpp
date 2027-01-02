@@ -57,6 +57,7 @@ bool isExtensionChange(const QString& oldName,
 QVector<MountLocation> parseProcMounts(const QString& procMountsText, const QString& homeDir);
 bool isUntrustedDesktopFile(const QString& filePath);
 QString formatByteSize(qint64 bytes);
+QString formatFinderDate(const QDateTime& dt, bool relative, const QDateTime& now = QDateTime::currentDateTime());
 QString folderIconNameForPath(const QString& fullPath, const QString& homeDir);
 QString entryKindLabel(const QString& path, bool isDir, bool isSymlink);
 void openEntrySafely(const FinderEntry& entry, QWidget* parent);
@@ -105,12 +106,18 @@ class FinderDirModel : public QAbstractTableModel
 
     void loadDirectory(const QString& path, bool showHidden);
     void loadTaggedEntries(const QString& tagName, const QStringList& paths);
+    void loadRecents();
+    void loadApplications(bool utilitiesOnly = false);
+    bool isVirtualMode() const { return !m_virtualMode.isEmpty(); }
+    QString virtualMode() const { return m_virtualMode; }
     void reloadTags();
     void refresh();
     void setSort(int column, Qt::SortOrder order, bool foldersFirst);
     void setFilterText(const QString& filter);
     void setThumbnailsEnabled(bool enabled);
     void setShowExtensions(bool show);
+    void setUseRelativeDates(bool enabled);
+    bool useRelativeDates() const { return m_useRelativeDates; }
     void setWarnExtensionChange(bool warn);
     void startRecursiveSearch(const QString& rootPath, const QString& query, bool showHidden);
     void stopRecursiveSearch();
@@ -137,6 +144,7 @@ class FinderDirModel : public QAbstractTableModel
     void filesDropped(const QStringList& sourcePaths, const QString& targetDir, bool isMove);
     void recursiveSearchFinished(int matchCount, bool truncated);
     void renameFailed(const QString& errorMessage);
+    void entryRenamed(const QString& oldPath, const QString& newPath);
 
   private:
     void rebuildView();
@@ -145,9 +153,11 @@ class FinderDirModel : public QAbstractTableModel
 
     QString m_currentPath;
     QString m_activeTag;
+    QString m_virtualMode;
     bool m_showHidden = false;
     bool m_thumbnailsEnabled = false;
     bool m_showExtensions = true;
+    bool m_useRelativeDates = true;
     bool m_warnExtensionChange = false;
     bool m_recursiveSearchActive = false;
     std::shared_ptr<std::atomic_bool> m_searchCancel;

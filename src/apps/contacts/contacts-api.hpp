@@ -22,12 +22,17 @@ namespace ContactsApiUtil
 
 enum class ContactProvider
 {
+    Local,
     Google,
     Microsoft,
 };
 
+inline constexpr const char* kLocalIdPrefix = "local:";
 inline constexpr const char* kMicrosoftIdPrefix = "ms:";
 
+bool isLocalId(const QString& id);
+QString makeLocalId(const QString& rawId);
+QString stripLocalIdPrefix(const QString& id);
 bool isMicrosoftId(const QString& id);
 QString makeMicrosoftId(const QString& rawId);
 QString stripMicrosoftIdPrefix(const QString& id);
@@ -132,15 +137,17 @@ class ContactsClient : public QObject
 
     bool isGoogleEnabled() const { return m_tokenStore.contactsEnabled(); }
     bool isMicrosoftEnabled() const { return m_msTokenStore.contactsEnabled(); }
-    bool isEnabled() const { return m_tokenStore.contactsEnabled() || m_msTokenStore.contactsEnabled(); }
+    bool hasCloudAccount() const { return m_tokenStore.contactsEnabled() || m_msTokenStore.contactsEnabled(); }
+    bool isEnabled() const { return true; }
     bool isConnected() const { return m_tokenStore.hasToken() || m_msTokenStore.hasToken(); }
     bool hasGoogleWriteScope() const { return m_tokenStore.hasContactsWriteScope(); }
-    bool hasWriteScope() const
-    {
-        return (m_tokenStore.contactsEnabled() && m_tokenStore.hasContactsWriteScope()) ||
-               m_msTokenStore.contactsEnabled();
-    }
+    bool hasWriteScope() const { return true; }
     bool canWriteContact(const QString& resourceId) const;
+
+    void setLocalStorePath(const QString& path);
+    QString localStorePath() const { return m_localStorePath; }
+    void loadLocalStore();
+    bool saveLocalStore() const;
     QString googleEmail() const { return m_tokenStore.accountEmail(); }
     QString microsoftEmail() const { return m_msTokenStore.accountEmail(); }
     QString accountEmail() const;
@@ -181,12 +188,17 @@ class ContactsClient : public QObject
     void fetchMicrosoftContactsPage(int generation, const QString& accessToken, const QUrl& url, int pageCount);
     void fetchMicrosoftFolders(int generation, const QString& accessToken);
     void finishSyncPart(int generation);
+    void mergeLocalIntoCurrent();
     bool ensureWriteAccess();
     bool ensureMicrosoftAccess();
 
     GoogleTokenStore m_tokenStore;
     MicrosoftTokenStore m_msTokenStore;
     QNetworkAccessManager m_network;
+    QString m_localStorePath;
+    QString m_localPhotosDir;
+    QList<ContactsApiUtil::ContactDetail> m_localContacts;
+    QList<ContactsApiUtil::ContactGroup> m_localGroups;
     QList<ContactsApiUtil::ContactDetail> m_contacts;
     QList<ContactsApiUtil::ContactGroup> m_groups;
     QList<ContactsApiUtil::ContactDetail> m_accumulatedContacts;

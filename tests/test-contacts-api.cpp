@@ -519,6 +519,52 @@ class TestContactsApi : public QObject
         const QByteArray oversized(8 * 1024 * 1024 + 1, 'A');
         QVERIFY(ContactsVCardUtil::parseVCards(oversized).isEmpty());
     }
+
+    void localOnMyMacCrudAndPersistence()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString storePath = dir.filePath(QStringLiteral("contacts-local.json"));
+
+        ContactsClient c1;
+        c1.setLocalStorePath(storePath);
+        QVERIFY(c1.isEnabled());
+        QVERIFY(c1.hasWriteScope());
+
+        QString grpId;
+        QObject::connect(&c1, &ContactsClient::groupCreated, [&grpId](const QString& id) { grpId = id; });
+        c1.createGroup(QStringLiteral("Friends"), ContactsApiUtil::ContactProvider::Local);
+        QVERIFY(ContactsApiUtil::isLocalId(grpId));
+
+        ContactsApiUtil::ContactDetail d;
+        d.provider = ContactsApiUtil::ContactProvider::Local;
+        d.givenName = QStringLiteral("Ada");
+        d.familyName = QStringLiteral("Lovelace");
+        d.typedEmails = {{QStringLiteral("work"), QStringLiteral("ada@analytical.org")}};
+        d.groupIds = {grpId};
+        QString cid;
+        c1.createContact(d, [&cid](const QString& id) { cid = id; });
+        QVERIFY(ContactsApiUtil::isLocalId(cid));
+        QVERIFY(c1.canWriteContact(cid));
+
+        ContactsClient c2;
+        c2.setLocalStorePath(storePath);
+        QCOMPARE(c2.contacts().size(), 1);
+        QCOMPARE(c2.contacts().first().name, QStringLiteral("Ada Lovelace"));
+
+        c2.setContactStarred(cid, true);
+        QVERIFY(c2.contacts().first().starred);
+
+        ContactsApiUtil::ContactDetail updated = c2.contacts().first();
+        updated.organization = QStringLiteral("Engines Ltd");
+        c2.updateContact(updated);
+        QCOMPARE(c2.contacts().first().organization, QStringLiteral("Engines Ltd"));
+
+        c2.deleteContact(cid);
+        QVERIFY(c2.contacts().isEmpty());
+        c2.deleteGroup(grpId);
+        QVERIFY(c2.groups().isEmpty());
+    }
 };
 
 QTEST_MAIN(TestContactsApi)

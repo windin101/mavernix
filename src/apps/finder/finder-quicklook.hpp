@@ -9,11 +9,16 @@
 #include "finder-model.hpp"
 #include "finder-theme.hpp"
 
+class QAudioOutput;
 class QLabel;
+class QMediaPlayer;
+class QPdfDocument;
 class QPlainTextEdit;
 class QPushButton;
+class QSlider;
 class QStackedWidget;
 class QToolButton;
+class QVideoSink;
 
 class FinderQuickLookDialog : public QDialog
 {
@@ -42,6 +47,12 @@ class FinderQuickLookDialog : public QDialog
     void updateHeader();
     void updateVisualPixmap();
     void showInfoCard(const FinderEntry& entry, const QStringList& extraLines);
+    void showPdfDocument(const FinderEntry& entry);
+    void renderCurrentPdfPage();
+    void showMediaEntry(const FinderEntry& entry, bool isVideo);
+    void stopMedia();
+    void ensureMediaWidgets();
+    void toggleFullScreenMode();
 
     FinderThemeSpec m_theme;
     QVector<FinderEntry> m_entries;
@@ -55,6 +66,7 @@ class FinderQuickLookDialog : public QDialog
     QLabel* m_titleLabel = nullptr;
     QLabel* m_indexLabel = nullptr;
     QPushButton* m_openBtn = nullptr;
+    QToolButton* m_fullscreenBtn = nullptr;
     QToolButton* m_closeBtn = nullptr;
 
     QStackedWidget* m_stack = nullptr;
@@ -74,4 +86,28 @@ class FinderQuickLookDialog : public QDialog
     QLabel* m_infoName = nullptr;
     QLabel* m_infoKind = nullptr;
     QLabel* m_infoMeta = nullptr;
+
+    // Page 4: PDF viewer
+    QWidget* m_pdfPage = nullptr;
+    QLabel* m_pdfImage = nullptr;
+    QToolButton* m_pdfPrevBtn = nullptr;
+    QToolButton* m_pdfNextBtn = nullptr;
+    QLabel* m_pdfPageLabel = nullptr;
+    QPdfDocument* m_pdfDoc = nullptr;
+    int m_pdfPageIndex = 0;
+
+    // Page 5: Media player (lazily initialized on first audio/video preview)
+    QWidget* m_mediaPage = nullptr;
+    QLabel* m_mediaAudioIcon = nullptr;
+    QWidget* m_mediaSurfaceHost = nullptr;
+    QLabel* m_mediaSurfaceLabel = nullptr;
+    QPushButton* m_playPauseBtn = nullptr;
+    QSlider* m_seekSlider = nullptr;
+    QLabel* m_timeLabel = nullptr;
+    QToolButton* m_muteBtn = nullptr;
+    QVideoSink* m_videoSink = nullptr;
+    QMediaPlayer* m_mediaPlayer = nullptr;
+    QAudioOutput* m_audioOutput = nullptr;
+    bool m_seeking = false;
+    bool m_mediaIsVideo = false;
 };

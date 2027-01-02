@@ -380,3 +380,102 @@ active_background = { color = "#ffffff2e", radius = 8 }
 button_hover = { color = "#ffffff1a", radius = 8 }
 accent_color = "#007aff"
 bottom_margin = 56
+
+[settings.sidebar]
+background = "#efeff1"
+selection_color = "#007aff"
+text_color = "#1d1d1f"
+muted_text_color = "#6e6e73"
+width = 232
+row_height = 30
+badge_radius = 6
+
+[settings.card]
+background = "#f5f5f7"
+border_color = "#00000010"
+divider_color = "#00000012"
+corner_radius = 12
+
+[finder.gallery]
+background = "#f2f2f7"
+strip_bg = "#f5f5f7"
+strip_border = "#d1d1d6"
+preview_bg = "#ffffff"
+inspector_bg = "#f7f7fa"
+thumb_size = 58
+
+[finder.view_options]
+background = "#f7f7fa"
+border = "#d1d1d6"
+section_text = "#6e6e73"
+corner_radius = 10
+
+[finder.get_info]
+card_bg = "#ffffff"
+card_border = "#dcdce0"
+card_radius = 8
+header_text = "#1d1d1f"
+
+[quicklook]
+background = "#ffffff"
+header_bg = "#f5f5f7"
+border = "#d1d1d6"
+meta_text = "#6e6e73"
+corner_radius = 12
+
+[apps.popover]
+background = "#ffffff"
+border = "#d1d1d6"
+text_color = "#1d1d1f"
+muted_text = "#6e6e73"
+corner_radius = 12
+
+[dock.shelf.vertical]
+background = { color = "#f4f4f7cc", radius = 18, border = { width = 1, color = "#0000001c" } }
+corner_radius = 18
+edge_gap = 6
+padding = 6
+separator_color = "#00000024"
+use_2d_side_style = false
+
+[app_grid.folder]
+background = { color = "#f5f5f7e8", radius = 24, border = { width = 1, color = "#0000001c" } }
+preview_background = { color = "#00000012", radius = 14, border = { width = 1, color = "#00000014" } }
+corner_radius = 24
+title_color = "#1d1d1f"
+border_color = "#0000001c"
+
+[app_grid.categories]
+default_mode = "grid"
+pill_background = { color = "#ffffff33", radius = 10, border = { width = 1, color = "#ffffff38" } }
+pill_active_background = { color = "#007aff", radius = 10 }
+text_color = "#ffffffdd"
+active_text_color = "#ffffff"
+
+[stage_manager]
+width = 184
+card_background = { color = "#f5f5f7d8", radius = 14, border = { width = 1, color = "#0000001a" } }
+card_border = "#0000001a"
+card_radius = 14
+title_color = "#1d1d1f"
+badge_background = "#007aff"
+badge_text = "#ffffff"
+edge_margin = 10
+
+[desktop.stacks]
+badge_background = "#007aff"
+badge_text = "#ffffff"
+stack_offset = 4
+expanded_background = { color = "#ffffff40", radius = 12, border = { width = 1, color = "#ffffff44" } }
+expanded_radius = 12
+
+[apps.calculator]
+display_bg = "#1c1c1e"
+display_text = "#ffffff"
+digit_bg = "#333336"
+digit_text = "#ffffff"
+op_bg = "#ff9f0a"
+op_text = "#ffffff"
+fn_bg = "#a5a5a5"
+fn_text = "#000000"
+button_radius = 10

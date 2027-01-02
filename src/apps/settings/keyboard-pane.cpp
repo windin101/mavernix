@@ -218,6 +218,23 @@ KeyboardPane::KeyboardPane(Choices& choices, QWidget* parent) : QWidget(parent),
         [this](bool on) { this->choices.set(QStringLiteral("input"), QStringLiteral("emacs_keybindings"), on); });
     root->addWidget(game_card);
 
+    auto* repeat_card = new SettingsUI::SettingsCard(this);
+    const QList<double> delay_stops = {200, 300, 400, 500, 600, 800, 1000};
+    const QList<double> rate_stops = {10, 15, 20, 25, 30, 40, 50};
+    const QVariant delay_v = choices.value(QStringLiteral("input"), QStringLiteral("key_repeat_delay_ms"));
+    auto* delay_slider = stops_slider(delay_stops, delay_v.isValid() ? delay_v.toDouble() : 400, [this](double v) {
+        this->choices.set(QStringLiteral("input"), QStringLiteral("key_repeat_delay_ms"), qRound(v));
+    });
+    repeat_card->addRow(QStringLiteral("Delay until repeat"),
+        with_end_words(delay_slider, QStringLiteral("Short"), QStringLiteral("Long")));
+    const QVariant rate_v = choices.value(QStringLiteral("input"), QStringLiteral("key_repeat_per_second"));
+    auto* rate_slider = stops_slider(rate_stops, rate_v.isValid() ? rate_v.toDouble() : 25, [this](double v) {
+        this->choices.set(QStringLiteral("input"), QStringLiteral("key_repeat_per_second"), qRound(v));
+    });
+    repeat_card->addRow(QStringLiteral("Key repeat rate"),
+        with_end_words(rate_slider, QStringLiteral("Slow"), QStringLiteral("Fast")));
+    root->addWidget(repeat_card);
+
     connect(category_list, &QListWidget::currentRowChanged, this, &KeyboardPane::showCategory);
     connect(table, &QTableWidget::itemSelectionChanged, this, &KeyboardPane::updateButtons);
     connect(table, &QTableWidget::cellDoubleClicked, this, &KeyboardPane::changeSelected);

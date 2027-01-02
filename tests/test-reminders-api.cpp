@@ -539,6 +539,41 @@ class TestRemindersApi : public QObject
         QVERIFY(cleared.value(QStringLiteral("dueDateTime")).isNull());
         QCOMPARE(cleared.value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
     }
+
+    void localOnMyMacCrudAndPersistence()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString storePath = dir.filePath(QStringLiteral("reminders-local.json"));
+
+        RemindersClient r1;
+        r1.setLocalStorePath(storePath);
+        QVERIFY(r1.isEnabled());
+        QVERIFY(!r1.lists().isEmpty());
+        const QString defList = r1.lists().first().id;
+        QVERIFY(RemindersApiUtil::isLocalListId(defList));
+
+        QString newId;
+        r1.createTask(defList, QStringLiteral("Buy milk"), QStringLiteral("#errands"),
+                      QStringLiteral("2027-02-10"), QString(), QString(),
+                      [&newId](const QString& id) { newId = id; });
+        QVERIFY(!newId.isEmpty());
+        QCOMPARE(r1.tasks().size(), 1);
+
+        RemindersClient r2;
+        r2.setLocalStorePath(storePath);
+        QCOMPARE(r2.tasks().size(), 1);
+        QCOMPARE(r2.tasks().first().title, QStringLiteral("Buy milk"));
+
+        r2.updateTask(defList, newId, QStringLiteral("Buy oat milk"), QStringLiteral("#errands"), QStringLiteral("2027-02-11"));
+        QCOMPARE(r2.tasks().first().title, QStringLiteral("Buy oat milk"));
+
+        r2.setTaskCompleted(defList, newId, true);
+        QVERIFY(r2.tasks().first().completed);
+
+        r2.clearCompleted(defList);
+        QVERIFY(r2.tasks().isEmpty());
+    }
 };
 
 QTEST_MAIN(TestRemindersApi)

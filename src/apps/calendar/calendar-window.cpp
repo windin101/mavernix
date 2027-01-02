@@ -1599,8 +1599,9 @@ CalendarWindow::CalendarWindow(QWidget* parent)
         rebuildCalendarsList();
         rebuildMiniCalendar();
         rebuildAllViews();
+        updateEventPopover();
         checkAlerts();
-        m_accountsBtn->setVisible(!m_client.isEnabled());
+        if (m_refreshBtn) m_refreshBtn->setVisible(m_client.hasCloudAccount());
         if (m_prefsDialog)
         {
             m_prefsDialog->setAccountStatus(m_client.isConnected(), m_client.isEnabled(), m_client.accountEmail());
@@ -1614,7 +1615,7 @@ CalendarWindow::CalendarWindow(QWidget* parent)
     connect(&m_client, &CalendarClient::errorOccurred, this, [this](const QString& msg) {
         m_statusLabel->setStyleSheet(QStringLiteral("color: #ff3b30; font-size: 12px;"));
         m_statusLabel->setText(msg);
-        m_accountsBtn->setVisible(!m_client.isEnabled());
+        if (m_refreshBtn) m_refreshBtn->setVisible(m_client.hasCloudAccount());
     });
     connect(&m_client, &CalendarClient::loadingChanged, this, [this](bool loading) {
         m_refreshBtn->setEnabled(!loading);
@@ -1888,6 +1889,119 @@ void CalendarWindow::setupUi()
     sideLayout->addWidget(sbTrafficRow);
     new UnifiedChrome::UnifiedTitleDragFilter(sbTrafficRow, this);
 
+    // ON MY MAC local calendars section
+    auto* localHeaderRow = new QHBoxLayout();
+    localHeaderRow->setContentsMargins(0, 0, 0, 0);
+    m_localGroupBtn = new QToolButton(sideCard);
+    m_localGroupBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_localGroupBtn->setAutoRaise(true);
+    m_localGroupBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(m_localGroupBtn, &QToolButton::clicked, this, [this]() {
+        m_localGroupExpanded = !m_localGroupExpanded;
+        m_localCalendarsList->setVisible(m_localGroupExpanded);
+        m_localGroupBtn->setText(QStringLiteral("%1  ON MY MAC")
+                                     .arg(m_localGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8")));
+    });
+    auto* addLocalCalBtn = new QToolButton(sideCard);
+    addLocalCalBtn->setText(QStringLiteral("+"));
+    addLocalCalBtn->setAutoRaise(true);
+    addLocalCalBtn->setToolTip(QStringLiteral("Add local calendar"));
+    connect(addLocalCalBtn, &QToolButton::clicked, this, &CalendarWindow::showAddLocalCalendarDialog);
+    localHeaderRow->addWidget(m_localGroupBtn, 1);
+    localHeaderRow->addWidget(addLocalCalBtn);
+    sideLayout->addLayout(localHeaderRow);
+
+    m_localCalendarsList = new QListWidget(m_sidebar);
+    m_localCalendarsList->setFrameShape(QFrame::NoFrame);
+    m_localCalendarsList->setMaximumHeight(160);
+    m_localCalendarsList->setSpacing(1);
+    m_localCalendarsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_localCalendarsList->setTextElideMode(Qt::ElideRight);
+    m_localCalendarsList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_localCalendarsList, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+        if (!item) return;
+        const QString calId = item->data(Qt::UserRole).toString();
+        if (item->checkState() == Qt::Checked) m_hiddenCalendars.remove(calId);
+        else m_hiddenCalendars.insert(calId);
+        m_prefs.hiddenCalendars = m_hiddenCalendars.values();
+        CalendarPrefsUtil::saveCalendarPrefs(m_prefs);
+        rebuildMiniCalendar();
+        rebuildAllViews();
+    });
+    connect(m_localCalendarsList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (!item) return;
+        m_prefs.selectedCalendarId = item->data(Qt::UserRole).toString();
+        CalendarPrefsUtil::saveCalendarPrefs(m_prefs);
+    });
+    connect(m_localCalendarsList, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        auto* item = m_localCalendarsList->itemAt(pos);
+        if (!item) return;
+        const QString calId = item->data(Qt::UserRole).toString();
+        QMenu menu(this);
+        menu.setStyleSheet(finderMenuStylesheet(m_theme));
+        auto* delAct = menu.addAction(QStringLiteral("Delete Calendar"));
+        if (menu.exec(m_localCalendarsList->viewport()->mapToGlobal(pos)) == delAct)
+        {
+            if (askPlainQuestion(this, QStringLiteral("Delete Calendar"),
+                                 QStringLiteral("Delete “%1” and all its events?").arg(item->text())) == QMessageBox::Yes)
+            {
+                m_client.deleteLocalCalendar(calId);
+            }
+        }
+    });
+    sideLayout->addWidget(m_localCalendarsList);
+
+    // Event quick-inspector popover card ([apps.popover])
+    m_eventPopover = new QFrame(sideCard);
+    m_eventPopover->setObjectName(QStringLiteral("calendarEventPopover"));
+    m_eventPopover->setVisible(false);
+    auto* popLay = new QVBoxLayout(m_eventPopover);
+    popLay->setContentsMargins(10, 8, 10, 8);
+    popLay->setSpacing(4);
+    auto* popHead = new QHBoxLayout();
+    popHead->setSpacing(6);
+    m_popoverDot = new QLabel(m_eventPopover);
+    m_popoverDot->setFixedSize(10, 10);
+    m_popoverTitle = new QLabel(m_eventPopover);
+    QFont ptf = m_popoverTitle->font();
+    ptf.setBold(true);
+    m_popoverTitle->setFont(ptf);
+    m_popoverTitle->setWordWrap(true);
+    popHead->addWidget(m_popoverDot);
+    popHead->addWidget(m_popoverTitle, 1);
+    popLay->addLayout(popHead);
+    m_popoverTime = new QLabel(m_eventPopover);
+    m_popoverTime->setWordWrap(true);
+    m_popoverLocation = new QLabel(m_eventPopover);
+    m_popoverLocation->setWordWrap(true);
+    m_popoverNotes = new QLabel(m_eventPopover);
+    m_popoverNotes->setWordWrap(true);
+    popLay->addWidget(m_popoverTime);
+    popLay->addWidget(m_popoverLocation);
+    popLay->addWidget(m_popoverNotes);
+    auto* popBtns = new QHBoxLayout();
+    popBtns->setSpacing(6);
+    m_popoverEditBtn = new QPushButton(QStringLiteral("Edit…"), m_eventPopover);
+    m_popoverDeleteBtn = new QPushButton(QStringLiteral("Delete"), m_eventPopover);
+    popBtns->addWidget(m_popoverEditBtn);
+    popBtns->addWidget(m_popoverDeleteBtn);
+    popBtns->addStretch(1);
+    popLay->addLayout(popBtns);
+    connect(m_popoverEditBtn, &QPushButton::clicked, this, [this]() {
+        if (const auto* ev = findEvent(m_selectedEventCalId, m_selectedEventId))
+        {
+            openEventDialog(*ev);
+        }
+    });
+    connect(m_popoverDeleteBtn, &QPushButton::clicked, this, [this]() {
+        if (const auto* ev = findEvent(m_selectedEventCalId, m_selectedEventId))
+        {
+            deleteEventWithConfirm(*ev);
+            m_eventPopover->hide();
+        }
+    });
+    sideLayout->addWidget(m_eventPopover);
+
     m_googleGroupBtn = new QToolButton(sideCard);
     m_googleGroupBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_googleGroupBtn->setAutoRaise(true);
@@ -2115,14 +2229,8 @@ void CalendarWindow::setupUi()
     });
     topBar->addWidget(m_tzCombo);
 
-    m_accountsBtn = new QPushButton(QStringLiteral("Internet Accounts\u2026"), m_toolbar);
-    m_accountsBtn->setVisible(false);
-    connect(m_accountsBtn, &QPushButton::clicked, this, []() {
-        QProcess::startDetached(QStringLiteral("mavernix-settings"), {QStringLiteral("accounts")});
-    });
-    topBar->addWidget(m_accountsBtn);
-
     m_refreshBtn = new QPushButton(QStringLiteral("Refresh"), m_toolbar);
+    m_refreshBtn->setVisible(m_client.hasCloudAccount());
     connect(m_refreshBtn, &QPushButton::clicked, this, [this]() { requestVisibleRange(true); });
     topBar->addWidget(m_refreshBtn);
 
@@ -2332,17 +2440,39 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
                  isGlass ? QStringLiteral("1px solid %1").arg(divCss) : QStringLiteral("none"))
             .arg(isGlass ? 12 : 0)
             .arg(finderCssColor(spec.sidebarText)));
-    m_googleGroupBtn->setText(QStringLiteral("%1  %2")
-                                  .arg(m_googleGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8"),
-                                       m_prefs.googleDescription.toUpper()));
     const QString groupBtnQss =
         QStringLiteral("QToolButton { font-size: 11px; font-weight: 700; color: %1; text-align: left; "
                        "border: none; padding: 3px 4px; background: transparent; }")
             .arg(finderCssColor(spec.sidebarMuted));
+    m_localGroupBtn->setText(QStringLiteral("%1  ON MY MAC")
+                                 .arg(m_localGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8")));
+    m_localGroupBtn->setStyleSheet(groupBtnQss);
+    m_googleGroupBtn->setText(QStringLiteral("%1  %2")
+                                  .arg(m_googleGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8"),
+                                       m_prefs.googleDescription.toUpper()));
     m_googleGroupBtn->setStyleSheet(groupBtnQss);
     m_msGroupBtn->setText(QStringLiteral("%1  MICROSOFT")
                               .arg(m_msGroupExpanded ? QStringLiteral("\u25BE") : QStringLiteral("\u25B8")));
     m_msGroupBtn->setStyleSheet(groupBtnQss);
+
+    if (m_eventPopover)
+    {
+        const QColor pBg = spec.popoverBg.isValid() ? spec.popoverBg : spec.contentBg;
+        const QColor pBorder = spec.popoverBorder.isValid() ? spec.popoverBorder : spec.divider;
+        const QColor pText = spec.popoverText.isValid() ? spec.popoverText : spec.textColor;
+        const QColor pMuted = spec.popoverMutedText.isValid() ? spec.popoverMutedText : spec.mutedText;
+        m_eventPopover->setStyleSheet(
+            QStringLiteral("QFrame#calendarEventPopover { background-color: %1; border: 1px solid %2; border-radius: %3px; } "
+                           "QFrame#calendarEventPopover QLabel { color: %4; background: transparent; } "
+                           "QFrame#calendarEventPopover QPushButton { padding: 2px 8px; font-size: 11px; }")
+                .arg(pBg.name(QColor::HexRgb), pBorder.name(QColor::HexRgb))
+                .arg(spec.popoverRadius)
+                .arg(pText.name(QColor::HexRgb)));
+        const QString mutedPop = QStringLiteral("color: %1; font-size: 11px;").arg(pMuted.name(QColor::HexRgb));
+        m_popoverTime->setStyleSheet(mutedPop);
+        m_popoverLocation->setStyleSheet(mutedPop);
+        m_popoverNotes->setStyleSheet(mutedPop);
+    }
 
     const QString listQss =
         QStringLiteral("QListWidget { outline: 0; background-color: %1; border-radius: 6px; padding: 2px; }"
@@ -2351,6 +2481,7 @@ void CalendarWindow::applyTheme(const FinderThemeSpec& spec)
                        "QListWidget::item:selected { background-color: %3; color: %4; }")
             .arg(QStringLiteral("transparent"), finderCssColor(spec.sidebarText),
                  m_accentHex, finderCssColor(spec.highlightText));
+    m_localCalendarsList->setStyleSheet(listQss);
     m_calendarsList->setStyleSheet(listQss);
     m_msCalendarsList->setStyleSheet(listQss);
     m_sidebarAgendaList->setStyleSheet(
@@ -2688,7 +2819,44 @@ void CalendarWindow::selectEvent(const QString& calendarId, const QString& event
     m_actEditSelected->setEnabled(hasEv);
     m_actDuplicateSelected->setEnabled(writable);
     m_actDeleteSelected->setEnabled(writable);
+    updateEventPopover();
     rebuildAllViews();
+}
+
+void CalendarWindow::updateEventPopover()
+{
+    if (!m_eventPopover) return;
+    const auto* ev = findEvent(m_selectedEventCalId, m_selectedEventId);
+    if (!ev)
+    {
+        m_eventPopover->hide();
+        return;
+    }
+    m_popoverDot->setStyleSheet(QStringLiteral("background-color: %1; border-radius: 5px;").arg(ev->color));
+    m_popoverTitle->setText(ev->title);
+    m_popoverTime->setText(ev->allDay
+                               ? QStringLiteral("%1 · All day").arg(ev->startDate.toString(QStringLiteral("ddd, MMM d")))
+                               : QStringLiteral("%1 · %2").arg(ev->startDate.toString(QStringLiteral("ddd, MMM d")), ev->timeLabel));
+    m_popoverLocation->setText(ev->location);
+    m_popoverLocation->setVisible(!ev->location.isEmpty());
+    const QString snippet = ev->description.trimmed().left(140);
+    m_popoverNotes->setText(snippet);
+    m_popoverNotes->setVisible(!snippet.isEmpty());
+    m_popoverEditBtn->setText(ev->writable ? QStringLiteral("Edit…") : QStringLiteral("Details…"));
+    m_popoverDeleteBtn->setVisible(ev->writable);
+    m_eventPopover->show();
+}
+
+void CalendarWindow::showAddLocalCalendarDialog()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("New Local Calendar"),
+                                               QStringLiteral("Calendar name:"), QLineEdit::Normal,
+                                               QStringLiteral("Personal"), &ok);
+    if (ok && !name.trimmed().isEmpty())
+    {
+        m_client.createLocalCalendar(name.trimmed());
+    }
 }
 
 void CalendarWindow::updateHeaderTitle()
@@ -2758,8 +2926,10 @@ void CalendarWindow::updateViewButtons()
 
 void CalendarWindow::rebuildCalendarsList()
 {
+    const QSignalBlocker localBlocker(m_localCalendarsList);
     const QSignalBlocker blocker(m_calendarsList);
     const QSignalBlocker msBlocker(m_msCalendarsList);
+    m_localCalendarsList->clear();
     m_calendarsList->clear();
     m_msCalendarsList->clear();
 
@@ -2768,12 +2938,14 @@ void CalendarWindow::rebuildCalendarsList()
     const QString mEmail = m_client.microsoftEmail();
     m_msGroupBtn->setToolTip(mEmail.isEmpty() ? QStringLiteral("Microsoft") : mEmail);
 
+    int lCount = 0;
     int gCount = 0;
     int mCount = 0;
     for (const auto& cal : visibleAccountCalendars())
     {
+        const bool isLocal = (cal.provider == CalendarApiUtil::CalendarProvider::Local);
         const bool isMs = (cal.provider == CalendarApiUtil::CalendarProvider::Microsoft);
-        QListWidget* targetList = isMs ? m_msCalendarsList : m_calendarsList;
+        QListWidget* targetList = isLocal ? m_localCalendarsList : (isMs ? m_msCalendarsList : m_calendarsList);
         auto* item = new QListWidgetItem(makeDotIcon(cal.color, 11), cal.title, targetList);
         item->setData(Qt::UserRole, cal.id);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -2785,16 +2957,20 @@ void CalendarWindow::rebuildCalendarsList()
             item->setFont(f);
             item->setToolTip(QStringLiteral("%1 (Default)").arg(cal.title));
         }
-        if (isMs) ++mCount;
+        if (isLocal) ++lCount;
+        else if (isMs) ++mCount;
         else ++gCount;
     }
 
+    m_localGroupBtn->setVisible(lCount > 0);
+    m_localCalendarsList->setVisible(lCount > 0 && m_localGroupExpanded);
     const bool showGoogle = gCount > 0 || m_client.isGoogleEnabled();
     const bool showMs = mCount > 0 || m_client.isMicrosoftEnabled();
     m_googleGroupBtn->setVisible(showGoogle);
     m_calendarsList->setVisible(showGoogle && m_googleGroupExpanded);
     m_msGroupBtn->setVisible(showMs);
     m_msCalendarsList->setVisible(showMs && m_msGroupExpanded);
+    if (m_refreshBtn) m_refreshBtn->setVisible(m_client.hasCloudAccount());
 }
 
 void CalendarWindow::rebuildMiniCalendar()

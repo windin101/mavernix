@@ -35,8 +35,92 @@ PanelWindow {
 
     readonly property var theme: settings.theme
     readonly property var looks: theme.app_grid ?? ({})
+    readonly property var folderLooks: looks.folder ?? ({})
+    readonly property var catLooks: looks.categories ?? ({})
     readonly property var searchLooks: looks.search ?? ({})
     readonly property var dotLooks: looks.page_dots ?? ({})
+    readonly property string viewMode: {
+        const chosen = String(grid.choices?.value("app_grid", "view_mode") ?? "").trim().toLowerCase()
+        if (chosen === "grid" || chosen === "categories") return chosen
+        return String(catLooks.default_mode ?? "grid").toLowerCase() === "categories" ? "categories" : "grid"
+    }
+    readonly property var folders: {
+        const raw = grid.choices?.value("app_grid", "folders")
+        return Array.isArray(raw) ? raw : []
+    }
+    property string openFolderId: ""
+    readonly property var openFolderObj: folders.find(f => f.id === openFolderId) ?? null
+    readonly property var openFolderApps: {
+        if (!openFolderObj) return []
+        const ids = Array.isArray(openFolderObj.apps) ? openFolderObj.apps : []
+        return ids.map(id => applications.find(a => a.id === id)).filter(a => a !== undefined)
+    }
+
+    function saveFolders(nextFolders) {
+        if (grid.choices) grid.choices.set("app_grid", "folders", nextFolders)
+    }
+    function createFolderWith(entry) {
+        const id = "folder-" + Date.now()
+        const name = categoryForEntry(entry)
+        const next = folders.filter(f => true).map(f => ({
+            id: f.id, name: f.name,
+            apps: (f.apps ?? []).filter(aid => aid !== entry.id)
+        })).filter(f => f.apps.length > 0)
+        next.push({ id: id, name: name, apps: [entry.id] })
+        saveFolders(next)
+        openFolderId = id
+    }
+    function addAppToFolder(entryId, folderId) {
+        const next = folders.map(f => {
+            const cleaned = (f.apps ?? []).filter(aid => aid !== entryId)
+            if (f.id === folderId) cleaned.push(entryId)
+            return { id: f.id, name: f.name, apps: cleaned }
+        }).filter(f => f.apps.length > 0)
+        saveFolders(next)
+    }
+    function removeAppFromFolder(entryId, folderId) {
+        const next = folders.map(f => ({
+            id: f.id, name: f.name,
+            apps: f.id === folderId ? (f.apps ?? []).filter(aid => aid !== entryId) : (f.apps ?? []).slice()
+        })).filter(f => f.apps.length > 0)
+        saveFolders(next)
+        if (!next.some(f => f.id === openFolderId)) openFolderId = ""
+    }
+    function renameFolder(folderId, newName) {
+        const trimmed = String(newName ?? "").trim()
+        if (trimmed === "") return
+        const next = folders.map(f => f.id === folderId ? { id: f.id, name: trimmed, apps: (f.apps ?? []).slice() } : f)
+        saveFolders(next)
+    }
+    function ungroupFolder(folderId) {
+        saveFolders(folders.filter(f => f.id !== folderId))
+        if (openFolderId === folderId) openFolderId = ""
+    }
+    function categoryForEntry(entry) {
+        const cats = (entry.categories ?? []).map(c => String(c).toLowerCase())
+        if (cats.some(c => c.includes("office") || c.includes("productivity") || c.includes("finance"))) return "Productivity"
+        if (cats.some(c => c.includes("network") || c.includes("web") || c.includes("email") || c.includes("chat"))) return "Internet"
+        if (cats.some(c => c.includes("development") || c.includes("ide") || c.includes("programming"))) return "Development"
+        if (cats.some(c => c.includes("graphics") || c.includes("audio") || c.includes("video") || c.includes("media") || c.includes("music"))) return "Graphics & Media"
+        if (cats.some(c => c.includes("game"))) return "Games"
+        if (cats.some(c => c.includes("system") || c.includes("settings"))) return "System"
+        if (cats.some(c => c.includes("utility") || c.includes("accessories"))) return "Utilities"
+        return "Other"
+    }
+    readonly property var categoryBuckets: {
+        const order = ["Productivity", "Internet", "Development", "Graphics & Media", "Utilities", "Games", "System", "Other"]
+        const map = {}
+        for (const app of applications) {
+            const cat = categoryForEntry(app)
+            if (!map[cat]) map[cat] = []
+            map[cat].push(app)
+        }
+        const out = []
+        for (const name of order) {
+            if (map[name] && map[name].length > 0) out.push({ name: name, apps: map[name] })
+        }
+        return out
+    }
     readonly property string themeDirectory: settings.theme_directory
     readonly property color menuBg: ThemeValues.color(theme.menu?.background ?? "#f4f4f6")
     readonly property bool isDarkDesktop: (0.299 * menuBg.r + 0.587 * menuBg.g + 0.114 * menuBg.b) < 0.5
@@ -409,12 +493,287 @@ PanelWindow {
                 }
             }
 
+            // --- Mode pill: All Apps | Categories (Tahoe / any era) ---------
+            Row {
+                id: modePill
+                z: 4
+                spacing: 4
+                visible: searchField.text.trim() === ""
+                x: Math.round((content.width - width) / 2)
+                y: (grid.searchLooks.top ?? 24) + (grid.searchLooks.height ?? 28) + 8
+
+                Repeater {
+                    model: [
+                        { id: "grid", label: "All Apps" },
+                        { id: "categories", label: "Categories" }
+                    ]
+                    Item {
+                        required property var modelData
+                        readonly property bool active: grid.viewMode === modelData.id
+                        width: pillLbl.implicitWidth + 22
+                        height: 24
+                        Fill {
+                            anchors.fill: parent
+                            fill: active
+                                ? (grid.catLooks.pill_active_background ?? ({ color: grid.accentColor, radius: 10 }))
+                                : (grid.catLooks.pill_background ?? ({ color: "#ffffff24", radius: 10 }))
+                            themeDirectory: grid.themeDirectory
+                        }
+                        Text {
+                            id: pillLbl
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            font.pixelSize: 11
+                            font.bold: active
+                            color: ThemeValues.color(active
+                                ? (grid.catLooks.active_text_color ?? "#ffffff")
+                                : (grid.catLooks.text_color ?? "#ffffffcc"))
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: if (grid.choices) grid.choices.set("app_grid", "view_mode", modelData.id)
+                        }
+                    }
+                }
+            }
+
+            // --- Category cards view (when viewMode === "categories" & no search) ---
+            Flickable {
+                id: categoryView
+                visible: grid.viewMode === "categories" && searchField.text.trim() === "" && grid.openFolderId === ""
+                x: Math.max(40, Math.round(content.width * 0.08))
+                y: modePill.y + modePill.height + 16
+                width: content.width - 2 * x
+                height: Math.max(120, content.height - y - 40)
+                contentHeight: catGrid.implicitHeight + 24
+                clip: true
+
+                Grid {
+                    id: catGrid
+                    width: categoryView.width
+                    columns: Math.max(2, Math.min(4, Math.floor(width / 260)))
+                    spacing: 16
+
+                    Repeater {
+                        model: grid.categoryBuckets
+                        Item {
+                            required property var modelData
+                            width: Math.floor((catGrid.width - (catGrid.columns - 1) * catGrid.spacing) / catGrid.columns)
+                            height: 170
+
+                            Fill {
+                                anchors.fill: parent
+                                fill: grid.folderLooks.preview_background ?? ({ color: "#ffffff22", radius: 16 })
+                                themeDirectory: grid.themeDirectory
+                            }
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+                                Text {
+                                    text: modelData.name
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    color: ThemeValues.color(grid.folderLooks.title_color ?? "#ffffff")
+                                }
+                                Grid {
+                                    columns: 4
+                                    spacing: 8
+                                    Repeater {
+                                        model: modelData.apps.slice(0, 8)
+                                        Item {
+                                            required property var modelData
+                                            width: 48
+                                            height: 52
+                                            Image {
+                                                width: 36
+                                                height: 36
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                source: grid.iconFor(modelData)
+                                                sourceSize: Qt.size(72, 72)
+                                                fillMode: Image.PreserveAspectFit
+                                            }
+                                            Text {
+                                                anchors.bottom: parent.bottom
+                                                width: parent.width
+                                                horizontalAlignment: Text.AlignHCenter
+                                                elide: Text.ElideRight
+                                                text: ApplicationName.of(modelData, grid.choices)
+                                                font.pixelSize: 9
+                                                color: ThemeValues.color(grid.folderLooks.title_color ?? "#ffffff")
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: {
+                                                    StartProgram.start(Quickshell, modelData, null)
+                                                    grid.close()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Compact folders bar (when user created folders in grid mode) ---
+            Row {
+                id: foldersRow
+                visible: grid.viewMode === "grid" && searchField.text.trim() === "" && grid.folders.length > 0 && grid.openFolderId === ""
+                z: 4
+                spacing: 14
+                x: Math.round((content.width - width) / 2)
+                y: modePill.y + modePill.height + 10
+
+                Repeater {
+                    model: grid.folders
+                    Item {
+                        required property var modelData
+                        width: 68
+                        height: 82
+                        Fill {
+                            width: 56
+                            height: 56
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            fill: grid.folderLooks.preview_background ?? ({ color: "#ffffff24", radius: 14 })
+                            themeDirectory: grid.themeDirectory
+                            Grid {
+                                anchors.centerIn: parent
+                                columns: 3
+                                spacing: 2
+                                Repeater {
+                                    model: (modelData.apps ?? []).slice(0, 9)
+                                    Image {
+                                        required property var modelData
+                                        readonly property var appObj: grid.applications.find(a => a.id === modelData)
+                                        width: 14
+                                        height: 14
+                                        source: appObj ? grid.iconFor(appObj) : ""
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            anchors.bottom: parent.bottom
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            text: modelData.name ?? "Folder"
+                            font.pixelSize: 11
+                            color: ThemeValues.color(grid.folderLooks.title_color ?? "#ffffff")
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: mouse => {
+                                if (mouse.button === Qt.RightButton) {
+                                    grid.ungroupFolder(modelData.id)
+                                } else {
+                                    grid.openFolderId = modelData.id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Folder modal overlay ---
+            Item {
+                id: folderModal
+                visible: grid.openFolderObj !== null
+                z: 10
+                anchors.fill: parent
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Qt.rgba(0, 0, 0, 0.35)
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: grid.openFolderId = ""
+                    }
+                }
+                Item {
+                    width: Math.min(540, parent.width - 80)
+                    height: Math.min(400, parent.height - 120)
+                    anchors.centerIn: parent
+                    Fill {
+                        anchors.fill: parent
+                        fill: grid.folderLooks.background ?? ({ color: "#2c2c2ee8", radius: 24 })
+                        themeDirectory: grid.themeDirectory
+                    }
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 22
+                        spacing: 16
+                        TextInput {
+                            id: folderTitleEdit
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            font.pixelSize: 20
+                            font.bold: true
+                            color: ThemeValues.color(grid.folderLooks.title_color ?? "#ffffff")
+                            text: grid.openFolderObj?.name ?? ""
+                            onAccepted: {
+                                if (grid.openFolderObj) grid.renameFolder(grid.openFolderObj.id, text)
+                                searchField.forceActiveFocus()
+                            }
+                        }
+                        Grid {
+                            width: parent.width
+                            columns: 4
+                            spacing: 14
+                            Repeater {
+                                model: grid.openFolderApps
+                                Item {
+                                    required property var modelData
+                                    width: 100
+                                    height: 84
+                                    Image {
+                                        width: 52
+                                        height: 52
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        source: grid.iconFor(modelData)
+                                        sourceSize: Qt.size(104, 104)
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+                                    Text {
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width
+                                        horizontalAlignment: Text.AlignHCenter
+                                        elide: Text.ElideRight
+                                        text: ApplicationName.of(modelData, grid.choices)
+                                        font.pixelSize: 12
+                                        color: ThemeValues.color(grid.folderLooks.title_color ?? "#ffffff")
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        onClicked: mouse => {
+                                            if (mouse.button === Qt.RightButton && grid.openFolderObj) {
+                                                grid.removeAppFromFolder(modelData.id, grid.openFolderObj.id)
+                                            } else {
+                                                StartProgram.start(Quickshell, modelData, null)
+                                                grid.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // --- The icons ----------------------------------------------------
 
             // Every application has its place on the strip, which is moved so
             // that the shown page is on the screen.
             Item {
                 id: strip
+                visible: grid.viewMode === "grid" || searchField.text.trim() !== ""
                 x: -Math.round(grid.stripPosition * content.width)
                 width: content.width
                 height: content.height
@@ -619,7 +978,9 @@ PanelWindow {
                     // The field has the keyboard for as long as the grid is
                     // up, so the grid's own keys are handled here.
                     Keys.onEscapePressed: {
-                        if (text !== "") {
+                        if (grid.openFolderId !== "") {
+                            grid.openFolderId = ""
+                        } else if (text !== "") {
                             text = ""
                         } else {
                             grid.close()
@@ -702,6 +1063,8 @@ PanelWindow {
     readonly property int openId: 1
     readonly property int keepId: 2
     readonly property int hideId: 3
+    readonly property int newFolderId: 4
+    readonly property int addFolderBaseId: 100
 
     function openMenu(entry, screenX, screenY) {
         menuEntry = entry
@@ -716,6 +1079,20 @@ PanelWindow {
                          checkable: false, checked: false, shortcut: [], children: [] })
             items.push({ id: keepId, label: words.keep_in_dock_label ?? "Keep in Dock", enabled: true,
                          separator: false, checkable: true, checked: dock.keeps(entry.id), shortcut: [], children: [] })
+        }
+        items.push({ id: 0, label: "", enabled: false, separator: true,
+                     checkable: false, checked: false, shortcut: [], children: [] })
+        items.push({ id: newFolderId, label: "New Folder with " + ApplicationName.of(entry, grid.choices),
+                     enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: [] })
+        if (folders.length > 0) {
+            items.push({
+                id: 0, label: "Move to Folder", enabled: true, separator: false,
+                checkable: false, checked: false, shortcut: [],
+                children: folders.map((f, i) => ({
+                    id: addFolderBaseId + i, label: f.name ?? "Folder",
+                    enabled: true, separator: false, checkable: false, checked: false, shortcut: [], children: []
+                }))
+            })
         }
         items.push({ id: 0, label: "", enabled: false, separator: true,
                      checkable: false, checked: false, shortcut: [], children: [] })
@@ -741,6 +1118,10 @@ PanelWindow {
                 grid.close()
             } else if (id === grid.keepId) {
                 grid.dock.setKept(entry.id, !grid.dock.keeps(entry.id))
+            } else if (id === grid.newFolderId) {
+                grid.createFolderWith(entry)
+            } else if (id >= grid.addFolderBaseId && id < grid.addFolderBaseId + grid.folders.length) {
+                grid.addAppToFolder(entry.id, grid.folders[id - grid.addFolderBaseId].id)
             } else if (id === grid.hideId) {
                 // Settings, App Icons shows it again.
                 const hidden = grid.choices.value("app_grid", "hidden") ?? []

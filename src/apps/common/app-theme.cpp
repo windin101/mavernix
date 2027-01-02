@@ -307,6 +307,8 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
     QJsonObject blurCfg;
     QJsonObject windowButtonsTheme;
     QJsonObject desktopFolderStyle;
+    QJsonObject finderTheme;
+    QJsonObject quickLookTheme;
 
     if (!m_settingsPath.isEmpty())
     {
@@ -324,6 +326,8 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
             materials = theme.value(QStringLiteral("materials")).toObject();
             windowButtonsTheme = theme.value(QStringLiteral("window")).toObject().value(QStringLiteral("buttons")).toObject();
             desktopFolderStyle = theme.value(QStringLiteral("desktop")).toObject().value(QStringLiteral("folder_style")).toObject();
+            finderTheme = theme.value(QStringLiteral("finder")).toObject();
+            quickLookTheme = theme.value(QStringLiteral("quicklook")).toObject();
             const QJsonObject icons = theme.value(QStringLiteral("icons")).toObject();
             spec.iconTheme = icons.value(QStringLiteral("theme")).toString();
             if (spec.iconTheme.isEmpty())
@@ -754,6 +758,65 @@ FinderThemeSpec FinderThemeEngine::loadSpec() const
     {
         spec.toolbarHeight = qBound(28, apps.value(QStringLiteral("toolbar_height")).toInt(spec.toolbarHeight), 80);
     }
+
+    // Apply Phase 4 user appearance overrides (override theme defaults).
+    const QString userSidebarSize = appearance.value(QStringLiteral("sidebar_icon_size")).toString().trimmed().toLower();
+    if (userSidebarSize == QLatin1String("small")) spec.sidebarIconSize = 14;
+    else if (userSidebarSize == QLatin1String("medium")) spec.sidebarIconSize = 16;
+    else if (userSidebarSize == QLatin1String("large")) spec.sidebarIconSize = 20;
+
+    const QString userScrollBars = appearance.value(QStringLiteral("scroll_bars")).toString().trimmed().toLower();
+    if (userScrollBars == QLatin1String("always") ||
+        userScrollBars == QLatin1String("when_scrolling") ||
+        userScrollBars == QLatin1String("auto"))
+    {
+        spec.scrollBarMode = userScrollBars;
+    }
+
+    // Phase 5 Finder views, Quick Look & companion popover tokens.
+    const QJsonObject galleryObj = finderTheme.value(QStringLiteral("gallery")).toObject();
+    spec.galleryBg = parseCssHexColor(galleryObj.value(QStringLiteral("background")).toString(), spec.windowBg);
+    spec.galleryStripBg = parseCssHexColor(galleryObj.value(QStringLiteral("strip_bg")).toString(), spec.sidebarBg);
+    spec.galleryStripBorder = parseCssHexColor(galleryObj.value(QStringLiteral("strip_border")).toString(), spec.divider);
+    spec.galleryPreviewBg = parseCssHexColor(galleryObj.value(QStringLiteral("preview_bg")).toString(), spec.contentBg);
+    spec.galleryInspectorBg = parseCssHexColor(galleryObj.value(QStringLiteral("inspector_bg")).toString(), spec.sidebarBg);
+    spec.galleryThumbSize = qBound(36, galleryObj.value(QStringLiteral("thumb_size")).toInt(56), 120);
+
+    const QJsonObject viewOptsObj = finderTheme.value(QStringLiteral("view_options")).toObject();
+    spec.viewOptionsBg = parseCssHexColor(viewOptsObj.value(QStringLiteral("background")).toString(), spec.windowBg);
+    spec.viewOptionsBorder = parseCssHexColor(viewOptsObj.value(QStringLiteral("border")).toString(), spec.divider);
+    spec.viewOptionsSectionText = parseCssHexColor(viewOptsObj.value(QStringLiteral("section_text")).toString(), spec.mutedText);
+    spec.viewOptionsRadius = qBound(0, viewOptsObj.value(QStringLiteral("corner_radius")).toInt(10), 20);
+
+    const QJsonObject getInfoObj = finderTheme.value(QStringLiteral("get_info")).toObject();
+    spec.getInfoCardBg = parseCssHexColor(getInfoObj.value(QStringLiteral("card_bg")).toString(), spec.contentBg);
+    spec.getInfoCardBorder = parseCssHexColor(getInfoObj.value(QStringLiteral("card_border")).toString(), spec.divider);
+    spec.getInfoHeaderText = parseCssHexColor(getInfoObj.value(QStringLiteral("header_text")).toString(), spec.textColor);
+    spec.getInfoCardRadius = qBound(0, getInfoObj.value(QStringLiteral("card_radius")).toInt(qMax(4, spec.controlRadius)), 18);
+
+    spec.quickLookBg = parseCssHexColor(quickLookTheme.value(QStringLiteral("background")).toString(), spec.contentBg);
+    spec.quickLookHeaderBg = parseCssHexColor(quickLookTheme.value(QStringLiteral("header_bg")).toString(), spec.toolbarBottom);
+    spec.quickLookBorder = parseCssHexColor(quickLookTheme.value(QStringLiteral("border")).toString(), spec.divider);
+    spec.quickLookMetaText = parseCssHexColor(quickLookTheme.value(QStringLiteral("meta_text")).toString(), spec.mutedText);
+    spec.quickLookRadius = qBound(0, quickLookTheme.value(QStringLiteral("corner_radius")).toInt(10), 22);
+
+    const QJsonObject popoverObj = apps.value(QStringLiteral("popover")).toObject();
+    spec.popoverBg = parseCssHexColor(popoverObj.value(QStringLiteral("background")).toString(), spec.windowBg);
+    spec.popoverBorder = parseCssHexColor(popoverObj.value(QStringLiteral("border")).toString(), spec.divider);
+    spec.popoverText = parseCssHexColor(popoverObj.value(QStringLiteral("text_color")).toString(), spec.textColor);
+    spec.popoverMutedText = parseCssHexColor(popoverObj.value(QStringLiteral("muted_text")).toString(), spec.mutedText);
+    spec.popoverRadius = qBound(0, popoverObj.value(QStringLiteral("corner_radius")).toInt(10), 22);
+
+    const QJsonObject calcObj = apps.value(QStringLiteral("calculator")).toObject();
+    spec.calcDisplayBg = parseCssHexColor(calcObj.value(QStringLiteral("display_bg")).toString(), spec.dark ? QColor(0x1c, 0x1c, 0x1e) : QColor(0x20, 0x20, 0x20));
+    spec.calcDisplayText = parseCssHexColor(calcObj.value(QStringLiteral("display_text")).toString(), QColor(0xff, 0xff, 0xff));
+    spec.calcDigitBg = parseCssHexColor(calcObj.value(QStringLiteral("digit_bg")).toString(), spec.dark ? QColor(0x33, 0x33, 0x36) : QColor(0x50, 0x50, 0x50));
+    spec.calcDigitText = parseCssHexColor(calcObj.value(QStringLiteral("digit_text")).toString(), QColor(0xff, 0xff, 0xff));
+    spec.calcOpBg = parseCssHexColor(calcObj.value(QStringLiteral("op_bg")).toString(), spec.accent.isValid() ? spec.accent : QColor(0xff, 0x9f, 0x0a));
+    spec.calcOpText = parseCssHexColor(calcObj.value(QStringLiteral("op_text")).toString(), QColor(0xff, 0xff, 0xff));
+    spec.calcFnBg = parseCssHexColor(calcObj.value(QStringLiteral("fn_bg")).toString(), spec.dark ? QColor(0x63, 0x63, 0x66) : QColor(0xa5, 0xa5, 0xa5));
+    spec.calcFnText = parseCssHexColor(calcObj.value(QStringLiteral("fn_text")).toString(), spec.dark ? QColor(0xff, 0xff, 0xff) : QColor(0x00, 0x00, 0x00));
+    spec.calcButtonRadius = qBound(0, calcObj.value(QStringLiteral("button_radius")).toInt(8), 28);
 
     // Resolve unified chrome override (config.window.chrome_style wins over theme.apps.chrome_style).
     const QString cfgChrome = windowCfg.value(QStringLiteral("chrome_style")).toString().trimmed().toLower();
@@ -1209,6 +1272,33 @@ QString finderComboStylesheet(const FinderThemeSpec& spec)
 QString finderScrollBarStylesheet(const FinderThemeSpec& spec)
 {
     const QString corner = QStringLiteral("QAbstractScrollArea::corner { background: transparent; border: none; } ");
+    if (spec.scrollBarMode == QLatin1String("always") &&
+        spec.era != FinderEra::Cheetah &&
+        spec.era != FinderEra::TigerAqua &&
+        spec.era != FinderEra::TigerMetal &&
+        spec.era != FinderEra::SnowLeopard)
+    {
+        const QString track = spec.dark ? QStringLiteral("rgba(255,255,255,0.08)") : QStringLiteral("rgba(0,0,0,0.06)");
+        const QString trackBorder = spec.dark ? QStringLiteral("rgba(255,255,255,0.12)") : QStringLiteral("rgba(0,0,0,0.10)");
+        const QString thumb = spec.dark ? QStringLiteral("rgba(255,255,255,0.40)") : QStringLiteral("rgba(0,0,0,0.34)");
+        const QString hover = spec.dark ? QStringLiteral("rgba(255,255,255,0.56)") : QStringLiteral("rgba(0,0,0,0.50)");
+        const QString press = spec.dark ? QStringLiteral("rgba(255,255,255,0.70)") : QStringLiteral("rgba(0,0,0,0.66)");
+        return QStringLiteral(
+                   "QScrollBar:vertical { background: %1; border-left: 1px solid %2; width: 13px; margin: 0px; } "
+                   "QScrollBar::handle:vertical { background: %3; border-radius: 5px; min-height: 30px; margin: 2px; } "
+                   "QScrollBar::handle:vertical:hover { background: %4; } "
+                   "QScrollBar::handle:vertical:pressed { background: %5; } "
+                   "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { width: 0px; height: 0px; border: none; background: none; } "
+                   "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; } "
+                   "QScrollBar:horizontal { background: %1; border-top: 1px solid %2; height: 13px; margin: 0px; } "
+                   "QScrollBar::handle:horizontal { background: %3; border-radius: 5px; min-width: 30px; margin: 2px; } "
+                   "QScrollBar::handle:horizontal:hover { background: %4; } "
+                   "QScrollBar::handle:horizontal:pressed { background: %5; } "
+                   "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; height: 0px; border: none; background: none; } "
+                   "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; } ")
+                   .arg(track, trackBorder, thumb, hover, press) +
+               corner;
+    }
     switch (spec.era)
     {
       case FinderEra::Cheetah:

@@ -122,6 +122,17 @@ SoundPane::SoundPane(Choices& choices, QWidget* parent) : QWidget(parent), choic
     alert_row->addWidget(try_it);
     auto* alert_row_widget = effects_card->addRow(word("sound_alert", "Alert sound"), alert_host);
 
+    auto* alert_vol = new QSlider(Qt::Horizontal);
+    alert_vol->setRange(0, 100);
+    alert_vol->setFixedWidth(200);
+    const QVariant raw_avol = choices.value(QStringLiteral("sounds"), QStringLiteral("alert_volume"));
+    alert_vol->setValue(raw_avol.isValid() ? qBound(0, raw_avol.toInt(), 100) : 100);
+    connect(alert_vol, &QSlider::valueChanged, this, [this](int val) {
+        this->choices.set(QStringLiteral("sounds"), QStringLiteral("alert_volume"), val);
+    });
+    effects_card->addRow(word("sound_alert_volume", "Alert volume"),
+        with_end_words(alert_vol, QStringLiteral("Quiet"), QStringLiteral("Loud")));
+
     connect(alert_combo, &QComboBox::activated, this, [this](int index) {
         const QString picked = index > 0 ? alert_combo->itemData(index).toString() : QString();
         this->choices.set(QStringLiteral("sounds"), QStringLiteral("alert"), picked);

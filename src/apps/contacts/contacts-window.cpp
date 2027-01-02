@@ -399,7 +399,10 @@ ContactsWindow::ContactsWindow(QWidget* parent)
                 m_pendingSelectContactId.clear();
             }
         }
-        m_readOnlyBanner->setVisible(m_client.isGoogleEnabled() && !m_client.hasGoogleWriteScope());
+        m_readOnlyBanner->setVisible(m_client.isGoogleEnabled() && !m_client.hasGoogleWriteScope() &&
+                                     !m_activeResourceId.isEmpty() && !ContactsApiUtil::isLocalId(m_activeResourceId) &&
+                                     !ContactsApiUtil::isMicrosoftId(m_activeResourceId));
+        if (m_refreshBtn) m_refreshBtn->setVisible(!m_editMode && m_client.hasCloudAccount());
         rebuildSidebarLists();
         rebuildContactList();
         refreshPopoutWindows();
@@ -766,6 +769,7 @@ void ContactsWindow::setupUi()
         const QString id = item->data(Qt::UserRole + 1).toString();
         if (kind == QLatin1String("all")) selectSidebarFilter(SidebarFilter::AllContacts);
         else if (kind == QLatin1String("starred")) selectSidebarFilter(SidebarFilter::Starred);
+        else if (kind == QLatin1String("account_local")) selectSidebarFilter(SidebarFilter::AccountLocal);
         else if (kind == QLatin1String("account_google")) selectSidebarFilter(SidebarFilter::AccountGoogle);
         else if (kind == QLatin1String("account_microsoft")) selectSidebarFilter(SidebarFilter::AccountMicrosoft);
         else if (kind == QLatin1String("group")) selectSidebarFilter(SidebarFilter::Group, id);
@@ -971,6 +975,7 @@ void ContactsWindow::setupUi()
     ctb->addWidget(m_editBtn);
 
     m_refreshBtn = new QPushButton(QStringLiteral("Refresh"), m_cardToolbar);
+    m_refreshBtn->setVisible(m_client.hasCloudAccount());
     connect(m_refreshBtn, &QPushButton::clicked, &m_client, &ContactsClient::refresh);
     ctb->addWidget(m_refreshBtn);
 
@@ -1284,6 +1289,8 @@ QString ContactsWindow::activeListDisplayName() const
         return QStringLiteral("All Contacts");
     case SidebarFilter::Starred:
         return QStringLiteral("Starred");
+    case SidebarFilter::AccountLocal:
+        return QStringLiteral("On My Mac");
     case SidebarFilter::AccountGoogle:
         return QStringLiteral("Google");
     case SidebarFilter::AccountMicrosoft:
@@ -1337,6 +1344,7 @@ void ContactsWindow::rebuildSidebarLists()
     const auto& all = m_client.contacts();
     int starredCount = 0;
     int bdayCount = 0;
+    int localCount = 0;
     int googleCount = 0;
     int msCount = 0;
     const int thisMonth = QDate::currentDate().month();
@@ -1344,7 +1352,8 @@ void ContactsWindow::rebuildSidebarLists()
     {
         if (c.starred) ++starredCount;
         if (c.birthdayMonth == thisMonth) ++bdayCount;
-        if (c.provider == ContactsApiUtil::ContactProvider::Microsoft) ++msCount;
+        if (c.provider == ContactsApiUtil::ContactProvider::Local) ++localCount;
+        else if (c.provider == ContactsApiUtil::ContactProvider::Microsoft) ++msCount;
         else ++googleCount;
     }
 
@@ -1353,12 +1362,30 @@ void ContactsWindow::rebuildSidebarLists()
     addRow(QStringLiteral("Starred   (%1)").arg(starredCount), QStringLiteral("starred"), QString(),
            QColor(0xff, 0x9f, 0x0a), QStringLiteral("\u2605"), m_filter == SidebarFilter::Starred);
 
+    bool hasLocalGroups = false;
     bool hasGoogleGroups = false;
     bool hasMsGroups = false;
     for (const auto& g : m_client.groups())
     {
-        if (g.provider == ContactsApiUtil::ContactProvider::Microsoft) hasMsGroups = true;
+        if (g.provider == ContactsApiUtil::ContactProvider::Local) hasLocalGroups = true;
+        else if (g.provider == ContactsApiUtil::ContactProvider::Microsoft) hasMsGroups = true;
         else hasGoogleGroups = true;
+    }
+
+    addHeader(QStringLiteral("ON MY MAC"));
+    addRow(QStringLiteral("All On My Mac   (%1)").arg(localCount), QStringLiteral("account_local"), QString(),
+           QColor(0x63, 0x63, 0x66), QStringLiteral("L"), m_filter == SidebarFilter::AccountLocal);
+    if (hasLocalGroups)
+    {
+        for (const auto& g : m_client.groups())
+        {
+            if (g.provider != ContactsApiUtil::ContactProvider::Local) continue;
+            int cnt = 0;
+            for (const auto& c : all) if (c.groupIds.contains(g.groupId)) ++cnt;
+            addRow(QStringLiteral("%1   (%2)").arg(g.name).arg(cnt), QStringLiteral("group"), g.groupId,
+                   QColor(0x58, 0x56, 0xd6), g.name.left(1).toUpper(),
+                   m_filter == SidebarFilter::Group && m_selectedGroupId == g.groupId);
+        }
     }
 
     if (m_client.isGoogleEnabled() || googleCount > 0 || hasGoogleGroups)
@@ -1453,6 +1480,9 @@ QList<ContactsApiUtil::ContactDetail> ContactsWindow::contactsForCurrentFilter()
             break;
         case SidebarFilter::Starred:
             keep = c.starred;
+            break;
+        case SidebarFilter::AccountLocal:
+            keep = (c.provider == ContactsApiUtil::ContactProvider::Local);
             break;
         case SidebarFilter::AccountGoogle:
             keep = (c.provider == ContactsApiUtil::ContactProvider::Google);
@@ -1597,7 +1627,7 @@ void ContactsWindow::updateActionStates()
     m_popoutBtn->setVisible(!m_editMode);
     m_starBtn->setVisible(!m_editMode);
     m_editBtn->setVisible(!m_editMode);
-    m_refreshBtn->setVisible(!m_editMode);
+    m_refreshBtn->setVisible(!m_editMode && m_client.hasCloudAccount());
     m_cancelEditBtn->setVisible(m_editMode);
     m_addFieldBtn->setVisible(m_editMode);
     m_doneEditBtn->setVisible(m_editMode);

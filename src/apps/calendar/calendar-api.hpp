@@ -23,12 +23,17 @@ namespace CalendarApiUtil
 
 enum class CalendarProvider
 {
+    Local,
     Google,
     Microsoft,
 };
 
+inline constexpr const char* kLocalCalendarPrefix = "local:";
 inline constexpr const char* kMicrosoftCalendarPrefix = "ms:";
 
+bool isLocalCalendarId(const QString& calendarId);
+QString makeLocalCalendarId(const QString& rawId);
+QString stripLocalCalendarPrefix(const QString& calendarId);
 bool isMicrosoftCalendarId(const QString& calendarId);
 QString makeMicrosoftCalendarId(const QString& rawId);
 QString stripMicrosoftCalendarPrefix(const QString& calendarId);
@@ -127,9 +132,17 @@ class CalendarClient : public QObject
     bool isMicrosoftEnabled() const { return m_msTokenStore.calendarEnabled(); }
     bool isGoogleConnected() const { return m_tokenStore.hasToken(); }
     bool isMicrosoftConnected() const { return m_msTokenStore.hasToken(); }
-    bool isEnabled() const { return m_tokenStore.calendarEnabled() || m_msTokenStore.calendarEnabled(); }
+    bool hasCloudAccount() const { return m_tokenStore.calendarEnabled() || m_msTokenStore.calendarEnabled(); }
+    bool isEnabled() const { return true; }
     bool setCalendarEnabled(bool enabled) { return m_tokenStore.setCalendarEnabled(enabled); }
     bool isConnected() const { return m_tokenStore.hasToken() || m_msTokenStore.hasToken(); }
+
+    void setLocalStorePath(const QString& path);
+    QString localStorePath() const { return m_localStorePath; }
+    QString createLocalCalendar(const QString& title, const QString& colorHex = QStringLiteral("#0a84ff"));
+    bool deleteLocalCalendar(const QString& calendarId);
+    void loadLocalStore();
+    bool saveLocalStore() const;
     QString googleEmail() const { return m_tokenStore.accountEmail(); }
     QString microsoftEmail() const { return m_msTokenStore.accountEmail(); }
     QString accountEmail() const;
@@ -163,10 +176,15 @@ class CalendarClient : public QObject
                                          const QString& timeMin, const QString& timeMax);
     void maybeFinalizeBatch(int batchId);
     void finalizeBatch();
+    void mergeLocalIntoCurrent();
+    QList<CalendarApiUtil::CalendarEvent> localEventsInRange(const QDate& start, const QDate& end) const;
 
     GoogleTokenStore m_tokenStore;
     MicrosoftTokenStore m_msTokenStore;
     QNetworkAccessManager m_network;
+    QString m_localStorePath;
+    QList<CalendarApiUtil::CalendarInfo> m_localCalendars;
+    QList<CalendarApiUtil::CalendarEvent> m_localEvents;
     QList<CalendarApiUtil::CalendarInfo> m_calendars;
     QList<CalendarApiUtil::CalendarEvent> m_events;
     QDate m_rangeStart;

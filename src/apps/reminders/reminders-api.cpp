@@ -3,6 +3,9 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -10,9 +13,12 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QUuid>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -111,6 +117,24 @@ QNetworkRequest authorizedJsonRequest(const QUrl& url, const QString& accessToke
 
 namespace RemindersApiUtil
 {
+
+bool isLocalListId(const QString& listId)
+{
+    return listId.startsWith(QLatin1String(kLocalListPrefix));
+}
+
+QString makeLocalListId(const QString& rawId)
+{
+    if (rawId.isEmpty()) return {};
+    return isLocalListId(rawId) ? rawId : (QLatin1String(kLocalListPrefix) + rawId);
+}
+
+QString stripLocalListPrefix(const QString& listId)
+{
+    return isLocalListId(listId)
+               ? listId.mid(static_cast<qsizetype>(std::strlen(kLocalListPrefix)))
+               : listId;
+}
 
 bool isMicrosoftListId(const QString& listId)
 {
@@ -525,8 +549,115 @@ QString setInlineTagsInNotes(const QString& notes, const QStringList& tags)
 
 RemindersClient::RemindersClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    m_localStorePath = QDir(dataDir).filePath(QStringLiteral("mavernix/reminders-local.json"));
+    loadLocalStore();
+    mergeLocalIntoCurrent();
+
     connect(&m_tokenStore, &GoogleTokenStore::accountChanged, this, &RemindersClient::refreshAll);
     connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, &RemindersClient::refreshAll);
+}
+
+void RemindersClient::setLocalStorePath(const QString& path)
+{
+    m_localStorePath = path;
+    loadLocalStore();
+    mergeLocalIntoCurrent();
+    emit dataChanged();
+}
+
+void RemindersClient::loadLocalStore()
+{
+    m_localLists.clear();
+    m_localTasks.clear();
+    QFile f(m_localStorePath);
+    if (!f.exists())
+    {
+        RemindersApiUtil::TaskList defList;
+        defList.id = RemindersApiUtil::makeLocalListId(QStringLiteral("default"));
+        defList.title = QStringLiteral("Reminders");
+        defList.provider = RemindersApiUtil::TaskProvider::Local;
+        defList.isWellknown = true;
+        m_localLists.append(defList);
+        saveLocalStore();
+        return;
+    }
+    if (!f.open(QIODevice::ReadOnly)) return;
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    for (const QJsonValue& lv : root.value(QStringLiteral("lists")).toArray())
+    {
+        const QJsonObject o = lv.toObject();
+        RemindersApiUtil::TaskList l;
+        l.id = RemindersApiUtil::makeLocalListId(o.value(QStringLiteral("id")).toString());
+        l.title = o.value(QStringLiteral("title")).toString();
+        l.provider = RemindersApiUtil::TaskProvider::Local;
+        l.isWellknown = o.value(QStringLiteral("isWellknown")).toBool(false);
+        if (!l.id.isEmpty() && !l.title.isEmpty()) m_localLists.append(l);
+    }
+    const QDate today = QDate::currentDate();
+    for (const QJsonValue& tv : root.value(QStringLiteral("tasks")).toArray())
+    {
+        const QJsonObject o = tv.toObject();
+        RemindersApiUtil::Task t;
+        t.id = o.value(QStringLiteral("id")).toString();
+        t.listId = RemindersApiUtil::makeLocalListId(o.value(QStringLiteral("listId")).toString());
+        t.listTitle = o.value(QStringLiteral("listTitle")).toString();
+        t.title = o.value(QStringLiteral("title")).toString();
+        t.notes = o.value(QStringLiteral("notes")).toString();
+        t.dueDate = o.value(QStringLiteral("dueDate")).toString();
+        t.completed = o.value(QStringLiteral("completed")).toBool(false);
+        t.parentId = o.value(QStringLiteral("parentId")).toString();
+        t.completedAt = o.value(QStringLiteral("completedAt")).toString();
+        t.inlineTags = RemindersApiUtil::extractInlineTags(t.notes);
+        updateTaskDueMeta(t, today);
+        if (!t.id.isEmpty() && !t.listId.isEmpty()) m_localTasks.append(t);
+    }
+}
+
+bool RemindersClient::saveLocalStore() const
+{
+    if (m_localStorePath.isEmpty()) return false;
+    QDir().mkpath(QFileInfo(m_localStorePath).absolutePath());
+    QJsonArray lists;
+    for (const auto& l : m_localLists)
+    {
+        lists.append(QJsonObject{
+            {QStringLiteral("id"), l.id},
+            {QStringLiteral("title"), l.title},
+            {QStringLiteral("isWellknown"), l.isWellknown},
+        });
+    }
+    QJsonArray tasks;
+    for (const auto& t : m_localTasks)
+    {
+        tasks.append(QJsonObject{
+            {QStringLiteral("id"), t.id},
+            {QStringLiteral("listId"), t.listId},
+            {QStringLiteral("listTitle"), t.listTitle},
+            {QStringLiteral("title"), t.title},
+            {QStringLiteral("notes"), t.notes},
+            {QStringLiteral("dueDate"), t.dueDate},
+            {QStringLiteral("completed"), t.completed},
+            {QStringLiteral("parentId"), t.parentId},
+            {QStringLiteral("completedAt"), t.completedAt},
+        });
+    }
+    QSaveFile f(m_localStorePath);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(QJsonDocument(QJsonObject{{QStringLiteral("lists"), lists}, {QStringLiteral("tasks"), tasks}}).toJson(QJsonDocument::Indented));
+    return f.commit();
+}
+
+void RemindersClient::mergeLocalIntoCurrent()
+{
+    m_lists.erase(std::remove_if(m_lists.begin(), m_lists.end(),
+                                 [](const auto& l) { return l.provider == RemindersApiUtil::TaskProvider::Local; }),
+                  m_lists.end());
+    m_tasks.erase(std::remove_if(m_tasks.begin(), m_tasks.end(),
+                                 [](const auto& t) { return RemindersApiUtil::isLocalListId(t.listId); }),
+                  m_tasks.end());
+    m_lists = m_localLists + m_lists;
+    m_tasks = m_localTasks + m_tasks;
 }
 
 QString RemindersClient::accountEmail() const
@@ -569,13 +700,14 @@ void RemindersClient::refreshAll()
 
     if (!useGoogle && !useMs)
     {
-        m_lists.clear();
-        m_tasks.clear();
+        m_lists = m_localLists;
+        m_tasks = m_localTasks;
+        emit loadingChanged(false);
         emit dataChanged();
         publishDockBadge();
-        emit errorOccurred((m_tokenStore.hasToken() || m_msTokenStore.hasToken())
-                               ? QStringLiteral("Reminders sync is turned off in Internet Accounts.")
-                               : QStringLiteral("No Google or Microsoft account is connected."));
+        emit statusChanged(QStringLiteral("%1 local reminders across %2 lists.")
+                               .arg(m_tasks.size())
+                               .arg(m_lists.size()));
         return;
     }
 
@@ -584,8 +716,8 @@ void RemindersClient::refreshAll()
 
     m_batchId += 1;
     const int batchId = m_batchId;
-    m_batchLists.clear();
-    m_batchTasks.clear();
+    m_batchLists = m_localLists;
+    m_batchTasks = m_localTasks;
     m_batchErrors.clear();
     m_pendingLists = 0;
     m_succeededLists = 0;
@@ -769,7 +901,7 @@ void RemindersClient::finalizeBatch()
               [](const RemindersApiUtil::TaskList& a, const RemindersApiUtil::TaskList& b) {
                   if (a.provider != b.provider)
                   {
-                      return a.provider == RemindersApiUtil::TaskProvider::Google;
+                      return static_cast<int>(a.provider) < static_cast<int>(b.provider);
                   }
                   return a.title.compare(b.title, Qt::CaseInsensitive) < 0;
               });
@@ -794,6 +926,33 @@ void RemindersClient::createTask(const QString& listId, const QString& title, co
 {
     if (listId.isEmpty() || title.trimmed().isEmpty())
     {
+        return;
+    }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        RemindersApiUtil::Task t;
+        t.id = QStringLiteral("task-%1").arg(QUuid::createUuid().toString(QUuid::Id128));
+        t.listId = listId;
+        for (const auto& l : m_localLists)
+        {
+            if (l.id == listId) { t.listTitle = l.title; break; }
+        }
+        t.title = title.trimmed();
+        t.notes = notes;
+        t.dueDate = dueDateIso;
+        t.parentId = parentId;
+        t.completed = false;
+        t.inlineTags = RemindersApiUtil::extractInlineTags(notes);
+        updateTaskDueMeta(t, QDate::currentDate());
+        m_localTasks.append(t);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Reminder created."));
+        emit dataChanged();
+        publishDockBadge();
+        if (onCreated) onCreated(t.id);
+        Q_UNUSED(previousId);
+        Q_UNUSED(refreshAfter);
         return;
     }
     if (RemindersApiUtil::isMicrosoftListId(listId))
@@ -920,6 +1079,27 @@ void RemindersClient::updateTask(const QString& listId, const QString& taskId, c
     {
         return;
     }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        for (auto& t : m_localTasks)
+        {
+            if (t.listId == listId && t.id == taskId)
+            {
+                t.title = title.trimmed().isEmpty() ? t.title : title.trimmed();
+                t.notes = notes;
+                t.dueDate = dueDateIso;
+                t.inlineTags = RemindersApiUtil::extractInlineTags(notes);
+                updateTaskDueMeta(t, QDate::currentDate());
+                saveLocalStore();
+                mergeLocalIntoCurrent();
+                emit statusChanged(QStringLiteral("Reminder updated."));
+                emit dataChanged();
+                publishDockBadge();
+                return;
+            }
+        }
+        return;
+    }
     if (RemindersApiUtil::isMicrosoftListId(listId))
     {
         const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
@@ -1009,6 +1189,24 @@ void RemindersClient::setTaskCompleted(const QString& listId, const QString& tas
             updateTaskDueMeta(task, QDate::currentDate());
             break;
         }
+    }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        for (RemindersApiUtil::Task& task : m_localTasks)
+        {
+            if (task.listId == listId && task.id == taskId)
+            {
+                task.completed = completed;
+                task.completedAt = completed ? QDateTime::currentDateTimeUtc().toString(Qt::ISODate) : QString();
+                updateTaskDueMeta(task, QDate::currentDate());
+                break;
+            }
+        }
+        saveLocalStore();
+        emit dataChanged();
+        publishDockBadge();
+        emit statusChanged(completed ? QStringLiteral("Reminder completed.") : QStringLiteral("Reminder restored."));
+        return;
     }
     emit dataChanged();
     publishDockBadge();
@@ -1104,6 +1302,20 @@ void RemindersClient::deleteTask(const QString& listId, const QString& taskId)
     {
         return;
     }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        m_localTasks.erase(std::remove_if(m_localTasks.begin(), m_localTasks.end(),
+                                          [&listId, &taskId](const auto& t) {
+                                              return t.listId == listId && (t.id == taskId || t.parentId == taskId);
+                                          }),
+                           m_localTasks.end());
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Reminder deleted."));
+        emit dataChanged();
+        publishDockBadge();
+        return;
+    }
     if (RemindersApiUtil::isMicrosoftListId(listId))
     {
         const QString rawList = RemindersApiUtil::stripMicrosoftListPrefix(listId);
@@ -1174,7 +1386,9 @@ void RemindersClient::createList(const QString& title)
 {
     const auto provider = m_tokenStore.tasksEnabled()
                               ? RemindersApiUtil::TaskProvider::Google
-                              : RemindersApiUtil::TaskProvider::Microsoft;
+                              : (m_msTokenStore.tasksEnabled()
+                                     ? RemindersApiUtil::TaskProvider::Microsoft
+                                     : RemindersApiUtil::TaskProvider::Local);
     createList(title, provider);
 }
 
@@ -1183,6 +1397,20 @@ void RemindersClient::createList(const QString& title, RemindersApiUtil::TaskPro
     const QString trimmed = title.trimmed();
     if (trimmed.isEmpty())
     {
+        return;
+    }
+    if (provider == RemindersApiUtil::TaskProvider::Local)
+    {
+        RemindersApiUtil::TaskList l;
+        l.id = RemindersApiUtil::makeLocalListId(QUuid::createUuid().toString(QUuid::Id128));
+        l.title = trimmed;
+        l.provider = RemindersApiUtil::TaskProvider::Local;
+        m_localLists.append(l);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit listCreated(l.id);
+        emit statusChanged(QStringLiteral("List created."));
+        emit dataChanged();
         return;
     }
     if (provider == RemindersApiUtil::TaskProvider::Microsoft)
@@ -1442,6 +1670,22 @@ void RemindersClient::renameList(const QString& listId, const QString& newTitle)
     {
         return;
     }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        for (auto& l : m_localLists)
+        {
+            if (l.id == listId) { l.title = trimmed; break; }
+        }
+        for (auto& t : m_localTasks)
+        {
+            if (t.listId == listId) t.listTitle = trimmed;
+        }
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("List renamed."));
+        emit dataChanged();
+        return;
+    }
     if (RemindersApiUtil::isMicrosoftListId(listId))
     {
         for (const auto& l : m_lists)
@@ -1511,6 +1755,21 @@ void RemindersClient::deleteList(const QString& listId)
     {
         return;
     }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        m_localLists.erase(std::remove_if(m_localLists.begin(), m_localLists.end(),
+                                          [&listId](const auto& l) { return l.id == listId; }),
+                           m_localLists.end());
+        m_localTasks.erase(std::remove_if(m_localTasks.begin(), m_localTasks.end(),
+                                          [&listId](const auto& t) { return t.listId == listId; }),
+                           m_localTasks.end());
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("List deleted."));
+        emit dataChanged();
+        publishDockBadge();
+        return;
+    }
     if (RemindersApiUtil::isMicrosoftListId(listId))
     {
         for (const auto& l : m_lists)
@@ -1572,6 +1831,18 @@ void RemindersClient::clearCompleted(const QString& listId)
 {
     if (listId.isEmpty())
     {
+        return;
+    }
+    if (RemindersApiUtil::isLocalListId(listId))
+    {
+        m_localTasks.erase(std::remove_if(m_localTasks.begin(), m_localTasks.end(),
+                                          [&listId](const auto& t) { return t.listId == listId && t.completed; }),
+                           m_localTasks.end());
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Cleared completed reminders."));
+        emit dataChanged();
+        publishDockBadge();
         return;
     }
     if (RemindersApiUtil::isMicrosoftListId(listId))

@@ -1,0 +1,97 @@
+# Clean-room minimal dark Plymouth boot splash for Mavernix.
+
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.02, 0.02, 0.03);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+cx = Window.GetX() + screen_w / 2;
+cy = Window.GetY() + screen_h / 2;
+
+# Centered geometric Mavernix crest.
+logo.image = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetX(cx - logo.image.GetWidth() / 2);
+logo.sprite.SetY(cy - logo.image.GetHeight() / 2 - 28);
+logo.sprite.SetOpacity(1.0);
+
+# Thin horizontal progress bar below crest.
+bar_w = 220;
+bar_h = 4;
+bar_x = cx - bar_w / 2;
+bar_y = cy + logo.image.GetHeight() / 2 + 24;
+
+track_img = Image.Text(" ", 1, 1, 1);
+progress_box.image = Image("box.png").Scale(bar_w, bar_h);
+progress_box.sprite = Sprite(progress_box.image);
+progress_box.sprite.SetX(bar_x);
+progress_box.sprite.SetY(bar_y);
+progress_box.sprite.SetOpacity(0.35);
+
+progress_fill.image = Image("bullet.png").Scale(2, bar_h);
+progress_fill.sprite = Sprite(progress_fill.image);
+progress_fill.sprite.SetX(bar_x);
+progress_fill.sprite.SetY(bar_y);
+progress_fill.sprite.SetOpacity(0.95);
+
+fun boot_progress_callback(duration, progress) {
+    if (progress < 0) progress = 0;
+    if (progress > 1) progress = 1;
+    fill_w = Math.Max(2, Math.Int(bar_w * progress));
+    progress_fill.sprite.SetImage(Image("bullet.png").Scale(fill_w, bar_h));
+}
+Plymouth.SetBootProgressFunction(boot_progress_callback);
+
+# Optional LUKS / password prompt dialog.
+lock.image = Image("lock.png");
+lock.sprite = Sprite();
+box.image = Image("box.png");
+box.sprite = Sprite();
+bullet.image = Image("bullet.png");
+bullets = [];
+
+fun hide_password_dialog() {
+    lock.sprite.SetOpacity(0);
+    box.sprite.SetOpacity(0);
+    for (i = 0; bullets[i]; i++) {
+        bullets[i].sprite.SetOpacity(0);
+    }
+    progress_box.sprite.SetOpacity(0.35);
+    progress_fill.sprite.SetOpacity(0.95);
+}
+
+fun display_password_callback(prompt, num_bullets) {
+    progress_box.sprite.SetOpacity(0);
+    progress_fill.sprite.SetOpacity(0);
+
+    box.sprite.SetImage(box.image);
+    box.sprite.SetX(cx - box.image.GetWidth() / 2);
+    box.sprite.SetY(bar_y - 6);
+    box.sprite.SetOpacity(1);
+
+    lock.sprite.SetImage(lock.image);
+    lock.sprite.SetX(box.sprite.GetX() - lock.image.GetWidth() - 10);
+    lock.sprite.SetY(bar_y - 6 + (box.image.GetHeight() - lock.image.GetHeight()) / 2);
+    lock.sprite.SetOpacity(1);
+
+    for (i = 0; bullets[i] || i < num_bullets; i++) {
+        if (!bullets[i]) {
+            bullets[i].sprite = Sprite(bullet.image);
+            bullets[i].sprite.SetX(box.sprite.GetX() + 14 + i * 11);
+            bullets[i].sprite.SetY(box.sprite.GetY() + (box.image.GetHeight() - bullet.image.GetHeight()) / 2);
+        }
+        bullets[i].sprite.SetOpacity(i < num_bullets && i < 18 ? 1 : 0);
+    }
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetDisplayNormalFunction(hide_password_dialog);
+
+# Status message below progress bar.
+message_sprite = Sprite();
+fun message_callback(text) {
+    img = Image.Text(text, 0.72, 0.74, 0.78);
+    message_sprite.SetImage(img);
+    message_sprite.SetX(cx - img.GetWidth() / 2);
+    message_sprite.SetY(bar_y + 26);
+}
+Plymouth.SetMessageFunction(message_callback);

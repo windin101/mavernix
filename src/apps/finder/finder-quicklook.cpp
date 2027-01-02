@@ -1,6 +1,7 @@
 #include "finder-quicklook.hpp"
 #include "finder-thumbs.hpp"
 
+#include <QAudioOutput>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QFile>
@@ -12,16 +13,22 @@
 #include <QImageReader>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMediaPlayer>
 #include <QMetaObject>
+#include <QPdfDocument>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QRunnable>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QThreadPool>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <QVideoFrame>
+#include <QVideoSink>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -94,6 +101,12 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
     m_openBtn = new QPushButton(QStringLiteral("Open"), m_header);
     connect(m_openBtn, &QPushButton::clicked, this, &FinderQuickLookDialog::openCurrentWithDefault);
 
+    m_fullscreenBtn = new QToolButton(m_header);
+    m_fullscreenBtn->setText(QStringLiteral("⤢"));
+    m_fullscreenBtn->setFixedSize(26, 26);
+    m_fullscreenBtn->setToolTip(QStringLiteral("Toggle Full Screen"));
+    connect(m_fullscreenBtn, &QToolButton::clicked, this, &FinderQuickLookDialog::toggleFullScreenMode);
+
     m_closeBtn = new QToolButton(m_header);
     m_closeBtn->setText(QStringLiteral("×"));
     m_closeBtn->setFixedSize(26, 26);
@@ -105,6 +118,7 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
     hLay->addWidget(m_titleLabel, 1);
     hLay->addWidget(m_indexLabel);
     hLay->addWidget(m_openBtn);
+    hLay->addWidget(m_fullscreenBtn);
     hLay->addWidget(m_closeBtn);
     root->addWidget(m_header);
 
@@ -184,19 +198,105 @@ FinderQuickLookDialog::FinderQuickLookDialog(QWidget* parent)
     iLay->addStretch(1);
     m_stack->addWidget(m_infoPage);
 
+    // Page 4: Multi-page PDF viewer
+    m_pdfPage = new QWidget(m_stack);
+    auto* pdfLay = new QVBoxLayout(m_pdfPage);
+    pdfLay->setContentsMargins(0, 0, 0, 0);
+    pdfLay->setSpacing(0);
+    m_pdfImage = new QLabel(m_pdfPage);
+    m_pdfImage->setAlignment(Qt::AlignCenter);
+    m_pdfImage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    m_pdfImage->setMinimumSize(100, 100);
+    pdfLay->addWidget(m_pdfImage, 1);
+    auto* pdfBar = new QWidget(m_pdfPage);
+    pdfBar->setFixedHeight(34);
+    auto* pdfBarLay = new QHBoxLayout(pdfBar);
+    pdfBarLay->setContentsMargins(12, 4, 12, 4);
+    pdfBarLay->setSpacing(8);
+    m_pdfPrevBtn = new QToolButton(pdfBar);
+    m_pdfPrevBtn->setText(QStringLiteral("‹ Prev"));
+    m_pdfPageLabel = new QLabel(pdfBar);
+    m_pdfPageLabel->setAlignment(Qt::AlignCenter);
+    m_pdfNextBtn = new QToolButton(pdfBar);
+    m_pdfNextBtn->setText(QStringLiteral("Next ›"));
+    pdfBarLay->addStretch(1);
+    pdfBarLay->addWidget(m_pdfPrevBtn);
+    pdfBarLay->addWidget(m_pdfPageLabel);
+    pdfBarLay->addWidget(m_pdfNextBtn);
+    pdfBarLay->addStretch(1);
+    pdfLay->addWidget(pdfBar);
+    m_stack->addWidget(m_pdfPage);
+
+    connect(m_pdfPrevBtn, &QToolButton::clicked, this, [this]() {
+        if (m_pdfDoc && m_pdfPageIndex > 0)
+        {
+            --m_pdfPageIndex;
+            renderCurrentPdfPage();
+        }
+    });
+    connect(m_pdfNextBtn, &QToolButton::clicked, this, [this]() {
+        if (m_pdfDoc && m_pdfPageIndex + 1 < m_pdfDoc->pageCount())
+        {
+            ++m_pdfPageIndex;
+            renderCurrentPdfPage();
+        }
+    });
+
+    // Page 5: Media player (QMediaPlayer/QVideoWidget created lazily)
+    m_mediaPage = new QWidget(m_stack);
+    auto* medLay = new QVBoxLayout(m_mediaPage);
+    medLay->setContentsMargins(0, 0, 0, 0);
+    medLay->setSpacing(0);
+    m_mediaSurfaceHost = new QWidget(m_mediaPage);
+    auto* hostLay = new QVBoxLayout(m_mediaSurfaceHost);
+    hostLay->setContentsMargins(0, 0, 0, 0);
+    m_mediaAudioIcon = new QLabel(m_mediaSurfaceHost);
+    m_mediaAudioIcon->setAlignment(Qt::AlignCenter);
+    m_mediaAudioIcon->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    hostLay->addWidget(m_mediaAudioIcon, 1);
+    m_mediaSurfaceLabel = m_mediaAudioIcon;
+    medLay->addWidget(m_mediaSurfaceHost, 1);
+
+    auto* ctrlBar = new QWidget(m_mediaPage);
+    ctrlBar->setFixedHeight(40);
+    auto* ctrlLay = new QHBoxLayout(ctrlBar);
+    ctrlLay->setContentsMargins(12, 6, 12, 6);
+    ctrlLay->setSpacing(8);
+    m_playPauseBtn = new QPushButton(QStringLiteral("Play"), ctrlBar);
+    m_playPauseBtn->setFixedWidth(64);
+    m_seekSlider = new QSlider(Qt::Horizontal, ctrlBar);
+    m_seekSlider->setRange(0, 0);
+    m_timeLabel = new QLabel(QStringLiteral("0:00 / 0:00"), ctrlBar);
+    m_timeLabel->setFixedWidth(84);
+    m_timeLabel->setAlignment(Qt::AlignCenter);
+    m_muteBtn = new QToolButton(ctrlBar);
+    m_muteBtn->setCheckable(true);
+    m_muteBtn->setText(QStringLiteral("Mute"));
+    ctrlLay->addWidget(m_playPauseBtn);
+    ctrlLay->addWidget(m_seekSlider, 1);
+    ctrlLay->addWidget(m_timeLabel);
+    ctrlLay->addWidget(m_muteBtn);
+    medLay->addWidget(ctrlBar);
+    m_stack->addWidget(m_mediaPage);
+
     root->addWidget(m_stack, 1);
 }
 
 void FinderQuickLookDialog::applyTheme(const FinderThemeSpec& spec)
 {
     m_theme = spec;
+    const QColor qlBg = spec.quickLookBg.isValid() ? spec.quickLookBg : spec.contentBg;
+    const QColor qlHdr = spec.quickLookHeaderBg.isValid() ? spec.quickLookHeaderBg : spec.toolbarTop;
+    const QColor qlBorder = spec.quickLookBorder.isValid() ? spec.quickLookBorder : spec.divider;
+    const QColor qlMeta = spec.quickLookMetaText.isValid() ? spec.quickLookMetaText : spec.mutedText;
+
     setStyleSheet(QStringLiteral("QDialog { background: %1; color: %2; } ")
-                      .arg(spec.windowBg.name(QColor::HexArgb),
+                      .arg(qlBg.name(QColor::HexArgb),
                            spec.textColor.name(QColor::HexArgb)) +
                   finderScrollBarStylesheet(spec));
     m_header->setStyleSheet(QStringLiteral("background: %1; border-bottom: 1px solid %2;")
-                                .arg(spec.toolbarTop.name(QColor::HexArgb),
-                                     spec.divider.name(QColor::HexArgb)));
+                                .arg(qlHdr.name(QColor::HexArgb),
+                                     qlBorder.name(QColor::HexArgb)));
     const QString btnCss = QStringLiteral(
                                "QPushButton, QToolButton { background: %1; color: %2; border: 1px solid %3; "
                                "border-radius: %4px; padding: 3px 8px; } "
@@ -210,17 +310,28 @@ void FinderQuickLookDialog::applyTheme(const FinderThemeSpec& spec)
     m_prevBtn->setStyleSheet(btnCss);
     m_nextBtn->setStyleSheet(btnCss);
     m_openBtn->setStyleSheet(btnCss);
+    m_fullscreenBtn->setStyleSheet(btnCss);
     m_closeBtn->setStyleSheet(btnCss);
+    m_pdfPrevBtn->setStyleSheet(btnCss);
+    m_pdfNextBtn->setStyleSheet(btnCss);
+    m_playPauseBtn->setStyleSheet(btnCss);
+    m_muteBtn->setStyleSheet(btnCss);
     m_titleLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent; border: none;")
                                     .arg(spec.textColor.name(QColor::HexArgb)));
     m_indexLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; background: transparent; border: none;")
-                                    .arg(spec.mutedText.name(QColor::HexArgb)));
+                                    .arg(qlMeta.name(QColor::HexArgb)));
+    m_pdfPageLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;")
+                                      .arg(qlMeta.name(QColor::HexArgb)));
+    m_timeLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;")
+                                   .arg(qlMeta.name(QColor::HexArgb)));
     const QString wellBg = spec.dark ? QStringLiteral("#141416") : QStringLiteral("#e8e8ec");
     m_visualLabel->setStyleSheet(QStringLiteral("background: %1;").arg(wellBg));
+    m_pdfImage->setStyleSheet(QStringLiteral("background: %1;").arg(wellBg));
+    m_mediaSurfaceHost->setStyleSheet(QStringLiteral("background: %1;").arg(wellBg));
     m_visualMeta->setStyleSheet(QStringLiteral("background: %1; color: %2; font-size: 11px; border-top: 1px solid %3;")
-                                    .arg(spec.toolbarBottom.name(QColor::HexArgb),
-                                         spec.mutedText.name(QColor::HexArgb),
-                                         spec.divider.name(QColor::HexArgb)));
+                                    .arg(qlHdr.name(QColor::HexArgb),
+                                         qlMeta.name(QColor::HexArgb),
+                                         qlBorder.name(QColor::HexArgb)));
     m_textView->setStyleSheet(QStringLiteral("QPlainTextEdit { background: %1; color: %2; padding: 10px; }")
                                   .arg(spec.contentBg.name(QColor::HexArgb),
                                        spec.textColor.name(QColor::HexArgb)));
@@ -268,6 +379,153 @@ void FinderQuickLookDialog::cancelPending()
         m_cancel->store(true, std::memory_order_relaxed);
         m_cancel.reset();
     }
+    stopMedia();
+    if (m_pdfDoc)
+    {
+        m_pdfDoc->close();
+    }
+}
+
+void FinderQuickLookDialog::toggleFullScreenMode()
+{
+    if (isFullScreen())
+    {
+        showNormal();
+        m_fullscreenBtn->setText(QStringLiteral("⤢"));
+    }
+    else
+    {
+        showFullScreen();
+        m_fullscreenBtn->setText(QStringLiteral("⤡"));
+    }
+}
+
+void FinderQuickLookDialog::stopMedia()
+{
+    if (m_mediaPlayer)
+    {
+        m_mediaPlayer->stop();
+        m_mediaPlayer->setSource(QUrl());
+    }
+}
+
+void FinderQuickLookDialog::ensureMediaWidgets()
+{
+    if (m_mediaPlayer)
+    {
+        return;
+    }
+    m_audioOutput = new QAudioOutput(this);
+    m_mediaPlayer = new QMediaPlayer(this);
+    m_mediaPlayer->setAudioOutput(m_audioOutput);
+    m_videoSink = new QVideoSink(this);
+    m_mediaPlayer->setVideoOutput(m_videoSink);
+    connect(m_videoSink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame& frame) {
+        if (!m_mediaIsVideo || !frame.isValid() || !m_mediaSurfaceLabel) return;
+        const QImage img = frame.toImage();
+        if (img.isNull()) return;
+        const QSize target = m_mediaSurfaceLabel->size().boundedTo(img.size());
+        if (target.width() > 0 && target.height() > 0)
+        {
+            m_mediaSurfaceLabel->setPixmap(QPixmap::fromImage(img.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        }
+    });
+
+    auto fmtTime = [](qint64 ms) {
+        const qint64 secs = qMax<qint64>(0, ms / 1000);
+        return QStringLiteral("%1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'));
+    };
+
+    connect(m_playPauseBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_mediaPlayer) return;
+        if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState)
+        {
+            m_mediaPlayer->pause();
+        }
+        else
+        {
+            m_mediaPlayer->play();
+        }
+    });
+    connect(m_mediaPlayer, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState st) {
+        m_playPauseBtn->setText(st == QMediaPlayer::PlayingState ? QStringLiteral("Pause") : QStringLiteral("Play"));
+    });
+    connect(m_mediaPlayer, &QMediaPlayer::durationChanged, this, [this, fmtTime](qint64 dur) {
+        m_seekSlider->setRange(0, static_cast<int>(qMin<qint64>(dur, INT_MAX)));
+        m_timeLabel->setText(QStringLiteral("%1 / %2").arg(fmtTime(m_mediaPlayer->position()), fmtTime(dur)));
+    });
+    connect(m_mediaPlayer, &QMediaPlayer::positionChanged, this, [this, fmtTime](qint64 pos) {
+        if (!m_seeking)
+        {
+            m_seekSlider->setValue(static_cast<int>(qMin<qint64>(pos, INT_MAX)));
+        }
+        m_timeLabel->setText(QStringLiteral("%1 / %2").arg(fmtTime(pos), fmtTime(m_mediaPlayer->duration())));
+    });
+    connect(m_seekSlider, &QSlider::sliderPressed, this, [this]() { m_seeking = true; });
+    connect(m_seekSlider, &QSlider::sliderReleased, this, [this]() {
+        m_seeking = false;
+        if (m_mediaPlayer) m_mediaPlayer->setPosition(m_seekSlider->value());
+    });
+    connect(m_muteBtn, &QToolButton::toggled, this, [this](bool muted) {
+        if (m_audioOutput) m_audioOutput->setMuted(muted);
+        m_muteBtn->setText(muted ? QStringLiteral("Unmute") : QStringLiteral("Mute"));
+    });
+}
+
+void FinderQuickLookDialog::showPdfDocument(const FinderEntry& entry)
+{
+    if (!m_pdfDoc)
+    {
+        m_pdfDoc = new QPdfDocument(this);
+    }
+    m_pdfDoc->close();
+    if (m_pdfDoc->load(entry.fullPath) != QPdfDocument::Error::None || m_pdfDoc->pageCount() <= 0)
+    {
+        showInfoCard(entry, {QStringLiteral("PDF preview unavailable.")});
+        return;
+    }
+    m_pdfPageIndex = 0;
+    m_stack->setCurrentIndex(4);
+    renderCurrentPdfPage();
+}
+
+void FinderQuickLookDialog::renderCurrentPdfPage()
+{
+    if (!m_pdfDoc || m_pdfDoc->pageCount() <= 0)
+    {
+        return;
+    }
+    const int count = m_pdfDoc->pageCount();
+    m_pdfPageIndex = qBound(0, m_pdfPageIndex, count - 1);
+    const QSizeF pts = m_pdfDoc->pagePointSize(m_pdfPageIndex);
+    const qreal dpr = devicePixelRatioF();
+    const QSize box = m_pdfImage->size().expandedTo(QSize(320, 400)) * dpr;
+    const QSize target = (pts.isValid() && pts.width() > 0 && pts.height() > 0)
+                             ? pts.toSize().scaled(box, Qt::KeepAspectRatio)
+                             : box;
+    const QImage img = m_pdfDoc->render(m_pdfPageIndex, target);
+    QPixmap pm = QPixmap::fromImage(img);
+    pm.setDevicePixelRatio(dpr);
+    m_pdfImage->setPixmap(pm);
+    m_pdfPageLabel->setText(QStringLiteral("Page %1 of %2").arg(m_pdfPageIndex + 1).arg(count));
+    m_pdfPrevBtn->setEnabled(m_pdfPageIndex > 0);
+    m_pdfNextBtn->setEnabled(m_pdfPageIndex + 1 < count);
+}
+
+void FinderQuickLookDialog::showMediaEntry(const FinderEntry& entry, bool isVideo)
+{
+    ensureMediaWidgets();
+    m_mediaIsVideo = isVideo;
+    m_mediaSurfaceLabel->clear();
+    if (!isVideo)
+    {
+        QIcon icon = QIcon::fromTheme(entry.iconName);
+        if (icon.isNull()) icon = QIcon::fromTheme(QStringLiteral("audio-x-generic"));
+        m_mediaSurfaceLabel->setPixmap(icon.pixmap(128, 128));
+    }
+    m_mediaPlayer->setSource(QUrl::fromLocalFile(entry.fullPath));
+    m_playPauseBtn->setText(QStringLiteral("Play"));
+    m_stack->setCurrentIndex(5);
 }
 
 void FinderQuickLookDialog::updateHeader()
@@ -350,6 +608,16 @@ void FinderQuickLookDialog::showCurrent()
     updateHeader();
 
     const PreviewKind kind = classifyPreviewPath(entry.fullPath, entry.isDir, entry.isSymlink);
+    if (kind == PreviewKind::Pdf)
+    {
+        showPdfDocument(entry);
+        return;
+    }
+    if (kind == PreviewKind::Video || kind == PreviewKind::Audio)
+    {
+        showMediaEntry(entry, kind == PreviewKind::Video);
+        return;
+    }
     if (kind == PreviewKind::Generic)
     {
         showInfoCard(entry, {});
@@ -589,18 +857,56 @@ void FinderQuickLookDialog::keyPressEvent(QKeyEvent* event)
 {
     switch (event->key())
     {
-      case Qt::Key_Space:
       case Qt::Key_Escape:
+        if (isFullScreen())
+        {
+            toggleFullScreenMode();
+            event->accept();
+            return;
+        }
         hide();
         event->accept();
         return;
-      case Qt::Key_Left:
+      case Qt::Key_Space:
+        if (m_stack && m_stack->currentIndex() == 5 && m_mediaPlayer)
+        {
+            if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) m_mediaPlayer->pause();
+            else m_mediaPlayer->play();
+            event->accept();
+            return;
+        }
+        hide();
+        event->accept();
+        return;
+      case Qt::Key_PageUp:
       case Qt::Key_Up:
+        if (m_stack && m_stack->currentIndex() == 4 && m_pdfDoc && m_pdfPageIndex > 0)
+        {
+            --m_pdfPageIndex;
+            renderCurrentPdfPage();
+            event->accept();
+            return;
+        }
+        stepBy(-1);
+        event->accept();
+        return;
+      case Qt::Key_PageDown:
+      case Qt::Key_Down:
+        if (m_stack && m_stack->currentIndex() == 4 && m_pdfDoc && m_pdfPageIndex + 1 < m_pdfDoc->pageCount())
+        {
+            ++m_pdfPageIndex;
+            renderCurrentPdfPage();
+            event->accept();
+            return;
+        }
+        stepBy(1);
+        event->accept();
+        return;
+      case Qt::Key_Left:
         stepBy(-1);
         event->accept();
         return;
       case Qt::Key_Right:
-      case Qt::Key_Down:
         stepBy(1);
         event->accept();
         return;
@@ -617,6 +923,10 @@ void FinderQuickLookDialog::resizeEvent(QResizeEvent* event)
     if (m_stack && m_stack->currentIndex() == 1)
     {
         updateVisualPixmap();
+    }
+    else if (m_stack && m_stack->currentIndex() == 4)
+    {
+        renderCurrentPdfPage();
     }
 }
 

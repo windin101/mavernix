@@ -1,14 +1,20 @@
 #include "calendar-api.hpp"
 #include "oauth-common.hpp"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QUuid>
 
 #include <algorithm>
 #include <cstring>
@@ -319,6 +325,24 @@ bool eventMatchesQuery(const CalendarApiUtil::CalendarEvent& ev, const QString& 
 
 namespace CalendarApiUtil
 {
+
+bool isLocalCalendarId(const QString& calendarId)
+{
+    return calendarId.startsWith(QLatin1String(kLocalCalendarPrefix));
+}
+
+QString makeLocalCalendarId(const QString& rawId)
+{
+    if (rawId.isEmpty()) return {};
+    return isLocalCalendarId(rawId) ? rawId : (QLatin1String(kLocalCalendarPrefix) + rawId);
+}
+
+QString stripLocalCalendarPrefix(const QString& calendarId)
+{
+    return isLocalCalendarId(calendarId)
+               ? calendarId.mid(static_cast<qsizetype>(std::strlen(kLocalCalendarPrefix)))
+               : calendarId;
+}
 
 bool isMicrosoftCalendarId(const QString& calendarId)
 {
@@ -1202,6 +1226,10 @@ QList<EventDraft> parseIcsEvents(const QByteArray& raw)
 
 CalendarClient::CalendarClient(QObject* parent) : QObject(parent), m_tokenStore(this), m_msTokenStore(this)
 {
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    m_localStorePath = QDir(dataDir).filePath(QStringLiteral("mavernix/calendar-local.json"));
+    loadLocalStore();
+
     auto onAccountChanged = [this]() {
         if (m_rangeStart.isValid() && m_rangeEnd.isValid())
         {
@@ -1209,11 +1237,224 @@ CalendarClient::CalendarClient(QObject* parent) : QObject(parent), m_tokenStore(
         }
         else
         {
+            mergeLocalIntoCurrent();
             emit dataChanged();
         }
     };
     connect(&m_tokenStore, &GoogleTokenStore::accountChanged, this, onAccountChanged);
     connect(&m_msTokenStore, &MicrosoftTokenStore::accountChanged, this, onAccountChanged);
+}
+
+void CalendarClient::setLocalStorePath(const QString& path)
+{
+    m_localStorePath = path;
+    loadLocalStore();
+    mergeLocalIntoCurrent();
+    emit dataChanged();
+}
+
+void CalendarClient::loadLocalStore()
+{
+    m_localCalendars.clear();
+    m_localEvents.clear();
+    QFile f(m_localStorePath);
+    if (!f.exists())
+    {
+        CalendarApiUtil::CalendarInfo home;
+        home.id = CalendarApiUtil::makeLocalCalendarId(QStringLiteral("home"));
+        home.title = QStringLiteral("Home");
+        home.color = QStringLiteral("#0a84ff");
+        home.provider = CalendarApiUtil::CalendarProvider::Local;
+        home.primary = true;
+        home.selected = true;
+        home.writable = true;
+
+        CalendarApiUtil::CalendarInfo work;
+        work.id = CalendarApiUtil::makeLocalCalendarId(QStringLiteral("work"));
+        work.title = QStringLiteral("Work");
+        work.color = QStringLiteral("#30d158");
+        work.provider = CalendarApiUtil::CalendarProvider::Local;
+        work.primary = false;
+        work.selected = true;
+        work.writable = true;
+
+        m_localCalendars = {home, work};
+        saveLocalStore();
+        return;
+    }
+    if (!f.open(QIODevice::ReadOnly))
+    {
+        return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    for (const QJsonValue& cv : root.value(QStringLiteral("calendars")).toArray())
+    {
+        const QJsonObject o = cv.toObject();
+        CalendarApiUtil::CalendarInfo c;
+        c.id = CalendarApiUtil::makeLocalCalendarId(o.value(QStringLiteral("id")).toString());
+        c.title = o.value(QStringLiteral("title")).toString();
+        c.color = o.value(QStringLiteral("color")).toString(QStringLiteral("#0a84ff"));
+        c.provider = CalendarApiUtil::CalendarProvider::Local;
+        c.primary = o.value(QStringLiteral("primary")).toBool(false);
+        c.selected = true;
+        c.writable = true;
+        if (!c.id.isEmpty() && !c.title.isEmpty())
+        {
+            m_localCalendars.append(c);
+        }
+    }
+    for (const QJsonValue& ev : root.value(QStringLiteral("events")).toArray())
+    {
+        const QJsonObject o = ev.toObject();
+        CalendarApiUtil::CalendarEvent e;
+        e.id = o.value(QStringLiteral("id")).toString();
+        e.calendarId = CalendarApiUtil::makeLocalCalendarId(o.value(QStringLiteral("calendarId")).toString());
+        e.calendarTitle = o.value(QStringLiteral("calendarTitle")).toString();
+        e.title = o.value(QStringLiteral("title")).toString();
+        e.description = o.value(QStringLiteral("description")).toString();
+        e.location = o.value(QStringLiteral("location")).toString();
+        e.color = o.value(QStringLiteral("color")).toString(QStringLiteral("#0a84ff"));
+        e.allDay = o.value(QStringLiteral("allDay")).toBool(false);
+        e.writable = true;
+        e.startDate = QDate::fromString(o.value(QStringLiteral("startDate")).toString(), Qt::ISODate);
+        e.endDate = QDate::fromString(o.value(QStringLiteral("endDate")).toString(), Qt::ISODate);
+        if (!e.allDay)
+        {
+            e.startDateTime = QDateTime::fromString(o.value(QStringLiteral("startDateTime")).toString(), Qt::ISODate);
+            e.endDateTime = QDateTime::fromString(o.value(QStringLiteral("endDateTime")).toString(), Qt::ISODate);
+            if (!e.startDate.isValid()) e.startDate = e.startDateTime.date();
+            if (!e.endDate.isValid()) e.endDate = e.endDateTime.date();
+        }
+        e.timeZoneId = o.value(QStringLiteral("timeZoneId")).toString();
+        e.timeLabel = e.allDay ? QStringLiteral("All day")
+                               : e.startDateTime.time().toString(QStringLiteral("h:mm AP"));
+        for (const QJsonValue& rv : o.value(QStringLiteral("recurrence")).toArray())
+        {
+            e.recurrence.append(rv.toString());
+        }
+        if (!e.id.isEmpty() && !e.calendarId.isEmpty())
+        {
+            m_localEvents.append(e);
+        }
+    }
+}
+
+bool CalendarClient::saveLocalStore() const
+{
+    if (m_localStorePath.isEmpty()) return false;
+    QDir().mkpath(QFileInfo(m_localStorePath).absolutePath());
+    QJsonArray cals;
+    for (const auto& c : m_localCalendars)
+    {
+        cals.append(QJsonObject{
+            {QStringLiteral("id"), c.id},
+            {QStringLiteral("title"), c.title},
+            {QStringLiteral("color"), c.color},
+            {QStringLiteral("primary"), c.primary},
+        });
+    }
+    QJsonArray evs;
+    for (const auto& e : m_localEvents)
+    {
+        QJsonObject o{
+            {QStringLiteral("id"), e.id},
+            {QStringLiteral("calendarId"), e.calendarId},
+            {QStringLiteral("calendarTitle"), e.calendarTitle},
+            {QStringLiteral("title"), e.title},
+            {QStringLiteral("description"), e.description},
+            {QStringLiteral("location"), e.location},
+            {QStringLiteral("color"), e.color},
+            {QStringLiteral("allDay"), e.allDay},
+            {QStringLiteral("startDate"), e.startDate.toString(Qt::ISODate)},
+            {QStringLiteral("endDate"), e.endDate.toString(Qt::ISODate)},
+            {QStringLiteral("startDateTime"), e.startDateTime.toString(Qt::ISODate)},
+            {QStringLiteral("endDateTime"), e.endDateTime.toString(Qt::ISODate)},
+            {QStringLiteral("timeZoneId"), e.timeZoneId},
+        };
+        if (!e.recurrence.isEmpty())
+        {
+            o.insert(QStringLiteral("recurrence"), QJsonArray::fromStringList(e.recurrence));
+        }
+        evs.append(o);
+    }
+    QJsonObject root{
+        {QStringLiteral("calendars"), cals},
+        {QStringLiteral("events"), evs},
+    };
+    QSaveFile f(m_localStorePath);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    return f.commit();
+}
+
+QString CalendarClient::createLocalCalendar(const QString& title, const QString& colorHex)
+{
+    const QString trimmed = title.trimmed();
+    if (trimmed.isEmpty()) return {};
+    CalendarApiUtil::CalendarInfo c;
+    c.id = CalendarApiUtil::makeLocalCalendarId(QUuid::createUuid().toString(QUuid::Id128));
+    c.title = trimmed;
+    c.color = colorHex.isEmpty() ? QStringLiteral("#0a84ff") : colorHex;
+    c.provider = CalendarApiUtil::CalendarProvider::Local;
+    c.primary = m_localCalendars.isEmpty();
+    c.selected = true;
+    c.writable = true;
+    m_localCalendars.append(c);
+    saveLocalStore();
+    mergeLocalIntoCurrent();
+    emit dataChanged();
+    emit statusChanged(QStringLiteral("Created calendar “%1”.").arg(trimmed));
+    return c.id;
+}
+
+bool CalendarClient::deleteLocalCalendar(const QString& calendarId)
+{
+    if (!CalendarApiUtil::isLocalCalendarId(calendarId)) return false;
+    const int before = m_localCalendars.size();
+    m_localCalendars.erase(std::remove_if(m_localCalendars.begin(), m_localCalendars.end(),
+                                          [&calendarId](const auto& c) { return c.id == calendarId; }),
+                           m_localCalendars.end());
+    if (m_localCalendars.size() == before) return false;
+    m_localEvents.erase(std::remove_if(m_localEvents.begin(), m_localEvents.end(),
+                                       [&calendarId](const auto& e) { return e.calendarId == calendarId; }),
+                        m_localEvents.end());
+    saveLocalStore();
+    mergeLocalIntoCurrent();
+    emit dataChanged();
+    emit statusChanged(QStringLiteral("Calendar deleted."));
+    return true;
+}
+
+QList<CalendarApiUtil::CalendarEvent> CalendarClient::localEventsInRange(const QDate& start, const QDate& end) const
+{
+    QList<CalendarApiUtil::CalendarEvent> out;
+    for (const auto& ev : m_localEvents)
+    {
+        if (!start.isValid() || !end.isValid())
+        {
+            out.append(ev);
+            continue;
+        }
+        const QDate evStart = ev.startDate;
+        const QDate evEnd = ev.endDate.isValid() ? ev.endDate : evStart;
+        if (evEnd >= start && evStart <= end)
+        {
+            out.append(ev);
+        }
+    }
+    return out;
+}
+
+void CalendarClient::mergeLocalIntoCurrent()
+{
+    m_calendars.erase(std::remove_if(m_calendars.begin(), m_calendars.end(),
+                                     [](const auto& c) { return c.provider == CalendarApiUtil::CalendarProvider::Local; }),
+                      m_calendars.end());
+    m_events.erase(std::remove_if(m_events.begin(), m_events.end(),
+                                  [](const auto& e) { return CalendarApiUtil::isLocalCalendarId(e.calendarId); }),
+                   m_events.end());
+    m_calendars = m_localCalendars + m_calendars;
+    m_events.append(localEventsInRange(m_rangeStart, m_rangeEnd));
 }
 
 QString CalendarClient::accountEmail() const
@@ -1253,14 +1494,15 @@ void CalendarClient::refreshRange(const QDate& startDate, const QDate& endDate, 
 
     if (!useGoogle && !useMs)
     {
-        m_calendars.clear();
-        m_events.clear();
-        m_rangeStart = QDate();
-        m_rangeEnd = QDate();
+        m_rangeStart = startDate;
+        m_rangeEnd = endDate;
+        m_calendars = m_localCalendars;
+        m_events = localEventsInRange(startDate, endDate);
+        emit loadingChanged(false);
         emit dataChanged();
-        emit errorOccurred((m_tokenStore.hasToken() || m_msTokenStore.hasToken())
-                               ? QStringLiteral("Calendar sync is turned off in Internet Accounts.")
-                               : QStringLiteral("No Google or Microsoft account is connected."));
+        emit statusChanged(QStringLiteral("%1 local events across %2 calendars.")
+                               .arg(m_events.size())
+                               .arg(m_calendars.size()));
         return;
     }
 
@@ -1276,8 +1518,8 @@ void CalendarClient::refreshRange(const QDate& startDate, const QDate& endDate, 
 
     m_batchId += 1;
     const int batchId = m_batchId;
-    m_batchCalendars.clear();
-    m_batchEvents.clear();
+    m_batchCalendars = m_localCalendars;
+    m_batchEvents = localEventsInRange(startDate, endDate);
     m_batchErrors.clear();
     m_pendingCalendars = 0;
     m_succeededCalendars = 0;
@@ -1508,7 +1750,7 @@ void CalendarClient::finalizeBatch()
               [](const CalendarApiUtil::CalendarInfo& a, const CalendarApiUtil::CalendarInfo& b) {
                   if (a.provider != b.provider)
                   {
-                      return a.provider == CalendarApiUtil::CalendarProvider::Google;
+                      return static_cast<int>(a.provider) < static_cast<int>(b.provider);
                   }
                   if (a.primary != b.primary)
                   {
@@ -1534,6 +1776,49 @@ void CalendarClient::finalizeBatch()
 void CalendarClient::createEvent(const QString& calendarId, const CalendarApiUtil::EventDraft& draft,
                                  bool refreshAfter, std::function<void(bool ok)> done)
 {
+    if (CalendarApiUtil::isLocalCalendarId(calendarId))
+    {
+        CalendarApiUtil::CalendarEvent ev;
+        ev.id = QStringLiteral("ev-%1").arg(QUuid::createUuid().toString(QUuid::Id128));
+        ev.calendarId = calendarId;
+        ev.writable = true;
+        ev.color = QStringLiteral("#0a84ff");
+        for (const auto& c : m_localCalendars)
+        {
+            if (c.id == calendarId)
+            {
+                ev.calendarTitle = c.title;
+                ev.color = c.color;
+                break;
+            }
+        }
+        ev.title = draft.title.trimmed().isEmpty() ? QStringLiteral("New Event") : draft.title.trimmed();
+        ev.location = draft.location;
+        ev.description = draft.description;
+        ev.allDay = draft.allDay;
+        ev.startDate = draft.startDate;
+        ev.endDate = draft.endDate.isValid() ? draft.endDate : draft.startDate;
+        ev.timeZoneId = draft.timeZone.isValid() ? QString::fromLatin1(draft.timeZone.id()) : QString();
+        if (!ev.allDay)
+        {
+            ev.startDateTime = QDateTime(draft.startDate, draft.startTime, draft.timeZone.isValid() ? draft.timeZone : QTimeZone::systemTimeZone());
+            ev.endDateTime = QDateTime(ev.endDate, draft.endTime, draft.timeZone.isValid() ? draft.timeZone : QTimeZone::systemTimeZone());
+            ev.timeLabel = draft.startTime.toString(QStringLiteral("h:mm AP"));
+        }
+        else
+        {
+            ev.timeLabel = QStringLiteral("All day");
+        }
+        if (!draft.recurrenceRule.isEmpty()) ev.recurrence.append(draft.recurrenceRule);
+        m_localEvents.append(ev);
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Event created."));
+        emit dataChanged();
+        if (done) done(true);
+        Q_UNUSED(refreshAfter);
+        return;
+    }
     const QByteArray payload = CalendarApiUtil::isMicrosoftCalendarId(calendarId)
                                    ? CalendarApiUtil::buildMicrosoftEventPayload(draft)
                                    : CalendarApiUtil::buildEventPayload(draft);
@@ -1620,6 +1905,42 @@ void CalendarClient::createEvent(const QString& calendarId, const QByteArray& pa
 void CalendarClient::updateEvent(const QString& calendarId, const QString& eventId,
                                  const CalendarApiUtil::EventDraft& draft)
 {
+    if (CalendarApiUtil::isLocalCalendarId(calendarId))
+    {
+        for (auto& ev : m_localEvents)
+        {
+            if (ev.id == eventId && ev.calendarId == calendarId)
+            {
+                ev.title = draft.title.trimmed().isEmpty() ? ev.title : draft.title.trimmed();
+                ev.location = draft.location;
+                ev.description = draft.description;
+                ev.allDay = draft.allDay;
+                ev.startDate = draft.startDate;
+                ev.endDate = draft.endDate.isValid() ? draft.endDate : draft.startDate;
+                ev.timeZoneId = draft.timeZone.isValid() ? QString::fromLatin1(draft.timeZone.id()) : QString();
+                if (!ev.allDay)
+                {
+                    ev.startDateTime = QDateTime(draft.startDate, draft.startTime, draft.timeZone.isValid() ? draft.timeZone : QTimeZone::systemTimeZone());
+                    ev.endDateTime = QDateTime(ev.endDate, draft.endTime, draft.timeZone.isValid() ? draft.timeZone : QTimeZone::systemTimeZone());
+                    ev.timeLabel = draft.startTime.toString(QStringLiteral("h:mm AP"));
+                }
+                else
+                {
+                    ev.startDateTime = QDateTime();
+                    ev.endDateTime = QDateTime();
+                    ev.timeLabel = QStringLiteral("All day");
+                }
+                ev.recurrence.clear();
+                if (!draft.recurrenceRule.isEmpty()) ev.recurrence.append(draft.recurrenceRule);
+                saveLocalStore();
+                mergeLocalIntoCurrent();
+                emit statusChanged(QStringLiteral("Event updated."));
+                emit dataChanged();
+                return;
+            }
+        }
+        return;
+    }
     const QByteArray payload = CalendarApiUtil::isMicrosoftCalendarId(calendarId)
                                    ? CalendarApiUtil::buildMicrosoftEventPayload(draft)
                                    : CalendarApiUtil::buildEventPayload(draft);
@@ -1699,6 +2020,19 @@ void CalendarClient::deleteEvent(const QString& calendarId, const QString& event
 {
     if (calendarId.isEmpty() || eventId.isEmpty())
     {
+        return;
+    }
+    if (CalendarApiUtil::isLocalCalendarId(calendarId))
+    {
+        m_localEvents.erase(std::remove_if(m_localEvents.begin(), m_localEvents.end(),
+                                           [&calendarId, &eventId](const auto& e) {
+                                               return e.calendarId == calendarId && e.id == eventId;
+                                           }),
+                            m_localEvents.end());
+        saveLocalStore();
+        mergeLocalIntoCurrent();
+        emit statusChanged(QStringLiteral("Event deleted."));
+        emit dataChanged();
         return;
     }
     if (CalendarApiUtil::isMicrosoftCalendarId(calendarId))

@@ -1763,13 +1763,15 @@ void FinderSidebar::rebuildItems()
             meta.insert(cleaned, {title, icon, glyph, network});
             defaultPaths.append(cleaned);
         };
+        reg(QStringLiteral("Recents"), QStringLiteral("recents:///"), QStringLiteral("document-open-recent"), QStringLiteral("recents"));
+        reg(QStringLiteral("Applications"), QStringLiteral("applications:///"), QStringLiteral("folder-applications"), QStringLiteral("applications"));
         reg(QStringLiteral("Home"), home, QStringLiteral("user-home"), QStringLiteral("home"));
         reg(QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("user-desktop"), QStringLiteral("desktop"));
         reg(QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("folder-documents"), QStringLiteral("documents"));
         reg(QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("folder-download"), QStringLiteral("downloads"));
         reg(QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("folder-pictures"), QStringLiteral("pictures"));
         reg(QStringLiteral("Music"), home + QStringLiteral("/Music"), QStringLiteral("folder-music"), QStringLiteral("music"));
-        reg(QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("folder-videos"), QStringLiteral("videos"));
+        reg(QStringLiteral("Movies"), home + QStringLiteral("/Videos"), QStringLiteral("folder-videos"), QStringLiteral("videos"));
         const QString gdrive = home + QStringLiteral("/Google Drive");
         if (QDir(gdrive).exists())
         {
@@ -2298,24 +2300,58 @@ void FinderSidebar::removePinnedFavorite(const QString& path)
 
 void FinderSidebar::ejectDevice(const QString& device, const QString& mountName)
 {
-    if (!device.startsWith(QStringLiteral("/dev/")) || device.contains(QStringLiteral("..")))
+    const bool isNetwork = !device.startsWith(QStringLiteral("/dev/"));
+    if (isNetwork)
+    {
+        if (device.isEmpty()) return;
+        auto* proc = new QProcess(this);
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, proc, mountName](int exitCode, QProcess::ExitStatus status) {
+                    const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                    proc->deleteLater();
+                    if (status != QProcess::NormalExit || exitCode != 0)
+                    {
+                        QMessageBox box(this);
+                        box.setIcon(QMessageBox::Warning);
+                        box.setTextFormat(Qt::PlainText);
+                        box.setWindowTitle(QStringLiteral("Could Not Eject"));
+                        box.setText(QStringLiteral("“%1” could not be ejected.\n%2").arg(mountName, err));
+                        box.exec();
+                        return;
+                    }
+                    refreshMounts();
+                });
+        proc->start(QStringLiteral("gio"), {QStringLiteral("mount"), QStringLiteral("-u"), device});
+        return;
+    }
+    if (device.contains(QStringLiteral("..")))
     {
         return;
     }
-    QProcess proc;
-    proc.start(QStringLiteral("udisksctl"), {QStringLiteral("unmount"), QStringLiteral("-b"), device});
-    if (!proc.waitForFinished(10000) || proc.exitCode() != 0)
-    {
-        const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Warning);
-        box.setTextFormat(Qt::PlainText);
-        box.setWindowTitle(QStringLiteral("Could Not Eject"));
-        box.setText(QStringLiteral("“%1” could not be ejected.\n%2").arg(mountName, err));
-        box.exec();
-        return;
-    }
-    refreshMounts();
+    auto* unmountProc = new QProcess(this);
+    connect(unmountProc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, unmountProc, device, mountName](int exitCode, QProcess::ExitStatus status) {
+                const QString err = QString::fromUtf8(unmountProc->readAllStandardError()).trimmed();
+                unmountProc->deleteLater();
+                if (status != QProcess::NormalExit || exitCode != 0)
+                {
+                    QMessageBox box(this);
+                    box.setIcon(QMessageBox::Warning);
+                    box.setTextFormat(Qt::PlainText);
+                    box.setWindowTitle(QStringLiteral("Could Not Eject"));
+                    box.setText(QStringLiteral("“%1” could not be ejected.\n%2").arg(mountName, err));
+                    box.exec();
+                    return;
+                }
+                auto* powerOffProc = new QProcess(this);
+                connect(powerOffProc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                        [this, powerOffProc](int, QProcess::ExitStatus) {
+                            powerOffProc->deleteLater();
+                            refreshMounts();
+                        });
+                powerOffProc->start(QStringLiteral("udisksctl"), {QStringLiteral("power-off"), QStringLiteral("-b"), device});
+            });
+    unmountProc->start(QStringLiteral("udisksctl"), {QStringLiteral("unmount"), QStringLiteral("-b"), device});
 }
 
 void FinderSidebar::paintEvent(QPaintEvent*)

@@ -46,6 +46,13 @@
 #include "about-pane.hpp"
 #include "accessibility-pane.hpp"
 #include "accounts-pane.hpp"
+#include "battery-pane.hpp"
+#include "control-center-pane.hpp"
+#include "focus-pane.hpp"
+#include "general-pane.hpp"
+#include "lock-screen-pane.hpp"
+#include "privacy-pane.hpp"
+#include "screen-time-pane.hpp"
 #include "pkg-backend.hpp"
 #include "updates-pane.hpp"
 #include "bluetooth-pane.hpp"
@@ -273,6 +280,20 @@ struct KnownPane
     const char* keywords;
 };
 static const KnownPane known_panes[] = {
+    {"general", "preferences-system", "General",
+        "general about hostname computer name storage updates login items extensions language region sharing ssh smb"},
+    {"control_center", "preferences-system", "Control Center",
+        "control center menu bar modules clock autohide translucent blur notification center"},
+    {"battery", "battery", "Battery",
+        "battery power mode low power balanced performance health charging energy"},
+    {"lock_screen", "system-lock-screen", "Lock Screen",
+        "lock screen screensaver screen saver timeout password top clock center card"},
+    {"focus", "weather-clear-night", "Focus",
+        "focus do not disturb dnd work personal sleep schedule quiet"},
+    {"screen_time", "preferences-system-time", "Screen Time",
+        "screen time usage chart daily apps history limits"},
+    {"privacy", "security-high", "Privacy & Security",
+        "privacy security encryption luks filevault firewall ufw flatpak permissions sandbox"},
     {"about", "help-about", "About",
         "about this pc mac computer hardware cpu gpu ram memory disk storage displays kernel os version bios motherboard system report info"},
     {"updates", "system-software-update", "Software Update",
@@ -325,6 +346,11 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     const QString layout_kind = wishes.value(QStringLiteral("layout")).toString();
     sidebar_mode = (layout_kind == QLatin1String("sidebar"));
     hybrid_mode = (layout_kind == QLatin1String("hybrid"));
+
+    const QVariantMap settings_theme = choices.themeTable(QStringLiteral("settings"));
+    SettingsUI::applyThemeTokens(
+        settings_theme.value(QStringLiteral("sidebar")).toMap(),
+        settings_theme.value(QStringLiteral("card")).toMap());
 
     page_motion = choices.themeTable(QStringLiteral("animation")).value(QStringLiteral("settings_page")).toMap();
     resizing = new QVariantAnimation(this);
@@ -591,6 +617,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             sidebar->setIconStyle(savedStyle, savedTone, accentCol);
         }
         connect(sidebar, &SettingsSidebar::paneSelected, this, &SettingsWindow::showPane);
+        connect(sidebar, &SettingsSidebar::optionSelected, this, &SettingsWindow::showPaneAndHighlight);
         connect(sidebar, &SettingsSidebar::resetAllRequested, this, &SettingsWindow::resetAll);
         sidebar->setUpdateCount(PkgBackend::loadCachedUpdateStatus().items.size());
 
@@ -1225,6 +1252,44 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
 
 QWidget* SettingsWindow::makePane(const QString& name)
 {
+    if (name == QLatin1String("general"))
+    {
+        auto* pane = new GeneralPane(choices);
+        connect(pane, &GeneralPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
+    if (name == QLatin1String("control_center"))
+    {
+        auto* pane = new ControlCenterPane(choices);
+        connect(pane, &ControlCenterPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
+    if (name == QLatin1String("battery"))
+    {
+        auto* pane = new BatteryPane(choices);
+        connect(pane, &BatteryPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
+    if (name == QLatin1String("lock_screen"))
+    {
+        return new LockScreenPane(choices);
+    }
+    if (name == QLatin1String("focus"))
+    {
+        auto* pane = new FocusPane(choices);
+        connect(pane, &FocusPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
+    if (name == QLatin1String("screen_time"))
+    {
+        return new ScreenTimePane(choices);
+    }
+    if (name == QLatin1String("privacy"))
+    {
+        auto* pane = new PrivacyPane(choices);
+        connect(pane, &PrivacyPane::openPaneRequested, this, &SettingsWindow::showPane);
+        return pane;
+    }
     if (name == QLatin1String("about"))
     {
         auto* pane = new AboutPane(choices);
@@ -1418,37 +1483,109 @@ void SettingsWindow::showPane(const QString& name)
 {
     if (!pane_pages.contains(name))
     {
-        if (name == QLatin1String("about"))
-        {
-            QWidget* pane = makePane(name);
-            auto* page = new QWidget;
-            page->setObjectName(QStringLiteral("settingsPage"));
-            auto* page_rows = new QVBoxLayout(page);
-            if (sidebar_mode)
-            {
-                page_rows->setContentsMargins(24, 14, 24, 20);
-            }
-            else
-            {
-                const int page_margin = 20;
-                page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
-            }
-            page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
-            page_rows->addStretch();
-            pane_widgets.insert(name, pane);
-            pane_pages.insert(name, pages->addWidget(page));
-            if (!sidebar_mode)
-            {
-                page->installEventFilter(this);
-            }
-            pane_titles.insert(name, QStringLiteral("About"));
-        }
-        else
+        QWidget* pane = makePane(name);
+        if (pane == nullptr)
         {
             return;
         }
+        const KnownPane* known = nullptr;
+        for (const KnownPane& candidate : known_panes)
+        {
+            if (name == QLatin1String(candidate.name))
+            {
+                known = &candidate;
+                break;
+            }
+        }
+        const QString title = known
+            ? words.value(name + QStringLiteral("_title"), QLatin1String(known->title)).toString()
+            : name;
+
+        auto* page = new QWidget;
+        page->setObjectName(QStringLiteral("settingsPage"));
+        auto* page_rows = new QVBoxLayout(page);
+        if (sidebar_mode)
+        {
+            page_rows->setContentsMargins(24, 14, 24, 20);
+        }
+        else
+        {
+            const int page_margin = 20;
+            page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
+        }
+        page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
+        page_rows->addStretch();
+        if (!pane_choices(name).isEmpty())
+        {
+            auto* restore = new QPushButton(word("restore_defaults", "Restore Defaults…"));
+            connect(restore, &QPushButton::clicked, this, [this, name]() { restoreDefaults(name); });
+            page_rows->addWidget(restore, 0, Qt::AlignRight);
+        }
+        pane_widgets.insert(name, pane);
+        pane_pages.insert(name, pages->addWidget(page));
+        if (!sidebar_mode)
+        {
+            page->installEventFilter(this);
+        }
+        pane_titles.insert(name, QString(title).replace(QLatin1Char('\n'), QLatin1Char(' ')));
     }
     visit(name);
+}
+
+void SettingsWindow::showPaneAndHighlight(const QString& name, const QString& targetText)
+{
+    showPane(name);
+    if (targetText.isEmpty())
+    {
+        return;
+    }
+    QTimer::singleShot(40, this, [this, name, targetText]() {
+        QWidget* pane = pane_widgets.value(name);
+        if (pane == nullptr)
+        {
+            return;
+        }
+        QWidget* match = nullptr;
+        for (QLabel* lbl : pane->findChildren<QLabel*>())
+        {
+            if (lbl->text().contains(targetText, Qt::CaseInsensitive))
+            {
+                match = lbl;
+                break;
+            }
+        }
+        if (match == nullptr)
+        {
+            for (QAbstractButton* btn : pane->findChildren<QAbstractButton*>())
+            {
+                if (btn->text().contains(targetText, Qt::CaseInsensitive))
+                {
+                    match = btn;
+                    break;
+                }
+            }
+        }
+        if (match == nullptr)
+        {
+            return;
+        }
+        if (scroll_area != nullptr)
+        {
+            scroll_area->ensureWidgetVisible(match, 0, 80);
+        }
+        const QPointer<QWidget> target = match;
+        const QString prevStyle = match->styleSheet();
+        const QColor acc = palette().color(QPalette::Highlight);
+        match->setStyleSheet(prevStyle + QStringLiteral(
+            " background-color: rgba(%1, %2, %3, 60); border-radius: 5px;")
+            .arg(acc.red()).arg(acc.green()).arg(acc.blue()));
+        QTimer::singleShot(1400, this, [target, prevStyle]() {
+            if (target != nullptr)
+            {
+                target->setStyleSheet(prevStyle);
+            }
+        });
+    });
 }
 
 void SettingsWindow::showOverview()
@@ -1740,6 +1877,10 @@ void SettingsWindow::closeEvent(QCloseEvent* event)
 
 void SettingsWindow::applyLiveTheme(const AppThemeSpec& spec)
 {
+    const QVariantMap settings_theme = choices.themeTable(QStringLiteral("settings"));
+    SettingsUI::applyThemeTokens(
+        settings_theme.value(QStringLiteral("sidebar")).toMap(),
+        settings_theme.value(QStringLiteral("card")).toMap());
     UnifiedChrome::configureUnifiedSurface(this, spec);
     setPalette(QApplication::palette());
     if (auto* right_col = findChild<QWidget*>(QStringLiteral("settingsRightCanvas")))

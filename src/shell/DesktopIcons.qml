@@ -24,6 +24,7 @@ Item {
     }
 
     property var sounds: null
+    property var shellRoot: null
 
     // The shell's UserChoices keep the chosen order; the screen is for the menu's window.
     required property var settings
@@ -82,8 +83,30 @@ Item {
     readonly property bool showOpticalDisks: userChoices.value("desktop_files", "show_optical_disks") ?? true
     readonly property bool showConnectedServers: userChoices.value("desktop_files", "show_connected_servers") ?? false
     readonly property bool showAnyVolume: showHardDisks || showExternalDisks || showOpticalDisks || showConnectedServers
-    readonly property bool shown: looks !== null && (showFiles || showAnyVolume)
+    readonly property bool stageHidesIcons:
+        (userChoices.value("stage_manager", "enabled") === true) &&
+        ((userChoices.value("stage_manager", "show_desktop_items") ?? true) === false) &&
+        !(shellRoot?.desktopRevealed ?? false)
+    readonly property bool shown: looks !== null && (showFiles || showAnyVolume) && !stageHidesIcons
     visible: shown
+
+    // Desktop Stacks state & classification
+    readonly property bool useStacks: userChoices.value("desktop_files", "use_stacks") ?? false
+    readonly property var stackLooks: (settings.theme.desktop ?? ({})).stacks ?? ({})
+    property string expandedStackKind: ""
+    function stackKindForEntry(entry) {
+        if (entry.isVolume || entry.isFolder) return ""
+        const name = String(entry.name ?? "").toLowerCase()
+        const dot = name.lastIndexOf(".")
+        const ext = dot >= 0 ? name.substring(dot + 1) : ""
+        if (["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "bmp", "tif", "tiff"].includes(ext)) return "Images"
+        if (ext === "pdf") return "PDFs"
+        if (["doc", "docx", "odt", "rtf", "txt", "md", "pages", "xls", "xlsx", "csv", "ppt", "pptx"].includes(ext)) return "Documents"
+        if (["zip", "tar", "gz", "xz", "bz2", "7z", "rar", "zst"].includes(ext)) return "Archives"
+        if (["mp4", "mkv", "mov", "avi", "webm", "mp3", "wav", "flac", "ogg", "m4a", "opus"].includes(ext)) return "Media"
+        if (["cpp", "hpp", "c", "h", "py", "js", "ts", "qml", "rs", "go", "json", "toml", "yaml", "yml", "sh", "html", "css"].includes(ext)) return "Code"
+        return "Other"
+    }
 
     // The config's folder, "~" standing for the home folder.
     readonly property string folder: {
@@ -108,7 +131,58 @@ Item {
         if (v.volumeKind === "connected_server") return icons.showConnectedServers
         return false
     })
-    readonly property var entries: visibleVolumes.concat(showFiles ? contents.entries : [])
+    readonly property var rawEntries: visibleVolumes.concat(showFiles ? contents.entries : [])
+    readonly property var entries: {
+        if (!useStacks) return rawEntries
+        const out = []
+        const buckets = {}
+        const order = []
+        for (const e of rawEntries) {
+            const kind = stackKindForEntry(e)
+            if (kind === "") {
+                out.push(e)
+                continue
+            }
+            if (!buckets[kind]) {
+                buckets[kind] = []
+                order.push(kind)
+            }
+            buckets[kind].push(e)
+        }
+        for (const kind of order) {
+            const list = buckets[kind]
+            if (list.length < 2) {
+                out.push(list[0])
+            } else if (expandedStackKind === kind) {
+                out.push({
+                    isStackHeader: true,
+                    stackKind: kind,
+                    name: "‹ " + kind,
+                    path: "stack://" + kind,
+                    icon: "go-previous",
+                    genericIcon: "folder",
+                    isFolder: false,
+                    isVolume: false,
+                    stackCount: list.length
+                })
+                for (const child of list) out.push(child)
+            } else {
+                out.push({
+                    isStack: true,
+                    stackKind: kind,
+                    name: kind,
+                    path: "stack://" + kind,
+                    icon: list[0].icon,
+                    genericIcon: list[0].genericIcon ?? "folder",
+                    isFolder: false,
+                    isVolume: false,
+                    stackCount: list.length,
+                    stackMembers: list
+                })
+            }
+        }
+        return out
+    }
 
     function entryKey(entry) {
         return entry.isVolume ? ("vol:" + entry.path) : entry.name
@@ -529,6 +603,10 @@ Item {
                 icons.openMenu("desktop", mouse.x, mouse.y)
                 return
             }
+            if (mouse.button === Qt.LeftButton && icons.pickedPaths.length === 0 &&
+                icons.shellRoot && icons.shellRoot.maybeRevealFromWallpaper) {
+                icons.shellRoot.maybeRevealFromWallpaper()
+            }
             const adding = (mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) !== 0
             icons.pickedBeforeBand = adding ? icons.pickedPaths : []
             if (!adding) {
@@ -610,6 +688,36 @@ Item {
             // else by the icon for its kind.
             readonly property bool isPicture: modelData.icon.startsWith("image-")
             readonly property string iconSource: themeIcons.path(modelData.icon, modelData.genericIcon)
+            Rectangle {
+                visible: fileItem.modelData.isStack === true
+                x: icons.stackLooks.stack_offset ?? 4
+                y: -(icons.stackLooks.stack_offset ?? 4)
+                width: parent.width
+                height: parent.height
+                radius: 6
+                color: Qt.rgba(1, 1, 1, 0.25)
+                border.width: 1
+                border.color: Qt.rgba(0, 0, 0, 0.2)
+            }
+            Rectangle {
+                visible: fileItem.modelData.isStack === true
+                z: 4
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: -4
+                height: 18
+                width: Math.max(18, stackCntTxt.implicitWidth + 10)
+                radius: 9
+                color: ThemeValues.color(icons.stackLooks.badge_background ?? "#3a6ea5")
+                Text {
+                    id: stackCntTxt
+                    anchors.centerIn: parent
+                    text: String(fileItem.modelData.stackCount ?? 0)
+                    color: ThemeValues.color(icons.stackLooks.badge_text ?? "#ffffff")
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+            }
             FramedPicture {
                 id: preview
                 anchors.fill: parent
@@ -751,6 +859,14 @@ Item {
                     icons.forceActiveFocus()
                     const path = fileItem.modelData.path
                     if (mouse.button === Qt.LeftButton) {
+                        if (fileItem.modelData.isStack === true) {
+                            icons.expandedStackKind = fileItem.modelData.stackKind
+                            return
+                        }
+                        if (fileItem.modelData.isStackHeader === true) {
+                            icons.expandedStackKind = ""
+                            return
+                        }
                         const held = mapToItem(fileItem, mouse.x, mouse.y)
                         fileItem.takeDragPicture(held.x, held.y)
                     }
@@ -898,6 +1014,7 @@ Item {
     readonly property int idQuickLook: 8
     readonly property int idEditWidgets: 9
     readonly property int idEject: 10
+    readonly property int idUseStacks: 11
     readonly property int orderBase: 100
 
     signal editWidgetsRequested()
@@ -951,6 +1068,7 @@ Item {
             items.push(entry(idBackground, words.change_background ?? "Change Background…"))
         }
         items.push(entry(idEditWidgets, words.edit_widgets ?? "Edit Widgets…"))
+        items.push(entry(idUseStacks, "Use Stacks", icons.useStacks))
         items.push(separator)
         if (words.clean_up !== undefined) {
             items.push(entry(idCleanUp, words.clean_up))
@@ -968,6 +1086,9 @@ Item {
         menuKind = ""
         if (id === idNewFolder) {
             newFolder()
+        } else if (id === idUseStacks) {
+            icons.expandedStackKind = ""
+            icons.userChoices.set("desktop_files", "use_stacks", !icons.useStacks)
         } else if (id === idBackground) {
             run(wishes.background_command, [])
         } else if (id === idEditWidgets) {

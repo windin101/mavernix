@@ -69,9 +69,11 @@ class FinderColumnView : public QWidget
     void setFilterText(const QString& filter);
     void setShowHidden(bool showHidden);
     void setShowExtensions(bool showExtensions);
+    void setUseRelativeDates(bool enabled);
     void setWarnExtensionChange(bool warn);
     void setSort(int column, Qt::SortOrder order, bool foldersFirst);
     void notifyIconsChanged();
+    void selectAll();
     QString currentPath() const { return m_currentPath; }
     QVector<FinderEntry> selectedEntries() const;
     QVector<FinderEntry> currentColumnEntries() const;
@@ -107,6 +109,7 @@ class FinderColumnView : public QWidget
     QString m_currentPath;
     bool m_showHidden = false;
     bool m_showExtensions = true;
+    bool m_useRelativeDates = true;
     bool m_warnExtensionChange = false;
     QString m_filterText;
     int m_sortColumn = FinderDirModel::ColName;

@@ -9,6 +9,7 @@
 #include <QList>
 #include <QPalette>
 #include <QString>
+#include <QVariantMap>
 #include <QWidget>
 
 class QLabel;
@@ -20,6 +21,7 @@ namespace SettingsUI
 {
 
 bool isDarkPalette(const QPalette& pal);
+void applyThemeTokens(const QVariantMap& sidebarTokens, const QVariantMap& cardTokens);
 QColor canvasColor(const QPalette& pal);
 QColor sidebarColor(const QPalette& pal);
 QColor cardColor(const QPalette& pal);

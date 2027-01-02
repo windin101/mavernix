@@ -41,6 +41,7 @@ PanelWindow {
     readonly property var words: settings.config.window_overview ?? ({})
     readonly property string themeDirectory: settings.theme_directory
     readonly property bool showGroupIcons: userChoices.value("window_overview", "show_group_icons") ?? true
+    readonly property var fullscreenSpaces: ToplevelManager.toplevels.values.filter(w => w.fullscreen)
 
     // --- Opening and closing ----------------------------------------------------
 
@@ -662,6 +663,38 @@ PanelWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             onClicked: overview.goToDesktop(parent.index)
+                        }
+                    }
+                }
+
+                // Fullscreen apps as dedicated Spaces in the top bar
+                Repeater {
+                    model: overview.fullscreenSpaces
+                    Item {
+                        required property var modelData
+                        width: fsLabel.implicitWidth + 22
+                        height: overview.stripCollapsedHeight - 8
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 5
+                            color: fsMouse.containsMouse ? ThemeValues.color("#ffffff26") : ThemeValues.color("#ffffff12")
+                        }
+                        OverviewLabel {
+                            id: fsLabel
+                            anchors.centerIn: parent
+                            text: {
+                                const entry = ApplicationEntry.of(DesktopEntries, modelData.appId)
+                                return entry ? ApplicationName.of(entry, overview.userChoices) : (modelData.title || modelData.appId || "Full Screen")
+                            }
+                        }
+                        MouseArea {
+                            id: fsMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                modelData.activate()
+                                overview.open = false
+                            }
                         }
                     }
                 }

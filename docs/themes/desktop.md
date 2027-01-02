@@ -55,4 +55,11 @@ band = { color = "#3a6ea540", border_color = "#3a6ea5", border_width = 1 }
 tint_color = ""                # optional "#rrggbb" tint for folders on desktop & Finder
 tint_strength = 0.0            # 0.0 (unmodified) to 1.0
 follow_accent = false          # tint folders with the active accent colour
+
+[desktop.stacks]
+badge_background = "#3a6ea5"
+badge_text = "#ffffff"
+stack_offset = 4
+expanded_background = { color = "#00000040", radius = 10, border = { width = 1, color = "#ffffff24" } }
+expanded_radius = 10
 ```
