@@ -242,6 +242,59 @@ class TestPkgBackend : public QObject
         QCOMPARE(partialSteps.size(), 1);
         QVERIFY(partialSteps[0].isFlatpakUser);
     }
+
+    void filtersPhantomFlatpakOciUpdatesByAltId()
+    {
+        const QString fpText = QStringLiteral(
+            "ai.storyteller.deckcraft\tDeckCraft\t0.21.0\tstable\tartcraft-oci\t137.7 MB\t5b690b6c526d\n"
+            "ai.storyteller.photocraft\tPhotoCraft\t0.26.0\tstable\tartcraft-oci\t260 MB\tdeadbeef1234\n"
+            "org.gimp.GIMP\tGIMP\t3.0.0\tstable\tflathub\t95 MB\tabcdef012345\n"
+            "org.mozilla.Firefox\tFirefox\t135.0\tstable\tflathub\t80 MB\n");
+
+        const auto parsed = PkgBackend::parseFlatpakUpdates(fpText, true);
+        QCOMPARE(parsed.size(), 4);
+        QCOMPARE(parsed[0].branch, QStringLiteral("stable"));
+        QCOMPARE(parsed[0].remoteCommit, QStringLiteral("5b690b6c526d"));
+        QCOMPARE(parsed[3].branch, QStringLiteral("stable"));
+        QVERIFY(parsed[3].remoteCommit.isEmpty());
+
+        const QString ociInfo = QStringLiteral(
+            "        ID: ai.storyteller.deckcraft\n"
+            "    Commit: bf0443407f771717906d1d774df5454091ecbaf7abcc05755485e4a1c3d0d843\n"
+            "    Alt-id: 5b690b6c526d167b74ed8dc666d47ebc360e807e1b819922e6845112918aefc6\n");
+        QCOMPARE(PkgBackend::parseFlatpakInfoAltId(ociInfo),
+                 QStringLiteral("5b690b6c526d167b74ed8dc666d47ebc360e807e1b819922e6845112918aefc6"));
+
+        const QString flathubInfo = QStringLiteral(
+            "        ID: org.gimp.GIMP\n"
+            "    Commit: 1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef\n");
+        QVERIFY(PkgBackend::parseFlatpakInfoAltId(flathubInfo).isEmpty());
+
+        QVector<PkgBackend::PkgUpdateItem> items = parsed;
+        items.push_back({QStringLiteral("mesa"), QStringLiteral("Mesa"), QString(), QString(),
+                         QStringLiteral("24.2"), QStringLiteral("24.3"), 0,
+                         PkgBackend::PkgSource::Repo, QStringLiteral("extra"), false, false});
+
+        const auto filtered = PkgBackend::filterAlreadyInstalledFlatpakOciUpdates(
+            items, [](const PkgBackend::PkgUpdateItem& item) -> QString {
+                if (item.id == QLatin1String("ai.storyteller.deckcraft"))
+                {
+                    return QStringLiteral("5b690b6c526d167b74ed8dc666d47ebc360e807e1b819922e6845112918aefc6");
+                }
+                if (item.id == QLatin1String("ai.storyteller.photocraft"))
+                {
+                    return QStringLiteral("ad9eb94da6c56afefbcd624dea929a1205999e43971685609f564e24c8954321");
+                }
+                return {};
+            });
+
+        // DeckCraft (matching Alt-id) dropped; PhotoCraft (new digest), both Flathub apps, and Mesa kept.
+        QCOMPARE(filtered.size(), 4);
+        QCOMPARE(filtered[0].id, QStringLiteral("ai.storyteller.photocraft"));
+        QCOMPARE(filtered[1].id, QStringLiteral("org.gimp.GIMP"));
+        QCOMPARE(filtered[2].id, QStringLiteral("org.mozilla.Firefox"));
+        QCOMPARE(filtered[3].id, QStringLiteral("mesa"));
+    }
 };
 
 QTEST_MAIN(TestPkgBackend)

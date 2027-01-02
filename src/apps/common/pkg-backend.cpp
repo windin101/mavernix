@@ -164,6 +164,60 @@ QJsonObject readJsonObject(const QString& path)
     return doc.isObject() ? doc.object() : QJsonObject{};
 }
 
+bool isValidFlatpakBranch(const QString& branch)
+{
+    const QString s = branch.trimmed();
+    if (s.isEmpty() || s.size() > 128 || s.startsWith(QLatin1Char('-')) || s.startsWith(QLatin1Char('.')) ||
+        s.contains(QLatin1String("..")) || s != branch)
+    {
+        return false;
+    }
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9._+-]+$"));
+    return re.match(s).hasMatch();
+}
+
+bool isHexString(const QString& s)
+{
+    if (s.isEmpty())
+    {
+        return false;
+    }
+    for (const QChar ch : s)
+    {
+        const ushort u = ch.unicode();
+        if (!((u >= '0' && u <= '9') || (u >= 'a' && u <= 'f')))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString lookupInstalledFlatpakAltId(const QString& flatpakBin, const PkgUpdateItem& item)
+{
+    if (flatpakBin.isEmpty() || !isValidFlatpakAppId(item.id) || item.remoteCommit.isEmpty())
+    {
+        return {};
+    }
+    QStringList args = {QStringLiteral("info"), item.isUserFlatpak ? QStringLiteral("--user") : QStringLiteral("--system"),
+                        item.id};
+    if (isValidFlatpakBranch(item.branch))
+    {
+        args.append(item.branch);
+    }
+
+    QProcess proc;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    proc.setProcessEnvironment(env);
+    proc.start(flatpakBin, args);
+    if (!proc.waitForFinished(3000) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
+    {
+        return {};
+    }
+    return parseFlatpakInfoAltId(QString::fromUtf8(proc.readAllStandardOutput()));
+}
+
 QString capOutput(const QByteArray& bytes)
 {
     if (bytes.size() <= kMaxCapturedOutput)
@@ -566,7 +620,7 @@ QVector<PkgUpdateItem> parseFlatpakUpdates(const QString& text, bool isUser)
         {
             continue;
         }
-        // Expected columns: application\tname\tversion\tbranch\torigin\tdownload-size
+        // Expected columns: application\tname\tversion\tbranch\torigin\tdownload-size[\tcommit]
         const QStringList cols = line.split(QLatin1Char('\t'));
         if (cols.isEmpty())
         {
@@ -582,15 +636,74 @@ QVector<PkgUpdateItem> parseFlatpakUpdates(const QString& text, bool isUser)
         item.displayName = cols.size() >= 2 && !cols[1].trimmed().isEmpty() ? cols[1].trimmed() : appId;
         item.newVersion = cols.size() >= 3 ? cols[2].trimmed() : QString();
         const QString branch = cols.size() >= 4 ? cols[3].trimmed() : QString();
+        item.branch = branch;
         item.origin = cols.size() >= 5 ? cols[4].trimmed() : QStringLiteral("flathub");
         if (cols.size() >= 6)
         {
             item.downloadBytes = parseHumanSize(cols[5].trimmed());
         }
+        if (cols.size() >= 7)
+        {
+            item.remoteCommit = cols[6].trimmed().toLower();
+        }
         item.currentVersion = branch.isEmpty() ? QString() : QStringLiteral("branch %1").arg(branch);
         item.source = PkgSource::Flatpak;
         item.isUserFlatpak = isUser;
         item.iconName = appId;
+        out.push_back(item);
+    }
+    return out;
+}
+
+QString parseFlatpakInfoAltId(const QString& infoText)
+{
+    for (const QString& rawLine : infoText.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+    {
+        const QString line = rawLine.trimmed();
+        if (!line.startsWith(QLatin1String("Alt-id:"), Qt::CaseInsensitive))
+        {
+            continue;
+        }
+        const QString val = line.mid(7).trimmed().toLower();
+        if (val.size() >= 12 && isHexString(val))
+        {
+            return val;
+        }
+    }
+    return {};
+}
+
+bool isFlatpakOciAlreadyInstalled(const QString& remoteCommit, const QString& installedAltId)
+{
+    const QString rc = remoteCommit.trimmed().toLower();
+    const QString alt = installedAltId.trimmed().toLower();
+    if (rc.size() < 12 || alt.size() < 12 || !isHexString(rc) || !isHexString(alt))
+    {
+        return false;
+    }
+    return alt.startsWith(rc) || rc.startsWith(alt);
+}
+
+QVector<PkgUpdateItem> filterAlreadyInstalledFlatpakOciUpdates(
+    const QVector<PkgUpdateItem>& items,
+    const std::function<QString(const PkgUpdateItem&)>& lookupInstalledAltId)
+{
+    if (!lookupInstalledAltId)
+    {
+        return items;
+    }
+    QVector<PkgUpdateItem> out;
+    out.reserve(items.size());
+    for (const PkgUpdateItem& item : items)
+    {
+        if (item.source == PkgSource::Flatpak && !item.remoteCommit.isEmpty())
+        {
+            const QString altId = lookupInstalledAltId(item);
+            if (isFlatpakOciAlreadyInstalled(item.remoteCommit, altId))
+            {
+                continue;
+            }
+        }
         out.push_back(item);
     }
     return out;
@@ -1093,7 +1206,7 @@ void PkgUpdateManager::checkForUpdates(const UpdatePrefs& prefs)
         const QStringList fpCols = {
             QStringLiteral("remote-ls"),
             QStringLiteral("--updates"),
-            QStringLiteral("--columns=application,name,version,branch,origin,download-size"),
+            QStringLiteral("--columns=application,name,version,branch,origin,download-size,commit"),
         };
         QStringList sysArgs = fpCols;
         sysArgs.insert(2, QStringLiteral("--system"));
@@ -1250,7 +1363,11 @@ void PkgUpdateManager::runNextCheckStep()
         {
             if (status == QProcess::NormalExit && exitCode == 0)
             {
-                m_checkAccum.items += parseFlatpakUpdates(outStr, step.isFlatpakUser);
+                const QVector<PkgUpdateItem> parsed = parseFlatpakUpdates(outStr, step.isFlatpakUser);
+                m_checkAccum.items += filterAlreadyInstalledFlatpakOciUpdates(
+                    parsed, [&step](const PkgUpdateItem& item) {
+                        return lookupInstalledFlatpakAltId(step.program, item);
+                    });
             }
             else
             {

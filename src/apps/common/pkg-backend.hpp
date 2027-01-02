@@ -13,6 +13,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <functional>
 
 namespace PkgBackend
 {
@@ -38,6 +39,8 @@ struct PkgUpdateItem
     QString origin;
     bool isKernel = false;
     bool isUserFlatpak = false;
+    QString branch;
+    QString remoteCommit;
 };
 
 struct PkgErrorInfo
@@ -104,6 +107,11 @@ QString findTrustedSystemBinary(const QString& name);
 QVector<PkgUpdateItem> parsePamacCheckUpdates(const QString& text);
 QVector<PkgUpdateItem> parseCheckUpdatesOutput(const QString& text);
 QVector<PkgUpdateItem> parseFlatpakUpdates(const QString& text, bool isUser);
+QString parseFlatpakInfoAltId(const QString& infoText);
+bool isFlatpakOciAlreadyInstalled(const QString& remoteCommit, const QString& installedAltId);
+QVector<PkgUpdateItem> filterAlreadyInstalledFlatpakOciUpdates(
+    const QVector<PkgUpdateItem>& items,
+    const std::function<QString(const PkgUpdateItem&)>& lookupInstalledAltId);
 QVector<PkgUpdateItem> parseFwupdUpdatesJson(const QByteArray& json);
 QVector<UpdateStepSpec> planAllUpdateSteps(const UpdateCheckResult& current, bool includeAur,
                                            const QString& pamacBin, const QString& pkexecBin,
